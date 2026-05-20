@@ -146,11 +146,17 @@ private struct PlacementBellCurveHero: View {
         ZStack(alignment: .topTrailing) {
             GeometryReader { geometry in
                 let size = geometry.size
-                let horizontalInset: CGFloat = 18
-                let chartWidth = max(size.width - horizontalInset * 2, 1)
-                let markerX = horizontalInset + chartWidth * CGFloat(markerProgress)
+                let chartHeight = max(size.height * 0.48, 1)
+                let chartRect = CGRect(
+                    x: 24,
+                    y: size.height * 0.29,
+                    width: max(size.width - 48, 1),
+                    height: chartHeight
+                )
+                let markerX = chartRect.minX + chartRect.width * CGFloat(markerProgress)
+                let markerHeight = chartRect.height + 34
 
-                ZStack(alignment: .bottomLeading) {
+                ZStack {
                     RoundedRectangle(cornerRadius: 32, style: .continuous)
                         .fill(
                             LinearGradient(
@@ -187,9 +193,8 @@ private struct PlacementBellCurveHero: View {
                                 endPoint: .bottom
                             )
                         )
-                        .padding(.horizontal, horizontalInset)
-                        .padding(.bottom, 58)
-                        .padding(.top, 52)
+                        .frame(width: chartRect.width, height: chartRect.height)
+                        .position(x: chartRect.midX, y: chartRect.midY)
 
                     PlacementBellLine()
                         .stroke(
@@ -204,29 +209,68 @@ private struct PlacementBellCurveHero: View {
                             ),
                             style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round)
                         )
-                        .padding(.horizontal, horizontalInset)
-                        .padding(.bottom, 58)
-                        .padding(.top, 52)
+                        .frame(width: chartRect.width, height: chartRect.height)
+                        .position(x: chartRect.midX, y: chartRect.midY)
                         .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.42), radius: 18, x: 0, y: 0)
 
                     ForEach([0.40, 0.50, 0.60], id: \.self) { xRatio in
-                        Rectangle()
-                            .stroke(style: StrokeStyle(lineWidth: 1.4, dash: [7, 7]))
-                            .foregroundStyle(Color.white.opacity(xRatio == 0.50 ? 0.34 : 0.16))
-                            .frame(width: 1, height: size.height * 0.52)
-                            .offset(x: horizontalInset + chartWidth * xRatio, y: -size.height * 0.18)
+                        PlacementDashedVerticalLine()
+                            .stroke(
+                                Color.white.opacity(xRatio == 0.50 ? 0.34 : 0.16),
+                                style: StrokeStyle(lineWidth: 1.4, dash: [7, 7])
+                            )
+                            .frame(width: 1, height: chartRect.height + 18)
+                            .position(
+                                x: chartRect.minX + chartRect.width * xRatio,
+                                y: chartRect.midY + 8
+                            )
                     }
 
-                    Rectangle()
-                        .stroke(style: StrokeStyle(lineWidth: 2, dash: [8, 7]))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary.opacity(0.70))
-                        .frame(width: 1, height: size.height * 0.60)
-                        .offset(x: markerX, y: -size.height * 0.18)
+                    PlacementDashedVerticalLine()
+                        .stroke(
+                            AIscendTheme.Colors.textPrimary.opacity(0.78),
+                            style: StrokeStyle(lineWidth: 2, dash: [8, 7])
+                        )
+                        .frame(width: 1, height: markerHeight)
+                        .position(x: markerX, y: chartRect.midY + 4)
 
                     Rectangle()
                         .fill(Color.white.opacity(0.10))
-                        .frame(height: 2)
-                        .offset(y: -58)
+                        .frame(width: chartRect.width, height: 2)
+                        .position(x: chartRect.midX, y: chartRect.maxY)
+
+                    Circle()
+                        .fill(AIscendTheme.Colors.textPrimary)
+                        .frame(width: 13, height: 13)
+                        .overlay(
+                            Circle()
+                                .stroke(AIscendTheme.Colors.accentGlow, lineWidth: 3)
+                        )
+                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.48), radius: 14, x: 0, y: 0)
+                        .position(x: markerX, y: chartRect.maxY - 4)
+
+                    HStack {
+                        Text("Average")
+                        Spacer()
+                        Text("Stronger")
+                    }
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .padding(.horizontal, 28)
+                    .position(x: size.width / 2, y: chartRect.maxY + 30)
+
+                    Text("Placement line")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                        .lineLimit(1)
+                        .padding(.horizontal, AIscendTheme.Spacing.small)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color.black.opacity(0.42))
+                        )
+                        .position(
+                            x: min(max(markerX, 74), size.width - 74),
+                            y: chartRect.minY - 18
+                        )
                 }
                 .overlay(alignment: .topTrailing) {
                     Text("Top \(percentile)%")
@@ -265,6 +309,15 @@ private struct PlacementBellCurveHero: View {
                 )
         )
         .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.16), radius: 28, x: 0, y: 18)
+    }
+}
+
+private struct PlacementDashedVerticalLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        }
     }
 }
 

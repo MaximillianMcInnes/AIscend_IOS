@@ -787,6 +787,10 @@ private struct StreakReminderToggleRow: View {
             "flame.fill"
         case .routine:
             "checkmark.seal.fill"
+        case .waterTracking:
+            "drop.fill"
+        case .electrolyteTracking:
+            "bolt.heart.fill"
         }
     }
 
@@ -798,6 +802,10 @@ private struct StreakReminderToggleRow: View {
             .mint
         case .routine:
             .dawn
+        case .waterTracking:
+            .sky
+        case .electrolyteTracking:
+            .mint
         }
     }
 }

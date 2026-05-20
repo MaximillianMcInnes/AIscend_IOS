@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-#if os(iOS)
+#if os(iOS) && !targetEnvironment(simulator)
 import UIKit
 #endif
 
@@ -42,7 +42,6 @@ enum EntryCelebrityPreference: String, CaseIterable, Identifiable, Hashable {
     case zayn
     case henryCavill
     case michaelBJordan
-    case timothee
     case davidGandy
 
     var id: String { rawValue }
@@ -59,8 +58,6 @@ enum EntryCelebrityPreference: String, CaseIterable, Identifiable, Hashable {
             "Henry Cavill"
         case .michaelBJordan:
             "Michael B. Jordan"
-        case .timothee:
-            "Timothee"
         case .davidGandy:
             "David Gandy"
         }
@@ -78,8 +75,6 @@ enum EntryCelebrityPreference: String, CaseIterable, Identifiable, Hashable {
             "HC"
         case .michaelBJordan:
             "MB"
-        case .timothee:
-            "T"
         case .davidGandy:
             "DG"
         }
@@ -99,8 +94,6 @@ enum EntryCelebrityPreference: String, CaseIterable, Identifiable, Hashable {
             fileName = "Henry Cavill by Gage Skidmore.jpg"
         case .michaelBJordan:
             fileName = "Michael B. Jordan by Gage Skidmore.jpg"
-        case .timothee:
-            fileName = "Timoth\u{00E9}e Chalamet Berlinale 2017.jpg"
         case .davidGandy:
             fileName = "David Gandy 2017.jpg"
         }
@@ -112,43 +105,43 @@ enum EntryCelebrityPreference: String, CaseIterable, Identifiable, Hashable {
 
 enum EntryOnboardingHaptics {
     static func tap() {
-        #if os(iOS)
+        #if os(iOS) && !targetEnvironment(simulator)
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         #endif
     }
 
     static func advance() {
-        #if os(iOS)
+        #if os(iOS) && !targetEnvironment(simulator)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.72)
         #endif
     }
 
     static func stage() {
-        #if os(iOS)
+        #if os(iOS) && !targetEnvironment(simulator)
         UISelectionFeedbackGenerator().selectionChanged()
         #endif
     }
 
     static func selection() {
-        #if os(iOS)
+        #if os(iOS) && !targetEnvironment(simulator)
         UISelectionFeedbackGenerator().selectionChanged()
         #endif
     }
 
     static func typewriterTick() {
-        #if os(iOS)
+        #if os(iOS) && !targetEnvironment(simulator)
         UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.35)
         #endif
     }
 
     static func success() {
-        #if os(iOS)
+        #if os(iOS) && !targetEnvironment(simulator)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         #endif
     }
 
     static func warning() {
-        #if os(iOS)
+        #if os(iOS) && !targetEnvironment(simulator)
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
         #endif
     }

@@ -25,6 +25,8 @@ final class AIscendChatViewModel {
     var transientNotice: String?
     var scrollTrigger: Int = 0
     var composerFocusRequestToken: Int = 0
+    var reviewBonusRemaining: Int
+    var didClaimReviewBonus: Bool
 
     private(set) var isDraftConversation: Bool = true
     private(set) var activeThreadID: String?
@@ -38,6 +40,7 @@ final class AIscendChatViewModel {
     @ObservationIgnored private let repository: AIscendChatRepositoryProtocol
     @ObservationIgnored private let service: AIscendChatServiceProtocol
     @ObservationIgnored private let premiumAccessManager: PremiumAccessManager
+    @ObservationIgnored private let reviewRewardStore: AIscendChatReviewRewardStore
     @ObservationIgnored private var loadedIdentityKey: String?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
 
@@ -47,7 +50,8 @@ final class AIscendChatViewModel {
         service: AIscendChatServiceProtocol = AIscendChatService(),
         configuration: AIscendChatConfiguration = .live,
         filters: AIscendChatFilters? = nil,
-        premiumAccessManager: PremiumAccessManager? = nil
+        premiumAccessManager: PremiumAccessManager? = nil,
+        reviewRewardStore: AIscendChatReviewRewardStore = AIscendChatReviewRewardStore()
     ) {
         self.session = session
         self.repository = repository
@@ -55,6 +59,9 @@ final class AIscendChatViewModel {
         self.configuration = configuration
         self.filters = filters
         self.premiumAccessManager = premiumAccessManager ?? PremiumAccessManager.shared
+        self.reviewRewardStore = reviewRewardStore
+        self.reviewBonusRemaining = reviewRewardStore.remainingBonusChats
+        self.didClaimReviewBonus = reviewRewardStore.didClaimReviewBonus
     }
 
     var currentTitle: String {
@@ -109,7 +116,7 @@ final class AIscendChatViewModel {
     }
 
     var shouldBlockNewConversation: Bool {
-        quota.isExhausted && activeThreadID == nil && messages.isEmpty
+        quota.isExhausted && reviewBonusRemaining <= 0 && activeThreadID == nil && messages.isEmpty
     }
 
     var showEmptyState: Bool {
@@ -118,6 +125,10 @@ final class AIscendChatViewModel {
 
     var premiumURL: URL? {
         configuration.premiumURL
+    }
+
+    var canClaimReviewBonus: Bool {
+        false
     }
 
     func syncWithSession(force: Bool = false) async {
@@ -236,7 +247,7 @@ final class AIscendChatViewModel {
         let isCreatingNewThread = activeThreadID == nil && messages.isEmpty
         let canCreateNewThread = isCreatingNewThread ? await ensureCanCreateNewChat() : true
 
-        if shouldBlockNewConversation || !canCreateNewThread {
+        if !canCreateNewThread {
             errorMessage = AIscendChatError.quotaExhausted.localizedDescription
             isPremiumUpsellPresented = true
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
@@ -334,6 +345,19 @@ final class AIscendChatViewModel {
 
     func dismissPremiumUpsell() {
         isPremiumUpsellPresented = false
+    }
+
+    func claimReviewBonusAfterVerifiedFiveStarReview() {
+        showTransientNotice("Thanks for supporting AIScend.")
+    }
+
+    func noteReviewBonusRequiresVerifiedReview() {
+        showTransientNotice("Reviews are optional and do not affect chat access.")
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+    }
+
+    func declineReviewBonus() {
+        showTransientNotice("Reviews are optional and do not affect chat access.")
     }
 }
 
@@ -465,7 +489,14 @@ private extension AIscendChatViewModel {
             merged.monthlyLimit = threshold
         }
 
-        return merged
+        return quotaWithBonusApplied(merged)
+    }
+
+    func quotaWithBonusApplied(_ quota: AIscendChatQuota) -> AIscendChatQuota {
+        reviewBonusRemaining = reviewRewardStore.remainingBonusChats
+        didClaimReviewBonus = reviewRewardStore.didClaimReviewBonus
+
+        return quota
     }
 
     func refreshQuota(for identity: AIscendChatIdentity) async {
@@ -477,6 +508,13 @@ private extension AIscendChatViewModel {
     func ensureCanCreateNewChat() async -> Bool {
         guard let chatIdentity else {
             errorMessage = AIscendChatError.missingEmail.localizedDescription
+            return false
+        }
+
+        if quota.isExhausted, reviewBonusRemaining <= 0 {
+            errorMessage = AIscendChatError.quotaExhausted.localizedDescription
+            isPremiumUpsellPresented = true
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
             return false
         }
 

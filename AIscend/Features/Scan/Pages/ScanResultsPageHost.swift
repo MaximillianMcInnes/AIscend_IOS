@@ -21,19 +21,21 @@ struct ScanResultsPageHost: View {
     let onOpenCheckIn: () -> Void
     let onOpenStreakHub: () -> Void
     let onReturnHome: () -> Void
+    let showsBackToOverviewAction: Bool
 
     private var canViewPremiumResults: Bool {
-        isUserPremium
+        isUserPremium && viewModel.canViewSection(page)
     }
 
     var body: some View {
-        if page.requiresPremiumAccess && !canViewPremiumResults {
-            ScanResultsPremiumGatePage(
+        if viewModel.shouldBlurSection(page) {
+            LockedPremiumSectionPage(
                 title: viewModel.title(for: page),
+                subtitle: viewModel.subtitle(for: page),
                 step: pageIndex + 1,
                 total: viewModel.pageCount,
                 onUpgrade: {
-                    onPresentPaywall(.deepReport, true, "scan_results_premium_gate", true)
+                    onPresentPaywall(.deepReport, true, "locked-\(page.rawValue)", true)
                 },
                 onBackToOverview: {
                     viewModel.goToPage(0)
@@ -63,7 +65,7 @@ struct ScanResultsPageHost: View {
         case .harmony:
             HarmonyResultsPage(
                 face: viewModel.harmonyProfile(),
-                isPaid: canViewPremiumResults,
+                isPaid: isUserPremium,
                 step: pageIndex + 1,
                 total: viewModel.pageCount,
                 goNext: viewModel.advance,
@@ -75,7 +77,7 @@ struct ScanResultsPageHost: View {
         case .eyes:
             EyesResultsPage(
                 traits: viewModel.sectionTraits(for: .eyes),
-                isPaid: canViewPremiumResults,
+                isPaid: isUserPremium,
                 step: pageIndex + 1,
                 total: viewModel.pageCount,
                 goNext: viewModel.advance,
@@ -122,11 +124,10 @@ struct ScanResultsPageHost: View {
             )
 
         case .premiumPush:
-            PremiumPushResultsPage(
-                pageIndex: pageIndex,
-                totalPages: viewModel.pageCount,
+            HardPaywallResultsPage(
                 title: viewModel.title(for: .premiumPush),
-                subtitle: viewModel.subtitle(for: .premiumPush),
+                step: pageIndex + 1,
+                total: viewModel.pageCount,
                 onUpgrade: {
                     onPresentPaywall(.rewardLoop, true, "premium-push-primary", true)
                 },
@@ -176,7 +177,8 @@ struct ScanResultsPageHost: View {
                 checkedInToday: dailyCheckInStore.hasCheckedInToday,
                 badgeCount: badgeManager.earnedBadges.count,
                 onShare: { onShare(.done) },
-                onReturnHome: onReturnHome
+                onReturnHome: onReturnHome,
+                showsBackToOverviewAction: showsBackToOverviewAction
             )
         }
         }
@@ -186,16 +188,17 @@ struct ScanResultsPageHost: View {
 private extension ScanResultsPageID {
     var requiresPremiumAccess: Bool {
         switch self {
-        case .placement, .harmony, .eyes, .lips, .jaw, .sideProfile:
+        case .placement, .lips, .jaw, .sideProfile:
             return true
-        case .overview, .premiumPush, .done:
+        case .overview, .harmony, .eyes, .premiumPush, .done:
             return false
         }
     }
 }
 
-private struct ScanResultsPremiumGatePage: View {
+private struct LockedPremiumSectionPage: View {
     let title: String
+    let subtitle: String
     let step: Int
     let total: Int
     let onUpgrade: () -> Void
@@ -206,7 +209,7 @@ private struct ScanResultsPremiumGatePage: View {
     var body: some View {
         ResultsFullscreenShell(
             title: title,
-            subtitle: "Premium result section",
+            subtitle: subtitle,
             step: step,
             total: total,
             topRight: {
@@ -216,19 +219,16 @@ private struct ScanResultsPremiumGatePage: View {
                 ResultsNextButton(title: "Unlock Premium", systemImage: "lock.open.fill", action: onUpgrade)
             },
             content: {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                    ScanResultsFeatureIntroPanel(
-                        title: "Unlock the full facial analysis",
-                        copy: "This section is part of the Premium scan report. Free access keeps the overview available without exposing locked analysis.",
-                        systemImage: "lock.fill"
-                    )
+                PremiumBlurContainer(
+                    onUnlock: onUpgrade,
+                    onStartTrial: onUpgrade
+                ) {
+                    LockedSectionPlaceholder(title: title)
+                }
+                .opacity(appeared ? 1 : 0)
+                .offset(y: appeared ? 0 : 14)
 
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                        PremiumGateBenefit(title: "Full scan breakdowns", symbol: "waveform.path.ecg.rectangle.fill")
-                        PremiumGateBenefit(title: "Premium facial analysis pages", symbol: "face.smiling.inverse")
-                        PremiumGateBenefit(title: "Previous scan insights", symbol: "clock.arrow.circlepath")
-                    }
-
+                VStack(spacing: AIscendTheme.Spacing.small) {
                     Button(action: onBackToOverview) {
                         AIscendButtonLabel(title: "Back to Overview", leadingSymbol: "arrow.uturn.left")
                     }
@@ -239,7 +239,7 @@ private struct ScanResultsPremiumGatePage: View {
             }
         )
         .onAppear {
-            AIScendSuperwallAnalytics.track(
+            AIScendPaywallAnalytics.track(
                 "scan_results_premium_gate",
                 params: ["section": title]
             )
@@ -250,22 +250,70 @@ private struct ScanResultsPremiumGatePage: View {
     }
 }
 
-private struct PremiumGateBenefit: View {
+private struct HardPaywallResultsPage: View {
     let title: String
-    let symbol: String
+    let step: Int
+    let total: Int
+    let onUpgrade: () -> Void
+    let onContinue: () -> Void
 
     var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.small) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                .frame(width: 24, height: 24)
+        ResultsFullscreenShell(
+            title: title,
+            subtitle: "The full report is ready.",
+            step: step,
+            total: total,
+            topRight: {
+                ScanResultsAccessPill(isPaid: false, onUpgrade: onUpgrade)
+            },
+            bottomCTA: {
+                ResultsNextButton(title: "Unlock Premium", systemImage: "lock.open.fill", action: onUpgrade)
+            },
+            content: {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                    PremiumGateView(onUnlock: onUpgrade, onStartTrial: onUpgrade)
 
-            Text(title)
-                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textPrimary)
+                    Button(action: onContinue) {
+                        AIscendButtonLabel(title: "Preview Locked Sections", trailingSymbol: "arrow.right")
+                    }
+                    .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                }
+            }
+        )
+    }
+}
+
+private struct LockedSectionPlaceholder: View {
+    let title: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            ForEach(0..<4, id: \.self) { index in
+                ResultsAuroraPanel(intensity: index == 0 ? .hero : .quiet, cornerRadius: 26) {
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                        HStack {
+                            RoundedRectangle(cornerRadius: 999, style: .continuous)
+                                .fill(Color.white.opacity(0.16))
+                                .frame(width: index == 0 ? 180 : 132, height: 16)
+
+                            Spacer()
+
+                            Circle()
+                                .fill(AIscendTheme.Colors.accentGlow.opacity(0.18))
+                                .frame(width: 34, height: 34)
+                        }
+
+                        RoundedRectangle(cornerRadius: 999, style: .continuous)
+                            .fill(Color.white.opacity(0.10))
+                            .frame(height: 12)
+
+                        RoundedRectangle(cornerRadius: 999, style: .continuous)
+                            .fill(Color.white.opacity(0.08))
+                            .frame(width: index == 0 ? 220 : 170, height: 12)
+                    }
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(AIscendTheme.Spacing.medium)
-        .aiscendPanel(.muted)
     }
 }

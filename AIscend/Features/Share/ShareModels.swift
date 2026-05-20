@@ -120,6 +120,8 @@ struct AIScendSharePayload: Identifiable, Hashable, Sendable {
     let symbol: String
     let accent: RoutineAccent
     let identityLine: String?
+    var frontImageRawValue: String? = nil
+    var sideImageRawValue: String? = nil
     let metrics: [AIScendShareMetric]
     let recommendedTemplate: AIScendShareTemplate
     let availableTemplates: [AIScendShareTemplate]
@@ -200,6 +202,8 @@ extension AIScendSharePayload {
             symbol: "sparkles.rectangle.stack.fill",
             accent: .sky,
             identityLine: identityLine,
+            frontImageRawValue: record.meta.frontUrl,
+            sideImageRawValue: record.meta.sideUrl,
             metrics: [
                 AIScendShareMetric(
                     id: "placement",
@@ -251,6 +255,8 @@ extension AIScendSharePayload {
             symbol: "scope",
             accent: .dawn,
             identityLine: identityLine,
+            frontImageRawValue: record.meta.frontUrl,
+            sideImageRawValue: record.meta.sideUrl,
             metrics: [
                 AIScendShareMetric(
                     id: "tier",

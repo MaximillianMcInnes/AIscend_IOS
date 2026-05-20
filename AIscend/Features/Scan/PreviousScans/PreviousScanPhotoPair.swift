@@ -69,11 +69,10 @@ private struct PreviousScanPhotoTile: View {
                 localURL: source.localURL,
                 remoteURL: source.remoteURL,
                 maxPixelDimension: 700,
-                contentMode: .fill
+                contentMode: .fit
             ) {
                 placeholder
             }
-            .scaledToFill()
         } else {
             placeholder
         }
@@ -92,7 +91,7 @@ private struct PreviousScanPhotoTile: View {
             case .success(let image):
                 image
                     .resizable()
-                    .scaledToFill()
+                    .scaledToFit()
             case .empty:
                 placeholder
                     .overlay(PreviousScanShimmerBlock(cornerRadius: 24))

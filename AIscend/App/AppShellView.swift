@@ -85,12 +85,14 @@ struct RoutineCleanSlateView: View {
     @ObservedObject var electrolyteStore: ElectrolyteTrackingStore
     @ObservedObject var badgeManager: BadgeManager
     let authenticatedUserID: String?
+    let isPremium: Bool
     let onOpenCheckIn: () -> Void
     let onOpenConsistency: () -> Void
     let onOpenHydrationChat: (String) -> Void
     let onOpenNutrition: () -> Void
     let onOpenGlowUpRoutine: () -> Void
     let hydrationNavigationRequest: Int
+    let onRequestPremiumFeature: (AIScendPremiumFeature, String) -> Void
     let onRefine: () -> Void
 
     @State private var selectedTab: RoutineWorkspaceTab = .routine
@@ -251,11 +253,47 @@ struct RoutineCleanSlateView: View {
         case .daily:
             dailyRoutineTab
         case .skinCare:
-            skinCareRoutineTab
+            if isPremium {
+                skinCareRoutineTab
+            } else {
+                routinePremiumGate(
+                    feature: .routineSkinCare,
+                    source: "routine-skin-care-tab",
+                    eyebrow: "Premium skin care",
+                    title: "Unlock the skin care layer",
+                    subtitle: "Skin care routines are part of Premium so the AM, PM, and texture-support actions stay connected to your scan and routine history.",
+                    symbol: "sparkles",
+                    accent: .mint
+                )
+            }
         case .weekly:
-            weeklyRoutineTab
+            if isPremium {
+                weeklyRoutineTab
+            } else {
+                routinePremiumGate(
+                    feature: .routineWeekly,
+                    source: "routine-weekly-tab",
+                    eyebrow: "Premium weekly loop",
+                    title: "Unlock weekly planning",
+                    subtitle: "Weekly reviews, progress photo checks, and routine tune-ups are Premium tools for users actively compounding progress.",
+                    symbol: "calendar.badge.clock",
+                    accent: .dawn
+                )
+            }
         case .leaderboard:
-            leaderboardComingSoonTab
+            if isPremium {
+                leaderboardComingSoonTab
+            } else {
+                routinePremiumGate(
+                    feature: .routineLeaderboard,
+                    source: "routine-leaderboard-tab",
+                    eyebrow: "Premium leaderboard",
+                    title: "Leaderboard requires Premium",
+                    subtitle: "XP boards, consistency rank, and streak comparisons sit behind Premium so leaderboard pressure stays opt-in.",
+                    symbol: "trophy.fill",
+                    accent: .dawn
+                )
+            }
         }
     }
 
@@ -565,7 +603,11 @@ struct RoutineCleanSlateView: View {
 
             glowUpRoutineEntryCard
 
-            ForEach(model.dailyRoutineSections) { section in
+            let sections = isPremium
+                ? model.dailyRoutineSections
+                : Array(model.dailyRoutineSections.prefix(1))
+
+            ForEach(sections) { section in
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
                     HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
                         AIscendIconOrb(symbol: section.steps.first?.symbol ?? "checkmark.circle", accent: section.accent, size: 40)
@@ -588,6 +630,18 @@ struct RoutineCleanSlateView: View {
                 .padding(AIscendTheme.Spacing.large)
                 .aiscendPanel(.elevated)
             }
+
+            if !isPremium && model.dailyRoutineSections.count > sections.count {
+                routinePremiumGate(
+                    feature: .dailyRoutineAdvanced,
+                    source: "routine-daily-advanced",
+                    eyebrow: "Premium daily stack",
+                    title: "Unlock the rest of Daily",
+                    subtitle: "The first routine block stays free. Premium opens the remaining daily sections, deeper habit structure, and stronger consistency loops.",
+                    symbol: "lock.shield.fill",
+                    accent: .sky
+                )
+            }
         }
     }
 
@@ -602,15 +656,19 @@ struct RoutineCleanSlateView: View {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
                     HStack(spacing: AIscendTheme.Spacing.xSmall) {
                         AIscendBadge(title: "Glow-Up", symbol: "sparkles", style: .accent)
-                        AIscendBadge(title: "Saved plan", symbol: "tray.full.fill", style: .neutral)
+                        AIscendBadge(
+                            title: isPremium ? "Saved plan" : "Premium",
+                            symbol: isPremium ? "tray.full.fill" : "lock.fill",
+                            style: .neutral
+                        )
                     }
 
-                    Text("Open Glow-Up routine")
+                    Text(isPremium ? "Open Glow-Up routine" : "Unlock Glow-Up routine")
                         .font(.system(size: 22, weight: .bold, design: .rounded))
                         .foregroundStyle(AIscendTheme.Colors.textPrimary)
                         .multilineTextAlignment(.leading)
 
-                    Text("Load the saved scan-generated plan, then swipe through haircut, brows, jaw, lips, side profile, skin, and general actions.")
+                    Text(isPremium ? "Load the saved scan-generated plan, then swipe through haircut, brows, jaw, lips, side profile, skin, and general actions." : "Premium opens the saved scan-generated plan and turns the roadmap into action.")
                         .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                         .multilineTextAlignment(.leading)
                 }
@@ -644,6 +702,64 @@ struct RoutineCleanSlateView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Open Glow-Up routine")
+    }
+
+    private func routinePremiumGate(
+        feature: AIScendPremiumFeature,
+        source: String,
+        eyebrow: String,
+        title: String,
+        subtitle: String,
+        symbol: String,
+        accent: RoutineAccent
+    ) -> some View {
+        Button {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            onRequestPremiumFeature(feature, source)
+        } label: {
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
+                AIscendIconOrb(symbol: symbol, accent: accent, size: 56)
+
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                    AIscendBadge(title: eyebrow, symbol: "lock.fill", style: .accent)
+
+                    Text(title)
+                        .font(.system(size: 22, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .multilineTextAlignment(.leading)
+
+                    Text(subtitle)
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                        .multilineTextAlignment(.leading)
+                }
+
+                Spacer(minLength: 0)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+            }
+            .padding(AIscendTheme.Spacing.large)
+            .background(
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                AIscendTheme.Colors.cardGradientStart.opacity(0.98),
+                                AIscendTheme.Colors.accentDeep.opacity(0.32),
+                                AIscendTheme.Colors.cardGradientEnd.opacity(0.98)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
+                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.26), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     private var skinCareRoutineTab: some View {
@@ -707,25 +823,13 @@ struct RoutineCleanSlateView: View {
     }
 
     private var exerciseRoutinePlaceholderTab: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            FacialTrainingRoutineCard(store: facialTrainingStore) {
-                showingFacialTraining = true
-            }
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                AIscendSectionHeader(
-                    eyebrow: "Preview",
-                    title: "Preview Exercises",
-                    subtitle: "Keep the work short, safe, and repeatable alongside the full protocol."
-                )
-
-                routineCareRow(title: "Warm-up", detail: "Gentle neck and jaw mobility before any hold.", symbol: "wind", accent: .sky)
-                routineCareRow(title: "Posture set", detail: "Tongue posture, shoulder position, and nasal breathing cues.", symbol: "figure.mind.and.body", accent: .mint)
-                routineCareRow(title: "Tension release", detail: "Masseter and temple relaxation work with safety limits.", symbol: "waveform.path.ecg", accent: .dawn)
-            }
-            .padding(AIscendTheme.Spacing.large)
-            .aiscendPanel(.elevated)
-        }
+        RoutineComingSoonCard(
+            eyebrow: "Exercise tracking",
+            title: "Exercise tracking coming soon",
+            subtitle: "Guided facial exercises are being moved into a cleaner tracking flow before this tab feels live.",
+            symbol: "figure.mind.and.body",
+            accent: .mint
+        )
     }
 
     private var planTab: some View {
@@ -1320,38 +1424,39 @@ struct MoreHubView: View {
     @ObservedObject var dailyCheckInStore: DailyCheckInStore
     @ObservedObject var badgeManager: BadgeManager
     @ObservedObject var notificationManager: NotificationManager
-    @State private var selectedTab: MoreHubTab = .profile
 
     var body: some View {
         ZStack {
             AIscendBackdrop()
             DashboardAmbientLayer()
 
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    NavigationLink(value: MoreHubDestination.profile) {
-                        MoreHubTabChip(tab: .profile, isSelected: selectedTab == .profile)
-                    }
-                    .simultaneousGesture(TapGesture().onEnded {
-                        selectedTab = .profile
-                    })
-                    .buttonStyle(.plain)
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                    HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
+                        AIscendBrandMark(size: 48)
 
-                    ForEach(MoreHubTab.placeholderTabs) { tab in
-                        NavigationLink(value: tab.destination) {
-                            MoreHubTabChip(tab: tab, isSelected: selectedTab == tab)
+                        Spacer(minLength: 0)
+
+                        AIscendBadge(title: "Menu", symbol: "square.grid.2x2.fill", style: .neutral)
+                    }
+
+                    VStack(spacing: AIscendTheme.Spacing.small) {
+                        NavigationLink(value: MoreHubDestination.profile) {
+                            MoreHubTabChip(tab: .profile, isSelected: true)
                         }
-                        .simultaneousGesture(TapGesture().onEnded {
-                            selectedTab = tab
-                        })
                         .buttonStyle(.plain)
+
+                        ForEach(MoreHubTab.placeholderTabs) { tab in
+                            NavigationLink(value: tab.destination) {
+                                MoreHubTabChip(tab: tab, isSelected: false)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                .padding(.top, AIscendTheme.Spacing.large)
+                .padding(.top, AIscendTheme.Spacing.xLarge)
                 .padding(.bottom, AIscendTheme.Layout.floatingTabBarClearance)
-
-                Spacer(minLength: 0)
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -1396,6 +1501,37 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
         }
     }
 
+    var subtitle: String {
+        switch self {
+        case .profile:
+            "Account, privacy, subscription, and routine controls."
+        case .lookalike:
+            "Celebrity-reference matching is being prepared."
+        case .skinLab:
+            "Skin diagnostics and texture tracking are coming soon."
+        }
+    }
+
+    var accent: RoutineAccent {
+        switch self {
+        case .profile:
+            .sky
+        case .lookalike:
+            .dawn
+        case .skinLab:
+            .mint
+        }
+    }
+
+    var statusLabel: String {
+        switch self {
+        case .profile:
+            "Open"
+        case .lookalike, .skinLab:
+            "Preview"
+        }
+    }
+
     var destination: MoreHubDestination {
         switch self {
         case .profile:
@@ -1419,37 +1555,64 @@ private struct MoreHubTabChip: View {
     let isSelected: Bool
 
     var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.small) {
-            Image(systemName: tab.symbol)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(isSelected ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textSecondary)
+        HStack(spacing: AIscendTheme.Spacing.medium) {
+            AIscendIconOrb(symbol: tab.symbol, accent: tab.accent, size: isSelected ? 50 : 44)
 
-            Text(tab.rawValue)
-                .aiscendTextStyle(
-                    .caption,
-                    color: isSelected ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textSecondary
-                )
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                HStack(spacing: AIscendTheme.Spacing.xSmall) {
+                    Text(tab.rawValue)
+                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                        .lineLimit(1)
+
+                    AIscendBadge(
+                        title: tab.statusLabel,
+                        symbol: isSelected ? "checkmark.circle.fill" : "clock.fill",
+                        style: isSelected ? .accent : .subtle
+                    )
+                }
+
+                Text(tab.subtitle)
+                    .aiscendTextStyle(.caption, color: isSelected ? AIscendTheme.Colors.textSecondary : AIscendTheme.Colors.textMuted)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: AIscendTheme.Spacing.small)
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(isSelected ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, AIscendTheme.Spacing.medium)
+        .padding(AIscendTheme.Spacing.mediumLarge)
+        .frame(maxWidth: .infinity, minHeight: isSelected ? 104 : 88, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(
-                    isSelected
-                    ? AIscendTheme.Colors.surfaceHighlight.opacity(0.96)
-                    : AIscendTheme.Colors.surfaceMuted.opacity(0.82)
+                .fill(isSelected ? AIscendTheme.Colors.surfaceInteractive.opacity(0.96) : AIscendTheme.Colors.surfaceMuted.opacity(0.48))
+                .overlay(
+                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    tab.accent.tint.opacity(isSelected ? 0.18 : 0.06),
+                                    .clear
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
                 )
         )
         .overlay(
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
                 .stroke(
                     isSelected
-                    ? AIscendTheme.Colors.accentGlow.opacity(0.34)
-                    : AIscendTheme.Colors.borderSubtle,
+                    ? tab.accent.tint.opacity(0.34)
+                    : AIscendTheme.Colors.borderSubtle.opacity(0.72),
                     lineWidth: 1
                 )
         )
+        .shadow(color: isSelected ? tab.accent.glow : .clear, radius: 22, x: 0, y: 12)
+        .opacity(isSelected ? 1 : 0.58)
     }
 }
 
@@ -2252,7 +2415,8 @@ struct AccountView: View {
     @State private var profileMessage: String?
     @State private var isSavingProfile = false
     @State private var isDeletingAccount = false
-    @State private var showingAccountDeletionConfirmation = false
+    @State private var showingAccountExitForm = false
+    @State private var showingFaceDataDisclosure = false
     @State private var hasHydratedProfileEditor = false
     @State private var subscriptionQuota: AIscendChatQuota = .unknown
     @State private var isLoadingSubscription = true
@@ -2289,21 +2453,6 @@ struct AccountView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .confirmationDialog(
-            "Delete account?",
-            isPresented: $showingAccountDeletionConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Delete account", role: .destructive) {
-                Task {
-                    await deleteAccount()
-                }
-            }
-
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This permanently deletes your AIscend account and clears this device's account data. You may need to sign in again first if the session is old.")
-        }
         .task {
             await notificationManager.refreshAuthorizationStatus()
             hydrateProfileEditorIfNeeded()
@@ -2326,6 +2475,12 @@ struct AccountView: View {
                 notificationManager: notificationManager,
                 isPremium: premiumAccessManager.isPremium,
                 onComplete: {},
+                onRequestPremiumFeature: { feature, _ in
+                    activePremiumPaywall = AIScendPremiumPaywallPresentation(
+                        variant: feature.paywallVariant,
+                        offer: feature.paywallOffer
+                    )
+                },
                 onDismiss: { showingDailyCheckIn = false }
             )
             .presentationDetents([.large])
@@ -2347,28 +2502,57 @@ struct AccountView: View {
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showingFaceDataDisclosure) {
+            FaceDataDisclosureView(
+                onRequestDeletion: {
+                    showingFaceDataDisclosure = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+                        showingAccountExitForm = true
+                    }
+                }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .fullScreenCover(isPresented: $showingAccountExitForm) {
+            AccountExitFormView(
+                isPremium: hasPremiumAccess,
+                currentPlanDetail: currentPlanDetail,
+                primaryEmail: primaryEmail,
+                isDeletingAccount: isDeletingAccount,
+                onOpenSubscriptionManagement: {
+                    premiumAccessManager.openManageSubscriptions()
+                },
+                onDeleteAccount: {
+                    await deleteAccount()
+                }
+            )
+            .preferredColorScheme(.dark)
+        }
         .fullScreenCover(item: $activePremiumPaywall) { presentation in
             AIScendPremiumPaywallView(
                 variant: presentation.variant,
                 offer: presentation.offer,
+                baseplate: presentation.baseplate,
                 onDismiss: {
                     activePremiumPaywall = nil
                 },
                 onPurchase: { productId in
-                    Task {
-                        if await premiumAccessManager.purchase(productID: productId) {
-                            activePremiumPaywall = nil
-                            await refreshProfileStatus()
-                        }
+                    if await premiumAccessManager.purchase(productID: productId) {
+                        activePremiumPaywall = nil
+                        await refreshProfileStatus()
+                        return true
                     }
+                    return false
                 },
                 onRestore: {
-                    Task {
-                        if await premiumAccessManager.restorePurchases() {
-                            activePremiumPaywall = nil
-                        }
+                    if await premiumAccessManager.restorePurchases() {
+                        activePremiumPaywall = nil
                         await refreshProfileStatus()
+                        return true
                     }
+                    await refreshProfileStatus()
+                    return false
                 }
             )
         }
@@ -2529,6 +2713,8 @@ struct AccountView: View {
                             )
                         }
                     }
+
+                    subscriptionPlanSummary
                 }
 
                 ViewThatFits(in: .horizontal) {
@@ -2570,7 +2756,7 @@ struct AccountView: View {
                         ProfileMetricTile(
                             title: "Scans",
                             value: "\(scanArchive.count)",
-                            detail: "Saved locally",
+                            detail: "Account archive",
                             symbol: "tray.full.fill",
                             accent: .sky
                         )
@@ -2605,14 +2791,33 @@ struct AccountView: View {
         Group {
             Button {
                 activePremiumPaywall = AIScendPremiumPaywallPresentation(variant: .progress)
-                AIScendSuperwallAnalytics.track(
-                    "settings_upgrade_to_premium",
+                AIScendPaywallAnalytics.track(
+                    hasPremiumAccess ? "settings_change_premium_plan" : "settings_upgrade_to_premium",
                     params: ["access_plan": hasPremiumAccess ? "premium" : "free"]
                 )
             } label: {
-                AIscendButtonLabel(title: "Upgrade to Premium", leadingSymbol: "crown.fill")
+                AIscendButtonLabel(
+                    title: hasPremiumAccess ? "Change Plan" : "Choose Premium Plan",
+                    leadingSymbol: hasPremiumAccess ? "arrow.triangle.2.circlepath" : "crown.fill"
+                )
             }
             .buttonStyle(AIscendButtonStyle(variant: .primary))
+
+            Button {
+                premiumAccessManager.openManageSubscriptions()
+            } label: {
+                AIscendButtonLabel(title: "Manage Apple Plan", leadingSymbol: "person.crop.circle.badge.checkmark")
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .secondary))
+
+            if hasPremiumAccess {
+                Button {
+                    showingAccountExitForm = true
+                } label: {
+                    AIscendButtonLabel(title: "Cancel Subscription", leadingSymbol: "xmark.circle.fill")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .ghost))
+            }
 
             Button {
                 Task {
@@ -2622,14 +2827,27 @@ struct AccountView: View {
             } label: {
                 AIscendButtonLabel(title: "Restore Purchases", leadingSymbol: "arrow.clockwise")
             }
-            .buttonStyle(AIscendButtonStyle(variant: .secondary))
-
-            Button {
-                premiumAccessManager.openManageSubscriptions()
-            } label: {
-                AIscendButtonLabel(title: "Manage Subscription", leadingSymbol: "person.crop.circle.badge.checkmark")
-            }
             .buttonStyle(AIscendButtonStyle(variant: .ghost))
+        }
+    }
+
+    private var subscriptionPlanSummary: some View {
+        VStack(spacing: AIscendTheme.Spacing.small) {
+            ProfileInfoRow(
+                title: "Current plan",
+                detail: currentPlanDetail,
+                symbol: hasPremiumAccess ? "crown.fill" : "lock.open.fill",
+                accent: hasPremiumAccess ? .sky : .dawn
+            )
+
+            if hasPremiumAccess {
+                ProfileInfoRow(
+                    title: "Renews",
+                    detail: premiumRenewalDetail,
+                    symbol: "calendar.badge.clock",
+                    accent: .mint
+                )
+            }
         }
     }
 
@@ -2883,6 +3101,18 @@ struct AccountView: View {
                 )
 
                 Button {
+                    showingFaceDataDisclosure = true
+                } label: {
+                    ProfileActionButton(
+                        title: "Face data & AI processing",
+                        detail: "See what scan data is collected, where it is processed, retention, and deletion options.",
+                        symbol: "faceid",
+                        accent: .mint
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button {
                     withAnimation(AIscendTheme.Motion.reveal) {
                         model.resetOnboarding()
                     }
@@ -2901,11 +3131,11 @@ struct AccountView: View {
                 .buttonStyle(.plain)
 
                 Button {
-                    showingAccountDeletionConfirmation = true
+                    showingAccountExitForm = true
                 } label: {
                     ProfileActionButton(
-                        title: isDeletingAccount ? "Deleting account" : "Delete account",
-                        detail: "Permanently remove the account and clear local account data.",
+                        title: isDeletingAccount ? "Deleting account" : "Delete Account",
+                        detail: "Settings > Account > Delete Account. Initiate permanent account deletion in-app.",
                         symbol: "trash.fill",
                         accent: .dawn,
                         destructive: true
@@ -2969,6 +3199,41 @@ struct AccountView: View {
         return hasPremiumAccess
             ? "Full advisor and results access is active."
             : "Preview access is active with upgrade paths available."
+    }
+
+    private var currentPlanDetail: String {
+        guard hasPremiumAccess else {
+            return "Free preview access. Choose a monthly or yearly Premium plan when you are ready."
+        }
+
+        let planName = readablePremiumPlanName(from: premiumAccessManager.premiumProductID)
+        let status = premiumAccessManager.subscriptionStatus.rawValue.capitalized
+        return "\(planName) · \(status)"
+    }
+
+    private var premiumRenewalDetail: String {
+        guard let expiresAt = premiumAccessManager.premiumExpiresAt else {
+            return "Managed by Apple. Open plan management to change, cancel, or confirm billing."
+        }
+
+        return "Next billing checkpoint \(expiresAt.formatted(date: .abbreviated, time: .omitted))."
+    }
+
+    private func readablePremiumPlanName(from productID: String?) -> String {
+        guard let productID else {
+            return "Premium"
+        }
+
+        let normalizedProductID = productID.lowercased()
+        if normalizedProductID.contains("year") {
+            return "Premium Yearly"
+        }
+
+        if normalizedProductID.contains("month") {
+            return "Premium Monthly"
+        }
+
+        return "Premium"
     }
 
     private var latestScan: PersistedScanRecord? {
@@ -3401,7 +3666,7 @@ struct AccountView: View {
             ProfileActionDivider()
 
             Button {
-                showingAccountDeletionConfirmation = true
+                showingAccountExitForm = true
             } label: {
                 AIscendButtonLabel(
                     title: isDeletingAccount ? "Deleting account" : "Delete account",
@@ -3582,16 +3847,31 @@ struct AccountView: View {
         }
     }
 
-    private func deleteAccount() async {
+    private func deleteAccount() async -> Bool {
         isDeletingAccount = true
         defer { isDeletingAccount = false }
 
+        guard session.user != nil else {
+            ScanLocalAccountDataStore.clear(user: session.user)
+            model.clearLocalAccountData()
+            profileMessage = "Local account data cleared."
+            return true
+        }
+
+        let deletingUser = session.user
         let didDelete = await session.deleteAccount()
         if didDelete {
+            ScanLocalAccountDataStore.clear(user: deletingUser)
             model.clearLocalAccountData()
+            profileMessage = "Account deleted. You have been signed out."
+            return true
         } else if let errorMessage = session.errorMessage, !errorMessage.isEmpty {
             profileMessage = errorMessage
+        } else {
+            profileMessage = "Account deletion could not be completed right now."
         }
+
+        return false
     }
 
     private func importAvatar(from item: PhotosPickerItem) async {
@@ -3613,6 +3893,756 @@ struct AccountView: View {
         } catch {
             profileMessage = error.localizedDescription
         }
+    }
+}
+
+private enum AccountExitIntent: String, CaseIterable, Identifiable {
+    case cancelSubscription
+    case deleteAccount
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .cancelSubscription:
+            "Cancel subscription"
+        case .deleteAccount:
+            "Delete account"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .cancelSubscription:
+            "Stop future Apple billing while keeping your AIScend profile."
+        case .deleteAccount:
+            "Remove your account and clear account data from this device."
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .cancelSubscription:
+            "creditcard.trianglebadge.exclamationmark.fill"
+        case .deleteAccount:
+            "trash.fill"
+        }
+    }
+}
+
+private enum AccountExitReason: String, CaseIterable, Identifiable {
+    case tooExpensive
+    case notUsing
+    case missingFeature
+    case appIssue
+    case privacy
+    case switching
+    case other
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .tooExpensive:
+            "Too expensive"
+        case .notUsing:
+            "Not using it"
+        case .missingFeature:
+            "Missing feature"
+        case .appIssue:
+            "App issue"
+        case .privacy:
+            "Privacy concern"
+        case .switching:
+            "Switching tools"
+        case .other:
+            "Other"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .tooExpensive:
+            "dollarsign.circle.fill"
+        case .notUsing:
+            "clock.badge.exclamationmark.fill"
+        case .missingFeature:
+            "sparkles.rectangle.stack.fill"
+        case .appIssue:
+            "exclamationmark.triangle.fill"
+        case .privacy:
+            "lock.shield.fill"
+        case .switching:
+            "arrow.triangle.2.circlepath"
+        case .other:
+            "ellipsis.circle.fill"
+        }
+    }
+}
+
+private struct AccountExitFormView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let isPremium: Bool
+    let currentPlanDetail: String
+    let primaryEmail: String
+    let isDeletingAccount: Bool
+    let onOpenSubscriptionManagement: () -> Void
+    let onDeleteAccount: () async -> Bool
+
+    @State private var selectedIntent: AccountExitIntent
+    @State private var selectedReason: AccountExitReason = .tooExpensive
+    @State private var notes = ""
+    @State private var typedConfirmation = ""
+    @State private var understandsAppleBilling = false
+    @State private var understandsDeletionPermanent = false
+    @State private var understandsSubscriptionSeparate = false
+    @State private var statusMessage: String?
+    @State private var showingDeleteConfirmation = false
+
+    init(
+        isPremium: Bool,
+        currentPlanDetail: String,
+        primaryEmail: String,
+        isDeletingAccount: Bool,
+        onOpenSubscriptionManagement: @escaping () -> Void,
+        onDeleteAccount: @escaping () async -> Bool
+    ) {
+        self.isPremium = isPremium
+        self.currentPlanDetail = currentPlanDetail
+        self.primaryEmail = primaryEmail
+        self.isDeletingAccount = isDeletingAccount
+        self.onOpenSubscriptionManagement = onOpenSubscriptionManagement
+        self.onDeleteAccount = onDeleteAccount
+        self._selectedIntent = State(initialValue: isPremium ? .cancelSubscription : .deleteAccount)
+    }
+
+    var body: some View {
+        ZStack {
+            AIscendBackdrop()
+            DashboardAmbientLayer()
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                    header
+                    accountSummary
+                    intentSection
+                    reasonSection
+                    notesSection
+                    selectedIntentGuidance
+                    finalActions
+                }
+                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                .padding(.top, AIscendTheme.Spacing.xxLarge)
+                .padding(.bottom, AIscendTheme.Spacing.xxLarge)
+            }
+        }
+        .confirmationDialog(
+            "Delete account after review?",
+            isPresented: $showingDeleteConfirmation,
+            titleVisibility: .visible
+        ) {
+            Button("Delete account", role: .destructive) {
+                Task {
+                    let didDelete = await onDeleteAccount()
+                    if didDelete {
+                        statusMessage = "Account deleted successfully. You have been signed out."
+                    } else {
+                        statusMessage = "Account deletion could not be completed. If prompted, sign in again and retry deletion."
+                    }
+                }
+            }
+
+            Button("Keep account", role: .cancel) {}
+        } message: {
+            Text("This permanently deletes the AIScend account when signed in, clears account data from this device, and may require a fresh sign-in if the session is old.")
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack {
+                AIscendIconOrb(symbol: selectedIntent.symbol, accent: selectedIntent == .deleteAccount ? .dawn : .sky, size: 52)
+
+                Spacer()
+
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .frame(width: 38, height: 38)
+                        .background(Circle().fill(AIscendTheme.Colors.surfaceInteractive.opacity(0.72)))
+                        .overlay(Circle().stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close account cancellation form")
+            }
+
+            AIscendSectionHeader(
+                eyebrow: "Account request",
+                title: "Cancel or delete account",
+                subtitle: "Review the impact, leave context if useful, then choose the action you want to complete.",
+                prominence: .hero
+            )
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(AIscendTheme.Spacing.large)
+        .aiscendPanel(.hero)
+    }
+
+    private var accountSummary: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            ProfileInfoRow(
+                title: "Account",
+                detail: primaryEmail,
+                symbol: "person.crop.circle.fill",
+                accent: .mint
+            )
+
+            ProfileInfoRow(
+                title: "Plan",
+                detail: currentPlanDetail,
+                symbol: isPremium ? "crown.fill" : "lock.open.fill",
+                accent: isPremium ? .sky : .dawn
+            )
+        }
+    }
+
+    private var intentSection: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            AIscendSectionHeader(
+                eyebrow: "Request type",
+                title: "What do you want to do?",
+                subtitle: "Subscription cancellation and account deletion are separate actions."
+            )
+
+            VStack(spacing: AIscendTheme.Spacing.small) {
+                ForEach(AccountExitIntent.allCases) { intent in
+                    Button {
+                        withAnimation(AIscendTheme.Motion.reveal) {
+                            selectedIntent = intent
+                            statusMessage = nil
+                        }
+                    } label: {
+                        AccountExitIntentRow(
+                            intent: intent,
+                            isSelected: selectedIntent == intent,
+                            isPremium: isPremium
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(AIscendTheme.Spacing.large)
+        .aiscendPanel(.standard)
+    }
+
+    private var reasonSection: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            AIscendSectionHeader(
+                eyebrow: "Context",
+                title: "Reason",
+                subtitle: "This stays optional context for AIScend and does not block the action."
+            )
+
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: AIscendTheme.Spacing.small),
+                    GridItem(.flexible(), spacing: AIscendTheme.Spacing.small)
+                ],
+                spacing: AIscendTheme.Spacing.small
+            ) {
+                ForEach(AccountExitReason.allCases) { reason in
+                    Button {
+                        selectedReason = reason
+                    } label: {
+                        AccountExitReasonChip(
+                            reason: reason,
+                            isSelected: selectedReason == reason
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(AIscendTheme.Spacing.large)
+        .aiscendPanel(.standard)
+    }
+
+    private var notesSection: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            AIscendSectionHeader(
+                eyebrow: "Details",
+                title: "Anything else?",
+                subtitle: "Add details for support or leave this blank."
+            )
+
+            TextEditor(text: $notes)
+                .scrollContentBackground(.hidden)
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .font(.system(size: 15, weight: .regular))
+                .frame(minHeight: 126)
+                .padding(AIscendTheme.Spacing.small)
+                .background(
+                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                        .fill(AIscendTheme.Colors.fieldFill)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                        .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+                )
+                .accessibilityLabel("Cancellation or account deletion notes")
+        }
+        .padding(AIscendTheme.Spacing.large)
+        .aiscendPanel(.standard)
+    }
+
+    @ViewBuilder
+    private var selectedIntentGuidance: some View {
+        switch selectedIntent {
+        case .cancelSubscription:
+            subscriptionCancellationGuidance
+        case .deleteAccount:
+            accountDeletionGuidance
+        }
+    }
+
+    private var subscriptionCancellationGuidance: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            AIscendSectionHeader(
+                eyebrow: "Apple billing",
+                title: "Cancel Premium",
+                subtitle: "AIScend can take you to Apple's subscription screen. Apple completes billing changes."
+            )
+
+            AccountExitBulletCard(
+                symbol: "checkmark.seal.fill",
+                accent: .mint,
+                title: "What stays",
+                bullets: [
+                    "Your AIScend account can remain active.",
+                    "Local profile settings and progress stay on this device.",
+                    "Premium access may continue until Apple's current paid period ends."
+                ]
+            )
+
+            AccountExitCheckbox(
+                title: "I understand Apple manages the active subscription and final cancellation.",
+                isOn: $understandsAppleBilling
+            )
+        }
+        .padding(AIscendTheme.Spacing.large)
+        .aiscendPanel(.standard)
+    }
+
+    private var accountDeletionGuidance: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            AIscendSectionHeader(
+                eyebrow: "Deletion",
+                title: "Delete AIScend account",
+                subtitle: "Account deletion clears local account data and attempts to delete the signed-in Firebase account."
+            )
+
+            AccountExitBulletCard(
+                symbol: "exclamationmark.triangle.fill",
+                accent: .dawn,
+                title: "Before deleting",
+                bullets: [
+                    "This removes the signed-in AIScend account when the session is current.",
+                    "Firestore profile and scan ownership are deleted or removed where available.",
+                    "Local account data on this device is cleared.",
+                    "Firebase Auth user deletion is attempted and you are signed out.",
+                    "Apple subscriptions are separate, so cancel Premium in Apple settings if needed."
+                ]
+            )
+
+            AccountExitCheckbox(
+                title: "I understand account deletion is permanent.",
+                isOn: $understandsDeletionPermanent
+            )
+
+            AccountExitCheckbox(
+                title: "I understand subscription cancellation must be handled separately through Apple.",
+                isOn: $understandsSubscriptionSeparate
+            )
+
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                Text("Type DELETE to confirm")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
+
+                TextField("DELETE", text: $typedConfirmation)
+                    .textInputAutocapitalization(.characters)
+                    .disableAutocorrection(true)
+                    .aiscendInputField()
+                    .accessibilityLabel("Type DELETE to confirm account deletion")
+            }
+        }
+        .padding(AIscendTheme.Spacing.large)
+        .aiscendPanel(.standard)
+    }
+
+    private var finalActions: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            if let statusMessage {
+                Text(statusMessage)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, AIscendTheme.Spacing.xSmall)
+            }
+
+            if selectedIntent == .cancelSubscription {
+                Button {
+                    onOpenSubscriptionManagement()
+                    statusMessage = "Apple subscription settings opened. Return here when you are done."
+                } label: {
+                    AIscendButtonLabel(title: "Open Apple Subscription Settings", leadingSymbol: "arrow.up.right.square.fill")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .primary))
+                .disabled(!understandsAppleBilling)
+            } else {
+                Button(role: .destructive) {
+                    showingDeleteConfirmation = true
+                } label: {
+                    AIscendButtonLabel(
+                        title: isDeletingAccount ? "Deleting Account" : "Delete AIScend Account",
+                        leadingSymbol: "trash.fill"
+                    )
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .destructive))
+                .disabled(!canDeleteAccount || isDeletingAccount)
+            }
+
+            Button {
+                dismiss()
+            } label: {
+                AIscendButtonLabel(title: "Keep Account", leadingSymbol: "checkmark.circle.fill")
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .secondary))
+        }
+        .padding(AIscendTheme.Spacing.large)
+        .aiscendPanel(.elevated)
+    }
+
+    private var canDeleteAccount: Bool {
+        understandsDeletionPermanent
+            && understandsSubscriptionSeparate
+            && typedConfirmation.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "DELETE"
+    }
+}
+
+private struct AccountExitIntentRow: View {
+    let intent: AccountExitIntent
+    let isSelected: Bool
+    let isPremium: Bool
+
+    var body: some View {
+        HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
+            AIscendIconOrb(
+                symbol: intent.symbol,
+                accent: intent == .deleteAccount ? .dawn : .sky,
+                size: 40
+            )
+
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                Text(intent.title)
+                    .aiscendTextStyle(.buttonLabel, color: AIscendTheme.Colors.textPrimary)
+
+                Text(intent == .cancelSubscription && !isPremium ? "No active Premium plan was detected. You can still open Apple settings to verify." : intent.detail)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: AIscendTheme.Spacing.small)
+
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(isSelected ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted)
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .background(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                .fill(isSelected ? AIscendTheme.Colors.accentPrimary.opacity(0.16) : AIscendTheme.Colors.surfaceHighlight.opacity(0.66))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                .stroke(isSelected ? AIscendTheme.Colors.accentGlow.opacity(0.36) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+        )
+    }
+}
+
+private struct AccountExitReasonChip: View {
+    let reason: AccountExitReason
+    let isSelected: Bool
+
+    var body: some View {
+        HStack(spacing: AIscendTheme.Spacing.small) {
+            Image(systemName: reason.symbol)
+                .font(.system(size: 13, weight: .semibold))
+
+            Text(reason.title)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+        .padding(AIscendTheme.Spacing.medium)
+        .background(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                .fill(isSelected ? AIscendTheme.Colors.accentPrimary.opacity(0.18) : AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                .stroke(isSelected ? AIscendTheme.Colors.accentGlow.opacity(0.36) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+        )
+    }
+}
+
+private struct AccountExitBulletCard: View {
+    let symbol: String
+    let accent: RoutineAccent
+    let title: String
+    let bullets: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack(spacing: AIscendTheme.Spacing.medium) {
+                AIscendIconOrb(symbol: symbol, accent: accent, size: 38)
+
+                Text(title)
+                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+            }
+
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                ForEach(bullets, id: \.self) { bullet in
+                    HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(accent.tint)
+                            .padding(.top, 2)
+
+                        Text(bullet)
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .aiscendPanel(.muted)
+    }
+}
+
+private struct AccountExitCheckbox: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button {
+            isOn.toggle()
+        } label: {
+            HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+                Image(systemName: isOn ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(isOn ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted)
+
+                Text(title)
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 0)
+            }
+            .padding(AIscendTheme.Spacing.medium)
+            .background(
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                    .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                    .stroke(isOn ? AIscendTheme.Colors.accentGlow.opacity(0.36) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct FaceDataDisclosureView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let onRequestDeletion: () -> Void
+
+    private let privacyPolicyURL = URL(string: "https://aiscend.co.uk/privacy")
+    private let termsURL = URL(string: "https://aiscend.co.uk/privacy/terms")
+
+    var body: some View {
+        ZStack {
+            AIscendBackdrop()
+            DashboardAmbientLayer()
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                    header
+                    disclosureSections
+                    actions
+                }
+                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                .padding(.top, AIscendTheme.Spacing.xxLarge)
+                .padding(.bottom, AIscendTheme.Spacing.xxLarge)
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            AIscendIconOrb(symbol: "faceid", accent: .mint, size: 52)
+
+            AIscendSectionHeader(
+                eyebrow: "Privacy",
+                title: "Facial Data, Scan Images & Biometric-Related Information",
+                subtitle: "AIScend shows this disclosure in-app so scan processing is clear before face images are uploaded.",
+                prominence: .hero
+            )
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(AIscendTheme.Spacing.large)
+        .aiscendPanel(.hero)
+    }
+
+    private var disclosureSections: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            FaceDataDisclosureCard(
+                title: "Scan consent wording",
+                symbol: "photo.stack.fill",
+                detail: ScanFaceDataConsentCopy.requiredDisclosure,
+                bullets: [
+                    ScanFaceDataConsentCopy.storageDisclosure,
+                    ScanFaceDataConsentCopy.consentLabel
+                ]
+            )
+
+            FaceDataDisclosureCard(
+                title: "Why it is collected",
+                symbol: "sparkles",
+                detail: "AIScend uses face data to provide the requested scan result, display analysis inside the app, maintain scan history where enabled, operate app functionality, protect security, debug issues, and meet legal obligations.",
+                bullets: [
+                    "Generating user-requested facial scan analysis",
+                    "Displaying results and saved scan history",
+                    "Supporting account functionality, security, debugging, and reliability"
+                ]
+            )
+
+            FaceDataDisclosureCard(
+                title: "Storage and processing",
+                symbol: "icloud.fill",
+                detail: ScanFaceDataConsentCopy.storageDisclosure,
+                bullets: [
+                    "Firebase Storage",
+                    "Firebase Firestore",
+                    "AIScend backend infrastructure",
+                    "Google Cloud Run / Google Cloud infrastructure",
+                    "OpenAI is only used for chat responses when you choose to use chat"
+                ]
+            )
+
+            FaceDataDisclosureCard(
+                title: "What AIScend does not do",
+                symbol: "hand.raised.fill",
+                detail: ScanFaceDataConsentCopy.limitsDisclosure,
+                bullets: [
+                    "No identity verification, authentication, or surveillance",
+                    "No matching users against external databases",
+                    "No sale of face data",
+                    "No facial scan photos sent to OpenAI for facial scan analysis"
+                ]
+            )
+
+            FaceDataDisclosureCard(
+                title: "Retention and deletion",
+                symbol: "trash.fill",
+                detail: ScanFaceDataConsentCopy.deletionDisclosure,
+                bullets: [
+                    "Facial photos, scan records, and derived facial analysis outputs are included",
+                    "Delete scans/account data from Settings > Account > Delete Account",
+                    "Deletion requests can also be sent to maxmcinnes08@gmail.com"
+                ]
+            )
+        }
+    }
+
+    private var actions: some View {
+        VStack(spacing: AIscendTheme.Spacing.small) {
+            if let privacyPolicyURL {
+                Link(destination: privacyPolicyURL) {
+                    AIscendButtonLabel(title: "Open Privacy Policy", leadingSymbol: "lock.doc.fill", trailingSymbol: "arrow.up.right")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .secondary))
+            }
+
+            if let termsURL {
+                Link(destination: termsURL) {
+                    AIscendButtonLabel(title: "Open Terms of Use", leadingSymbol: "doc.text.fill", trailingSymbol: "arrow.up.right")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .ghost))
+            }
+
+            Button(role: .destructive, action: onRequestDeletion) {
+                AIscendButtonLabel(title: "Delete Account Data", leadingSymbol: "trash.fill")
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .destructive))
+
+            Button {
+                dismiss()
+            } label: {
+                AIscendButtonLabel(title: "Done", leadingSymbol: "checkmark.circle.fill")
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .primary))
+        }
+    }
+}
+
+private struct FaceDataDisclosureCard: View {
+    let title: String
+    let symbol: String
+    let detail: String
+    let bullets: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+                AIscendIconOrb(symbol: symbol, accent: .mint, size: 38)
+
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                    Text(title)
+                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+
+                    Text(detail)
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                ForEach(bullets, id: \.self) { bullet in
+                    HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                            .padding(.top, 2)
+
+                        Text(bullet)
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .padding(AIscendTheme.Spacing.large)
+        .aiscendPanel(.standard)
     }
 }
 

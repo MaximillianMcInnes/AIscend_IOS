@@ -41,10 +41,15 @@ struct PremiumPushResultsPage: View {
                         PremiumBenefitRow(text: "Side profile analysis with projection detail")
                     }
 
-                    Button(action: onUpgrade) {
+                    Button {
+                        print("Unlock Premium tapped")
+                        onUpgrade()
+                    } label: {
                         AIscendButtonLabel(title: "Unlock Premium", leadingSymbol: "crown.fill")
                     }
                     .buttonStyle(AIscendButtonStyle(variant: .primary))
+                    .contentShape(Rectangle())
+                    .accessibilityIdentifier("premium-push-unlock-button")
 
                     Button(action: onContinue) {
                         AIscendButtonLabel(title: "Continue with current result", leadingSymbol: "arrow.right")

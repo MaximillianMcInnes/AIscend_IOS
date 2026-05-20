@@ -30,6 +30,8 @@ struct ScanCaptureFlowView: View {
     @State private var scanErrorAlert: ScanFlowErrorAlert?
     @State private var activeStep: ScanCaptureStep = .front
     @State private var scanTask: Task<Void, Never>?
+    @State private var showingFaceDataConsent = false
+    @State private var isRecordingFaceDataConsent = false
 
     private let scanAnalysisService: ScanAnalysisServiceProtocol
 
@@ -81,6 +83,21 @@ struct ScanCaptureFlowView: View {
                 message: Text(alert.message),
                 dismissButton: .default(Text("Got it"))
             )
+        }
+        .sheet(isPresented: $showingFaceDataConsent) {
+            ScanFaceDataConsentView(
+                isWorking: isRecordingFaceDataConsent,
+                onAgree: {
+                    Task {
+                        await acceptFaceDataConsentAndAnalyze()
+                    }
+                },
+                onCancel: {
+                    showingFaceDataConsent = false
+                }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
         }
         .fullScreenCover(isPresented: $showingResults) {
             ScanResultsFlowView(
@@ -149,7 +166,7 @@ struct ScanCaptureFlowView: View {
                     updateImage(image, data: data, slot: .side)
                 },
                 onContinue: sideImageData == nil ? nil : {
-                    startAnalyzeScan()
+                    requestConsentOrAnalyze()
                 },
                 footnote: scanErrorMessage
             )
@@ -168,6 +185,40 @@ struct ScanCaptureFlowView: View {
             sidePreview = image
             sideImageData = data
         }
+
+        if frontImageData != nil, sideImageData != nil {
+            AIscendHaptics.success()
+        }
+    }
+
+    @MainActor
+    private func requestConsentOrAnalyze() {
+        guard frontImageData != nil, sideImageData != nil else {
+            presentScanError(
+                title: "Photos needed",
+                message: "Select both a front selfie and a side-profile photo before running the scan."
+            )
+            return
+        }
+
+        if ScanFaceDataConsentStore.hasValidConsent(for: session.user) {
+            startAnalyzeScan()
+        } else {
+            showingFaceDataConsent = true
+        }
+    }
+
+    @MainActor
+    private func acceptFaceDataConsentAndAnalyze() async {
+        guard !isRecordingFaceDataConsent else {
+            return
+        }
+
+        isRecordingFaceDataConsent = true
+        await ScanFaceDataConsentStore.recordConsent(for: session.user)
+        isRecordingFaceDataConsent = false
+        showingFaceDataConsent = false
+        startAnalyzeScan()
     }
 
     @MainActor
@@ -198,6 +249,11 @@ struct ScanCaptureFlowView: View {
             return
         }
 
+        guard ScanFaceDataConsentStore.hasValidConsent(for: session.user) else {
+            showingFaceDataConsent = true
+            return
+        }
+
         isAnalyzing = true
         scanErrorMessage = nil
         defer {
@@ -211,12 +267,19 @@ struct ScanCaptureFlowView: View {
                 sideImageData: sideImageData,
                 email: session.user?.email,
                 userID: session.user?.id,
-                isPremium: isPremium
+                isPremium: isPremium,
+                hasFaceDataConsent: true
+            )
+            let archivedResult = await ScanCaptureLocalImageStore.resultBySavingImages(
+                for: result,
+                frontImageData: frontImageData,
+                sideImageData: sideImageData
             )
 
             guard !Task.isCancelled else { return }
 
-            scanResult = result
+            scanResult = archivedResult
+            AIscendHaptics.success()
             await PremiumAccessManager.shared.recordFreeScanUsedIfNeeded()
             showingResults = true
         } catch is CancellationError {
@@ -249,6 +312,11 @@ struct ScanCaptureFlowView: View {
     }
 
     private func presentScanError(title: String, message: String) {
+        if title.localizedCaseInsensitiveContains("failed") {
+            AIscendHaptics.error()
+        } else {
+            AIscendHaptics.warning()
+        }
         scanErrorMessage = message
         scanErrorAlert = ScanFlowErrorAlert(title: title, message: message)
     }
@@ -264,6 +332,59 @@ private enum ScanCaptureImageSlot {
     case side
 }
 
+private enum ScanCaptureLocalImageStore {
+    static func resultBySavingImages(
+        for result: PersistedScanRecord,
+        frontImageData: Data,
+        sideImageData: Data
+    ) async -> PersistedScanRecord {
+        await Task.detached(priority: .utility) {
+            let scanID = result.meta.scanId?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                ?? "scan-\(UUID().uuidString)"
+
+            var copy = result
+            if let frontPath = save(frontImageData, scanID: scanID, kind: "front") {
+                copy.meta.frontUrl = frontPath
+            }
+
+            if let sidePath = save(sideImageData, scanID: scanID, kind: "side") {
+                copy.meta.sideUrl = sidePath
+            }
+
+            copy.savedAt = copy.savedAt ?? .now
+            return copy
+        }.value
+    }
+
+    private static func save(_ data: Data, scanID: String, kind: String) -> String? {
+        guard !data.isEmpty else {
+            return nil
+        }
+
+        do {
+            let directory = try scanCaptureDirectory()
+            let safeScanID = scanID
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { !$0.isEmpty }
+                .joined(separator: "-")
+                .nilIfEmpty ?? UUID().uuidString
+            let url = directory.appendingPathComponent("\(safeScanID)-\(kind).jpg")
+            try data.write(to: url, options: [.atomic])
+            return url.path
+        } catch {
+            return nil
+        }
+    }
+
+    private static func scanCaptureDirectory() throws -> URL {
+        let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let directory = root.appendingPathComponent("ScanCaptures", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+}
+
 private struct ScanFlowErrorAlert: Identifiable {
     let id = UUID()
     let title: String
@@ -271,6 +392,8 @@ private struct ScanFlowErrorAlert: Identifiable {
 }
 
 private struct ScanAnalysisLoadingView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let onCancel: () -> Void
 
     private let estimatedDuration: TimeInterval = 180
@@ -290,62 +413,78 @@ private struct ScanAnalysisLoadingView: View {
                 AIscendBackdrop()
                 DashboardAmbientLayer()
 
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: AIscendTheme.Spacing.large) {
-                        ScanAnalysisCoreGraphic(progress: progress, pulse: pulse, orbit: orbit)
+                GeometryReader { geometry in
+                    let horizontalPadding = geometry.size.width < 390
+                        ? AIscendTheme.Spacing.medium
+                        : AIscendTheme.Spacing.large
+                    let contentWidth = min(560, max(0, geometry.size.width - (horizontalPadding * 2)))
+                    let graphicWidth = min(360, contentWidth)
+                    let minContentHeight = max(0, geometry.size.height - geometry.safeAreaInsets.top - geometry.safeAreaInsets.bottom)
 
-                        VStack(spacing: AIscendTheme.Spacing.small) {
-                            HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                                Image(systemName: "cpu.fill")
-                                    .font(.system(size: 14, weight: .bold))
-                                Text("Scan engine")
-                                    .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: AIscendTheme.Spacing.large) {
+                            ScanAnalysisCoreGraphic(progress: progress, pulse: pulse, orbit: orbit)
+                                .frame(width: graphicWidth)
+
+                            VStack(spacing: AIscendTheme.Spacing.small) {
+                                HStack(spacing: AIscendTheme.Spacing.xSmall) {
+                                    Image(systemName: "cpu.fill")
+                                        .font(.system(size: 14, weight: .bold))
+                                    Text("Scan engine")
+                                        .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
+                                }
+
+                                Text("Building your scan")
+                                    .font(.system(size: 31, weight: .bold, design: .rounded))
+                                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                                    .multilineTextAlignment(.center)
+
+                                Text("We are aligning your uploads, mapping facial landmarks, and running the structure model before the reveal opens.")
+                                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                                    .multilineTextAlignment(.center)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
 
-                            Text("Building your scan")
-                                .font(.system(size: 31, weight: .bold, design: .rounded))
-                                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                                .multilineTextAlignment(.center)
+                            ScanAnalysisProgressPanel(
+                                progress: progress,
+                                remainingSeconds: remaining,
+                                steps: steps
+                            )
 
-                            Text("We are aligning your uploads, mapping facial landmarks, and running the structure model before the reveal opens.")
-                                .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                                .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
+                            Button(action: onCancel) {
+                                Label("Cancel scan", systemImage: "xmark.circle.fill")
+                                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, AIscendTheme.Spacing.medium)
+                                    .background(
+                                        Capsule()
+                                            .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.72))
+                                    )
+                                    .overlay(
+                                        Capsule()
+                                            .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Cancel scan")
                         }
-
-                        ScanAnalysisProgressPanel(
-                            progress: progress,
-                            remainingSeconds: remaining,
-                            steps: steps
-                        )
-
-                        Button(action: onCancel) {
-                            Label("Cancel scan", systemImage: "xmark.circle.fill")
-                                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, AIscendTheme.Spacing.medium)
-                                .background(
-                                    Capsule()
-                                        .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.72))
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Cancel scan")
+                        .frame(width: contentWidth)
+                        .frame(minHeight: minContentHeight, alignment: .center)
+                        .padding(.horizontal, horizontalPadding)
+                        .padding(.vertical, AIscendTheme.Spacing.xLarge)
+                        .frame(maxWidth: .infinity)
                     }
-                    .padding(.horizontal, AIscendTheme.Spacing.large)
-                    .padding(.vertical, AIscendTheme.Spacing.xLarge)
-                    .frame(maxWidth: 560)
-                    .frame(maxWidth: .infinity)
                 }
             }
         }
         .onAppear {
             startedAt = Date()
+            guard !reduceMotion else {
+                pulse = false
+                orbit = false
+                return
+            }
 
             withAnimation(.easeInOut(duration: 1.18).repeatForever(autoreverses: true)) {
                 pulse = true

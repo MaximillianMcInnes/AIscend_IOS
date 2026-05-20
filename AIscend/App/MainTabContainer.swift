@@ -149,7 +149,7 @@ struct MainTabContainer: View {
             }
         }
         .onChange(of: hasPremiumAccess) { _, isPremium in
-            AIScendSuperwallAnalytics.updateSubscriptionStatus(isPremium: isPremium)
+            AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: isPremium)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             withAnimation(.easeOut(duration: 0.22)) {
@@ -161,7 +161,7 @@ struct MainTabContainer: View {
                 isKeyboardPresented = false
             }
         }
-        .sheet(isPresented: $showingDailyPhotoCapture) {
+        .fullScreenCover(isPresented: $showingDailyPhotoCapture) {
             DailyPhotoCaptureSheet(
                 store: dailyPhotoStore,
                 onDismiss: { showingDailyPhotoCapture = false }
@@ -180,6 +180,9 @@ struct MainTabContainer: View {
                 notificationManager: notificationManager,
                 isPremium: hasPremiumAccess,
                 onComplete: {},
+                onRequestPremiumFeature: { feature, source in
+                    presentPremiumPaywall(for: feature, source: source)
+                },
                 onDismiss: { showingDailyCheckIn = false }
             )
             .presentationDetents([.large])
@@ -296,23 +299,31 @@ struct MainTabContainer: View {
             AIScendPremiumPaywallView(
                 variant: presentation.variant,
                 offer: presentation.offer,
+                baseplate: presentation.baseplate,
                 onDismiss: {
                     activePremiumPaywall = nil
                 },
                 onPurchase: { productId in
-                    Task {
-                        if await premiumAccessManager.purchase(productID: productId) {
-                            activePremiumPaywall = nil
-                            await refreshSubscriptionStatus()
-                        }
+                    if await premiumAccessManager.purchase(productID: productId) {
+                        AIscendHaptics.success()
+                        activePremiumPaywall = nil
+                        await refreshSubscriptionStatus()
+                        return true
+                    } else {
+                        AIscendHaptics.error()
+                        return false
                     }
                 },
                 onRestore: {
-                    Task {
-                        if await premiumAccessManager.restorePurchases() {
-                            activePremiumPaywall = nil
-                        }
+                    if await premiumAccessManager.restorePurchases() {
+                        AIscendHaptics.success()
+                        activePremiumPaywall = nil
                         await refreshSubscriptionStatus()
+                        return true
+                    } else {
+                        AIscendHaptics.error()
+                        await refreshSubscriptionStatus()
+                        return false
                     }
                 }
             )
@@ -388,6 +399,9 @@ struct MainTabContainer: View {
                 },
                 onOpenHydration: openRoutineHydration,
                 onOpenAccount: openHomeProfile,
+                onRequestPremiumFeature: { feature, source in
+                    presentPremiumPaywall(for: feature, source: source)
+                },
                 onRefine: { model.resetOnboarding() }
             )
             .navigationDestination(for: HomeDestination.self) { destination in
@@ -415,6 +429,7 @@ struct MainTabContainer: View {
                 electrolyteStore: electrolyteStore,
                 badgeManager: badgeManager,
                 authenticatedUserID: session.user?.id,
+                isPremium: hasPremiumAccess,
                 onOpenCheckIn: { showingDailyCheckIn = true },
                 onOpenConsistency: { showingStreaks = true },
                 onOpenHydrationChat: openHydrationChat,
@@ -427,6 +442,9 @@ struct MainTabContainer: View {
                     openSavedGlowUpRoutine()
                 },
                 hydrationNavigationRequest: routineHydrationNavigationRequest,
+                onRequestPremiumFeature: { feature, source in
+                    presentPremiumPaywall(for: feature, source: source)
+                },
                 onRefine: { model.resetOnboarding() }
             )
             .toolbar(.hidden, for: .navigationBar)
@@ -546,7 +564,7 @@ struct MainTabContainer: View {
         if premiumAccessManager.isPremium {
             subscriptionQuota.isPremium = true
         }
-        AIScendSuperwallAnalytics.updateSubscriptionStatus(isPremium: hasPremiumAccess)
+        AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: hasPremiumAccess)
     }
 
     private func mergeQuota(repository: AIscendChatQuota, auth: AIscendChatQuota) -> AIscendChatQuota {
@@ -660,7 +678,7 @@ struct MainTabContainer: View {
             homePath.removeAll()
         }
 
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        AIscendHaptics.selection()
 
         let shouldQuickFade = tabDistance(from: selectedTab, to: tab) > 2
         usesQuickFadeSelection = shouldQuickFade
@@ -689,7 +707,7 @@ struct MainTabContainer: View {
         action: () -> Void
     ) {
         guard accessPlan.canOpen(feature) else {
-            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            AIscendHaptics.warning()
             presentPremiumPaywall(for: feature, source: source)
             return
         }
@@ -701,17 +719,19 @@ struct MainTabContainer: View {
         for feature: AIScendPremiumFeature,
         source: String
     ) {
-        AIScendSuperwallAnalytics.trackPaywallRequest(
+        print("Unlock Premium tapped")
+        AIScendPaywallAnalytics.trackPaywallRequest(
             feature: feature,
             accessPlan: accessPlan,
             source: source
         )
-        AIScendSuperwallAnalytics.trackPlacementIfKnown(source, feature: feature, accessPlan: accessPlan)
+        AIScendPaywallAnalytics.trackPlacementIfKnown(source, feature: feature, accessPlan: accessPlan)
 
         activePremiumPaywall = AIScendPremiumPaywallPresentation(
             variant: feature.paywallVariant,
             offer: feature.paywallOffer
         )
+        AIscendHaptics.softImpact()
     }
 
     private func openHydrationChat(_ prompt: String) {
@@ -764,6 +784,17 @@ private struct PostSignInWelcomeView: View {
     @State private var appeared = false
     @State private var scanLineMoves = false
     @State private var markBreathes = false
+    @State private var currentPage = 0
+
+    private let pages = PostSignInWelcomePage.pages
+
+    private var activePage: PostSignInWelcomePage {
+        pages[min(currentPage, pages.count - 1)]
+    }
+
+    private var isLastPage: Bool {
+        currentPage >= pages.count - 1
+    }
 
     var body: some View {
         ZStack {
@@ -783,38 +814,45 @@ private struct PostSignInWelcomeView: View {
             VStack(spacing: 0) {
                 Spacer(minLength: 44)
 
-                AIscendBrandMark(size: 64, showsWordmark: false)
-                    .scaleEffect(markBreathes ? 1.04 : 0.98)
-                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(markBreathes ? 0.38 : 0.18), radius: 28, y: 12)
-                    .padding(.bottom, 34)
-
-                PostSignInFaceStage(scanLineMoves: scanLineMoves)
-                    .frame(width: 214, height: 214)
+                welcomeVisual
                     .padding(.bottom, 34)
 
                 VStack(spacing: 12) {
-                    Text("Welcome to AIScend")
+                    Text(activePage.title)
                         .font(.system(size: 39, weight: .heavy, design: .rounded))
                         .foregroundStyle(AIscendTheme.Colors.textPrimary)
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                         .minimumScaleFactor(0.82)
 
-                    Text("Your glowup starts here.")
+                    Text(activePage.subtitle)
                         .font(.system(size: 21, weight: .bold, design: .rounded))
                         .foregroundStyle(AIscendTheme.Colors.accentGlow)
                         .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .id(currentPage)
+                .transition(.move(edge: .trailing).combined(with: .opacity))
                 .padding(.horizontal, 24)
+
+                welcomeProgress
+                    .padding(.horizontal, 56)
+                    .padding(.top, 28)
 
                 Spacer(minLength: 34)
 
                 Button {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.8)
-                    onContinue()
+                    AIscendHaptics.mediumImpact()
+                    if isLastPage {
+                        onContinue()
+                    } else {
+                        withAnimation(.spring(response: 0.46, dampingFraction: 0.86)) {
+                            currentPage += 1
+                        }
+                    }
                 } label: {
                     HStack(spacing: 12) {
-                        Text("Continue")
+                        Text(isLastPage ? "Enter AIScend" : "Continue")
                             .font(.system(size: 19, weight: .heavy, design: .rounded))
 
                         Image(systemName: "arrow.right")
@@ -855,6 +893,38 @@ private struct PostSignInWelcomeView: View {
             }
         }
     }
+
+    @ViewBuilder
+    private var welcomeVisual: some View {
+        VStack(spacing: 34) {
+            AIscendBrandMark(size: 64, showsWordmark: false)
+                .scaleEffect(markBreathes ? 1.04 : 0.98)
+                .shadow(color: AIscendTheme.Colors.accentGlow.opacity(markBreathes ? 0.38 : 0.18), radius: 28, y: 12)
+
+            if currentPage == 0 {
+                PostSignInFaceStage(scanLineMoves: scanLineMoves)
+                    .frame(width: 214, height: 214)
+                    .transition(.scale(scale: 0.96).combined(with: .opacity))
+            } else {
+                PostSignInFeatureStage(page: activePage)
+                    .frame(width: 214, height: 214)
+                    .transition(.scale(scale: 0.96).combined(with: .opacity))
+            }
+        }
+        .id("visual-\(currentPage)")
+    }
+
+    private var welcomeProgress: some View {
+        HStack(spacing: 8) {
+            ForEach(pages.indices, id: \.self) { index in
+                Capsule(style: .continuous)
+                    .fill(index <= currentPage ? AIscendTheme.Colors.accentGlow : Color.white.opacity(0.14))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 6)
+            }
+        }
+        .accessibilityLabel("Intro page \(currentPage + 1) of \(pages.count)")
+    }
 }
 
 private struct PostSignInFaceStage: View {
@@ -892,28 +962,85 @@ private struct PostSignInFaceStage: View {
                 )
                 .frame(width: 154, height: 4)
                 .offset(y: scanLineMoves ? 72 : -72)
-
-            VStack {
-                HStack {
-                    scanDot(delayIndex: 0)
-                    scanDot(delayIndex: 1)
-                    scanDot(delayIndex: 2)
-                    Spacer(minLength: 0)
-                }
-                .padding(18)
-
-                Spacer(minLength: 0)
-            }
         }
     }
+}
 
-    private func scanDot(delayIndex: Int) -> some View {
-        Circle()
-            .fill(AIscendTheme.Colors.accentGlow.opacity(delayIndex == 1 ? 0.92 : 0.52))
-            .frame(width: 8, height: 8)
-            .scaleEffect(scanLineMoves && delayIndex == 1 ? 1.28 : 1)
-            .animation(.easeInOut(duration: 0.72).repeatForever(autoreverses: true).delay(Double(delayIndex) * 0.12), value: scanLineMoves)
+private struct PostSignInFeatureStage: View {
+    let page: PostSignInWelcomePage
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 44, style: .continuous)
+                .fill(Color.white.opacity(0.045))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 44, style: .continuous)
+                        .stroke(AIscendTheme.Colors.borderSubtle.opacity(0.78), lineWidth: 1)
+                )
+
+            VStack(spacing: 16) {
+                AIscendIconOrb(symbol: page.symbol, accent: page.accent, size: 76)
+
+                VStack(spacing: 8) {
+                    ForEach(page.cues, id: \.self) { cue in
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 11, weight: .black))
+                                .foregroundStyle(Color.black)
+                                .frame(width: 18, height: 18)
+                                .background(Circle().fill(AIscendTheme.Colors.accentGlow))
+
+                            Text(cue)
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                                .lineLimit(1)
+
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.black.opacity(0.18))
+                        )
+                    }
+                }
+            }
+            .padding(20)
+        }
     }
+}
+
+private struct PostSignInWelcomePage {
+    let title: String
+    let subtitle: String
+    let symbol: String
+    let accent: RoutineAccent
+    let cues: [String]
+
+    static let pages = [
+        PostSignInWelcomePage(
+            title: "Welcome to AIScend",
+            subtitle: "Your glowup starts here.",
+            symbol: "faceid",
+            accent: .sky,
+            cues: []
+        ),
+        PostSignInWelcomePage(
+            title: "Track the face",
+            subtitle: "Scan, save daily photos, and watch the progress graph move over time.",
+            symbol: "chart.line.uptrend.xyaxis",
+            accent: .mint,
+            cues: ["Face scans", "Daily photos", "Score trend"]
+        ),
+        PostSignInWelcomePage(
+            title: "Follow the plan",
+            subtitle: "AIScend turns your scan into routines, roadmap actions, and coach prompts.",
+            symbol: "map.fill",
+            accent: .dawn,
+            cues: ["Glow-Up routine", "90-day roadmap", "AI coach"]
+        )
+    ]
 }
 
 #Preview {

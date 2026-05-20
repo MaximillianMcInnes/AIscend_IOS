@@ -103,7 +103,9 @@ struct EntryOnboardingFlowView: View {
             let topInset: CGFloat = 18
             let pageTopInset = topInset + 46
             let footerBottomInset = max(geometry.safeAreaInsets.bottom + 10, 18)
-            let pageBottomInset = footerBottomInset + 112
+            let pageBottomInset = showsFooter
+                ? footerBottomInset + 112
+                : max(geometry.safeAreaInsets.bottom + 18, 24)
 
             ZStack(alignment: .top) {
                 EntryOnboardingBackdrop()
@@ -334,7 +336,7 @@ struct EntryOnboardingFlowView: View {
     private var primaryButtonTitle: String {
         switch currentPage {
         case .faceScan:
-            "Build my routine"
+            "Submit head scan"
         case .routineBuild:
             routineBuildIsComplete ? "Continue to sign in" : "Building your plan"
         default:

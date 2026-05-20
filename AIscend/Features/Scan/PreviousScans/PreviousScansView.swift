@@ -16,6 +16,7 @@ struct PreviousScansView: View {
     let latestScanID: String?
     let bestScore: Int
     let latestScore: Int
+    let isUserPremium: Bool
     let onOpenScanRecord: (PersistedScanRecord) -> Void
     let onLoadMore: (ScanArchiveItem) -> Void
 
@@ -44,7 +45,8 @@ struct PreviousScansView: View {
             PreviousScansStatsStrip(
                 savedScansCount: items.count,
                 bestScore: items.isEmpty ? nil : bestScore,
-                latestScore: items.isEmpty ? nil : latestScore
+                latestScore: items.isEmpty ? nil : latestScore,
+                showsPremiumComparisons: isUserPremium
             )
 
             if let errorMessage {
@@ -67,7 +69,7 @@ struct PreviousScansView: View {
     @ViewBuilder
     private var archiveContent: some View {
         if isLoading && items.isEmpty {
-            PreviousScanLoadingState()
+            PreviousScanLoadingState(itemCount: 5)
         } else if !isLoading && items.isEmpty {
             PreviousScansEmptyState()
         } else {
@@ -77,6 +79,7 @@ struct PreviousScansView: View {
                         record: item.record,
                         isBest: item.id == bestScanID,
                         isLatest: item.id == latestScanID,
+                        isUserPremium: isUserPremium,
                         onTap: {
                             onOpenScanRecord(item.record)
                         }

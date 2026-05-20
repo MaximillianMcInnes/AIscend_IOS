@@ -199,18 +199,18 @@ actor AIscendChatRepository: AIscendChatRepositoryProtocol {
         let collection = firestore.collection(collectionName)
 
         if let normalizedUserID {
-            for field in ["ownerUid", "ownerUID"] {
-                if await hasAnyDocument(in: collection.whereField(field, isEqualTo: normalizedUserID)) {
-                    return false
-                }
+            if await hasAnyDocument(in: collection.whereField("ownerUid", isEqualTo: normalizedUserID)) {
+                return false
+            }
+
+            if await hasAnyDocument(in: collection.whereField("participantUids", arrayContains: normalizedUserID)) {
+                return false
             }
         }
 
         if let normalizedEmail {
-            for field in ["email_lower", "email", "ownerEmail", "emailLowercased"] {
-                if await hasAnyDocument(in: collection.whereField(field, isEqualTo: normalizedEmail)) {
-                    return false
-                }
+            if await hasAnyDocument(in: collection.whereField("email", isEqualTo: normalizedEmail)) {
+                return false
             }
         }
 
@@ -232,24 +232,8 @@ private extension AIscendChatRepository {
         let collection = firestore.collection(collectionName)
 
         if let email {
-        for emailField in ["email", "ownerEmail", "emailLowercased"] {
-                let documents = try await orderedDocuments(
-                    for: collection.whereField(emailField, isEqualTo: email)
-                )
-
-                if !documents.isEmpty {
-                    return documents
-                }
-            }
-        }
-
-        guard let userID, !userID.isEmpty else {
-            return []
-        }
-
-        for userField in ["ownerUid", "ownerUID", "uid", "userID", "userId"] {
             let documents = try await orderedDocuments(
-                for: collection.whereField(userField, isEqualTo: userID)
+                for: collection.whereField("email", isEqualTo: email)
             )
 
             if !documents.isEmpty {
@@ -257,11 +241,46 @@ private extension AIscendChatRepository {
             }
         }
 
+        guard let userID, !userID.isEmpty else {
+            return []
+        }
+
+        let ownerDocuments = try await orderedDocuments(
+            for: collection.whereField("ownerUid", isEqualTo: userID)
+        )
+
+        if !ownerDocuments.isEmpty {
+            return ownerDocuments
+        }
+
+        let participantDocuments = try await orderedDocuments(
+            for: collection.whereField("participantUids", arrayContains: userID)
+        )
+
+        if !participantDocuments.isEmpty {
+            return participantDocuments
+        }
+
         return []
     }
 
     func quotaFromCollection(_ collectionName: String, email: String?, userID: String?) async -> AIscendChatQuota? {
         let collection = firestore.collection(collectionName)
+
+        if collectionName == "Users" {
+            guard let userID, !userID.isEmpty else {
+                return nil
+            }
+
+            if let directDocument = try? await getDocument(collection.document(userID)),
+               directDocument.exists,
+               let quota = Self.normalizeQuota(from: directDocument, source: collectionName)
+            {
+                return quota
+            }
+
+            return nil
+        }
 
         if let userID, !userID.isEmpty {
             if let directDocument = try? await getDocument(collection.document(userID)),
@@ -282,12 +301,10 @@ private extension AIscendChatRepository {
         }
 
         if let email {
-            for emailField in ["email_lower", "email", "ownerEmail", "emailLowercased"] {
-                if let document = try? await firstDocument(in: collection.whereField(emailField, isEqualTo: email)),
-                   let quota = Self.normalizeQuota(from: document, source: collectionName)
-                {
-                    return quota
-                }
+            if let document = try? await firstDocument(in: collection.whereField("email", isEqualTo: email)),
+               let quota = Self.normalizeQuota(from: document, source: collectionName)
+            {
+                return quota
             }
         }
 
@@ -295,12 +312,10 @@ private extension AIscendChatRepository {
             return nil
         }
 
-        for userField in ["ownerUid", "ownerUID", "uid", "userID", "userId"] {
-            if let document = try? await firstDocument(in: collection.whereField(userField, isEqualTo: userID)),
-               let quota = Self.normalizeQuota(from: document, source: collectionName)
-            {
-                return quota
-            }
+        if let document = try? await firstDocument(in: collection.whereField("ownerUid", isEqualTo: userID)),
+           let quota = Self.normalizeQuota(from: document, source: collectionName)
+        {
+            return quota
         }
 
         return nil

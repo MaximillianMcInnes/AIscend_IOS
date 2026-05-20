@@ -348,21 +348,12 @@ struct AIscendChatConfiguration {
         scanAnalyzePath: stringValue(for: "AISCEND_SCAN_ANALYZE_PATH") ?? "api/face_scan",
         chatCollectionCandidates: uniqueValues(
             [
-                stringValue(for: "AISCEND_CHAT_COLLECTION"),
-                "CHATBOT_CHATS",
-                "chatbotChats",
-                "chatbot_chats"
+                "CHATBOT_CHATS"
             ]
         ),
         quotaCollectionCandidates: uniqueValues(
             [
-                stringValue(for: "AISCEND_QUOTA_COLLECTION"),
-                "CHATBOT_USAGE",
-                "chatbotUsage",
-                "chatbot_usage",
-                "users",
-                "user_profiles",
-                "subscriptions"
+                "Users"
             ]
         ),
         lowQuotaThreshold: intValue(for: "AISCEND_LOW_QUOTA_THRESHOLD") ?? 3,
@@ -441,7 +432,7 @@ enum AIscendChatTitleBuilder {
         }
 
         let words = cleaned.split(separator: " ").map(String.init)
-        let joinedWords = words.prefix(7).joined(separator: " ")
+        let joinedWords = words.prefix(8).joined(separator: " ")
         let bounded = String(joinedWords.prefix(54)).trimmingCharacters(in: .whitespacesAndNewlines)
 
         if cleaned == bounded || (words.count <= 7 && cleaned.count <= 54) {

@@ -313,9 +313,13 @@ private extension ScanResultsRepository {
         var data: [String: Any] = [
             "ownerUid": sessionUser.id,
             "email": resolvedEmail,
+            "email_lower": resolvedEmail.lowercased(),
+            "emailLower": resolvedEmail.lowercased(),
             "frontImageUrl": frontURL,
             "sideImageUrl": sideURL,
             "type": scanType,
+            "subscription": scanType,
+            "accessLevel": result.accessLevel.rawValue,
             "source": result.meta.source ?? "scan-flow",
             "overallScore": result.overallScore,
             "payloadJSON": payloadJSON,

@@ -21,12 +21,14 @@ final class SubscriptionManager: ObservableObject {
     enum ProductID {
         // These must EXACTLY match App Store Connect:
         // Monetization -> Subscriptions -> AIscend subs -> Product ID
-        static let monthly = "AIscend_Monthly"
-        static let yearly = "AIscend_Pro_Yearly"
+        static let monthly = "AIscend_Pro_Monthly"
+        static let yearly = "AIscend_Yearly"
+        static let legacyYearly = "AIscend_Pro_Yearly"
 
         static let all = [
             monthly,
-            yearly
+            yearly,
+            legacyYearly
         ]
     }
 
@@ -87,7 +89,7 @@ final class SubscriptionManager: ObservableObject {
                 print("""
                 ⚠️ StoreKit returned zero products.
                 Check:
-                1. Product IDs are exactly AIscend_Monthly and AIscend_Pro_Yearly.
+                1. Product IDs are exactly AIscend_Pro_Monthly and AIscend_Yearly.
                 2. Xcode target has In-App Purchase capability.
                 3. Local Xcode uses a .storekit config OR TestFlight uses App Store Connect products.
                 4. Paid Apps Agreement, tax, and banking are complete.
@@ -105,17 +107,6 @@ final class SubscriptionManager: ObservableObject {
     func purchase(productID: String) async {
         print("🔥 SubscriptionManager.purchase called:", productID)
 
-        if products.isEmpty {
-            await loadProducts()
-        }
-
-        guard let product = product(for: productID) else {
-            errorMessage = "Subscription product unavailable: \(productID)"
-            print("❌ Product not found:", productID)
-            print("Loaded products:", products.map(\.id))
-            return
-        }
-
         guard !isPurchasing else {
             print("⚠️ Purchase ignored because another purchase is already running.")
             return
@@ -125,38 +116,12 @@ final class SubscriptionManager: ObservableObject {
         errorMessage = nil
         defer { isPurchasing = false }
 
-        do {
-            print("🛒 Starting Apple purchase sheet for:", product.id)
+        let unlocked = await PremiumAccessManager.shared.purchase(productID: productID)
+        isPremium = PremiumAccessManager.shared.isPremium
+        errorMessage = PremiumAccessManager.shared.lastErrorMessage
 
-            let result = try await product.purchase()
-
-            switch result {
-            case .success(let verification):
-                let transaction = try checkVerified(verification)
-
-                print("✅ Purchase verified:", transaction.productID)
-
-                await transaction.finish()
-                await updatePremiumStatus()
-
-                if isPremium {
-                    print("⭐ Premium unlocked.")
-                }
-
-            case .userCancelled:
-                print("⚠️ Purchase cancelled by user")
-
-            case .pending:
-                errorMessage = "Purchase pending approval."
-                print("⏳ Purchase pending")
-
-            @unknown default:
-                errorMessage = "Unknown purchase result."
-                print("❓ Unknown purchase result")
-            }
-        } catch {
-            errorMessage = "Purchase failed. Please try again."
-            print("❌ Purchase failed:", error)
+        if unlocked {
+            print("⭐ Premium unlocked.")
         }
     }
 
@@ -165,15 +130,11 @@ final class SubscriptionManager: ObservableObject {
     func restorePurchases() async {
         errorMessage = nil
 
-        do {
-            print("🔁 Starting restore purchases")
-            try await AppStore.sync()
-            await updatePremiumStatus()
-            print("✅ Restore complete. Premium:", isPremium)
-        } catch {
-            errorMessage = "Restore failed. Please try again."
-            print("❌ Restore failed:", error)
-        }
+        print("🔁 Starting restore purchases")
+        _ = await PremiumAccessManager.shared.restorePurchases()
+        isPremium = PremiumAccessManager.shared.isPremium
+        errorMessage = PremiumAccessManager.shared.lastErrorMessage
+        print("✅ Restore complete. Premium:", isPremium)
     }
 
     // MARK: - Premium Status
@@ -216,8 +177,12 @@ final class SubscriptionManager: ObservableObject {
 
                 print("🔄 Transaction update received:", transaction.productID)
 
-                await transaction.finish()
-                await updatePremiumStatus()
+                await PremiumAccessManager.shared.processVerifiedTransactionUpdate(
+                    transaction,
+                    signedTransactionInfo: result.jwsRepresentation
+                )
+                isPremium = PremiumAccessManager.shared.isPremium
+                errorMessage = PremiumAccessManager.shared.lastErrorMessage
             } catch {
                 print("❌ Transaction listener verification failed:", error)
             }

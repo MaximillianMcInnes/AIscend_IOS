@@ -11,8 +11,8 @@
 		82B6F7682F85410000B0974B /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 82B6F76C2F85410000B0974B /* FirebaseAuth */; };
 		82B6F7692F85410000B0974B /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 82B6F76D2F85410000B0974B /* GoogleSignIn */; };
 		82C0A1012F86000100B0974B /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = 82C0A1022F86000100B0974B /* FirebaseFirestore */; };
-		82C0A1032F86012000B0974B /* SuperwallKit in Frameworks */ = {isa = PBXBuildFile; productRef = 82C0A1052F86012000B0974B /* SuperwallKit */; };
 		82C0A1062F86012100B0974B /* FirebaseStorage in Frameworks */ = {isa = PBXBuildFile; productRef = 82C0A1072F86012100B0974B /* FirebaseStorage */; };
+		82C0A1082F86012200B0974B /* FirebaseAnalytics in Frameworks */ = {isa = PBXBuildFile; productRef = 82C0A1092F86012200B0974B /* FirebaseAnalytics */; };
 		CD69CD6F2FB75B0700B89683 /* StoreKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CD69CD6E2FB75B0700B89683 /* StoreKit.framework */; };
 /* End PBXBuildFile section */
 
@@ -84,7 +84,7 @@
 				82B6F7692F85410000B0974B /* GoogleSignIn in Frameworks */,
 				82C0A1012F86000100B0974B /* FirebaseFirestore in Frameworks */,
 				82C0A1062F86012100B0974B /* FirebaseStorage in Frameworks */,
-				82C0A1032F86012000B0974B /* SuperwallKit in Frameworks */,
+				82C0A1082F86012200B0974B /* FirebaseAnalytics in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -154,6 +154,7 @@
 				82B6F7332F85246100B0974B /* Sources */,
 				82B6F7342F85246100B0974B /* Frameworks */,
 				82B6F7352F85246100B0974B /* Resources */,
+				CD69D1002FC0123400B89683 /* Generate Firebase Binary dSYMs */,
 				82B6F76A2F85410000B0974B /* Inject Google URL Scheme */,
 			);
 			buildRules = (
@@ -170,7 +171,7 @@
 				82B6F76D2F85410000B0974B /* GoogleSignIn */,
 				82C0A1022F86000100B0974B /* FirebaseFirestore */,
 				82C0A1072F86012100B0974B /* FirebaseStorage */,
-				82C0A1052F86012000B0974B /* SuperwallKit */,
+				82C0A1092F86012200B0974B /* FirebaseAnalytics */,
 			);
 			productName = AIscend;
 			productReference = 82B6F7372F85246100B0974B /* AIscend.app */;
@@ -257,7 +258,6 @@
 			packageReferences = (
 				82B6F7662F85300000B0974B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
 				82B6F76B2F85410000B0974B /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
-				82C0A1042F86012000B0974B /* XCRemoteSwiftPackageReference "Superwall-iOS" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 82B6F7382F85246100B0974B /* Products */;
@@ -306,7 +306,7 @@
 			);
 			inputPaths = (
 				"$(PROJECT_DIR)/.env",
-				"$(PROJECT_DIR)/AIscend/Resources/Configuration/GoogleService-Info.plist",
+				"$(PROJECT_DIR)/AIscend/App/GoogleService-Info.plist",
 				"$(PROJECT_DIR)/scripts/inject-ios-env.sh",
 				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
 			);
@@ -317,7 +317,27 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "SERVICE_INFO_PLIST=\"${PROJECT_DIR}/AIscend/Resources/Configuration/GoogleService-Info.plist\"\nAPP_INFO_PLIST=\"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\"\n\n/bin/sh \"${PROJECT_DIR}/scripts/inject-ios-env.sh\" \"${APP_INFO_PLIST}\" \"${PROJECT_DIR}/.env\"\n\nif [ ! -f \"${SERVICE_INFO_PLIST}\" ]; then\n  echo \"GoogleService-Info.plist not found; skipping Google URL scheme injection.\"\n  exit 0\nfi\n\nREVERSED_CLIENT_ID=$(/usr/libexec/PlistBuddy -c \"Print :REVERSED_CLIENT_ID\" \"${SERVICE_INFO_PLIST}\" 2>/dev/null)\n\nif [ -z \"${REVERSED_CLIENT_ID}\" ]; then\n  echo \"REVERSED_CLIENT_ID missing; skipping Google URL scheme injection.\"\n  exit 0\nfi\n\nif /usr/libexec/PlistBuddy -c \"Print :CFBundleURLTypes\" \"${APP_INFO_PLIST}\" >/dev/null 2>&1; then\n  if /usr/libexec/PlistBuddy -c \"Print :CFBundleURLTypes\" \"${APP_INFO_PLIST}\" | grep -Fq \"${REVERSED_CLIENT_ID}\"; then\n    exit 0\n  fi\nelse\n  /usr/libexec/PlistBuddy -c \"Add :CFBundleURLTypes array\" \"${APP_INFO_PLIST}\"\nfi\n\nINDEX=$(/usr/libexec/PlistBuddy -c \"Print :CFBundleURLTypes\" \"${APP_INFO_PLIST}\" 2>/dev/null | grep -c \"Dict {\")\n/usr/libexec/PlistBuddy -c \"Add :CFBundleURLTypes:${INDEX} dict\" \"${APP_INFO_PLIST}\"\n/usr/libexec/PlistBuddy -c \"Add :CFBundleURLTypes:${INDEX}:CFBundleTypeRole string Editor\" \"${APP_INFO_PLIST}\"\n/usr/libexec/PlistBuddy -c \"Add :CFBundleURLTypes:${INDEX}:CFBundleURLSchemes array\" \"${APP_INFO_PLIST}\"\n/usr/libexec/PlistBuddy -c \"Add :CFBundleURLTypes:${INDEX}:CFBundleURLSchemes:0 string ${REVERSED_CLIENT_ID}\" \"${APP_INFO_PLIST}\"\n";
+			shellScript = "SERVICE_INFO_PLIST=\"${PROJECT_DIR}/AIscend/App/GoogleService-Info.plist\"\nAPP_INFO_PLIST=\"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\"\n\n/bin/sh \"${PROJECT_DIR}/scripts/inject-ios-env.sh\" \"${APP_INFO_PLIST}\" \"${PROJECT_DIR}/.env\"\n\nif [ ! -f \"${SERVICE_INFO_PLIST}\" ]; then\n  echo \"GoogleService-Info.plist not found; skipping Google URL scheme injection.\"\n  exit 0\nfi\n\nREVERSED_CLIENT_ID=$(/usr/libexec/PlistBuddy -c \"Print :REVERSED_CLIENT_ID\" \"${SERVICE_INFO_PLIST}\" 2>/dev/null)\n\nif [ -z \"${REVERSED_CLIENT_ID}\" ]; then\n  echo \"REVERSED_CLIENT_ID missing; skipping Google URL scheme injection.\"\n  exit 0\nfi\n\nif /usr/libexec/PlistBuddy -c \"Print :CFBundleURLTypes\" \"${APP_INFO_PLIST}\" >/dev/null 2>&1; then\n  if /usr/libexec/PlistBuddy -c \"Print :CFBundleURLTypes\" \"${APP_INFO_PLIST}\" | grep -Fq \"${REVERSED_CLIENT_ID}\"; then\n    exit 0\n  fi\nelse\n  /usr/libexec/PlistBuddy -c \"Add :CFBundleURLTypes array\" \"${APP_INFO_PLIST}\"\nfi\n\nINDEX=$(/usr/libexec/PlistBuddy -c \"Print :CFBundleURLTypes\" \"${APP_INFO_PLIST}\" 2>/dev/null | grep -c \"Dict {\")\n/usr/libexec/PlistBuddy -c \"Add :CFBundleURLTypes:${INDEX} dict\" \"${APP_INFO_PLIST}\"\n/usr/libexec/PlistBuddy -c \"Add :CFBundleURLTypes:${INDEX}:CFBundleTypeRole string Editor\" \"${APP_INFO_PLIST}\"\n/usr/libexec/PlistBuddy -c \"Add :CFBundleURLTypes:${INDEX}:CFBundleURLSchemes array\" \"${APP_INFO_PLIST}\"\n/usr/libexec/PlistBuddy -c \"Add :CFBundleURLTypes:${INDEX}:CFBundleURLSchemes:0 string ${REVERSED_CLIENT_ID}\" \"${APP_INFO_PLIST}\"\n";
+		};
+		CD69D1002FC0123400B89683 /* Generate Firebase Binary dSYMs */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(PROJECT_DIR)/scripts/generate-ios-framework-dsyms.sh",
+			);
+			name = "Generate Firebase Binary dSYMs";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"${PROJECT_DIR}/scripts/generate-ios-framework-dsyms.sh\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -717,14 +737,6 @@
 				minimumVersion = 8.0.0;
 			};
 		};
-		82C0A1042F86012000B0974B /* XCRemoteSwiftPackageReference "Superwall-iOS" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/superwall/Superwall-iOS";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 4.0.0;
-			};
-		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -748,15 +760,15 @@
 			package = 82B6F7662F85300000B0974B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseFirestore;
 		};
-		82C0A1052F86012000B0974B /* SuperwallKit */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = 82C0A1042F86012000B0974B /* XCRemoteSwiftPackageReference "Superwall-iOS" */;
-			productName = SuperwallKit;
-		};
 		82C0A1072F86012100B0974B /* FirebaseStorage */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 82B6F7662F85300000B0974B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseStorage;
+		};
+		82C0A1092F86012200B0974B /* FirebaseAnalytics */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 82B6F7662F85300000B0974B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAnalytics;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

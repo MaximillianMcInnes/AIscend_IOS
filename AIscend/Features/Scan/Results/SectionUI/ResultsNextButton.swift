@@ -12,7 +12,12 @@ struct ResultsNextButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            if title.localizedCaseInsensitiveContains("unlock premium") {
+                print("Unlock Premium tapped")
+            }
+            action()
+        } label: {
             HStack(spacing: AIscendTheme.Spacing.xSmall) {
                 Text(title)
                     .aiscendTextStyle(.buttonLabel, color: AIscendTheme.Colors.textPrimary)
@@ -37,9 +42,11 @@ struct ResultsNextButton: View {
                 y: 8
             )
             .opacity(isEnabled ? 1 : 0.46)
+            .contentShape(Capsule(style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
+        .accessibilityIdentifier(title.localizedCaseInsensitiveContains("unlock premium") ? "results-unlock-premium-button" : "results-next-button")
     }
 
     private var buttonBackground: some View {

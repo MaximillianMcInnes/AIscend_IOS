@@ -55,6 +55,11 @@ struct AuthView: View {
                 .frame(maxWidth: .infinity)
             }
         }
+        .onChange(of: session.errorMessage) { _, newValue in
+            if newValue?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+                AIscendHaptics.error()
+            }
+        }
     }
 
     private var headerBar: some View {
@@ -98,12 +103,19 @@ struct AuthView: View {
                 Text("Your routine is ready. Choose one secure way in.")
                     .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textMuted)
                     .multilineTextAlignment(.center)
+
+                Text("AIscend uses an account so your Premium subscription, scan history, progress, routines, and web access stay linked securely across devices.")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
             }
 
             planSummaryStrip
 
             VStack(spacing: 12) {
                 Button {
+                    AIscendHaptics.softImpact()
                     Task {
                         await session.signInWithGoogle()
                     }
@@ -138,6 +150,7 @@ struct AuthView: View {
                 .opacity(session.canUseGoogleSignIn ? 1 : 0.48)
 
                 SignInWithAppleButton(.signIn) { request in
+                    AIscendHaptics.softImpact()
                     session.prepareAppleSignInRequest(request)
                 } onCompletion: { result in
                     session.handleAppleSignInCompletion(result)

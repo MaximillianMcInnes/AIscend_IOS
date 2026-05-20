@@ -11,6 +11,10 @@ import Foundation
 import FirebaseCore
 #endif
 
+#if canImport(FirebaseAnalytics)
+import FirebaseAnalytics
+#endif
+
 enum FirebaseBootstrapper {
     enum State: Equatable {
         case idle
@@ -22,10 +26,16 @@ enum FirebaseBootstrapper {
     private(set) static var state: State = .idle
 
     static var isReady: Bool {
-        #if canImport(FirebaseCore)
-        FirebaseApp.app() != nil || state == .ready
+        state == .ready
+    }
+
+    static var shouldCollectAnalytics: Bool {
+        #if DEBUG
+        let processInfo = ProcessInfo.processInfo
+        return processInfo.arguments.contains("--enable-firebase-analytics")
+            || processInfo.environment["AISCEND_ENABLE_FIREBASE_ANALYTICS"] == "1"
         #else
-        false
+        return true
         #endif
     }
 
@@ -34,7 +44,7 @@ enum FirebaseBootstrapper {
         case .idle, .ready:
             return nil
         case .missingGoogleServiceInfo:
-            return "Add `GoogleService-Info.plist` to `AIscend/Resources/Configuration` so Firebase Auth can finish configuring."
+            return "Add `GoogleService-Info.plist` to the AIscend app target so Firebase Auth can finish configuring."
         case .missingFirebaseCore:
             return "FirebaseCore is not linked yet, so authentication is unavailable."
         }
@@ -42,20 +52,26 @@ enum FirebaseBootstrapper {
 
     static func configure() {
         #if canImport(FirebaseCore)
-        guard FirebaseApp.app() == nil else {
-            state = .ready
+        guard state != .ready else {
             return
         }
 
         guard Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") != nil else {
             state = .missingGoogleServiceInfo
             #if DEBUG
-            print("Firebase skipped: add GoogleService-Info.plist to the AIscend target from Resources/Configuration.")
+            print("Firebase skipped: add GoogleService-Info.plist to the AIscend app target.")
             #endif
             return
         }
 
+        #if DEBUG
+        FirebaseConfiguration.shared.setLoggerLevel(.min)
+        #endif
+
         FirebaseApp.configure()
+        #if canImport(FirebaseAnalytics)
+        Analytics.setAnalyticsCollectionEnabled(shouldCollectAnalytics)
+        #endif
         state = .ready
         #else
         state = .missingFirebaseCore

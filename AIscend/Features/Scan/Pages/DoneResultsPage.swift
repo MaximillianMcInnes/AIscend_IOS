@@ -27,6 +27,7 @@ struct DoneResultsPage: View {
     let badgeCount: Int
     let onShare: () -> Void
     let onReturnHome: () -> Void
+    let showsBackToOverviewAction: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var completionStepIndex = 0
@@ -44,34 +45,40 @@ struct DoneResultsPage: View {
             ScanCompletionSlide(
                 id: "anytime",
                 symbol: "chart.bar.xaxis",
-                title: "Your results are always here.",
-                body: "You can come back and view your breakdown whenever you want.",
+                title: isPremium ? "Your results are always here." : "Your preview is always here.",
+                body: isPremium
+                    ? "You can come back and view your breakdown whenever you want."
+                    : "You can revisit the overall score, harmony read, and descriptive eye-area preview.",
                 hint: "Tap below to continue.",
                 primaryLabel: "Next",
-                secondary: ScanCompletionSecondaryAction(
+                secondary: isPremium && showsBackToOverviewAction ? ScanCompletionSecondaryAction(
                     label: "Open results",
                     symbol: "chart.bar.xaxis",
                     action: onOpenResults
-                )
+                ) : nil
             ),
             ScanCompletionSlide(
                 id: "chat",
                 symbol: "message.fill",
-                title: "Ask the AI about any feature.",
-                body: "Get personalised explanations and advice based on your scan.",
+                title: isPremium ? "Ask the AI about any feature." : "Ask the AI about your preview.",
+                body: isPremium
+                    ? "Get personalised explanations and advice based on your scan."
+                    : "Premium unlocks scan-wide AI insights, recommendations, and deeper feature explanations.",
                 hint: "Tap below to continue.",
                 primaryLabel: "Next",
-                secondary: ScanCompletionSecondaryAction(
+                secondary: isPremium ? ScanCompletionSecondaryAction(
                     label: "Open chatbot",
                     symbol: "message.fill",
                     action: onOpenChat
-                )
+                ) : nil
             ),
             ScanCompletionSlide(
                 id: "glowup",
                 symbol: "sparkles",
-                title: "Let's go to your Glow-Up plan.",
-                body: "Your routine and next steps are ready.",
+                title: isPremium ? "Let's go to your Glow-Up plan." : "Unlock Your Full Facial Analysis",
+                body: isPremium
+                    ? "Your routine and next steps are ready."
+                    : "Access advanced AI-powered breakdowns, facial presentation metrics, and personalised improvement insights.",
                 hint: "You can revisit results anytime.",
                 primaryLabel: isPremium ? "Go to Glow-Up" : "Unlock with Premium"
             )
@@ -89,10 +96,7 @@ struct DoneResultsPage: View {
     var body: some View {
         GeometryReader { geometry in
             VStack(spacing: 0) {
-                completionDots
-                    .padding(.top, geometry.safeAreaInsets.top + AIscendTheme.Spacing.large)
-
-                Spacer(minLength: AIscendTheme.Spacing.large)
+                Spacer(minLength: geometry.safeAreaInsets.top + AIscendTheme.Spacing.large)
 
                 slideContent
                     .frame(maxWidth: 420)
@@ -107,29 +111,15 @@ struct DoneResultsPage: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onAppear {
-            impact(style: .light)
+            notify(.success)
         }
         .onChange(of: completionStepIndex) { _, _ in
-            impact(style: isLastSlide ? .medium : .light)
-        }
-    }
-
-    private var completionDots: some View {
-        HStack(spacing: AIscendTheme.Spacing.xSmall) {
-            ForEach(slides.indices, id: \.self) { index in
-                Capsule(style: .continuous)
-                    .fill(index == completionStepIndex ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.accentGlow.opacity(0.25))
-                    .frame(width: index == completionStepIndex ? 18 : 7, height: 7)
-                    .scaleEffect(index == completionStepIndex ? 1.08 : 1)
-                    .shadow(
-                        color: index == completionStepIndex ? AIscendTheme.Colors.accentGlow.opacity(0.42) : .clear,
-                        radius: 14,
-                        x: 0,
-                        y: 0
-                    )
+            if isLastSlide {
+                notify(.success)
+            } else {
+                impact(style: .light)
             }
         }
-        .animation(.spring(response: 0.28, dampingFraction: 0.82), value: completionStepIndex)
     }
 
     private var slideContent: some View {
@@ -194,15 +184,20 @@ struct DoneResultsPage: View {
                         .buttonStyle(.plain)
                         .padding(.top, AIscendTheme.Spacing.small)
                     }
+
+                    if isLastSlide && !isPremium {
+                        PremiumGateView(
+                            onUnlock: onPrimary,
+                            onStartTrial: onPrimary
+                        )
+                        .padding(.top, AIscendTheme.Spacing.medium)
+                    }
                 }
                 .id(slide.id)
-                .transition(reduceMotion ? .opacity : .asymmetric(
-                    insertion: .move(edge: .trailing).combined(with: .opacity),
-                    removal: .move(edge: .leading).combined(with: .opacity)
-                ))
+                .transition(.opacity)
             }
         }
-        .animation(.spring(response: 0.34, dampingFraction: 0.88), value: completionStepIndex)
+        .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.28), value: completionStepIndex)
     }
 
     private var bottomActions: some View {
@@ -249,7 +244,7 @@ struct DoneResultsPage: View {
         if reduceMotion {
             completionStepIndex = nextIndex
         } else {
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+            withAnimation(.easeInOut(duration: 0.28)) {
                 completionStepIndex = nextIndex
             }
         }
@@ -258,6 +253,12 @@ struct DoneResultsPage: View {
     private func impact(style: UIImpactFeedbackGenerator.FeedbackStyle) {
         #if canImport(UIKit)
         UIImpactFeedbackGenerator(style: style).impactOccurred()
+        #endif
+    }
+
+    private func notify(_ type: UINotificationFeedbackGenerator.FeedbackType) {
+        #if canImport(UIKit)
+        UINotificationFeedbackGenerator().notificationOccurred(type)
         #endif
     }
 }

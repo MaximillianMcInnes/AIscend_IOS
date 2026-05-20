@@ -14,7 +14,7 @@ import FirebaseStorage
 #endif
 
 protocol ScanAnalysisServiceProtocol: Sendable {
-    func analyze(frontImageData: Data, sideImageData: Data, email: String?, userID: String?, isPremium: Bool) async throws -> PersistedScanRecord
+    func analyze(frontImageData: Data, sideImageData: Data, email: String?, userID: String?, isPremium: Bool, hasFaceDataConsent: Bool) async throws -> PersistedScanRecord
 }
 
 actor ScanAnalysisService: ScanAnalysisServiceProtocol {
@@ -27,7 +27,11 @@ actor ScanAnalysisService: ScanAnalysisServiceProtocol {
         self.apiClient = FaceScanAPIClient(configuration: configuration, session: session)
     }
 
-    func analyze(frontImageData: Data, sideImageData: Data, email: String?, userID: String?, isPremium: Bool) async throws -> PersistedScanRecord {
+    func analyze(frontImageData: Data, sideImageData: Data, email: String?, userID: String?, isPremium: Bool, hasFaceDataConsent: Bool) async throws -> PersistedScanRecord {
+        guard hasFaceDataConsent else {
+            throw ScanAnalysisError.faceDataConsentRequired
+        }
+
         let authContext = try await firebaseAuthContext(fallbackEmail: email)
         let uploadedImages = try await uploadScanImages(
             frontImageData: frontImageData,
@@ -35,18 +39,22 @@ actor ScanAnalysisService: ScanAnalysisServiceProtocol {
             userID: userID ?? authContext.userID
         )
 
-        // Backend must verify the Firebase ID token and confirm Users/{uid}.isPremium or subscription == Paid server-side.
+        // Temporary backend compatibility: all scan submissions are sent as paid
+        // so the face-scan service returns the complete payload. Account gating
+        // remains client-side and uses the real subscription state.
         return try await apiClient.analyze(
             frontImageURL: uploadedImages.frontURL,
             sideImageURL: uploadedImages.sideURL,
             email: authContext.email,
             idToken: authContext.idToken,
-            subscription: isPremium ? "paid" : "free"
+            subscription: FaceScanAPIClient.automaticSubscription
         )
     }
 }
 
 private extension ScanAnalysisService {
+    static let maximumPreparedUploadByteCount = 5_000_000
+
     struct FirebaseAuthContext {
         let idToken: String
         let email: String
@@ -60,6 +68,9 @@ private extension ScanAnalysisService {
 
     func uploadScanImages(frontImageData: Data, sideImageData: Data, userID: String?) async throws -> UploadedScanImages {
         #if canImport(FirebaseStorage)
+        try validatePreparedImage(frontImageData, label: "front")
+        try validatePreparedImage(sideImageData, label: "side")
+
         guard let safeUserID = userID?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty else {
             throw ScanAnalysisError.notAuthenticated
         }
@@ -76,6 +87,10 @@ private extension ScanAnalysisService {
 
     #if canImport(FirebaseStorage)
     func uploadImage(_ data: Data, to reference: StorageReference, userID: String, kind: String) async throws -> String {
+        #if DEBUG
+        print("AIScend scan upload started:", kind, data.count, "bytes")
+        #endif
+
         let metadata = StorageMetadata()
         metadata.contentType = "image/jpeg"
         metadata.cacheControl = "public, max-age=31536000, immutable"
@@ -108,12 +123,32 @@ private extension ScanAnalysisService {
                 }
             }
 
+            #if DEBUG
+            print("AIScend scan upload completed:", kind, url.absoluteString)
+            #endif
             return url.absoluteString
         } catch {
+            #if DEBUG
+            print("AIScend scan upload failed:", kind, error.localizedDescription)
+            #endif
             throw ScanAnalysisError.upload("AIScend could not upload your scan photos. Check your connection and try again.")
         }
     }
     #endif
+
+    func validatePreparedImage(_ data: Data, label: String) throws {
+        guard !data.isEmpty else {
+            throw ScanAnalysisError.upload("The \(label) scan photo was empty after processing. Re-select the photo and try again.")
+        }
+
+        guard data.count <= Self.maximumPreparedUploadByteCount else {
+            throw ScanAnalysisError.upload("The \(label) scan photo is still too large after processing. Choose a smaller image or retake it in the app.")
+        }
+
+        guard data.starts(with: [0xFF, 0xD8]) else {
+            throw ScanAnalysisError.upload("The \(label) scan photo could not be converted to JPEG. Re-select the photo and try again.")
+        }
+    }
 
     func firebaseAuthContext(fallbackEmail: String?) async throws -> FirebaseAuthContext {
         #if canImport(FirebaseAuth)
@@ -152,6 +187,7 @@ enum ScanAnalysisError: LocalizedError, Equatable {
     case invalidEndpointURL(String)
     case notAuthenticated
     case missingEmail
+    case faceDataConsentRequired
     case missingImageURL(String)
     case uploadURLNotResolved(String)
     case emptyResponse
@@ -171,6 +207,8 @@ enum ScanAnalysisError: LocalizedError, Equatable {
             "Sign in before running a private scan."
         case .missingEmail:
             "Your signed-in account is missing an email address, so AIScend cannot start the scan."
+        case .faceDataConsentRequired:
+            "Review and accept the face data consent before uploading scan photos."
         case .missingImageURL(let label):
             "AIScend could not find the \(label) image URL before starting the scan."
         case .uploadURLNotResolved(let label):
@@ -200,6 +238,8 @@ enum ScanAnalysisError: LocalizedError, Equatable {
             return "Open the app configuration and set `API_BASE_URL` to your FastAPI host. The scan path should resolve to `/api/face_scan`."
         case .notAuthenticated, .missingEmail:
             return "Sign in again, then rerun the scan."
+        case .faceDataConsentRequired:
+            return "Return to the scan flow, review how AIScend processes front and side facial photos, and tap I Consent."
         case .missingImageURL, .uploadURLNotResolved:
             return "Try uploading the front and side photos again so AIScend can generate fresh download URLs."
         case .emptyResponse, .decodingFailed, .invalidResponse:
@@ -228,6 +268,8 @@ enum ScanAnalysisError: LocalizedError, Equatable {
             return "Scan server missing"
         case .notAuthenticated, .missingEmail:
             return "Sign in required"
+        case .faceDataConsentRequired:
+            return "Consent required"
         case .missingImageURL, .uploadURLNotResolved:
             return "Photo URL missing"
         case .emptyResponse, .decodingFailed, .invalidResponse:

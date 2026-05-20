@@ -98,7 +98,7 @@ struct ElectrolyteTrackingView: View {
                             withAnimation(AIscendTheme.Motion.reveal) {
                                 store.addPreset(preset)
                             }
-                            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                            AIscendHaptics.selection()
                             highlightedPresetID = preset.id
                             resetPresetHighlight()
                         } label: {
@@ -400,19 +400,23 @@ private struct ElectrolyteManualEntrySheet: View {
                     fieldGroup
 
                     Button {
+                        guard canSave else {
+                            AIscendHaptics.warning()
+                            return
+                        }
+
                         store.addManualEntry(
                             sodiumMg: parsedValue(from: sodiumText),
                             potassiumMg: parsedValue(from: potassiumText),
                             magnesiumMg: parsedValue(from: magnesiumText),
                             note: note
                         )
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        AIscendHaptics.success()
                         dismiss()
                     } label: {
                         AIscendButtonLabel(title: "Save entry", leadingSymbol: "checkmark")
                     }
                     .buttonStyle(AIscendButtonStyle(variant: .primary))
-                    .disabled(!canSave)
                     .opacity(canSave ? 1 : 0.5)
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)

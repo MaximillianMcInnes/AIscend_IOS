@@ -15,7 +15,7 @@ struct EntryCelebrityPreferenceOnboardingPage: View {
 
     var body: some View {
         EntryOnboardingPageContainer(
-            title: "Whose look do you rate?",
+            title: "Which celebrity looks inspire you?",
             subtitle: "Choose the references you like most. AIScend uses this to understand your taste, not to copy anyone.",
             usesTypewriterSubtitle: false
         ) {

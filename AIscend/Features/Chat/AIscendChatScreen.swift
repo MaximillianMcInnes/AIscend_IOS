@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct AIscendChatScreenContainer: View {
     let session: AuthSessionStore
@@ -54,9 +55,12 @@ struct AIscendChatScreenContainer: View {
 }
 
 private struct AIscendChatScreen: View {
+    @Environment(\.requestReview) private var requestReview
     @Bindable var viewModel: AIscendChatViewModel
     let onPremiumUpsell: () -> Void
     @FocusState private var composerFocused: Bool
+    @State private var isReviewBonusPromptPresented = false
+    @State private var reviewBonusRating = 0
 
     /// Raise this if your custom tab bar is taller.
     private let tabBarClearance: CGFloat = 86
@@ -135,6 +139,26 @@ private struct AIscendChatScreen: View {
             }
             .onChange(of: viewModel.composerFocusRequestToken) { _, _ in
                 composerFocused = true
+            }
+            .sheet(isPresented: $isReviewBonusPromptPresented) {
+                AIscendChatReviewBonusSheet(
+                    rating: $reviewBonusRating,
+                    onSubmit: { rating in
+                        if rating == 5 {
+                            requestReview()
+                            viewModel.noteReviewBonusRequiresVerifiedReview()
+                        } else {
+                            viewModel.declineReviewBonus()
+                        }
+
+                        isReviewBonusPromptPresented = false
+                    },
+                    onDismiss: {
+                        isReviewBonusPromptPresented = false
+                    }
+                )
+                .presentationDetents([.height(360)])
+                .presentationDragIndicator(.visible)
             }
         }
     }
@@ -221,7 +245,13 @@ private struct AIscendChatScreen: View {
                         AIscendChatQuotaBanner(
                             quota: viewModel.quota,
                             style: .prominent,
-                            onUpgradeTap: viewModel.presentPremiumUpsell
+                            reviewBonusRemaining: viewModel.reviewBonusRemaining,
+                            canClaimReviewBonus: viewModel.canClaimReviewBonus,
+                            onUpgradeTap: viewModel.presentPremiumUpsell,
+                            onReviewBonusTap: {
+                                reviewBonusRating = 0
+                                isReviewBonusPromptPresented = true
+                            }
                         )
                     }
 
@@ -384,5 +414,72 @@ private struct AIscendChatScreen: View {
             .padding(.bottom, AIscendTheme.Spacing.small)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+}
+
+private struct AIscendChatReviewBonusSheet: View {
+    @Binding var rating: Int
+    let onSubmit: (Int) -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        ZStack {
+            AIscendBackdrop()
+
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                HStack {
+                    AIscendBadge(title: "Optional feedback", symbol: "star.fill", style: .accent)
+
+                    Spacer()
+
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                            .frame(width: 36, height: 36)
+                            .background(Circle().fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.86)))
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                    Text("Rate AIScend")
+                        .aiscendTextStyle(.sectionTitle)
+
+                    Text("Reviews are optional and never affect Premium, free chat access, or app functionality.")
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                }
+
+                HStack(spacing: AIscendTheme.Spacing.small) {
+                    ForEach(1...5, id: \.self) { star in
+                        Button {
+                            rating = star
+                            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                        } label: {
+                            Image(systemName: rating >= star ? "star.fill" : "star")
+                                .font(.system(size: 32, weight: .bold))
+                                .foregroundStyle(rating >= star ? AIscendTheme.Colors.accentAmber : AIscendTheme.Colors.textMuted)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 54)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(star) star rating")
+                    }
+                }
+
+                Button {
+                    onSubmit(rating)
+                } label: {
+                    AIscendButtonLabel(
+                        title: rating == 5 ? "Open App Store Review" : "Submit Rating",
+                        leadingSymbol: "star.fill"
+                    )
+                }
+                .buttonStyle(AIscendButtonStyle(variant: rating == 5 ? .primary : .secondary))
+                .disabled(rating == 0)
+            }
+            .padding(AIscendTheme.Spacing.large)
+        }
+        .preferredColorScheme(.dark)
     }
 }

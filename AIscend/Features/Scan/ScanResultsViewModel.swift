@@ -25,6 +25,7 @@ final class ScanResultsViewModel: ObservableObject {
 
     private let session: AuthSessionStore
     private let repository: ScanResultsRepositoryProtocol
+    private var accessController = ScanAccessController(isUserPremium: false)
     private var hasLoaded = false
     private var harmonyTraitsCache: [ScanTraitRowModel]?
     private var sectionTraitsCache: [ScanResultsPageID: [ScanTraitRowModel]] = [:]
@@ -46,7 +47,7 @@ final class ScanResultsViewModel: ObservableObject {
     }
 
     var isPremium: Bool {
-        accessLevel == .premium
+        accessController.isPremiumAccount
     }
 
     var currentPageID: ScanResultsPageID? {
@@ -71,7 +72,7 @@ final class ScanResultsViewModel: ObservableObject {
             return []
         }
 
-        return [
+        let previewCards = [
             ResultsMetricCardModel(
                 title: "Overall",
                 value: scoreText(result.overallScore),
@@ -80,6 +81,20 @@ final class ScanResultsViewModel: ObservableObject {
                 accent: .sky
             ),
             ResultsMetricCardModel(
+                title: "Eyes",
+                value: scoreText(result.payload.scores.eyes ?? result.overallScore - 3),
+                detail: "Upper-face read",
+                symbol: "eye.fill",
+                accent: .mint
+            )
+        ]
+
+        guard isPremium else {
+            return previewCards
+        }
+
+        return previewCards + [
+            ResultsMetricCardModel(
                 title: "Potential",
                 value: scoreText(result.potentialScore),
                 detail: "Visible upside",
@@ -87,24 +102,47 @@ final class ScanResultsViewModel: ObservableObject {
                 accent: .dawn
             ),
             ResultsMetricCardModel(
-                title: "Eyes",
-                value: scoreText(result.payload.scores.eyes ?? result.overallScore - 3),
-                detail: "Upper-face read",
-                symbol: "eye.fill",
-                accent: .mint
-            ),
-            ResultsMetricCardModel(
-                title: isPremium ? "Jaw" : "Skin",
-                value: scoreText(
-                    isPremium
-                    ? (result.payload.scores.jaw ?? result.overallScore - 1)
-                    : (result.payload.scores.skin ?? result.overallScore - 4)
-                ),
-                detail: isPremium ? "Lower-third strength" : "Surface quality",
-                symbol: isPremium ? "triangle.bottomhalf.filled" : "drop.fill",
+                title: "Jaw",
+                value: scoreText(result.payload.scores.jaw ?? result.overallScore - 1),
+                detail: "Lower-third strength",
+                symbol: "triangle.bottomhalf.filled",
                 accent: .sky
             )
         ]
+    }
+
+    func configureAccess(isUserPremium: Bool) {
+        let nextController = ScanAccessController(
+            isUserPremium: isUserPremium,
+            scanAccess: result?.accessLevel ?? .free
+        )
+
+        guard nextController != accessController else {
+            return
+        }
+
+        accessController = nextController
+        if let result {
+            pages = accessController.pageSequence(for: result)
+            currentPageIndex = min(currentPageIndex, max(pages.count - 1, 0))
+        }
+        resetDerivedCaches()
+    }
+
+    func canViewSection(_ section: ScanResultsPageID) -> Bool {
+        accessController.canViewSection(section)
+    }
+
+    func shouldBlurSection(_ section: ScanResultsPageID) -> Bool {
+        accessController.shouldBlurSection(section)
+    }
+
+    func shouldHideScore(for section: ScanResultsPageID) -> Bool {
+        accessController.shouldHideScore(for: section)
+    }
+
+    func shouldShowPaywall(after section: ScanResultsPageID) -> Bool {
+        accessController.shouldShowPaywall(after: section)
     }
 
     var completionCards: [ResultsCompletionCardModel] {
@@ -174,7 +212,11 @@ final class ScanResultsViewModel: ObservableObject {
         }
 
         result = resolvedResult
-        pages = resolvedResult.pageSequence
+        accessController = ScanAccessController(
+            isUserPremium: accessController.isPremiumAccount,
+            scanAccess: resolvedResult.accessLevel
+        )
+        pages = accessController.pageSequence(for: resolvedResult)
         resetDerivedCaches()
         loadState = .ready
 
@@ -188,7 +230,11 @@ final class ScanResultsViewModel: ObservableObject {
         )
 
         result = autoSave.result
-        pages = autoSave.result.pageSequence
+        accessController = ScanAccessController(
+            isUserPremium: accessController.isPremiumAccount,
+            scanAccess: autoSave.result.accessLevel
+        )
+        pages = accessController.pageSequence(for: autoSave.result)
         resetDerivedCaches()
         autoSaveState = autoSave.state
         loadState = .ready
@@ -200,7 +246,7 @@ final class ScanResultsViewModel: ObservableObject {
             return
         }
 
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        AIscendHaptics.softImpact()
 
         withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
             currentPageIndex += 1
@@ -212,7 +258,7 @@ final class ScanResultsViewModel: ObservableObject {
             return
         }
 
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        AIscendHaptics.lightTap()
 
         withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
             currentPageIndex = index
@@ -224,7 +270,7 @@ final class ScanResultsViewModel: ObservableObject {
             return
         }
 
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        AIscendHaptics.selection()
     }
 
     func title(for page: ScanResultsPageID) -> String {
@@ -370,18 +416,18 @@ final class ScanResultsViewModel: ObservableObject {
             return baseTraits
         }
 
-        let unlocked = Array(baseTraits.prefix(3))
-        let locked = baseTraits.dropFirst(3).map {
+        let descriptiveTraits = baseTraits.filter { !isSensitiveEyeMetric($0) }
+        let unlocked = Array(descriptiveTraits.prefix(3)).map {
             ScanTraitRowModel(
                 id: $0.id,
                 label: $0.label,
-                value: "Premium unlock",
-                explanation: "Unlock premium to view the full eye-area read and deeper guidance for this feature.",
-                locked: true
+                value: "Insight",
+                explanation: sanitizeDescriptiveText($0.explanation),
+                locked: false
             )
         }
 
-        let rows = unlocked + locked
+        let rows = unlocked.isEmpty ? fallbackDescriptiveEyeTraits() : unlocked
         sectionTraitsCache[page] = rows
         return rows
     }
@@ -400,6 +446,10 @@ final class ScanResultsViewModel: ObservableObject {
 
     func sharePayload(for page: ScanResultsPageID) -> AIScendSharePayload? {
         guard let result else {
+            return nil
+        }
+
+        guard canViewSection(page), !shouldHideScore(for: page) || page == .overview else {
             return nil
         }
 
@@ -587,6 +637,61 @@ final class ScanResultsViewModel: ObservableObject {
         return trait(label: normalizedLabel, value: displayValue, explanation: explanation)
     }
 
+    private func sanitizeDescriptiveText(_ value: String) -> String {
+        var sanitized = value.replacingOccurrences(
+            of: #"(?i)\b(top\s*)?\d+(\.\d+)?\s*(%|percentile|/100)\b"#,
+            with: "the premium range",
+            options: .regularExpression
+        )
+        sanitized = sanitized.replacingOccurrences(
+            of: #"(?i)\b\d+(\.\d+)?\s*(ratio|score|degrees?)\b"#,
+            with: "the measured read",
+            options: .regularExpression
+        )
+        return sanitized.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+            ?? "The eye area has readable structure. Premium unlocks the numeric scoring and deeper geometry."
+    }
+
+    private func isSensitiveEyeMetric(_ row: ScanTraitRowModel) -> Bool {
+        let text = (row.id + " " + row.label + " " + row.value).lowercased()
+        let sensitiveTerms = [
+            "score",
+            "percentile",
+            "ratio",
+            "geometry",
+            "angle",
+            "degree",
+            "tilt",
+            "canthal",
+            "distance",
+            "width",
+            "orbital"
+        ]
+
+        return sensitiveTerms.contains { text.contains($0) }
+            || text.range(of: #"\d"#, options: .regularExpression) != nil
+    }
+
+    private func fallbackDescriptiveEyeTraits() -> [ScanTraitRowModel] {
+        [
+            trait(
+                label: "Eye area read",
+                value: "Insight",
+                explanation: "The upper-face frame is one of the clearest first-impression signals in this scan."
+            ),
+            trait(
+                label: "Brow frame",
+                value: "Insight",
+                explanation: "Brows shape the eye area and can change how focused, rested, and composed the face reads."
+            ),
+            trait(
+                label: "Expression balance",
+                value: "Insight",
+                explanation: "The scan is reading how the eyes sit inside the wider facial balance without exposing premium geometry."
+            )
+        ]
+    }
+
     func deduplicated(_ rows: [ScanTraitRowModel]) -> [ScanTraitRowModel] {
         var seen = Set<String>()
         var unique: [ScanTraitRowModel] = []
@@ -649,4 +754,10 @@ struct ResultsCompletionCardModel: Identifiable, Hashable {
     let detail: String
     let symbol: String
     let accent: RoutineAccent
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        isEmpty ? nil : self
+    }
 }

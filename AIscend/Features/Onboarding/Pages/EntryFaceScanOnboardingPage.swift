@@ -17,36 +17,57 @@ struct EntryFaceScanOnboardingPage: View {
     @State private var scanSweep = false
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var uploadedPreview: UIImage?
+    @State private var isProcessingUploadedPhoto = false
     @State private var isImportingPhoto = false
+    @State private var uploadedPhotoIsReady = false
     @State private var importErrorMessage: String?
+    @State private var uploadedProcessingTask: Task<Void, Never>?
 
     var body: some View {
+        Group {
+            if isProcessingUploadedPhoto {
+                uploadedPhotoProcessingExperience
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            } else if uploadedPhotoIsReady {
+                uploadedPhotoSubmitExperience
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            } else if hasStartedScan {
+                fullScreenScanExperience
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            } else {
+                preflightPage
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            }
+        }
+        .animation(.spring(response: 0.46, dampingFraction: 0.86), value: hasStartedScan)
+        .animation(.spring(response: 0.46, dampingFraction: 0.86), value: isProcessingUploadedPhoto)
+        .animation(.spring(response: 0.46, dampingFraction: 0.86), value: uploadedPhotoIsReady)
+        .onChange(of: selectedPhotoItem) { _, item in
+            guard let item else {
+                return
+            }
+
+            Task {
+                await importUploadedPhoto(from: item)
+            }
+        }
+        .onDisappear {
+            uploadedProcessingTask?.cancel()
+            uploadedProcessingTask = nil
+            isProcessingUploadedPhoto = false
+            uploadedPhotoIsReady = false
+            scanner.stop()
+        }
+    }
+
+    private var preflightPage: some View {
         EntryOnboardingPageContainer(
-            title: hasStartedScan ? "Scan your head" : "Choose your face scan",
-            subtitle: hasStartedScan
-                ? "Use the front camera and slowly turn left, then right. AIScend uses Apple on-device face detection for this calibration."
-                : "Upload a clear front-facing image or start the guided head scan."
+            title: "Start your head scan",
+            subtitle: "Use the guided camera scan first. If you already have a clear front-facing photo, upload it underneath."
         ) {
             VStack(spacing: 20) {
-                if hasStartedScan {
-                    scanExperience
-                } else {
-                    preflightChoice
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-            }
-            .animation(.spring(response: 0.46, dampingFraction: 0.86), value: hasStartedScan)
-            .onChange(of: selectedPhotoItem) { _, item in
-                guard let item else {
-                    return
-                }
-
-                Task {
-                    await importUploadedPhoto(from: item)
-                }
-            }
-            .onDisappear {
-                scanner.stop()
+                preflightChoice
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
     }
@@ -66,58 +87,28 @@ struct EntryFaceScanOnboardingPage: View {
                         )
                     )
 
-                if let uploadedPreview {
-                    Image(uiImage: uploadedPreview)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-                        .overlay {
-                            LinearGradient(
-                                colors: [
-                                    .clear,
-                                    Color.black.opacity(0.58)
-                                ],
-                                startPoint: .center,
-                                endPoint: .bottom
-                            )
-                        }
-                        .overlay(alignment: .bottomLeading) {
-                            HStack(spacing: 10) {
-                                Image(systemName: "checkmark.seal.fill")
-                                    .font(.system(size: 20, weight: .bold))
-                                    .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                VStack(spacing: 18) {
+                    Image(systemName: "faceid")
+                        .font(.system(size: 58, weight: .bold))
+                        .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                        .frame(width: 108, height: 108)
+                        .background(Circle().fill(EntryOnboardingStyle.purple.opacity(0.16)))
+                        .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
 
-                                Text("Image ready")
-                                    .font(.system(size: 20, weight: .heavy, design: .rounded))
-                                    .foregroundStyle(.white)
-                            }
-                            .padding(18)
-                        }
-                } else {
-                    VStack(spacing: 18) {
-                        Image(systemName: "faceid")
-                            .font(.system(size: 58, weight: .bold))
-                            .foregroundStyle(EntryOnboardingStyle.purpleSoft)
-                            .frame(width: 108, height: 108)
-                            .background(Circle().fill(EntryOnboardingStyle.purple.opacity(0.16)))
-                            .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
+                    VStack(spacing: 10) {
+                        Text("Head scan")
+                            .font(.system(size: 24, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white)
 
-                        VStack(spacing: 10) {
-                            Text("Face setup")
-                                .font(.system(size: 24, weight: .heavy, design: .rounded))
-                                .foregroundStyle(.white)
-
-                            Text("Camera guidance runs on device. Uploaded images stay in this onboarding handoff.")
-                                .font(.system(size: 16, weight: .semibold, design: .rounded))
-                                .foregroundStyle(EntryOnboardingStyle.mutedText)
-                                .multilineTextAlignment(.center)
-                                .lineSpacing(3)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                        Text("Camera guidance runs on device and keeps your face centered for the routine build.")
+                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                            .foregroundStyle(EntryOnboardingStyle.mutedText)
+                            .multilineTextAlignment(.center)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(24)
                 }
+                .padding(24)
             }
             .frame(height: 286)
             .overlay(
@@ -126,27 +117,6 @@ struct EntryFaceScanOnboardingPage: View {
             )
 
             VStack(spacing: 12) {
-                uploadPhotoButton(
-                    title: uploadedPreview == nil ? "Upload image" : "Replace image",
-                    symbol: "photo.on.rectangle.angled",
-                    isPrimary: uploadedPreview == nil
-                )
-
-                if uploadedPreview != nil {
-                    Button {
-                        EntryOnboardingHaptics.success()
-                        onComplete()
-                    } label: {
-                        EntryOnboardingPrimaryButtonLabel(
-                            title: "Use uploaded image",
-                            isActive: true,
-                            progress: 0.94
-                        )
-                    }
-                    .buttonStyle(EntryOnboardingTactileButtonStyle())
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-
                 Button {
                     EntryOnboardingHaptics.advance()
                     withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
@@ -162,6 +132,12 @@ struct EntryFaceScanOnboardingPage: View {
                     )
                 }
                 .buttonStyle(EntryOnboardingTactileButtonStyle())
+
+                uploadPhotoButton(
+                    title: "Upload photo instead",
+                    symbol: "photo.on.rectangle.angled",
+                    isPrimary: false
+                )
 
                 if isImportingPhoto {
                     HStack(spacing: 10) {
@@ -185,64 +161,323 @@ struct EntryFaceScanOnboardingPage: View {
         }
     }
 
-    private var scanExperience: some View {
-        VStack(spacing: 18) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 30, style: .continuous)
-                    .fill(Color.black.opacity(0.62))
+    private var uploadedPhotoProcessingExperience: some View {
+        GeometryReader { geometry in
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Processing photo")
+                        .font(.system(size: 32, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .minimumScaleFactor(0.82)
 
-                if scanner.status == .scanning || scanner.status == .complete {
-                    EntryHeadScanCameraPreview(session: scanner.session)
-                        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-                        .overlay(cameraOverlay)
-                } else {
-                    scanPlaceholder
+                    Text("AIScend is matching the uploaded frame to the head-scan format.")
+                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .foregroundStyle(EntryOnboardingStyle.mutedText)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 0)
+
+                uploadedPhotoProcessingFrame
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(3.0 / 4.0, contentMode: .fit)
+
+                EntryScanCueRow(
+                    symbol: "sparkles",
+                    title: "Reading face position, lighting, and routine baseline..."
+                )
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 14)
+            .padding(.bottom, max(geometry.safeAreaInsets.bottom, 14))
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+        }
+    }
+
+    @ViewBuilder
+    private var uploadedPhotoProcessingFrame: some View {
+        if let uploadedPreview {
+            ZStack {
+                Image(uiImage: uploadedPreview)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+
+                LinearGradient(
+                    colors: [
+                        .clear,
+                        Color.black.opacity(0.12),
+                        Color.black.opacity(0.62)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(EntryOnboardingStyle.purpleSoft.opacity(0.86), lineWidth: 3)
+                    .frame(width: 214, height: 282)
+                    .shadow(color: EntryOnboardingStyle.purple.opacity(0.34), radius: 18)
+
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                .clear,
+                                EntryOnboardingStyle.purpleSoft.opacity(0.9),
+                                .clear
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: 248, height: 5)
+                    .offset(y: scanSweep ? 132 : -132)
+
+                VStack {
+                    HStack {
+                        Image(systemName: "faceid")
+                            .font(.system(size: 20, weight: .bold))
+
+                        Text("Scanning")
+                            .font(.system(size: 16, weight: .black, design: .rounded))
+
+                        Spacer()
+                    }
+                    .foregroundStyle(.white)
+                    .padding(14)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(Color.black.opacity(0.34))
+                            .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 1))
+                    )
+                    .padding(16)
+
+                    Spacer()
                 }
             }
-            .frame(height: 420)
+            .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 30, style: .continuous)
-                    .stroke(scanner.faceIsVisible ? EntryOnboardingStyle.purpleSoft.opacity(0.7) : Color.white.opacity(0.10), lineWidth: 1)
+                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
             )
+        }
+    }
 
-            VStack(spacing: 12) {
+    private var uploadedPhotoSubmitExperience: some View {
+        GeometryReader { geometry in
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Submit your head scan")
+                        .font(.system(size: 32, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .minimumScaleFactor(0.82)
+
+                    Text("Review the uploaded frame, then submit it to generate your starter plan.")
+                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .foregroundStyle(EntryOnboardingStyle.mutedText)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 0)
+
+                uploadedPhotoSubmitFrame
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(3.0 / 4.0, contentMode: .fit)
+
                 EntryScanCueRow(
-                    symbol: scanner.faceIsVisible ? "face.smiling.fill" : "camera.viewfinder",
-                    title: scanner.guidanceText
+                    symbol: "checkmark.seal.fill",
+                    title: "Photo aligned. Submit when you are ready."
                 )
 
-                HStack(spacing: 10) {
-                    scanMarker(title: "Left", isActive: scanner.leftSideCaptured)
-                    scanMarker(title: "Face", isActive: scanner.faceIsVisible)
-                    scanMarker(title: "Right", isActive: scanner.rightSideCaptured)
-                }
-            }
+                VStack(spacing: 12) {
+                    Button {
+                        submitHeadScan()
+                    } label: {
+                        EntryOnboardingPrimaryButtonLabel(
+                            title: "Submit head scan",
+                            isActive: true,
+                            progress: 0.96
+                        )
+                    }
+                    .buttonStyle(EntryOnboardingTactileButtonStyle())
 
-            if scanner.status == .complete {
-                Button {
-                    EntryOnboardingHaptics.success()
-                    onComplete()
-                } label: {
-                    EntryOnboardingPrimaryButtonLabel(
-                        title: "Build my routine",
-                        isActive: true,
-                        progress: 0.96
+                    uploadPhotoButton(
+                        title: "Choose another photo",
+                        symbol: "photo.on.rectangle.angled",
+                        isPrimary: false
                     )
                 }
-                .buttonStyle(EntryOnboardingTactileButtonStyle())
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else if scanner.status == .denied || scanner.status == .unavailable {
-                uploadPhotoButton(
-                    title: "Upload image instead",
-                    symbol: "photo.on.rectangle.angled",
-                    isPrimary: true
-                )
+
+                Spacer(minLength: 0)
             }
+            .padding(.horizontal, 22)
+            .padding(.top, 14)
+            .padding(.bottom, max(geometry.safeAreaInsets.bottom, 14))
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+        }
+    }
+
+    @ViewBuilder
+    private var uploadedPhotoSubmitFrame: some View {
+        if let uploadedPreview {
+            ZStack {
+                Image(uiImage: uploadedPreview)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+
+                LinearGradient(
+                    colors: [
+                        .clear,
+                        Color.black.opacity(0.10),
+                        Color.black.opacity(0.58)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(EntryOnboardingStyle.purpleSoft.opacity(0.86), lineWidth: 3)
+                    .frame(width: 214, height: 282)
+                    .shadow(color: EntryOnboardingStyle.purple.opacity(0.34), radius: 18)
+
+                VStack {
+                    HStack {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 20, weight: .bold))
+
+                        Text("Ready")
+                            .font(.system(size: 16, weight: .black, design: .rounded))
+
+                        Spacer()
+                    }
+                    .foregroundStyle(.white)
+                    .padding(14)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(Color.black.opacity(0.34))
+                            .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 1))
+                    )
+                    .padding(16)
+
+                    Spacer()
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 30, style: .continuous)
+                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
+            )
+        }
+    }
+
+    private var fullScreenScanExperience: some View {
+        GeometryReader { geometry in
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Scan your head")
+                        .font(.system(size: 32, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .minimumScaleFactor(0.82)
+
+                    Text("Use the front camera and slowly turn left, then right. AIScend uses Apple on-device face detection for this calibration.")
+                        .font(.system(size: 17, weight: .semibold, design: .rounded))
+                        .foregroundStyle(EntryOnboardingStyle.mutedText)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                scanCameraFrame
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                    .frame(maxHeight: max(360, geometry.size.height * 0.58))
+
+                scanProgressControls
+
+                scanAction
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 14)
+            .padding(.bottom, max(geometry.safeAreaInsets.bottom, 14))
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
         }
         .onChange(of: scanner.status) { _, status in
             if status == .complete {
                 EntryOnboardingHaptics.success()
             }
+        }
+    }
+
+    private var scanCameraFrame: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .fill(Color.black.opacity(0.62))
+
+            if scanner.status == .scanning || scanner.status == .complete {
+                EntryHeadScanCameraPreview(session: scanner.session)
+                    .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+                    .overlay(cameraOverlay)
+            } else {
+                scanPlaceholder
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .stroke(scanner.faceIsVisible ? EntryOnboardingStyle.purpleSoft.opacity(0.7) : Color.white.opacity(0.10), lineWidth: 1)
+        )
+    }
+
+    private var scanProgressControls: some View {
+        VStack(spacing: 12) {
+            EntryScanCueRow(
+                symbol: scanner.faceIsVisible ? "face.smiling.fill" : "camera.viewfinder",
+                title: scanner.guidanceText
+            )
+
+            HStack(spacing: 10) {
+                scanMarker(title: "Left", isActive: scanner.leftSideCaptured)
+                scanMarker(title: "Face", isActive: scanner.faceIsVisible)
+                scanMarker(title: "Right", isActive: scanner.rightSideCaptured)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var scanAction: some View {
+        if scanner.status == .complete {
+            Button {
+                submitHeadScan()
+            } label: {
+                EntryOnboardingPrimaryButtonLabel(
+                    title: "Submit head scan",
+                    isActive: true,
+                    progress: 0.96
+                )
+            }
+            .buttonStyle(EntryOnboardingTactileButtonStyle())
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if scanner.status == .denied || scanner.status == .unavailable {
+            uploadPhotoButton(
+                title: "Upload photo instead",
+                symbol: "photo.on.rectangle.angled",
+                isPrimary: true
+            )
+        } else {
+            uploadPhotoButton(
+                title: "Upload photo instead",
+                symbol: "photo.on.rectangle.angled",
+                isPrimary: false
+            )
         }
     }
 
@@ -378,6 +613,7 @@ struct EntryFaceScanOnboardingPage: View {
     private func importUploadedPhoto(from item: PhotosPickerItem) async {
         await MainActor.run {
             isImportingPhoto = true
+            uploadedPhotoIsReady = false
             importErrorMessage = nil
         }
 
@@ -393,7 +629,10 @@ struct EntryFaceScanOnboardingPage: View {
                 uploadedPreview = image
                 selectedPhotoItem = nil
                 isImportingPhoto = false
+                uploadedPhotoIsReady = false
+                scanner.stop()
                 EntryOnboardingHaptics.success()
+                beginUploadedPhotoProcessing()
             }
         } catch {
             await MainActor.run {
@@ -403,6 +642,46 @@ struct EntryFaceScanOnboardingPage: View {
                 EntryOnboardingHaptics.warning()
             }
         }
+    }
+
+    private func beginUploadedPhotoProcessing() {
+        uploadedProcessingTask?.cancel()
+        scanner.stop()
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+            hasStartedScan = false
+            isProcessingUploadedPhoto = true
+            uploadedPhotoIsReady = false
+        }
+        startSweep()
+
+        uploadedProcessingTask = Task {
+            do {
+                try await Task.sleep(nanoseconds: 2_200_000_000)
+            } catch {
+                return
+            }
+
+            await MainActor.run {
+                guard isProcessingUploadedPhoto, !Task.isCancelled else {
+                    return
+                }
+
+                uploadedProcessingTask = nil
+                EntryOnboardingHaptics.success()
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+                    isProcessingUploadedPhoto = false
+                    uploadedPhotoIsReady = true
+                }
+            }
+        }
+    }
+
+    private func submitHeadScan() {
+        uploadedProcessingTask?.cancel()
+        uploadedProcessingTask = nil
+        scanner.stop()
+        EntryOnboardingHaptics.success()
+        onComplete()
     }
 }
 

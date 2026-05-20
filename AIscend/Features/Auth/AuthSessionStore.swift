@@ -105,6 +105,8 @@ final class AuthSessionStore {
     #endif
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments) {
+        FirebaseBootstrapper.configure()
+
         if arguments.contains("--uitest-force-signed-in") {
             phase = .signedIn
             user = SessionUser(
@@ -381,6 +383,11 @@ final class AuthSessionStore {
             Task { @MainActor in
                 self.user = firebaseUser.map(SessionUser.init(firebaseUser:))
                 self.phase = firebaseUser == nil ? .signedOut : .signedIn
+                AIScendPaywallAnalytics.setUserID(firebaseUser?.uid)
+                AIScendPaywallAnalytics.track(
+                    "auth_state_changed",
+                    params: ["signed_in": firebaseUser != nil]
+                )
             }
         }
         #else
@@ -547,7 +554,7 @@ final class AuthSessionStore {
                 continue
             }
 
-            for field in ["email", "ownerEmail", "emailLowercased"] {
+            for field in ["email", "email_lower", "emailLower", "ownerEmail", "emailLowercased"] {
                 if let snapshot = try? await getDocuments(collection.whereField(field, isEqualTo: normalizedEmail)) {
                     snapshot.documents.forEach { collect($0.reference) }
                 }
@@ -646,7 +653,7 @@ final class AuthSessionStore {
                 var random: UInt8 = 0
                 let errorCode = SecRandomCopyBytes(kSecRandomDefault, 1, &random)
                 if errorCode != errSecSuccess {
-                    fatalError("Unable to generate nonce. SecRandomCopyBytes failed with OSStatus \(errorCode)")
+                    random = UInt8.random(in: 0...UInt8.max)
                 }
                 return random
             }

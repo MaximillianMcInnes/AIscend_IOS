@@ -12,6 +12,22 @@ import UIKit
 
 enum ScanPhotoLayout {
     static let portraitAspectRatio: CGFloat = 3.0 / 4.0
+
+    static func displayAspectRatio(for image: UIImage?) -> CGFloat {
+        guard let image else {
+            return portraitAspectRatio
+        }
+
+        return displayAspectRatio(width: image.size.width, height: image.size.height)
+    }
+
+    static func displayAspectRatio(width: CGFloat, height: CGFloat) -> CGFloat {
+        guard width > 0, height > 0 else {
+            return portraitAspectRatio
+        }
+
+        return min(max(width / height, 0.58), 1.28)
+    }
 }
 
 enum ScanCaptureGuide: Equatable {
@@ -133,28 +149,99 @@ struct ScanPhotoSource {
 extension UIImage {
     static func aiscendPreparedScanImage(
         from data: Data,
-        compressionQuality: CGFloat = 0.88
+        maxPixelDimension: CGFloat = 2_000,
+        maxByteCount: Int = 3_500_000,
+        compressionQuality: CGFloat = 0.86
     ) async -> (image: UIImage, data: Data)? {
         await Task.detached(priority: .userInitiated) {
             guard let image = UIImage(data: data) else {
                 return nil
             }
 
-            return image.aiscendPreparedScanImage(compressionQuality: compressionQuality)
+            return image.aiscendPreparedScanImage(
+                maxPixelDimension: maxPixelDimension,
+                maxByteCount: maxByteCount,
+                compressionQuality: compressionQuality
+            )
         }.value
     }
 
     func aiscendPreparedScanImage(
-        compressionQuality: CGFloat = 0.88
+        maxPixelDimension: CGFloat = 2_000,
+        maxByteCount: Int = 3_500_000,
+        compressionQuality: CGFloat = 0.86
     ) -> (image: UIImage, data: Data)? {
-        // Performance: crop and JPEG encode camera photos away from SwiftUI state updates.
-        // Large picker images otherwise create visible stalls just before the preview appears.
-        let scanImage = aiscendCroppedToScanPortrait()
-        guard let compressedData = scanImage.jpegData(compressionQuality: compressionQuality) else {
+        // Performance: normalize/resize camera photos away from SwiftUI state updates.
+        // Preserve the user's framing so heads and hair are not cropped before analysis.
+        var currentMaxDimension = maxPixelDimension
+        var bestImage = aiscendResizedForScanUpload(maxPixelDimension: currentMaxDimension)
+        var bestData: Data?
+
+        let qualitySteps: [CGFloat] = [
+            compressionQuality,
+            0.82,
+            0.76,
+            0.70,
+            0.64,
+            0.58
+        ]
+
+        for _ in 0..<3 {
+            let candidateImage = aiscendResizedForScanUpload(maxPixelDimension: currentMaxDimension)
+            bestImage = candidateImage
+
+            for quality in qualitySteps {
+                guard let data = candidateImage.jpegData(compressionQuality: quality) else {
+                    continue
+                }
+
+                bestData = data
+
+                if data.count <= maxByteCount {
+                    #if DEBUG
+                    print("AIScend scan image prepared: \(Int(candidateImage.size.width))x\(Int(candidateImage.size.height)), \(data.count) bytes, quality \(quality)")
+                    #endif
+                    return (candidateImage, data)
+                }
+            }
+
+            currentMaxDimension = max(1_200, currentMaxDimension * 0.82)
+        }
+
+        guard let bestData else {
             return nil
         }
 
-        return (scanImage, compressedData)
+        #if DEBUG
+        print("AIScend scan image prepared above target size: \(Int(bestImage.size.width))x\(Int(bestImage.size.height)), \(bestData.count) bytes")
+        #endif
+        return (bestImage, bestData)
+    }
+
+    func aiscendResizedForScanUpload(maxPixelDimension: CGFloat = 1_600) -> UIImage {
+        let normalizedImage = aiscendNormalizedOrientation()
+
+        guard maxPixelDimension > 0 else {
+            return normalizedImage
+        }
+
+        let largestSide = max(normalizedImage.size.width, normalizedImage.size.height)
+        guard largestSide > maxPixelDimension else {
+            return normalizedImage
+        }
+
+        let scaleFactor = maxPixelDimension / largestSide
+        let targetSize = CGSize(
+            width: max(1, normalizedImage.size.width * scaleFactor),
+            height: max(1, normalizedImage.size.height * scaleFactor)
+        )
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+
+        return UIGraphicsImageRenderer(size: targetSize, format: format).image { _ in
+            normalizedImage.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
     }
 
     func aiscendCroppedToScanPortrait(

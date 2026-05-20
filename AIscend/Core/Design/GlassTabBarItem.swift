@@ -36,6 +36,7 @@ struct GlassTabBarItem: View {
                         ? AnyShapeStyle(MainTabBarStyle.accent)
                         : AnyShapeStyle(MainTabBarStyle.iconIdle)
                     )
+                    .scaleEffect(isSelected ? 1.08 : 1)
 
                 Text(label(for: tab))
                     .font(.system(size: 11, weight: .medium))
@@ -111,6 +112,7 @@ struct GlassTabBarItem: View {
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
         }
         .frame(width: 56, height: 56)
+        .scaleEffect(isSelected ? 1.04 : 1)
         .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(isSelected ? 0.42 : 0.26), radius: isSelected ? 24 : 18, x: 0, y: 0)
         .shadow(color: AIscendTheme.Colors.accentGlow.opacity(isSelected ? 0.24 : 0.12), radius: isSelected ? 32 : 20, x: 0, y: 10)
         .frame(maxWidth: .infinity)

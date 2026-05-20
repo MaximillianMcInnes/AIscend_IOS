@@ -21,7 +21,7 @@ struct EntrySlideshowOnboardingView: View {
             id: 0,
             imageName: "onboarding-slide-1",
             title: "Predict your score",
-            subtitle: "Input your details to discover your facial potential"
+            subtitle: "Start with a facial harmony estimate"
         ),
         EntrySlideshowPage(
             id: 1,

@@ -50,10 +50,15 @@ struct FeatureResultsPage: View {
                         Text("Jaw detail, side profile analysis, and the deeper eye-area interpretation unlock once the report moves beyond preview mode.")
                             .aiscendTextStyle(.body)
 
-                        Button(action: onUpgrade) {
+                        Button {
+                            print("Unlock Premium tapped")
+                            onUpgrade()
+                        } label: {
                             AIscendButtonLabel(title: "Unlock Premium", leadingSymbol: "sparkles")
                         }
                         .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                        .contentShape(Rectangle())
+                        .accessibilityIdentifier("feature-results-unlock-premium-button")
                     }
                 }
             }

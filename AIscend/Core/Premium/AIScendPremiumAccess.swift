@@ -26,6 +26,10 @@ enum AIScendPremiumFeature: String, CaseIterable, Identifiable {
     case previousScanHistory
     case aiRoadmap
     case dailyPhotoProgress
+    case dailyRoutineAdvanced
+    case routineSkinCare
+    case routineWeekly
+    case routineLeaderboard
     case nutritionStrategy
     case chatQuota
 
@@ -40,6 +44,10 @@ enum AIScendPremiumFeature: String, CaseIterable, Identifiable {
              .previousScanHistory,
              .aiRoadmap,
              .dailyPhotoProgress,
+             .dailyRoutineAdvanced,
+             .routineSkinCare,
+             .routineWeekly,
+             .routineLeaderboard,
              .nutritionStrategy,
              .chatQuota:
             true
@@ -56,6 +64,10 @@ enum AIScendPremiumFeature: String, CaseIterable, Identifiable {
              .glowUpProgress,
              .aiRoadmap,
              .dailyPhotoProgress,
+             .dailyRoutineAdvanced,
+             .routineSkinCare,
+             .routineWeekly,
+             .routineLeaderboard,
              .nutritionStrategy:
             .progress
         case .chatQuota:
@@ -65,12 +77,12 @@ enum AIScendPremiumFeature: String, CaseIterable, Identifiable {
 
     var paywallOffer: AIScendPremiumPaywallOffer {
         switch self {
-        case .lockedScanDiagnostics, .scanTransformation, .glowUpRoutine, .glowUpProgress, .previousScanHistory, .aiRoadmap, .dailyPhotoProgress, .nutritionStrategy, .chatQuota:
+        case .lockedScanDiagnostics, .scanTransformation, .glowUpRoutine, .glowUpProgress, .previousScanHistory, .aiRoadmap, .dailyPhotoProgress, .dailyRoutineAdvanced, .routineSkinCare, .routineWeekly, .routineLeaderboard, .nutritionStrategy, .chatQuota:
             .threeDayTrial
         }
     }
 
-    var superwallPlacement: String {
+    var paywallPlacement: String {
         switch self {
         case .chatQuota:
             return "chat_limit_reached"
@@ -78,6 +90,14 @@ enum AIScendPremiumFeature: String, CaseIterable, Identifiable {
             return "scan_results_premium_gate"
         case .previousScanHistory:
             return "previous_scan_locked"
+        case .routineSkinCare:
+            return "routine_skin_care_locked"
+        case .routineWeekly:
+            return "routine_weekly_locked"
+        case .routineLeaderboard:
+            return "routine_leaderboard_locked"
+        case .dailyRoutineAdvanced:
+            return "daily_routine_advanced_locked"
         default:
             break
         }

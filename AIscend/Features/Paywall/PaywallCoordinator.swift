@@ -115,6 +115,17 @@ struct PaywallPresentation: Identifiable, Hashable, Sendable {
     let id = UUID()
     let variant: PaywallVariant
     let isDismissable: Bool
+    let baseplate: AIScendPremiumPaywallBaseplate
+
+    init(
+        variant: PaywallVariant,
+        isDismissable: Bool,
+        baseplate: AIScendPremiumPaywallBaseplate = .random()
+    ) {
+        self.variant = variant
+        self.isDismissable = isDismissable
+        self.baseplate = baseplate
+    }
 }
 
 @MainActor

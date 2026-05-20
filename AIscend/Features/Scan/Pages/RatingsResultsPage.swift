@@ -12,6 +12,8 @@ struct RatingsResultsPage: View {
     let subtitle: String
     let result: PersistedScanRecord?
     let scoreCards: [ResultsMetricCardModel]
+    var showsOnlyOverallScore: Bool = false
+    var continueTitle: String = "Continue to Placement"
     let onShare: () -> Void
     let onContinue: () -> Void
 
@@ -38,7 +40,7 @@ struct RatingsResultsPage: View {
                 ResultsOverviewScoreGrid(items: overviewScores)
 
                 ResultsNextButton(
-                    title: "Continue to Placement",
+                    title: continueTitle,
                     action: onContinue
                 )
             }
@@ -47,6 +49,13 @@ struct RatingsResultsPage: View {
 
     private var overviewScores: [ResultsOverviewScoreItem] {
         let fallback = result?.overallScore ?? 72
+        if showsOnlyOverallScore {
+            return [
+                ResultsOverviewScoreItem(title: "Overall", value: result?.overallScore ?? fallback),
+                ResultsOverviewScoreItem(title: "Eyes", value: result?.payload.scores.eyes ?? max(fallback - 3, 0))
+            ]
+        }
+
         return [
             ResultsOverviewScoreItem(title: "Overall", value: result?.overallScore ?? fallback),
             ResultsOverviewScoreItem(title: "Potential", value: result?.potentialScore ?? min(fallback + 6, 99)),
@@ -134,18 +143,29 @@ private struct ResultsBrandPill: View {
 }
 
 private struct ResultsOverviewScoreGrid: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let items: [ResultsOverviewScoreItem]
+    @State private var appeared = false
 
     private let columns = [
-        GridItem(.flexible(), spacing: AIscendTheme.Spacing.small),
-        GridItem(.flexible(), spacing: AIscendTheme.Spacing.small)
+        GridItem(.adaptive(minimum: 148), spacing: AIscendTheme.Spacing.small)
     ]
 
     var body: some View {
         LazyVGrid(columns: columns, spacing: AIscendTheme.Spacing.small) {
-            ForEach(items) { item in
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                 ResultsOverviewScoreTile(item: item)
+                    .opacity(appeared ? 1 : 0)
+                    .offset(y: reduceMotion ? 0 : (appeared ? 0 : 12))
+                    .animation(
+                        reduceMotion ? nil : .easeOut(duration: 0.26).delay(Double(index) * 0.04),
+                        value: appeared
+                    )
             }
+        }
+        .onAppear {
+            appeared = true
         }
     }
 }
@@ -168,20 +188,50 @@ private struct ResultsOverviewScoreTile: View {
     let item: ResultsOverviewScoreItem
 
     var body: some View {
-        VStack(spacing: AIscendTheme.Spacing.small) {
-            Text(item.title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.76)
-
+        HStack(spacing: AIscendTheme.Spacing.small) {
             ResultsScoreRing(
                 value: item.clampedValue,
-                text: item.displayValue
+                text: item.displayValue,
+                size: 58,
+                lineWidth: 7
             )
+
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                Text(item.title)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.76)
+
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule(style: .continuous)
+                            .fill(Color.white.opacity(0.10))
+
+                        Capsule(style: .continuous)
+                            .fill(
+                                LinearGradient(
+                                    colors: [
+                                        AIscendTheme.Colors.accentMint,
+                                        AIscendTheme.Colors.accentGlow
+                                    ],
+                                    startPoint: .leading,
+                                    endPoint: .trailing
+                                )
+                            )
+                            .frame(width: max(8, geometry.size.width * CGFloat(item.clampedValue / 100)))
+                    }
+                }
+                .frame(height: 7)
+
+                Text(scoreDescriptor)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.74)
+            }
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, AIscendTheme.Spacing.small)
-        .padding(.vertical, AIscendTheme.Spacing.medium)
+        .frame(minHeight: 86)
+        .padding(AIscendTheme.Spacing.small)
         .background(
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .fill(
@@ -203,11 +253,26 @@ private struct ResultsOverviewScoreTile: View {
         )
         .shadow(color: Color.black.opacity(0.18), radius: 16, x: 0, y: 10)
     }
+
+    private var scoreDescriptor: String {
+        switch item.clampedValue {
+        case 86...:
+            "High signal"
+        case 70..<86:
+            "Strong base"
+        case 50..<70:
+            "Buildable"
+        default:
+            "Needs focus"
+        }
+    }
 }
 
 private struct ResultsScoreRing: View {
     let value: Double
     let text: String
+    var size: CGFloat = 94
+    var lineWidth: CGFloat = 12
 
     private var progress: Double {
         min(max(value / 100, 0), 1)
@@ -216,7 +281,7 @@ private struct ResultsScoreRing: View {
     var body: some View {
         ZStack {
             Circle()
-                .stroke(Color.white.opacity(0.12), lineWidth: 12)
+                .stroke(Color.white.opacity(0.12), lineWidth: lineWidth)
 
             Circle()
                 .trim(from: 0, to: progress)
@@ -230,24 +295,26 @@ private struct ResultsScoreRing: View {
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     ),
-                    style: StrokeStyle(lineWidth: 12, lineCap: .round)
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
                 .shadow(color: AIscendTheme.Colors.success.opacity(0.40), radius: 10, x: 0, y: 0)
 
             VStack(spacing: 2) {
                 Text(text)
-                    .font(.system(size: 26, weight: .black, design: .default))
+                    .font(.system(size: size > 70 ? 26 : 19, weight: .black, design: .default))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
                     .monospacedDigit()
                     .lineLimit(1)
                     .minimumScaleFactor(0.74)
 
-                Text("/100")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    .monospacedDigit()
+                if size > 70 {
+                    Text("/100")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                        .monospacedDigit()
+                }
             }
         }
-        .frame(width: 94, height: 94)
+        .frame(width: size, height: size)
     }
 }

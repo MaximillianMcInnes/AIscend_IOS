@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>FIREBASE_ANALYTICS_COLLECTION_ENABLED</key>
+	<true/>
+	<key>FirebaseAppDelegateProxyEnabled</key>
+	<false/>
 	<key>API_BASE_URL</key>
 	<string>$(API_BASE_URL)</string>
 	<key>RAG_BASE_URL</key>
@@ -14,6 +18,10 @@
 	<string>$(AISCEND_RAG_BASE_URL)</string>
 	<key>AISCEND_SCAN_ANALYZE_PATH</key>
 	<string>$(AISCEND_SCAN_ANALYZE_PATH)</string>
+	<key>AISCEND_FREE_MONTHLY_CHAT_LIMIT</key>
+	<string>$(AISCEND_FREE_MONTHLY_CHAT_LIMIT)</string>
+	<key>AISCEND_VERIFY_APPLE_SUBSCRIPTION_URL</key>
+	<string>$(AISCEND_VERIFY_APPLE_SUBSCRIPTION_URL)</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

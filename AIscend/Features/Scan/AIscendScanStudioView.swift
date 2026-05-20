@@ -113,10 +113,15 @@ struct AIscendScanStudioView: View {
             AIscendNewScanStudioPage(
                 selection: $selectedTab,
                 snapshot: snapshot,
+                isUserPremium: isPremium,
+                onPremiumUpsell: {
+                    AIscendHaptics.warning()
+                    onRequestPremiumFeature(.scanTransformation, "scan_preflight_premium_push")
+                },
                 onStartNewScan: {
                     guard premiumAccessManager.canStartScan() else {
-                        UINotificationFeedbackGenerator().notificationOccurred(.warning)
-                        AIScendSuperwallAnalytics.track(
+                        AIscendHaptics.warning()
+                        AIScendPaywallAnalytics.track(
                             "scan_limit_reached",
                             params: ["access_plan": "free"]
                         )
@@ -124,6 +129,7 @@ struct AIscendScanStudioView: View {
                         return
                     }
 
+                    AIscendHaptics.softImpact()
                     showScanFlow = true
                 }
             )
@@ -132,11 +138,12 @@ struct AIscendScanStudioView: View {
                 selection: $selectedTab,
                 snapshot: snapshot,
                 session: session,
+                isUserPremium: isPremium,
                 onOpenGlowUpTracker: onOpenGlowUpTracker,
                 onOpenScanRecord: { record in
                     guard isPremium else {
-                        UINotificationFeedbackGenerator().notificationOccurred(.warning)
-                        AIScendSuperwallAnalytics.track(
+                        AIscendHaptics.warning()
+                        AIScendPaywallAnalytics.track(
                             "previous_scan_locked",
                             params: ["access_plan": "free"]
                         )
@@ -333,6 +340,8 @@ private struct ScanStudioModeToggle: View {
 private struct AIscendNewScanStudioPage: View {
     @Binding var selection: ScanStudioTab
     let snapshot: DashboardSnapshot
+    let isUserPremium: Bool
+    let onPremiumUpsell: () -> Void
     let onStartNewScan: () -> Void
 
     var body: some View {
@@ -342,6 +351,8 @@ private struct AIscendNewScanStudioPage: View {
                 ScanStudioModeToggle(selection: $selection)
                 AIscendNewScanTabView(
                     snapshot: snapshot,
+                    isUserPremium: isUserPremium,
+                    onPremiumUpsell: onPremiumUpsell,
                     onStartNewScan: onStartNewScan
                 )
             }
@@ -359,6 +370,7 @@ private struct AIscendPreviousScansStudioPage: View {
     @Binding var selection: ScanStudioTab
     let snapshot: DashboardSnapshot
     let session: AuthSessionStore
+    let isUserPremium: Bool
     let onOpenGlowUpTracker: () -> Void
     let onOpenScanRecord: (PersistedScanRecord) -> Void
 
@@ -371,6 +383,7 @@ private struct AIscendPreviousScansStudioPage: View {
                 AIscendPreviousScansTabView(
                     session: session,
                     embedded: true,
+                    isUserPremium: isUserPremium,
                     onOpenScanRecord: onOpenScanRecord
                 )
             }
@@ -439,50 +452,109 @@ private struct GlowUpTrackerArchiveEntryCard: View {
 
 private struct AIscendNewScanTabView: View {
     let snapshot: DashboardSnapshot
+    let isUserPremium: Bool
+    let onPremiumUpsell: () -> Void
     let onStartNewScan: () -> Void
 
     var body: some View {
-        DashboardGlassCard(tone: .hero) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                    ScanStudioBadge(title: "Capture Flow", symbol: "camera.metering.center.weighted")
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+            if !isUserPremium {
+                preScanPremiumPush
+            }
 
-                    Text("New Scan")
-                        .aiscendTextStyle(.sectionTitle)
+            DashboardGlassCard(tone: .hero) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                        ScanStudioBadge(title: "Capture Flow", symbol: "camera.metering.center.weighted")
 
-                    Text("Take or choose a front photo, then a side photo, then send both to the scan engine.")
-                        .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                        Text("New Scan")
+                            .aiscendTextStyle(.sectionTitle)
+
+                        Text("Take or choose a front photo, then a side photo, then send both to the scan engine.")
+                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                    }
+
+                    HStack(spacing: AIscendTheme.Spacing.small) {
+                        scanInfoPill(
+                            title: "Scans",
+                            value: "\(snapshot.scans.count)"
+                        )
+
+                        scanInfoPill(
+                            title: "Current",
+                            value: "\(snapshot.score)"
+                        )
+                    }
+
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                        scanChecklistRow(title: "Front photo", detail: "Neutral expression, camera straight on.")
+                        scanChecklistRow(title: "Side photo", detail: "Clear profile with clean jaw and neck line.")
+                        scanChecklistRow(title: "Send to engine", detail: "AIScend packages both shots into a fresh result.")
+                    }
+
+                    Button(action: onStartNewScan) {
+                        AIscendButtonLabel(
+                            title: "Start New Scan",
+                            leadingSymbol: "camera.aperture"
+                        )
+                    }
+                    .buttonStyle(AIscendButtonStyle(variant: .primary))
                 }
-
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    scanInfoPill(
-                        title: "Scans",
-                        value: "\(snapshot.scans.count)"
-                    )
-
-                    scanInfoPill(
-                        title: "Current",
-                        value: "\(snapshot.score)"
-                    )
-                }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    scanChecklistRow(title: "Front photo", detail: "Neutral expression, camera straight on.")
-                    scanChecklistRow(title: "Side photo", detail: "Clear profile with clean jaw and neck line.")
-                    scanChecklistRow(title: "Send to engine", detail: "AIScend packages both shots into a fresh result.")
-                }
-
-                Button(action: onStartNewScan) {
-                    AIscendButtonLabel(
-                        title: "Start New Scan",
-                        leadingSymbol: "camera.aperture"
-                    )
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("scan-studio-new-scan-root")
+    }
+
+    private var preScanPremiumPush: some View {
+        Button(action: onPremiumUpsell) {
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
+                AIscendIconOrb(symbol: "crown.fill", accent: .dawn, size: 52)
+
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                    AIscendBadge(
+                        title: "AIScend Premium",
+                        symbol: "sparkles",
+                        style: .accent
+                    )
+
+                    Text("Unlock a better scan with AIScend Premium")
+                        .aiscendTextStyle(.cardTitle)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text("Premium opens the deeper scan breakdown, stronger result pages, and smarter progress tools after capture.")
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: AIscendTheme.Spacing.small)
+
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+            }
+            .padding(AIscendTheme.Spacing.mediumLarge)
+            .background(
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                AIscendTheme.Colors.surfaceGlass.opacity(0.94),
+                                AIscendTheme.Colors.accentDeep.opacity(0.34),
+                                AIscendTheme.Colors.cardGradientEnd.opacity(0.98)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
+                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.28), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Unlock a better scan with AIScend Premium")
     }
 
     private func scanInfoPill(title: String, value: String) -> some View {
@@ -526,12 +598,14 @@ private struct AIscendNewScanTabView: View {
 private struct AIscendPreviousScansTabView: View {
     let session: AuthSessionStore
     var embedded: Bool = false
+    var isUserPremium: Bool = false
     let onOpenScanRecord: (PersistedScanRecord) -> Void
 
     var body: some View {
         AIscendPreviousScansView(
             session: session,
             embedded: embedded,
+            isUserPremium: isUserPremium,
             onOpenScanRecord: onOpenScanRecord
         )
         .accessibilityElement(children: .contain)

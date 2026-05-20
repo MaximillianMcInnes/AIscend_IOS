@@ -205,7 +205,7 @@ struct DrinkSearchView: View {
             lastLoggedDrinkID = drink.id
         }
 
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        AIscendHaptics.selection()
         resetLoggedState(for: drink.id)
     }
 
@@ -486,6 +486,7 @@ struct DrinkAmountPicker: View {
                 HStack(spacing: AIscendTheme.Spacing.xSmall) {
                     ForEach(presetAmounts, id: \.self) { amount in
                         Button {
+                            AIscendHaptics.selection()
                             amountMl = amount
                         } label: {
                             Text("\(amount)ml")
@@ -510,7 +511,15 @@ struct DrinkAmountPicker: View {
     }
 
     private func amountButton(symbol: String, disabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            guard !disabled else {
+                AIscendHaptics.warning()
+                return
+            }
+
+            AIscendHaptics.selection()
+            action()
+        } label: {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(disabled ? AIscendTheme.Colors.textMuted : AIscendTheme.Colors.textPrimary)
@@ -518,7 +527,6 @@ struct DrinkAmountPicker: View {
                 .background(Circle().fill(AIscendTheme.Colors.surfaceHighlight.opacity(disabled ? 0.38 : 0.82)))
         }
         .buttonStyle(.plain)
-        .disabled(disabled)
     }
 }
 

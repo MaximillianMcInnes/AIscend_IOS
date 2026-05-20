@@ -323,6 +323,7 @@ private struct AIscendPanelModifier: ViewModifier {
 
 struct AIscendButtonStyle: ButtonStyle {
     let variant: AIscendButtonVariant
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
@@ -353,9 +354,23 @@ struct AIscendButtonStyle: ButtonStyle {
                     .stroke(variant.border, lineWidth: AIscendTheme.Stroke.thin)
             )
             .shadow(color: variant.glow, radius: 20, x: 0, y: 12)
-            .opacity(configuration.isPressed ? 0.94 : 1)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .animation(AIscendTheme.Motion.press, value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.96 : 1)
+            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.97 : 1))
+            .animation(reduceMotion ? nil : AIscendTheme.Motion.press, value: configuration.isPressed)
+    }
+}
+
+struct PressableScaleButtonStyle: ButtonStyle {
+    var pressedScale: CGFloat = 0.97
+    var pressedOpacity: Double = 0.96
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? pressedOpacity : 1)
+            .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? pressedScale : 1))
+            .animation(reduceMotion ? nil : AIscendTheme.Motion.press, value: configuration.isPressed)
     }
 }
 
@@ -488,7 +503,7 @@ struct AIscendBrandMark: View {
                     emblem(size: emblemSize)
 
                     VStack(alignment: alignment, spacing: AIscendTheme.Spacing.xxSmall) {
-                        Text("AIScend")
+                        Text("AIscend")
                             .font(.system(size: max(18, size * 0.34), weight: .bold, design: .default))
                             .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
@@ -503,7 +518,7 @@ struct AIscendBrandMark: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("AIScend")
+        .accessibilityLabel("AIscend")
     }
 
     private func emblem(size: CGFloat) -> some View {
@@ -534,23 +549,10 @@ struct AIscendBrandMark: View {
                         )
                 )
 
-            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
-                .fill(AIscendTheme.Colors.accentPrimary.opacity(0.18))
-                .blur(radius: size * 0.22)
-                .padding(size * 0.18)
-
-            Text("AI")
-                .font(.system(size: size * 0.36, weight: .black, design: .rounded))
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [
-                            AIscendTheme.Colors.textPrimary,
-                            AIscendTheme.Colors.accentGlow
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+            Image("BrandMark")
+                .resizable()
+                .scaledToFit()
+                .padding(size * 0.09)
         }
         .frame(width: size, height: size)
         .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.24), radius: size * 0.22, x: 0, y: size * 0.08)

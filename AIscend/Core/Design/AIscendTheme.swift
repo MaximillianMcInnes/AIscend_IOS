@@ -10,9 +10,10 @@ import UIKit
 
 enum AIscendTheme {
     enum Colors {
-        static let appBackground = Color(hex: "0D0F14")
-        static let secondaryBackground = Color(hex: "12131D")
-        static let tertiaryBackground = Color(hex: "161822")
+        static let appBackground = Color(hex: "05000E")
+        static let secondaryBackground = Color(hex: "0A0614")
+        static let tertiaryBackground = Color(hex: "120A22")
+        static let deepPurpleBlack = Color(hex: "05000E")
         static let surface = Color(hex: "151922").opacity(0.94)
         static let surfaceGlass = Color(hex: "1B2030").opacity(0.74)
         static let elevatedSurface = Color(hex: "1A1F2A").opacity(0.98)

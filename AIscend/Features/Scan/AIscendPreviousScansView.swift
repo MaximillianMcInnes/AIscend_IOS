@@ -12,6 +12,7 @@ import FirebaseFirestore
 struct AIscendPreviousScansView: View {
     let session: AuthSessionStore
     var embedded: Bool = false
+    var isUserPremium: Bool = false
     var onOpenScanRecord: (PersistedScanRecord) -> Void = { _ in }
 
     @StateObject private var viewModel: ScanArchiveViewModel
@@ -23,12 +24,14 @@ struct AIscendPreviousScansView: View {
     init(
         session: AuthSessionStore,
         embedded: Bool = false,
+        isUserPremium: Bool = false,
         previewItems: [ScanArchiveItem]? = nil,
         repository: ScanResultsRepositoryProtocol = ScanResultsRepository(),
         onOpenScanRecord: @escaping (PersistedScanRecord) -> Void = { _ in }
     ) {
         self.session = session
         self.embedded = embedded
+        self.isUserPremium = isUserPremium
         self.onOpenScanRecord = onOpenScanRecord
         _viewModel = StateObject(
             wrappedValue: ScanArchiveViewModel(
@@ -75,6 +78,7 @@ struct AIscendPreviousScansView: View {
             latestScanID: presentation.latestScanID,
             bestScore: presentation.bestScore,
             latestScore: presentation.latestScore,
+            isUserPremium: isUserPremium,
             onOpenScanRecord: onOpenScanRecord,
             onLoadMore: loadMoreIfNeeded(currentItem:)
         )
@@ -205,6 +209,8 @@ final class ScanArchiveViewModel: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var errorMessage: String?
 
+    private static let maxLoadedArchiveItems = 24
+
     private let previewItems: [ScanArchiveItem]?
     private let repository: ScanResultsRepositoryProtocol
 
@@ -234,7 +240,7 @@ final class ScanArchiveViewModel: ObservableObject {
         }
 
         guard let user else {
-            items = await loadLocalArchiveItems()
+            items = Array(await loadLocalArchiveItems().prefix(Self.maxLoadedArchiveItems))
             errorMessage = nil
             isLoading = false
             return
@@ -250,10 +256,10 @@ final class ScanArchiveViewModel: ObservableObject {
 
         do {
             let remoteItems = try await fetchArchive(for: user)
-            items = mergeArchiveItems(localItems, remoteItems)
+            items = Array(mergeArchiveItems(localItems, remoteItems).prefix(Self.maxLoadedArchiveItems))
             errorMessage = nil
         } catch {
-            items = localItems
+            items = Array(localItems.prefix(Self.maxLoadedArchiveItems))
             errorMessage = localItems.isEmpty ? userFacingMessage(for: error) : nil
         }
     }
@@ -373,22 +379,28 @@ final class ScanArchiveViewModel: ObservableObject {
             documentsByID[document.documentID] = document
         }
 
-        if let email = user.email?.trimmedNonEmpty?.lowercased() {
-            let emailSnapshot = try await firestore
-                .collection("Scans")
-                .whereField("email", isEqualTo: email)
-                .getDocuments()
+        if let rawEmail = user.email?.trimmedNonEmpty {
+            let emailCandidates = Set([rawEmail, rawEmail.lowercased()])
+            for field in ["email", "email_lower", "emailLower"] {
+                for email in emailCandidates {
+                    let emailSnapshot = try await firestore
+                        .collection("Scans")
+                        .whereField(field, isEqualTo: email)
+                        .getDocuments()
 
-            for document in emailSnapshot.documents {
-                documentsByID[document.documentID] = document
+                    for document in emailSnapshot.documents {
+                        documentsByID[document.documentID] = document
+                    }
+                }
             }
         }
 
-        return documentsByID.values
+        return Array(documentsByID.values
             .compactMap(ScanArchiveRecordBuilder.item(from:))
             .sorted(by: { lhs, rhs in
                 lhs.createdAt > rhs.createdAt
             })
+            .prefix(Self.maxLoadedArchiveItems))
     }
     #endif
 
@@ -418,8 +430,8 @@ private enum ScanArchiveRecordBuilder {
         let baseMeta = ScanResultMeta(
             frontUrl: stringValue(for: ["frontUrl", "frontURL", "frontImageUrl", "front_image_url"], in: object),
             sideUrl: stringValue(for: ["sideUrl", "sideURL", "sideImageUrl", "side_image_url"], in: object),
-            email: stringValue(for: ["email", "Email"], in: object),
-            type: stringValue(for: ["type", "scanType", "Scantype", "access"], in: object),
+            email: stringValue(for: ["email", "Email", "email_lower", "emailLower"], in: object),
+            type: stringValue(for: ["type", "scanType", "Scantype", "access", "subscription", "accessLevel"], in: object),
             scanId: document.documentID,
             source: stringValue(for: ["source", "origin"], in: object) ?? "history"
         )

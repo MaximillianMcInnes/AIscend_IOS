@@ -39,7 +39,6 @@ struct SharePreviewView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xLarge) {
-                        previewHeader
                         previewCard
                         templateSection
                         privacySection
@@ -99,18 +98,6 @@ struct SharePreviewView: View {
                 }
             }
             .preferredColorScheme(.dark)
-        }
-    }
-
-    private var previewHeader: some View {
-        DashboardGlassCard(tone: .hero) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                Text("Share a polished AIScend moment")
-                    .aiscendTextStyle(.sectionTitle)
-
-                Text("Use a premium template, keep identity hidden by default, then export a clean social-ready card instead of a raw app screenshot.")
-                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-            }
         }
     }
 

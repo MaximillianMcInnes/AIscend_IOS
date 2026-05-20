@@ -944,9 +944,24 @@ struct DashboardPremiumUpsellSheet: View {
     let onDismiss: () -> Void
 
     var body: some View {
-        AIscendUpgradeView(
-            premiumURL: premiumURL,
-            onDismiss: onDismiss
+        AIScendPremiumPaywallView(
+            variant: .progress,
+            offer: .startNow,
+            onDismiss: onDismiss,
+            onPurchase: { productID in
+                if await PremiumAccessManager.shared.purchase(productID: productID) {
+                    onDismiss()
+                    return true
+                }
+                return false
+            },
+            onRestore: {
+                if await PremiumAccessManager.shared.restorePurchases() {
+                    onDismiss()
+                    return true
+                }
+                return false
+            }
         )
     }
 }

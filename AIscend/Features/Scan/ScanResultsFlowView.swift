@@ -28,6 +28,7 @@ struct ScanResultsFlowView: View {
     @StateObject private var premiumAccessManager = PremiumAccessManager.shared
     @State private var showingDailyCheckIn = false
     @State private var showingStreakHub = false
+    @State private var didPlayResultsReadyHaptic = false
 
     init(
         session: AuthSessionStore,
@@ -93,43 +94,60 @@ struct ScanResultsFlowView: View {
             AIScendPremiumPaywallView(
                 variant: presentation.variant.aiscendPremiumVariant,
                 offer: .threeDayTrial,
+                baseplate: presentation.baseplate,
                 onDismiss: {
                     paywallCoordinator.dismiss()
                 },
                 onPurchase: { productId in
-                    Task {
-                        if await premiumAccessManager.purchase(productID: productId) {
-                            paywallCoordinator.dismiss()
-                        }
+                    if await premiumAccessManager.purchase(productID: productId) {
+                        AIscendHaptics.success()
+                        paywallCoordinator.dismiss()
+                        return true
+                    } else {
+                        AIscendHaptics.error()
+                        return false
                     }
                 },
                 onRestore: {
-                    Task {
-                        if await premiumAccessManager.restorePurchases() {
-                            paywallCoordinator.dismiss()
-                        }
+                    if await premiumAccessManager.restorePurchases() {
+                        AIscendHaptics.success()
+                        paywallCoordinator.dismiss()
+                        return true
+                    } else {
+                        AIscendHaptics.error()
+                        return false
                     }
                 }
             )
         }
         .task(id: initialResult?.meta.scanId ?? initialResult?.saveFingerprint ?? "latest-scan-result") {
+            viewModel.configureAccess(isUserPremium: effectivePremiumAccess)
             await viewModel.load(initialResult: initialResult)
+            viewModel.configureAccess(isUserPremium: effectivePremiumAccess)
             await notificationManager.refreshAuthorizationStatus()
 
             if allowsPostResultActions, let result = viewModel.result {
                 badgeManager.recordResultsViewed(accessLevel: result.accessLevel)
+                if !didPlayResultsReadyHaptic {
+                    didPlayResultsReadyHaptic = true
+                    AIscendHaptics.success()
+                }
             }
         }
         .onChange(of: viewModel.currentPageIndex) { oldValue, newValue in
             viewModel.handlePageChange(from: oldValue, to: newValue)
 
             if allowsPostResultActions, !effectivePremiumAccess, viewModel.currentPageID == .premiumPush {
+                AIscendHaptics.softImpact()
                 paywallCoordinator.present(
                     .rewardLoop,
                     dismissable: true,
                     sourceKey: "reward-loop-\(viewModel.result?.saveFingerprint ?? "latest")"
                 )
             }
+        }
+        .onChange(of: effectivePremiumAccess) { _, isPremium in
+            viewModel.configureAccess(isUserPremium: isPremium)
         }
         .overlay {
             if showsArchiveChrome {
@@ -216,7 +234,8 @@ struct ScanResultsFlowView: View {
                         guard allowsPostResultActions else { return }
                         showingStreakHub = true
                     },
-                    onReturnHome: onReturnHome
+                    onReturnHome: onReturnHome,
+                    showsBackToOverviewAction: showsArchiveChrome
                 )
                     .tag(index)
             }
@@ -255,12 +274,13 @@ struct ScanResultsFlowView: View {
         }
 
         if !effectivePremiumAccess {
-            AIScendSuperwallAnalytics.trackPaywallRequest(
+            print("Unlock Premium tapped")
+            AIScendPaywallAnalytics.trackPaywallRequest(
                 feature: variant.premiumFeature,
                 accessPlan: .free,
                 source: sourceKey
             )
-            AIScendSuperwallAnalytics.trackPlacementIfKnown(
+            AIScendPaywallAnalytics.trackPlacementIfKnown(
                 sourceKey,
                 feature: variant.premiumFeature,
                 accessPlan: .free
@@ -273,6 +293,7 @@ struct ScanResultsFlowView: View {
             sourceKey: sourceKey,
             force: force
         )
+        AIscendHaptics.softImpact()
     }
 
     private func presentShare(for page: ScanResultsPageID) {
@@ -280,7 +301,7 @@ struct ScanResultsFlowView: View {
             return
         }
 
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        AIscendHaptics.softImpact()
         shareCoordinator.present(payload)
     }
 
@@ -293,6 +314,9 @@ struct ScanResultsFlowView: View {
                 notificationManager: notificationManager,
                 isPremium: effectivePremiumAccess,
                 onComplete: {},
+                onRequestPremiumFeature: { _, source in
+                    presentPaywall(.rewardLoop, dismissable: true, sourceKey: source, force: false)
+                },
                 onDismiss: { showingDailyCheckIn = false }
             )
             .presentationDetents([.large])

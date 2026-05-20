@@ -141,14 +141,16 @@ final class DashboardScanTrendStore: ObservableObject {
            !email.isEmpty
         {
             let emailCandidates = Set([email, email.lowercased()])
-            for emailCandidate in emailCandidates {
-                let emailSnapshot = try await firestore
-                    .collection("Scans")
-                    .whereField("email", isEqualTo: emailCandidate)
-                    .getDocuments()
+            for field in ["email", "email_lower", "emailLower"] {
+                for emailCandidate in emailCandidates {
+                    let emailSnapshot = try await firestore
+                        .collection("Scans")
+                        .whereField(field, isEqualTo: emailCandidate)
+                        .getDocuments()
 
-                for document in emailSnapshot.documents {
-                    documentsByID[document.documentID] = document
+                    for document in emailSnapshot.documents {
+                        documentsByID[document.documentID] = document
+                    }
                 }
             }
         }

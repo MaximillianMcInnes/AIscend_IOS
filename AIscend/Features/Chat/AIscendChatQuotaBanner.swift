@@ -15,7 +15,10 @@ struct AIscendChatQuotaBanner: View {
 
     let quota: AIscendChatQuota
     let style: Style
+    var reviewBonusRemaining: Int = 0
+    var canClaimReviewBonus = false
     let onUpgradeTap: () -> Void
+    var onReviewBonusTap: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
@@ -50,7 +53,10 @@ struct AIscendChatQuotaBanner: View {
                     )
             }
 
-            Button(action: onUpgradeTap) {
+            Button {
+                print("Unlock Premium tapped")
+                onUpgradeTap()
+            } label: {
                 HStack(spacing: AIscendTheme.Spacing.small) {
                     Text(quota.trialEligible ? "Start your 7-day trial" : "Unlock Premium")
                         .aiscendTextStyle(.buttonLabel, color: AIscendTheme.Colors.textPrimary)
@@ -83,6 +89,60 @@ struct AIscendChatQuotaBanner: View {
                 .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.26), radius: 16, x: 0, y: 8)
             }
             .buttonStyle(.plain)
+            .contentShape(Rectangle())
+            .accessibilityIdentifier("chat-unlock-premium-button")
+
+            if canClaimReviewBonus {
+                Button(action: onReviewBonusTap) {
+                    HStack(spacing: AIscendTheme.Spacing.small) {
+                        Image(systemName: "gift.fill")
+                            .font(.system(size: 14, weight: .bold))
+
+                        Text("Review AIScend")
+                            .aiscendTextStyle(.buttonLabel, color: AIscendTheme.Colors.textPrimary)
+
+                        Spacer(minLength: 0)
+
+                        Text("Optional")
+                            .aiscendTextStyle(.caption, color: Color.black)
+                            .padding(.horizontal, AIscendTheme.Spacing.small)
+                            .padding(.vertical, 6)
+                            .background(Capsule(style: .continuous).fill(AIscendTheme.Colors.accentMint))
+                    }
+                    .padding(.horizontal, AIscendTheme.Spacing.mediumLarge)
+                    .padding(.vertical, AIscendTheme.Spacing.medium)
+                    .background(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(Color.white.opacity(0.075))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .stroke(AIscendTheme.Colors.accentMint.opacity(0.28), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            } else if reviewBonusRemaining > 0 {
+                HStack(spacing: AIscendTheme.Spacing.small) {
+                    Image(systemName: "star.circle.fill")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.accentMint)
+
+                    Text("Review support noted")
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, AIscendTheme.Spacing.mediumLarge)
+                .padding(.vertical, AIscendTheme.Spacing.medium)
+                .background(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(AIscendTheme.Colors.accentMint.opacity(0.10))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .stroke(AIscendTheme.Colors.accentMint.opacity(0.22), lineWidth: 1)
+                )
+            }
         }
         .padding(style == .prominent ? AIscendTheme.Spacing.large : AIscendTheme.Spacing.mediumLarge)
         .background(

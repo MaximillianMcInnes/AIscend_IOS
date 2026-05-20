@@ -13,6 +13,8 @@ enum AIScendReminderKind: String, CaseIterable, Identifiable, Codable, Sendable 
     case dailyCheckIn
     case streakProtection
     case routine
+    case waterTracking
+    case electrolyteTracking
 
     var id: String { rawValue }
 
@@ -24,6 +26,10 @@ enum AIScendReminderKind: String, CaseIterable, Identifiable, Codable, Sendable 
             "Streak protection"
         case .routine:
             "Routine reminder"
+        case .waterTracking:
+            "Water tracking"
+        case .electrolyteTracking:
+            "Electrolyte tracking"
         }
     }
 
@@ -35,6 +41,10 @@ enum AIScendReminderKind: String, CaseIterable, Identifiable, Codable, Sendable 
             "A stronger reminder before the chain is exposed."
         case .routine:
             "A lighter prompt to move the plan forward early."
+        case .waterTracking:
+            "A midday nudge to log water before the gap gets big."
+        case .electrolyteTracking:
+            "A practical prompt to check sodium, potassium, and balance."
         }
     }
 
@@ -46,6 +56,10 @@ enum AIScendReminderKind: String, CaseIterable, Identifiable, Codable, Sendable 
             "aiscend.notifications.streakProtection"
         case .routine:
             "aiscend.notifications.routine"
+        case .waterTracking:
+            "aiscend.notifications.waterTracking"
+        case .electrolyteTracking:
+            "aiscend.notifications.electrolyteTracking"
         }
     }
 }
@@ -54,7 +68,44 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
     var dailyCheckInEnabled: Bool = true
     var streakProtectionEnabled: Bool = true
     var routineEnabled: Bool = true
+    var waterTrackingEnabled: Bool = true
+    var electrolyteTrackingEnabled: Bool = true
     var lastSyncedAt: Date?
+
+    private enum CodingKeys: String, CodingKey {
+        case dailyCheckInEnabled
+        case streakProtectionEnabled
+        case routineEnabled
+        case waterTrackingEnabled
+        case electrolyteTrackingEnabled
+        case lastSyncedAt
+    }
+
+    init(
+        dailyCheckInEnabled: Bool = true,
+        streakProtectionEnabled: Bool = true,
+        routineEnabled: Bool = true,
+        waterTrackingEnabled: Bool = true,
+        electrolyteTrackingEnabled: Bool = true,
+        lastSyncedAt: Date? = nil
+    ) {
+        self.dailyCheckInEnabled = dailyCheckInEnabled
+        self.streakProtectionEnabled = streakProtectionEnabled
+        self.routineEnabled = routineEnabled
+        self.waterTrackingEnabled = waterTrackingEnabled
+        self.electrolyteTrackingEnabled = electrolyteTrackingEnabled
+        self.lastSyncedAt = lastSyncedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        dailyCheckInEnabled = try container.decodeIfPresent(Bool.self, forKey: .dailyCheckInEnabled) ?? true
+        streakProtectionEnabled = try container.decodeIfPresent(Bool.self, forKey: .streakProtectionEnabled) ?? true
+        routineEnabled = try container.decodeIfPresent(Bool.self, forKey: .routineEnabled) ?? true
+        waterTrackingEnabled = try container.decodeIfPresent(Bool.self, forKey: .waterTrackingEnabled) ?? true
+        electrolyteTrackingEnabled = try container.decodeIfPresent(Bool.self, forKey: .electrolyteTrackingEnabled) ?? true
+        lastSyncedAt = try container.decodeIfPresent(Date.self, forKey: .lastSyncedAt)
+    }
 
     func isEnabled(_ kind: AIScendReminderKind) -> Bool {
         switch kind {
@@ -64,6 +115,10 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
             streakProtectionEnabled
         case .routine:
             routineEnabled
+        case .waterTracking:
+            waterTrackingEnabled
+        case .electrolyteTracking:
+            electrolyteTrackingEnabled
         }
     }
 
@@ -75,6 +130,10 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
             streakProtectionEnabled = enabled
         case .routine:
             routineEnabled = enabled
+        case .waterTracking:
+            waterTrackingEnabled = enabled
+        case .electrolyteTracking:
+            electrolyteTrackingEnabled = enabled
         }
     }
 
@@ -82,7 +141,9 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
         [
             dailyCheckInEnabled,
             streakProtectionEnabled,
-            routineEnabled
+            routineEnabled,
+            waterTrackingEnabled,
+            electrolyteTrackingEnabled
         ]
         .filter { $0 }
         .count
@@ -216,6 +277,8 @@ final class NotificationManager: ObservableObject {
         preferences.dailyCheckInEnabled = true
         preferences.streakProtectionEnabled = true
         preferences.routineEnabled = true
+        preferences.waterTrackingEnabled = true
+        preferences.electrolyteTrackingEnabled = true
         persist()
 
         await syncScheduledReminders(requestAuthorizationIfNeeded: true)
@@ -290,6 +353,18 @@ final class NotificationManager: ObservableObject {
                 time: DateComponents(hour: 9, minute: 15),
                 title: "Keep the routine moving",
                 body: "Open your routine early, keep the day clean, and make tonight's streak check-in easy."
+            )
+        case .waterTracking:
+            (
+                time: DateComponents(hour: 12, minute: 30),
+                title: "Log your water",
+                body: "Quick check: add your water intake so today's hydration score stays honest."
+            )
+        case .electrolyteTracking:
+            (
+                time: DateComponents(hour: 15, minute: 30),
+                title: "Check electrolytes",
+                body: "Log electrolytes or add a balanced drink if the day has been heavy, sweaty, or low-fluid."
             )
         }
     }

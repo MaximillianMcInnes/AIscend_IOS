@@ -67,7 +67,7 @@ struct EyesResultsPage: View {
                         title: isPaid ? "Full eye read" : "Preview mode",
                         copy: isPaid
                         ? "Tap any trait for a short explanation. Brows are one of the fastest visual improvements."
-                        : "Preview mode: key eye metrics are shown. Unlock Pro for the full eye + brow report.",
+                        : "Preview mode shows descriptive eye-area analysis only. Premium unlocks scoring, geometry, and deeper feature guidance.",
                         systemImage: "eye"
                     )
 
@@ -112,33 +112,37 @@ struct EyesResultsPage: View {
         "eyespacing",
         "canthaltilt",
         "type",
-        "eyespacing",
-        "canthaltilt"
+        "browframe",
+        "eyebrowframe",
+        "eyebrow",
+        "eyearearead",
+        "expressionbalance",
+        "upperfaceframe"
     ]
 
     private static let fallbackRows: [PremiumResultTrait] = [
         PremiumResultTrait(
             id: "eye_spacing",
             key: "eye_spacing",
-            label: "Eye Spacing",
-            value: "N/A",
-            explanation: "Eye spacing affects harmony; one-eye-width spacing is typical.",
+            label: "Eye area read",
+            value: "Insight",
+            explanation: "The upper-face frame is one of the clearest first-impression signals in this scan.",
             locked: false
         ),
         PremiumResultTrait(
-            id: "canthal_tilt",
-            key: "canthal_tilt",
-            label: "Canthal Tilt",
-            value: "N/A",
-            explanation: "Canthal tilt is the angle between the inner and outer corners.",
+            id: "brow_frame",
+            key: "brow_frame",
+            label: "Brow frame",
+            value: "Insight",
+            explanation: "Brows shape the eye area and can change how focused, rested, and composed the face reads.",
             locked: false
         ),
         PremiumResultTrait(
-            id: "eyebrow_frame",
-            key: "eyebrow_frame",
-            label: "Eyebrow frame",
-            value: "N/A",
-            explanation: "Brows frame the eyes and can shift the whole upper-face read quickly.",
+            id: "expression_balance",
+            key: "expression_balance",
+            label: "Expression balance",
+            value: "Insight",
+            explanation: "The scan is reading how the eyes sit inside the wider facial balance without exposing premium geometry.",
             locked: false
         )
     ]

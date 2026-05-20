@@ -77,7 +77,7 @@ enum AIScendPremiumPaywallVariant: String, CaseIterable, Identifiable, Sendable 
             [
                 "Jaw, harmony, side-profile, eyes, and feature-level detail",
                 "Analytical explanations behind each locked result",
-                "Premium interpretation without generic beauty advice"
+                "Premium interpretation without generic appearance advice"
             ]
         case .progress:
             [
@@ -99,7 +99,6 @@ enum AIScendPremiumPaywallVariant: String, CaseIterable, Identifiable, Sendable 
 enum AIScendPremiumPaywallOffer: String, CaseIterable, Identifiable, Sendable {
     case threeDayTrial
     case startNow
-    case closeDiscount
 
     var id: String { rawValue }
 
@@ -109,8 +108,6 @@ enum AIScendPremiumPaywallOffer: String, CaseIterable, Identifiable, Sendable {
             "Premium access"
         case .startNow:
             "Premium access"
-        case .closeDiscount:
-            "Launch offer"
         }
     }
 
@@ -120,8 +117,6 @@ enum AIScendPremiumPaywallOffer: String, CaseIterable, Identifiable, Sendable {
             "Unlock Premium"
         case .startNow:
             "Unlock Premium"
-        case .closeDiscount:
-            "Claim Discount"
         }
     }
 
@@ -131,9 +126,18 @@ enum AIScendPremiumPaywallOffer: String, CaseIterable, Identifiable, Sendable {
             "Billed through Apple. Cancel anytime in Settings."
         case .startNow:
             "Premium unlocks immediately with your selected plan."
-        case .closeDiscount:
-            "Limited early-user discount applied at checkout when available."
         }
+    }
+}
+
+enum AIScendPremiumPaywallBaseplate: String, CaseIterable, Identifiable, Sendable {
+    case signal
+    case focus
+
+    var id: String { rawValue }
+
+    static func random() -> AIScendPremiumPaywallBaseplate {
+        allCases.randomElement() ?? .signal
     }
 }
 
@@ -141,13 +145,16 @@ struct AIScendPremiumPaywallPresentation: Identifiable, Hashable, Sendable {
     let id = UUID()
     let variant: AIScendPremiumPaywallVariant
     let offer: AIScendPremiumPaywallOffer
+    let baseplate: AIScendPremiumPaywallBaseplate
 
     init(
         variant: AIScendPremiumPaywallVariant,
-        offer: AIScendPremiumPaywallOffer = .startNow
+        offer: AIScendPremiumPaywallOffer = .startNow,
+        baseplate: AIScendPremiumPaywallBaseplate = .random()
     ) {
         self.variant = variant
         self.offer = offer
+        self.baseplate = baseplate
     }
 }
 
@@ -155,15 +162,32 @@ struct AIScendPremiumPaywallView: View {
     let variant: AIScendPremiumPaywallVariant
     let offer: AIScendPremiumPaywallOffer
     let onDismiss: () -> Void
-    let onPurchase: (String) -> Void
-    let onRestore: () -> Void
+    let onPurchase: (String) async -> Bool
+    let onRestore: () async -> Bool
 
+    @State private var baseplate: AIScendPremiumPaywallBaseplate
     @State private var selectedPlan: AIScendPremiumPlan = .monthly
-    @State private var closeInterceptUsed = false
-    @State private var closeSheet: AIScendCloseSheet?
     @State private var hasTrackedShown = false
     @State private var hasTrackedDismissed = false
     @State private var hasStartedPurchase = false
+    @State private var isRestoringPurchases = false
+    @State private var purchaseErrorMessage: String?
+
+    init(
+        variant: AIScendPremiumPaywallVariant,
+        offer: AIScendPremiumPaywallOffer,
+        baseplate: AIScendPremiumPaywallBaseplate? = nil,
+        onDismiss: @escaping () -> Void,
+        onPurchase: @escaping (String) async -> Bool,
+        onRestore: @escaping () async -> Bool
+    ) {
+        self.variant = variant
+        self.offer = offer
+        self.onDismiss = onDismiss
+        self.onPurchase = onPurchase
+        self.onRestore = onRestore
+        _baseplate = State(initialValue: baseplate ?? .random())
+    }
 
     var body: some View {
         ZStack {
@@ -172,11 +196,12 @@ struct AIScendPremiumPaywallView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 22) {
                     topBar
-                    heroSection
-                    intelligenceStrip
-                    planSelector
-                    benefitsSection
+                    baseplateContent
+                    if let purchaseErrorMessage {
+                        purchaseErrorView(purchaseErrorMessage)
+                    }
                     restoreButton
+                    legalLinks
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
                 .padding(.top, 18)
@@ -186,19 +211,14 @@ struct AIScendPremiumPaywallView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             bottomCTA
         }
-        .sheet(item: $closeSheet) { sheet in
-            closeSheetView(sheet)
-                .presentationDetents([.height(sheet.height)])
-                .presentationDragIndicator(.visible)
-                .presentationCornerRadius(28)
-        }
-        .interactiveDismissDisabled(true)
         .preferredColorScheme(.dark)
         .onAppear {
             guard !hasTrackedShown else { return }
             hasTrackedShown = true
+            AIscendHaptics.softImpact()
             track("paywall_shown", [
                 "variant": variant.rawValue,
+                "baseplate": baseplate.rawValue,
                 "offer": offer.rawValue,
                 "default_plan": selectedPlan.rawValue
             ])
@@ -228,6 +248,24 @@ struct AIScendPremiumPaywallView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Close paywall")
+        }
+    }
+
+    @ViewBuilder
+    private var baseplateContent: some View {
+        switch baseplate {
+        case .signal:
+            heroSection
+            intelligenceStrip
+            planSelector
+            accountLinkedPremiumCard
+            benefitsSection
+        case .focus:
+            focusHeroSection
+            focusLoopSection
+            planSelector
+            accountLinkedPremiumCard
+            focusBenefitsSection
         }
     }
 
@@ -280,6 +318,74 @@ struct AIScendPremiumPaywallView: View {
         .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.22), radius: 34, x: 0, y: 22)
     }
 
+    private var focusHeroSection: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 14) {
+                Image(systemName: variant.symbol)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .frame(width: 50, height: 50)
+                    .background(Color.white.opacity(0.08), in: Circle())
+                    .overlay(
+                        Circle()
+                            .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                    )
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(variant.eyebrow.uppercased())
+                        .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentMint)
+
+                    Text(focusHeadline)
+                        .font(.system(size: 38, weight: .black))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .lineSpacing(0)
+                        .minimumScaleFactor(0.78)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            Text(focusSubheadline)
+                .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            AIScendFocusSignalPlate()
+        }
+        .padding(22)
+        .background(focusHeroBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .stroke(focusHeroBorder, lineWidth: 1)
+        )
+        .shadow(color: AIscendTheme.Colors.accentMint.opacity(0.16), radius: 30, x: 0, y: 18)
+    }
+
+    private var focusLoopSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Premium loop")
+                    .aiscendTextStyle(.cardTitle)
+
+                Spacer()
+
+                Text("Built to repeat")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentMint)
+            }
+
+            VStack(spacing: 10) {
+                AIScendFocusStepRow(symbol: "face.smiling.inverse", title: "Read", detail: "Full scan intelligence")
+                AIScendFocusStepRow(symbol: "scope", title: "Act", detail: "Highest-leverage routine")
+                AIScendFocusStepRow(symbol: "chart.line.uptrend.xyaxis", title: "Compound", detail: "Progress and coaching loop")
+            }
+        }
+        .padding(18)
+        .background(Color.white.opacity(0.052), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 1)
+        )
+    }
+
     private var intelligenceStrip: some View {
         HStack(spacing: 10) {
             AIScendPaywallMetric(title: "Full", detail: "scan layer")
@@ -313,8 +419,10 @@ struct AIScendPremiumPaywallView: View {
                             withAnimation(.easeInOut(duration: 0.18)) {
                                 selectedPlan = plan
                             }
+                            AIscendHaptics.selection()
                             track("paywall_plan_selected", [
                                 "variant": variant.rawValue,
+                                "baseplate": baseplate.rawValue,
                                 "offer": offer.rawValue,
                                 "plan": plan.rawValue,
                                 "product_id": plan.productID
@@ -358,28 +466,106 @@ struct AIScendPremiumPaywallView: View {
         )
     }
 
+    private var focusBenefitsSection: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("What unlocks")
+                .aiscendTextStyle(.cardTitle)
+
+            ForEach(Array(variant.proofPoints.prefix(3)), id: \.self) { point in
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "sparkle")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(AIscendTheme.Colors.accentMint)
+                        .padding(.top, 3)
+
+                    Text(point)
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(18)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color.white.opacity(0.07),
+                    AIscendTheme.Colors.accentMint.opacity(0.07),
+                    Color.white.opacity(0.04)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: 22, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 1)
+        )
+    }
+
+    private var accountLinkedPremiumCard: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "person.crop.circle.badge.checkmark")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentMint)
+                .frame(width: 38, height: 38)
+                .background(AIscendTheme.Colors.accentMint.opacity(0.12), in: Circle())
+
+            Text("Premium is linked to your AIscend account and unlocks iOS + web access, cloud scan history, progress tracking, routines, and AI features.")
+                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .background(Color.white.opacity(0.052), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 1)
+        )
+        .accessibilityIdentifier("premium-account-linked-copy")
+    }
+
     private var restoreButton: some View {
         Button {
+            guard !isRestoringPurchases, !hasStartedPurchase else { return }
             track("paywall_restore_tapped", [
                 "variant": variant.rawValue,
+                "baseplate": baseplate.rawValue,
                 "offer": offer.rawValue
             ])
-            onRestore()
+            AIscendHaptics.selection()
+            purchaseErrorMessage = nil
+            isRestoringPurchases = true
+            Task { @MainActor in
+                let didRestore = await onRestore()
+                isRestoringPurchases = false
+                if !didRestore {
+                    purchaseErrorMessage = "We could not restore a Premium subscription for this Apple ID. Check your connection or try again."
+                    AIscendHaptics.error()
+                }
+            }
         } label: {
-            Text("Restore Purchases")
+            Text(isRestoringPurchases ? "Restoring Purchases..." : "Restore Purchases")
                 .aiscendTextStyle(.buttonLabel, color: AIscendTheme.Colors.textSecondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 14)
         }
         .buttonStyle(.plain)
+        .disabled(isRestoringPurchases || hasStartedPurchase)
+        .opacity(isRestoringPurchases || hasStartedPurchase ? 0.66 : 1)
+        .accessibilityIdentifier("premium-restore-purchases-button")
     }
 
     private var bottomCTA: some View {
         VStack(spacing: 10) {
             Button(action: handlePrimaryCTA) {
                 HStack(spacing: 8) {
-                    Image(systemName: hasStartedPurchase ? "lock.rotation" : "crown.fill")
-                    Text(hasStartedPurchase ? "Opening Apple checkout…" : offer.primaryCTA)
+                    if hasStartedPurchase {
+                        ProgressView()
+                            .tint(AIscendTheme.Colors.textPrimary)
+                    } else {
+                        Image(systemName: "crown.fill")
+                    }
+                    Text(hasStartedPurchase ? "Opening Apple checkout..." : offer.primaryCTA)
                 }
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
@@ -429,6 +615,38 @@ struct AIScendPremiumPaywallView: View {
         )
     }
 
+    private func purchaseErrorView(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentAmber)
+                .padding(.top, 2)
+
+            Text(message)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(AIscendTheme.Colors.accentAmber.opacity(0.12), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(AIscendTheme.Colors.accentAmber.opacity(0.24), lineWidth: 1)
+        )
+        .accessibilityIdentifier("premium-purchase-error")
+    }
+
+    private var legalLinks: some View {
+        HStack(spacing: 14) {
+            Link("Privacy Policy", destination: URL(string: "https://aiscend.co.uk/privacy")!)
+            Link("Terms of Use", destination: URL(string: "https://aiscend.co.uk/privacy/terms")!)
+        }
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+        .frame(maxWidth: .infinity, alignment: .center)
+        .padding(.bottom, 4)
+    }
+
     private var heroBackground: some ShapeStyle {
         LinearGradient(
             colors: [
@@ -453,85 +671,96 @@ struct AIScendPremiumPaywallView: View {
         )
     }
 
-    @ViewBuilder
-    private func closeSheetView(_ sheet: AIScendCloseSheet) -> some View {
-        AIScendCloseInterceptSheet(
-            sheet: sheet,
-            isProcessing: hasStartedPurchase,
-            onPrimary: {
-                guard !hasStartedPurchase else { return }
-                hasStartedPurchase = true
-                track("paywall_cta_tapped", [
-                    "variant": variant.rawValue,
-                    "offer": sheet == .discount ? AIScendPremiumPaywallOffer.closeDiscount.rawValue : offer.rawValue,
-                    "plan": selectedPlan.rawValue,
-                    "product_id": selectedPlan.productID,
-                    "source": sheet.analyticsSource
-                ])
-                Task { @MainActor in
-                    await SubscriptionManager.shared.purchase(productID: selectedPlan.productID)
-                    hasStartedPurchase = false
-                }
-            },
-            onSecondary: {
-                switch sheet {
-                case .beforeYouGo:
-                    track("paywall_discount_shown", [
-                        "variant": variant.rawValue,
-                        "plan": selectedPlan.rawValue
-                    ])
-                    closeSheet = .discount
-                case .discount:
-                    dismissPaywall()
-                }
-            }
+    private var focusHeroBackground: LinearGradient {
+        LinearGradient(
+            colors: [
+                Color.white.opacity(0.11),
+                AIscendTheme.Colors.accentMint.opacity(0.10),
+                Color(hex: "080F1C").opacity(0.84)
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
         )
+    }
+
+    private var focusHeroBorder: LinearGradient {
+        LinearGradient(
+            colors: [
+                Color.white.opacity(0.20),
+                AIscendTheme.Colors.accentMint.opacity(0.28),
+                Color.white.opacity(0.06)
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+
+    private var focusHeadline: String {
+        switch variant {
+        case .transformation:
+            "Keep the glow-up loop moving."
+        case .diagnostics:
+            "See the full read, then act."
+        case .progress:
+            "Make progress feel automatic."
+        case .chat:
+            "Keep your coach unlocked."
+        }
+    }
+
+    private var focusSubheadline: String {
+        switch variant {
+        case .transformation:
+            "Premium turns the scan from a preview into a repeatable loop: full read, focused routine, visible progress."
+        case .diagnostics:
+            "Open the locked analysis, understand the why behind each score, and leave with a cleaner next move."
+        case .progress:
+            "Routines, history, streaks, and coaching stay connected so the app keeps pulling you back to useful action."
+        case .chat:
+            "Go past the free chat and keep building the routine, scan interpretation, and next decisions in one place."
+        }
     }
 
     private func handlePrimaryCTA() {
         guard !hasStartedPurchase else { return }
         hasStartedPurchase = true
+        purchaseErrorMessage = nil
+        AIscendHaptics.mediumImpact()
+        print("Unlock Premium tapped")
 
         track("paywall_cta_tapped", [
             "variant": variant.rawValue,
+            "baseplate": baseplate.rawValue,
             "offer": offer.rawValue,
             "plan": selectedPlan.rawValue,
             "product_id": selectedPlan.productID,
             "source": "main"
         ])
         Task { @MainActor in
-            await SubscriptionManager.shared.purchase(productID: selectedPlan.productID)
+            let didPurchase = await onPurchase(selectedPlan.productID)
             hasStartedPurchase = false
+            if !didPurchase {
+                purchaseErrorMessage = "We could not start or complete the Premium purchase. Please try again, or use Restore Purchases if you already subscribed."
+                AIscendHaptics.error()
+            }
         }
     }
 
     private func handleCloseTap() {
         track("paywall_close_tapped", [
             "variant": variant.rawValue,
-            "offer": offer.rawValue,
-            "intercept_used": closeInterceptUsed
-        ])
-
-        guard !closeInterceptUsed else {
-            dismissPaywall()
-            return
-        }
-
-        closeInterceptUsed = true
-        closeSheet = .beforeYouGo
-        track("paywall_close_intercept_shown", [
-            "variant": variant.rawValue,
+            "baseplate": baseplate.rawValue,
             "offer": offer.rawValue
         ])
+        dismissPaywall()
     }
 
     private func dismissPaywall() {
-        closeSheet = nil
-
         if !hasTrackedDismissed {
             hasTrackedDismissed = true
             track("paywall_dismissed", [
                 "variant": variant.rawValue,
+                "baseplate": baseplate.rawValue,
                 "offer": offer.rawValue
             ])
         }
@@ -576,9 +805,9 @@ private enum AIScendPremiumPlan: String, CaseIterable, Identifiable {
     var productID: String {
         switch self {
         case .monthly:
-            "AIscend_Monthly"
+            "AIscend_Pro_Monthly"
         case .yearly:
-            "AIscend_Pro_Yearly"
+            "AIscend_Yearly"
         }
     }
 
@@ -601,68 +830,9 @@ private enum AIScendPremiumPlan: String, CaseIterable, Identifiable {
     }
 }
 
-private enum AIScendCloseSheet: String, Identifiable {
-    case beforeYouGo
-    case discount
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .beforeYouGo:
-            "Before you go…"
-        case .discount:
-            "Launch offer unlocked"
-        }
-    }
-
-    var message: String {
-        switch self {
-        case .beforeYouGo:
-            "Your full scan breakdown is already prepared. Premium unlocks the complete analysis, coaching, and locked result pages."
-        case .discount:
-            "Get full premium access today with a limited early-user discount."
-        }
-    }
-
-    var primaryTitle: String {
-        switch self {
-        case .beforeYouGo:
-            "Unlock Premium"
-        case .discount:
-            "Claim Discount"
-        }
-    }
-
-    var secondaryTitle: String {
-        switch self {
-        case .beforeYouGo:
-            "Not now"
-        case .discount:
-            "Maybe later"
-        }
-    }
-
-    var height: CGFloat {
-        switch self {
-        case .beforeYouGo:
-            344
-        case .discount:
-            388
-        }
-    }
-
-    var analyticsSource: String {
-        switch self {
-        case .beforeYouGo:
-            "close_intercept"
-        case .discount:
-            "discount_intercept"
-        }
-    }
-}
-
 private struct AIScendPlanRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let plan: AIScendPremiumPlan
     let isSelected: Bool
     let onSelect: () -> Void
@@ -713,8 +883,11 @@ private struct AIScendPlanRow: View {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .stroke(isSelected ? AIscendTheme.Colors.accentGlow.opacity(0.52) : Color.white.opacity(0.10), lineWidth: 1)
             )
+            .shadow(color: isSelected ? AIscendTheme.Colors.accentGlow.opacity(0.18) : .clear, radius: 18, x: 0, y: 0)
+            .scaleEffect(isSelected && !reduceMotion ? 1.02 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isSelected)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.985, pressedOpacity: 0.98))
     }
 }
 
@@ -787,84 +960,87 @@ private struct AIScendScanSignalCard: View {
     }
 }
 
-private struct AIScendCloseInterceptSheet: View {
-    let sheet: AIScendCloseSheet
-    let isProcessing: Bool
-    let onPrimary: () -> Void
-    let onSecondary: () -> Void
-
+private struct AIScendFocusSignalPlate: View {
     var body: some View {
-        ZStack {
-            AIscendTheme.Colors.appBackground.ignoresSafeArea()
+        HStack(spacing: 14) {
+            ZStack {
+                Circle()
+                    .stroke(Color.white.opacity(0.08), lineWidth: 9)
 
-            VStack(alignment: .leading, spacing: 18) {
-                if sheet == .discount {
-                    Text("LAUNCH ACCESS")
-                        .font(.system(size: 13, weight: .black))
+                Circle()
+                    .trim(from: 0.0, to: 0.74)
+                    .stroke(
+                        LinearGradient(
+                            colors: [
+                                AIscendTheme.Colors.accentMint,
+                                AIscendTheme.Colors.accentGlow
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        style: StrokeStyle(lineWidth: 9, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+
+                VStack(spacing: 1) {
+                    Text("74")
+                        .font(.system(size: 22, weight: .black))
                         .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(
-                            LinearGradient(
-                                colors: [
-                                    AIscendTheme.Colors.accentAmber,
-                                    AIscendTheme.Colors.accentSoft
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            in: Capsule(style: .continuous)
-                        )
-                }
+                        .monospacedDigit()
 
-                VStack(alignment: .leading, spacing: 10) {
-                    Text(sheet.title)
-                        .font(.system(size: 28, weight: .bold))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-
-                    Text(sheet.message)
-                        .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 0)
-
-                VStack(spacing: 10) {
-                    Button(action: onPrimary) {
-                        Text(isProcessing ? "Opening Apple checkout…" : sheet.primaryTitle)
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 54)
-                            .background(
-                                LinearGradient(
-                                    colors: [
-                                        AIscendTheme.Colors.accentGlow,
-                                        AIscendTheme.Colors.accentPrimary
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                in: Capsule(style: .continuous)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isProcessing)
-                    .opacity(isProcessing ? 0.72 : 1)
-
-                    Button(action: onSecondary) {
-                        Text(sheet.secondaryTitle)
-                            .aiscendTextStyle(.buttonLabel, color: AIscendTheme.Colors.textSecondary)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 48)
-                    }
-                    .buttonStyle(.plain)
+                    Text("ready")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                 }
             }
-            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-            .padding(.top, 26)
-            .padding(.bottom, 14)
+            .frame(width: 86, height: 86)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Your deeper read is staged.")
+                    .aiscendTextStyle(.cardTitle)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("Pick a plan to unlock the full analysis and keep the routine loop active.")
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .padding(16)
+        .background(Color.black.opacity(0.20), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 1)
+        )
+    }
+}
+
+private struct AIScendFocusStepRow: View {
+    let symbol: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentMint)
+                .frame(width: 34, height: 34)
+                .background(AIscendTheme.Colors.accentMint.opacity(0.12), in: Circle())
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+
+                Text(detail)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -947,7 +1123,7 @@ private struct AIScendPremiumAmbientBackground: View {
 private func track(_ name: String, _ params: [String: Any] = [:]) {
     print("AIScend paywall event:", name, params)
     // Firebase Analytics.logEvent(name, parameters: params)
-    // Superwall removed. StoreKit purchase is handled by SubscriptionManager.
+    // StoreKit purchase is handled by SubscriptionManager.
 }
 
 #Preview("Transformation Premium") {
@@ -957,9 +1133,11 @@ private func track(_ name: String, _ params: [String: Any] = [:]) {
         onDismiss: {},
         onPurchase: { productId in
             print("Start purchase:", productId)
+            return false
         },
         onRestore: {
             print("Restore purchases")
+            return false
         }
     )
 }
@@ -969,8 +1147,8 @@ private func track(_ name: String, _ params: [String: Any] = [:]) {
         variant: .diagnostics,
         offer: .startNow,
         onDismiss: {},
-        onPurchase: { _ in },
-        onRestore: {}
+        onPurchase: { _ in false },
+        onRestore: { false }
     )
 }
 
@@ -989,14 +1167,12 @@ private struct AIScendPremiumPaywallExampleUsage: View {
                     showPaywall = false
                 },
                 onPurchase: { productId in
-                    Task {
-                        await SubscriptionManager.shared.purchase(productID: productId)
-                    }
+                    await SubscriptionManager.shared.purchase(productID: productId)
+                    return SubscriptionManager.shared.isPremium
                 },
                 onRestore: {
-                    Task {
-                        await SubscriptionManager.shared.restorePurchases()
-                    }
+                    await SubscriptionManager.shared.restorePurchases()
+                    return SubscriptionManager.shared.isPremium
                 }
             )
         }

@@ -31,6 +31,18 @@ enum DailyCheckInNotifications {
         title: "Keep the routine moving",
         body: "Open your routine early, keep the day clean, and make tonight's streak check-in easy."
     )
+
+    static let waterTracking = AIScendReminderSchedule(
+        time: DateComponents(hour: 12, minute: 30),
+        title: "Log your water",
+        body: "Quick check: add your water intake so today's hydration score stays honest."
+    )
+
+    static let electrolyteTracking = AIScendReminderSchedule(
+        time: DateComponents(hour: 15, minute: 30),
+        title: "Check electrolytes",
+        body: "Log electrolytes or add a balanced drink if the day has been heavy, sweaty, or low-fluid."
+    )
 }
 
 extension AIScendReminderKind {
@@ -42,6 +54,10 @@ extension AIScendReminderKind {
             DailyCheckInNotifications.streakProtection
         case .routine:
             DailyCheckInNotifications.routine
+        case .waterTracking:
+            DailyCheckInNotifications.waterTracking
+        case .electrolyteTracking:
+            DailyCheckInNotifications.electrolyteTracking
         }
     }
 }

@@ -19,6 +19,8 @@ struct OverviewResultsPage: View {
             subtitle: viewModel.subtitle(for: .overview),
             result: viewModel.result,
             scoreCards: viewModel.scoreCards,
+            showsOnlyOverallScore: !viewModel.isPremium,
+            continueTitle: viewModel.isPremium ? "Continue to Placement" : "Continue to Harmony",
             onShare: onShare,
             onContinue: onContinue
         )

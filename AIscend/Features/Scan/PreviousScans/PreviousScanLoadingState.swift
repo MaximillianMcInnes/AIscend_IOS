@@ -6,9 +6,15 @@
 import SwiftUI
 
 struct PreviousScanLoadingState: View {
+    let itemCount: Int
+
+    init(itemCount: Int = 5) {
+        self.itemCount = max(1, itemCount)
+    }
+
     var body: some View {
         LazyVStack(spacing: AIscendTheme.Spacing.mediumLarge) {
-            ForEach(0..<4, id: \.self) { _ in
+            ForEach(0..<itemCount, id: \.self) { _ in
                 PreviousScanLoadingCard()
             }
         }

@@ -31,6 +31,7 @@ struct RoutineDashboardView: View {
     var onOpenGlowUpRoutine: () -> Void = {}
     var onOpenHydration: () -> Void = {}
     var onOpenAccount: () -> Void = {}
+    var onRequestPremiumFeature: (AIScendPremiumFeature, String) -> Void = { _, _ in }
     var onRefine: () -> Void = {}
 
     private static let dateFormatter: DateFormatter = {
@@ -200,6 +201,7 @@ struct RoutineDashboardView: View {
                         onOpenScan: onOpenScan
                     )
 
+                    routineActionGrid
                     roadmapWidget
                     glowUpRoutineWidget
                     dailyPhotosAccessWidget
@@ -248,6 +250,182 @@ struct RoutineDashboardView: View {
                 .offset(x: -150, y: -120)
         }
         .ignoresSafeArea()
+    }
+
+    private var routineCommandHero: some View {
+        DashboardGlassCard(tone: .hero) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: AIscendTheme.Spacing.large) {
+                        routineHeroCopy
+                        Spacer(minLength: AIscendTheme.Spacing.medium)
+                        routineHeroScore
+                    }
+
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                        routineHeroCopy
+                        routineHeroScore
+                    }
+                }
+
+                DailyStreakSection(
+                    liveStreakDays: liveStreakDays,
+                    checkedInToday: checkedInToday,
+                    onOpenConsistency: onOpenConsistency
+                )
+            }
+        }
+    }
+
+    private var routineHeroCopy: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+                AIscendBadge(
+                    title: todayLabel,
+                    symbol: "calendar",
+                    style: .accent
+                )
+
+                Spacer(minLength: AIscendTheme.Spacing.small)
+
+                reportHeaderActions
+            }
+
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                Text("\(model.greeting), \(firstName)")
+                    .font(.system(size: 32, weight: .black, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text("Today's routine command center")
+                    .font(.system(size: 18, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+
+                Text(snapshot.headerSubtitle)
+                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var routineHeroScore: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.small) {
+                Text(scoreText(dashboardCurrentScore))
+                    .font(.system(size: 48, weight: .black, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .monospacedDigit()
+
+                Text("now")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+            }
+
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                routineMiniMetric(
+                    title: "Projected",
+                    value: scoreText(dashboardPredictedScore),
+                    symbol: "chart.line.uptrend.xyaxis",
+                    accent: .mint
+                )
+
+                routineMiniMetric(
+                    title: "Streak",
+                    value: "\(liveStreakDays)d",
+                    symbol: checkedInToday ? "checkmark.seal.fill" : "flame.fill",
+                    accent: .dawn
+                )
+            }
+
+            Button(action: onOpenScan) {
+                AIscendButtonLabel(
+                    title: "Start New Scan",
+                    leadingSymbol: "camera.aperture"
+                )
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .primary))
+        }
+        .frame(minWidth: 240, maxWidth: .infinity, alignment: .leading)
+        .padding(AIscendTheme.Spacing.large)
+        .background(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(Color.black.opacity(0.22))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .stroke(AIscendTheme.Colors.borderStrong, lineWidth: 1)
+        )
+    }
+
+    private var routineActionGrid: some View {
+        LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 150), spacing: AIscendTheme.Spacing.small)],
+            spacing: AIscendTheme.Spacing.small
+        ) {
+            RoutineQuickActionTile(
+                title: "Glow-Up",
+                detail: isPremium ? "Saved plan" : "Premium",
+                symbol: isPremium ? "sparkles" : "lock.fill",
+                accent: .dawn,
+                action: onOpenGlowUpRoutine
+            )
+
+            RoutineQuickActionTile(
+                title: "Roadmap",
+                detail: isPremium ? "90-day path" : "Premium",
+                symbol: isPremium ? "map.fill" : "lock.fill",
+                accent: .sky,
+                action: onOpenRoadmap
+            )
+
+            RoutineQuickActionTile(
+                title: "Daily photo",
+                detail: dailyPhotoStatusLabel,
+                symbol: dailyPhotoStore.hasPhotoToday ? "checkmark.seal.fill" : "camera.aperture",
+                accent: .mint,
+                action: onCaptureDailyPhoto
+            )
+
+            RoutineQuickActionTile(
+                title: "Hydration",
+                detail: "Log intake",
+                symbol: "drop.fill",
+                accent: .sky,
+                action: onOpenHydration
+            )
+        }
+    }
+
+    private func routineMiniMetric(title: String, value: String, symbol: String, accent: RoutineAccent) -> some View {
+        HStack(spacing: AIscendTheme.Spacing.xSmall) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(accent.tint)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .lineLimit(1)
+
+                Text(value)
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, AIscendTheme.Spacing.small)
+        .padding(.vertical, AIscendTheme.Spacing.small)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.64))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(accent.tint.opacity(0.22), lineWidth: 1)
+        )
     }
 
     private var reportHeader: some View {
@@ -357,16 +535,16 @@ struct RoutineDashboardView: View {
                 HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                         AIscendBadge(
-                            title: "30 / 60 / 90 system",
-                            symbol: "map.fill",
+                            title: isPremium ? "30 / 60 / 90 system" : "Premium roadmap",
+                            symbol: isPremium ? "map.fill" : "lock.shield.fill",
                             style: .accent
                         )
 
-                        Text("AI Roadmap")
+                        Text(isPremium ? "AI Roadmap" : "Unlock AI Roadmap")
                             .font(.system(size: 28, weight: .bold, design: .rounded))
                             .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
-                        Text("Turn scan signals and goals into a focused 90-day optimisation path for grooming, recovery, posture, hydration, and presentation.")
+                        Text(isPremium ? "Turn scan signals and goals into a focused 90-day optimisation path for grooming, recovery, posture, hydration, and presentation." : "Premium turns your scan signals into a 30/60/90 action path. Upgrade to open the roadmap and keep the plan moving.")
                             .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -383,8 +561,8 @@ struct RoutineDashboardView: View {
 
                 Button(action: onOpenRoadmap) {
                     AIscendButtonLabel(
-                        title: "Open AI Roadmap",
-                        leadingSymbol: "map.fill"
+                        title: isPremium ? "Open AI Roadmap" : "Unlock AI Roadmap",
+                        leadingSymbol: isPremium ? "map.fill" : "lock.fill"
                     )
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .primary))
@@ -398,16 +576,16 @@ struct RoutineDashboardView: View {
                 HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                         AIscendBadge(
-                            title: "Saved Glow-Up",
-                            symbol: "sparkles",
+                            title: isPremium ? "Saved Glow-Up" : "Premium Glow-Up",
+                            symbol: isPremium ? "sparkles" : "lock.shield.fill",
                             style: .accent
                         )
 
-                        Text("Glow-Up routine")
+                        Text(isPremium ? "Glow-Up routine" : "Unlock Glow-Up routine")
                             .font(.system(size: 28, weight: .bold, design: .rounded))
                             .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
-                        Text("Open the scan-generated plan saved to your profile, with sections for haircut, brows, jaw, lips, side profile, skin, and general actions.")
+                        Text(isPremium ? "Open the scan-generated plan saved to your profile, with sections for haircut, brows, jaw, lips, side profile, skin, and general actions." : "Premium opens the scan-generated plan so you can act on haircut, brows, jaw, lips, side profile, skin, and general actions.")
                             .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -422,8 +600,8 @@ struct RoutineDashboardView: View {
                     onOpenGlowUpRoutine()
                 } label: {
                     AIscendButtonLabel(
-                        title: "Open Glow-Up Routine",
-                        leadingSymbol: "sparkles.rectangle.stack.fill"
+                        title: isPremium ? "Open Glow-Up Routine" : "Unlock Glow-Up Routine",
+                        leadingSymbol: isPremium ? "sparkles.rectangle.stack.fill" : "lock.fill"
                     )
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .primary))
@@ -516,14 +694,13 @@ struct RoutineDashboardView: View {
                                 )
                             }
 
-                            HStack(spacing: AIscendTheme.Spacing.small) {
+                            VStack(spacing: AIscendTheme.Spacing.small) {
                                 Button(action: onCaptureDailyPhoto) {
                                     AIscendButtonLabel(
                                         title: dailyPhotoPrimaryActionTitle,
                                         leadingSymbol: dailyPhotoStore.hasPhotoToday ? "camera.fill" : "camera.aperture"
                                     )
                                 }
-                                .frame(minWidth: 172)
                                 .buttonStyle(AIscendButtonStyle(variant: .primary))
 
                                 Button(action: onOpenDailyPhoto) {
@@ -532,7 +709,6 @@ struct RoutineDashboardView: View {
                                         leadingSymbol: "square.grid.2x2.fill"
                                     )
                                 }
-                                .frame(minWidth: 156)
                                 .buttonStyle(AIscendButtonStyle(variant: .secondary))
                             }
                         }
@@ -671,6 +847,51 @@ struct RoutineDashboardView: View {
 
     private func scoreText(_ value: Double) -> String {
         String(format: "%.1f", value)
+    }
+}
+
+private struct RoutineQuickActionTile: View {
+    let title: String
+    let detail: String
+    let symbol: String
+    let accent: RoutineAccent
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            action()
+        } label: {
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                AIscendIconOrb(symbol: symbol, accent: accent, size: 42)
+
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                    Text(title)
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+
+                    Text(detail)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
+            .padding(AIscendTheme.Spacing.medium)
+            .background(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.92))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(accent.tint.opacity(0.22), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 }
 

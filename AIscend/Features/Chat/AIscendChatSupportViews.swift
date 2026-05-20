@@ -414,10 +414,24 @@ struct AIscendChatPremiumUpsellSheet: View {
     var trialEligible: Bool = true
 
     var body: some View {
-        AIscendUpgradeView(
-            premiumURL: premiumURL,
+        AIScendPremiumPaywallView(
+            variant: .chat,
+            offer: trialEligible ? .threeDayTrial : .startNow,
             onDismiss: onDismiss,
-            trialEligible: trialEligible
+            onPurchase: { productID in
+                if await PremiumAccessManager.shared.purchase(productID: productID) {
+                    onDismiss()
+                    return true
+                }
+                return false
+            },
+            onRestore: {
+                if await PremiumAccessManager.shared.restorePurchases() {
+                    onDismiss()
+                    return true
+                }
+                return false
+            }
         )
     }
 }

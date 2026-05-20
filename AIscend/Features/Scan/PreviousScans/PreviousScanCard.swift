@@ -13,6 +13,7 @@ struct PreviousScanCard: View {
     let record: PersistedScanRecord
     let isBest: Bool
     let isLatest: Bool
+    var isUserPremium: Bool = true
     let onTap: () -> Void
 
     private var clampedScore: Double {
@@ -29,10 +30,18 @@ struct PreviousScanCard: View {
     }
 
     private var tierText: String {
-        nonEmpty(record.tierTitle) ?? "Analysis"
+        guard isUserPremium else {
+            return "Preview"
+        }
+
+        return nonEmpty(record.tierTitle) ?? "Analysis"
     }
 
-    private var percentileText: String {
+    private var percentileText: String? {
+        guard isUserPremium else {
+            return nil
+        }
+
         let percentile = min(max(record.percentile, 1), 100)
         return "Top \(percentile)%"
     }
@@ -46,6 +55,10 @@ struct PreviousScanCard: View {
     }
 
     private var accessText: String {
+        guard isUserPremium else {
+            return "Preview"
+        }
+
         switch record.accessLevel {
         case .free:
             return "Free"
@@ -146,9 +159,11 @@ struct PreviousScanCard: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.72)
 
-                    Text(percentileText)
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                        .lineLimit(1)
+                    if let percentileText {
+                        Text(percentileText)
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                            .lineLimit(1)
+                    }
                 }
             }
 
@@ -178,7 +193,7 @@ struct PreviousScanCard: View {
                 HStack(spacing: AIscendTheme.Spacing.xSmall) {
                     PreviousScanCardBadge(title: accessText)
 
-                    if isBest {
+                    if isUserPremium && isBest {
                         PreviousScanCardBadge(
                             title: "Best",
                             symbol: "trophy.fill",
@@ -186,7 +201,7 @@ struct PreviousScanCard: View {
                         )
                     }
 
-                    if isLatest {
+                    if isUserPremium && isLatest {
                         PreviousScanCardBadge(
                             title: "Latest",
                             symbol: "clock.fill",
@@ -356,11 +371,10 @@ private struct PreviousScanCardPhotoTile: View {
                 localURL: source.localURL,
                 remoteURL: source.remoteURL,
                 maxPixelDimension: 700,
-                contentMode: .fill
+                contentMode: .fit
             ) {
                 tilePlaceholder
             }
-            .scaledToFill()
         }
         #else
         if let remoteURL = source.remoteURL {
@@ -375,7 +389,7 @@ private struct PreviousScanCardPhotoTile: View {
             case .success(let image):
                 image
                     .resizable()
-                    .scaledToFill()
+                    .scaledToFit()
             case .empty:
                 tilePlaceholder
                     .overlay(PreviousScanCardShimmer(cornerRadius: 24))

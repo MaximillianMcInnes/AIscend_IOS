@@ -6,7 +6,8 @@
 import Foundation
 
 actor FaceScanAPIClient {
-    static let automaticSubscription = "free"
+    static let automaticSubscription = "Paid"
+    static let automaticAccessLevel = "Paid"
 
     private static let faceScanPath = "api/face_scan"
 
@@ -39,7 +40,8 @@ actor FaceScanAPIClient {
             frontImageURL: frontImageURL,
             sideImageURL: sideImageURL,
             email: email,
-            subscription: subscription
+            subscription: Self.automaticSubscription,
+            accessLevel: Self.automaticAccessLevel
         )
 
         var request = URLRequest(url: url)
@@ -81,7 +83,7 @@ actor FaceScanAPIClient {
             fallbackEmail: email,
             frontURL: frontImageURL,
             sideURL: sideImageURL,
-            subscription: subscription
+            subscription: Self.automaticSubscription
         )
     }
 }
@@ -92,12 +94,14 @@ private extension FaceScanAPIClient {
         let sideImageURL: String
         let email: String
         let subscription: String
+        let accessLevel: String
 
         enum CodingKeys: String, CodingKey {
             case frontImageURL = "FrontimageUrl"
             case sideImageURL = "SideimageUrl"
             case email
             case subscription
+            case accessLevel
         }
     }
 

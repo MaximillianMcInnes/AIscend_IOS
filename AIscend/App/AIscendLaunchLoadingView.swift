@@ -18,9 +18,10 @@ struct AIscendLaunchLoadingView: View {
         GeometryReader { proxy in
             let size = proxy.size
             let shortSide = min(size.width, size.height)
-            let contentWidth = min(size.width - AIscendTheme.Spacing.screenInset * 2, 360)
-            let stageSize = min(max(shortSide * 0.36, 148), 214)
-            let topSpacer = max(size.height * 0.13, AIscendTheme.Spacing.xxLarge)
+            let horizontalInset = min(AIscendTheme.Spacing.screenInset, max(18, shortSide * 0.055))
+            let contentWidth = min(max(size.width - horizontalInset * 2, 260), 360)
+            let stageSize = min(max(shortSide * 0.31, 132), 188)
+            let topSpacer = max(size.height * 0.08, proxy.safeAreaInsets.top + AIscendTheme.Spacing.large)
 
             ZStack {
                 AIscendBackdrop()
@@ -39,7 +40,7 @@ struct AIscendLaunchLoadingView: View {
                         )
 
                         VStack(spacing: AIscendTheme.Spacing.xSmall) {
-                            Text("AIScend")
+                            Text("AIscend")
                                 .font(.system(size: min(max(shortSide * 0.09, 32), 42), weight: .bold, design: .default))
                                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
                                 .lineLimit(1)
@@ -73,12 +74,12 @@ struct AIscendLaunchLoadingView: View {
                         .padding(.bottom, max(proxy.safeAreaInsets.bottom + AIscendTheme.Spacing.large, AIscendTheme.Spacing.xLarge))
                 }
                 .frame(width: size.width, height: size.height)
-                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                .padding(.horizontal, horizontalInset)
             }
         }
         .ignoresSafeArea()
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("AIScend is restoring your private analysis workspace")
+        .accessibilityLabel("AIscend is restoring your private analysis workspace")
         .onAppear(perform: startAnimation)
     }
 
@@ -299,23 +300,9 @@ private struct AIscendLaunchProgressStrip: View {
 
 private struct AIscendLaunchStatusRow: View {
     var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.xSmall) {
-            Circle()
-                .fill(AIscendTheme.Colors.accentMint)
-                .frame(width: 6, height: 6)
-                .shadow(color: AIscendTheme.Colors.accentMint.opacity(0.42), radius: 8)
-
-            Text("Local state ready")
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.78)
-
-            Spacer(minLength: AIscendTheme.Spacing.small)
-
-            Text("session handoff ready")
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted.opacity(0.86))
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
+        ViewThatFits(in: .horizontal) {
+            statusContent(primary: "Local state ready", secondary: "Session handoff ready")
+            statusContent(primary: "Local ready", secondary: "Session ready")
         }
         .padding(.horizontal, AIscendTheme.Spacing.medium)
         .padding(.vertical, AIscendTheme.Spacing.small)
@@ -327,6 +314,27 @@ private struct AIscendLaunchStatusRow: View {
             Capsule(style: .continuous)
                 .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: AIscendTheme.Stroke.thin)
         )
+    }
+
+    private func statusContent(primary: String, secondary: String) -> some View {
+        HStack(spacing: AIscendTheme.Spacing.xSmall) {
+            Circle()
+                .fill(AIscendTheme.Colors.accentMint)
+                .frame(width: 6, height: 6)
+                .shadow(color: AIscendTheme.Colors.accentMint.opacity(0.42), radius: 8)
+
+            Text(primary)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+
+            Spacer(minLength: AIscendTheme.Spacing.small)
+
+            Text(secondary)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted.opacity(0.86))
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+        }
     }
 }
 

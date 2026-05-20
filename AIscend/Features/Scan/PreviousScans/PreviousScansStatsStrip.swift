@@ -9,12 +9,18 @@ struct PreviousScansStatsStrip: View {
     let savedScansCount: Int
     let bestScore: Int?
     let latestScore: Int?
+    var showsPremiumComparisons: Bool = true
 
     var body: some View {
         HStack(spacing: AIscendTheme.Spacing.small) {
             PreviousScanStatCard(value: "\(savedScansCount)", label: "Saved scans")
-            PreviousScanStatCard(value: scoreText(bestScore), label: "Best score")
-            PreviousScanStatCard(value: scoreText(latestScore), label: "Latest score")
+            if showsPremiumComparisons {
+                PreviousScanStatCard(value: scoreText(bestScore), label: "Best score")
+                PreviousScanStatCard(value: scoreText(latestScore), label: "Latest score")
+            } else {
+                PreviousScanStatCard(value: "Premium", label: "Comparisons")
+                PreviousScanStatCard(value: "Locked", label: "Trends")
+            }
         }
     }
 

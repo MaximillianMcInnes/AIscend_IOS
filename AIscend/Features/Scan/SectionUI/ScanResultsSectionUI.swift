@@ -245,7 +245,8 @@ struct ResultsPhotoCard: View {
             AIscendCachedImage(
                 localURL: source.localURL,
                 remoteURL: source.remoteURL,
-                maxPixelDimension: 900
+                maxPixelDimension: 900,
+                contentMode: .fit
             ) {
                 ResultsPhotoPlaceholder()
             }
@@ -268,7 +269,7 @@ struct ResultsPhotoCard: View {
             case .success(let image):
                 image
                     .resizable()
-                    .scaledToFill()
+                    .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             default:
                 ResultsPhotoPlaceholder()

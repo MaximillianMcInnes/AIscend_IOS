@@ -9,7 +9,7 @@ struct EntryBlindspotsOnboardingPage: View {
     @State private var revealRows = false
 
     private let rows = [
-        ("lighting.max", "Lighting drift", "Same face, different read."),
+        ("sun.max", "Lighting drift", "Same face, different read."),
         ("viewfinder", "Angle changes", "Progress gets hard to compare."),
         ("calendar.badge.clock", "Missed habits", "Small gaps stack quietly."),
         ("sparkles.rectangle.stack", "No structure", "Advice turns into noise.")

@@ -59,15 +59,12 @@ actor GlowupSectionsRepository: GlowupSectionsWriting {
 
         #if canImport(FirebaseFirestore)
         let reference = firestore.collection("Users").document(resolvedUID)
-        try await setData(
+        try await updateData(
             [
-                "glowupJson": [
-                    sectionKey.rawValue: sectionPayload
-                ],
+                "glowupJson.\(sectionKey.rawValue)": sectionPayload,
                 "updatedAt": FieldValue.serverTimestamp()
             ],
-            on: reference,
-            merge: true
+            on: reference
         )
         #endif
     }
@@ -83,13 +80,12 @@ actor GlowupSectionsRepository: GlowupSectionsWriting {
 
         #if canImport(FirebaseFirestore)
         let reference = firestore.collection("Users").document(resolvedUID)
-        try await setData(
+        try await updateData(
             [
                 "glowupJson": glowupJson,
                 "updatedAt": FieldValue.serverTimestamp()
             ],
-            on: reference,
-            merge: true
+            on: reference
         )
         #endif
     }
@@ -365,9 +361,9 @@ actor GlowupSectionsRepository: GlowupSectionsWriting {
         }
     }
 
-    private func setData(_ data: [String: Any], on reference: DocumentReference, merge: Bool) async throws {
+    private func updateData(_ data: [AnyHashable: Any], on reference: DocumentReference) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            reference.setData(data, merge: merge) { error in
+            reference.updateData(data) { error in
                 if let error {
                     continuation.resume(throwing: error)
                 } else {

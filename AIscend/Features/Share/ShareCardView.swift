@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct AIScendShareCardView: View {
     let payload: AIScendSharePayload
@@ -28,7 +29,29 @@ struct AIScendShareCardView: View {
         payload.displayedHeroSuffix(for: privacyMode)
     }
 
+    private var frontPhotoSource: ScanPhotoSource {
+        ScanPhotoSource(rawValue: payload.frontImageRawValue)
+    }
+
+    private var sidePhotoSource: ScanPhotoSource {
+        ScanPhotoSource(rawValue: payload.sideImageRawValue)
+    }
+
+    private var showsPhotoResultCard: Bool {
+        payload.contentType == .scanResult
+            && (frontPhotoSource.hasImageSource || sidePhotoSource.hasImageSource)
+    }
+
+    @ViewBuilder
     var body: some View {
+        if showsPhotoResultCard {
+            photoResultCard
+        } else {
+            standardCard
+        }
+    }
+
+    private var standardCard: some View {
         ZStack {
             background
 
@@ -77,6 +100,68 @@ struct AIScendShareCardView: View {
         )
         .shadow(color: Color.black.opacity(0.30), radius: 30, x: 0, y: 18)
         .shadow(color: accentColor.opacity(0.18), radius: 28, x: 0, y: 0)
+    }
+
+    private var photoResultCard: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(hex: "11021D"),
+                    Color(hex: "23083A"),
+                    Color(hex: "09020E")
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                .clear,
+                                Color(hex: "7F37FF").opacity(0.28),
+                                Color(hex: "E000C9").opacity(0.26)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .frame(height: 210)
+                    .blur(radius: 34)
+            }
+
+            VStack(spacing: 22) {
+                HStack(spacing: 14) {
+                    AIScendSharePhotoTile(
+                        source: frontPhotoSource,
+                        fallbackSymbol: "face.smiling"
+                    )
+
+                    AIScendSharePhotoTile(
+                        source: sidePhotoSource,
+                        fallbackSymbol: "person.crop.square"
+                    )
+                }
+                .frame(maxHeight: .infinity)
+
+                AIScendShareWatermarkPill()
+                    .padding(.horizontal, 52)
+            }
+            .padding(.horizontal, 30)
+            .padding(.top, 26)
+            .padding(.bottom, 32)
+        }
+        .aspectRatio(4.0 / 5.0, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 38, style: .continuous)
+                .stroke(Color(hex: "A936FF").opacity(0.28), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.34), radius: 32, x: 0, y: 18)
+        .shadow(color: Color(hex: "C000FF").opacity(0.22), radius: 34, x: 0, y: 0)
     }
 
     private var background: some View {
@@ -347,6 +432,139 @@ struct AIScendShareEntryButton: View {
             )
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct AIScendSharePhotoTile: View {
+    let source: ScanPhotoSource
+    let fallbackSymbol: String
+
+    private var localImage: UIImage? {
+        guard let url = source.localURL else {
+            return nil
+        }
+
+        return UIImage(contentsOfFile: url.path)
+    }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(Color.black.opacity(0.58))
+
+            photoContent
+
+            LinearGradient(
+                colors: [
+                    .clear,
+                    Color(hex: "1E0331").opacity(0.12),
+                    Color(hex: "C000FF").opacity(0.26)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .aspectRatio(3.0 / 4.0, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.14),
+                            Color(hex: "B241FF").opacity(0.48),
+                            Color.white.opacity(0.06)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
+        )
+    }
+
+    @ViewBuilder
+    private var photoContent: some View {
+        if let localImage {
+            Image(uiImage: localImage)
+                .resizable()
+                .scaledToFill()
+        } else if let remoteURL = source.remoteURL {
+            AsyncImage(url: remoteURL) { phase in
+                switch phase {
+                case .success(let image):
+                    image
+                        .resizable()
+                        .scaledToFill()
+                case .failure:
+                    placeholder
+                case .empty:
+                    placeholder
+                        .overlay {
+                            ProgressView()
+                                .tint(AIscendTheme.Colors.accentGlow)
+                        }
+                @unknown default:
+                    placeholder
+                }
+            }
+        } else {
+            placeholder
+        }
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(hex: "1B1227"),
+                    Color(hex: "090711")
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Image(systemName: fallbackSymbol)
+                .font(.system(size: 34, weight: .semibold))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+        }
+    }
+}
+
+private struct AIScendShareWatermarkPill: View {
+    var body: some View {
+        HStack(spacing: 14) {
+            AIscendBrandMark(size: 30, showsWordmark: false)
+
+            Text("AISCEND.CO.UK")
+                .font(.system(size: 20, weight: .heavy, design: .rounded))
+                .foregroundStyle(Color.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.62)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
+        .background(
+            Capsule(style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color(hex: "8F20FF"),
+                            Color(hex: "D300D6"),
+                            Color(hex: "A018FF")
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .stroke(Color.white.opacity(0.24), lineWidth: 1.5)
+        )
+        .shadow(color: Color(hex: "D000FF").opacity(0.44), radius: 18, x: 0, y: 0)
+        .shadow(color: Color.black.opacity(0.32), radius: 18, x: 0, y: 12)
     }
 }
 

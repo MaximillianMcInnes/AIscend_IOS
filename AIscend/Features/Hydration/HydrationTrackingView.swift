@@ -199,6 +199,8 @@ struct HydrationDashboardCard: View {
 }
 
 private struct HydrationDashboardProgressBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let progress: Double
 
     var body: some View {
@@ -216,6 +218,7 @@ private struct HydrationDashboardProgressBar: View {
                         )
                     )
                     .frame(width: proxy.size.width * min(max(progress, 0), 1))
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: progress)
             }
         }
         .frame(height: 8)
@@ -282,6 +285,8 @@ struct HydrationStatePill: View {
 }
 
 private struct HydrationProgressOrb: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let progress: Double
     let totalWaterMl: Int
     let targetWaterMl: Int
@@ -330,12 +335,12 @@ private struct HydrationProgressOrb: View {
         }
         .frame(width: 160, height: 160)
         .onAppear {
-            withAnimation(.spring(response: 0.6, dampingFraction: 0.88)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.88)) {
                 displayedProgress = progress
             }
         }
         .onChange(of: progress) { _, newValue in
-            withAnimation(.spring(response: 0.58, dampingFraction: 0.88)) {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.58, dampingFraction: 0.88)) {
                 displayedProgress = newValue
             }
         }
@@ -486,11 +491,12 @@ private struct HydrationCustomAmountSheet: View {
             buttonTitle: "Save amount",
             onSave: {
                 guard let parsedAmount, parsedAmount > 0 else {
+                    AIscendHaptics.warning()
                     return
                 }
 
                 store.addWater(amountMl: parsedAmount, sourceName: "Custom water")
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                AIscendHaptics.success()
                 dismiss()
             }
         )
@@ -524,11 +530,12 @@ private struct HydrationTargetEditorSheet: View {
             buttonTitle: "Save target",
             onSave: {
                 guard let parsedTarget, parsedTarget > 0 else {
+                    AIscendHaptics.warning()
                     return
                 }
 
                 store.setTarget(parsedTarget)
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                AIscendHaptics.success()
                 dismiss()
             }
         )
@@ -582,7 +589,6 @@ private struct HydrationNumericEntrySheet: View {
                     AIscendButtonLabel(title: buttonTitle, leadingSymbol: "checkmark")
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .primary))
-                .disabled(!canSave)
                 .opacity(canSave ? 1 : 0.5)
 
                 Spacer(minLength: 0)

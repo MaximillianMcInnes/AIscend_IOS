@@ -1,54 +1,50 @@
 //
-//  AIScendSuperwallAnalytics.swift
+//  AIScendPaywallAnalytics.swift
 //  AIscend
 //
 
 import Foundation
 
-#if canImport(SuperwallKit)
-import SuperwallKit
+#if canImport(FirebaseAnalytics)
+import FirebaseAnalytics
 #endif
 
-enum AIScendSuperwallAnalytics {
-    static func configureFromBundle() {
-        #if canImport(SuperwallKit)
-        guard !Superwall.isInitialized else {
+enum AIScendPaywallAnalytics {
+    static func setUserID(_ userID: String?) {
+        #if canImport(FirebaseAnalytics)
+        guard FirebaseBootstrapper.shouldCollectAnalytics else {
             return
         }
 
-        guard let apiKey = configuredAPIKey else {
-            print("Superwall skipped: add SUPERWALL_API_KEY to .env or Info.plist to enable analytics placements.")
-            return
-        }
-
-        Superwall.configure(apiKey: apiKey)
+        Analytics.setUserID(userID)
+        #else
+        _ = userID
         #endif
     }
 
     static func updateSubscriptionStatus(isPremium: Bool) {
-        #if canImport(SuperwallKit)
-        guard Superwall.isInitialized else {
-            return
-        }
-
-        Superwall.shared.subscriptionStatus = isPremium
-            ? .active([Entitlement(id: "premium")])
-            : .inactive
-        #endif
+        track("subscription_status_updated", params: ["is_premium": isPremium])
     }
 
     static func track(_ placement: String, params: [String: Any] = [:]) {
-        print("AIScend Superwall placement:", placement, params)
+        let eventName = analyticsEventName(from: placement)
+        let sanitizedParams = sanitized(params)
 
-        #if canImport(SuperwallKit)
-        guard Superwall.isInitialized else {
+        #if DEBUG
+        print("AIScend analytics event:", eventName, sanitizedParams)
+        #endif
+
+        #if canImport(FirebaseAnalytics)
+        guard FirebaseBootstrapper.shouldCollectAnalytics else {
             return
         }
 
-        Superwall.shared.register(
-            placement: placement,
-            params: sanitized(params)
-        )
+        FirebaseBootstrapper.configure()
+        guard FirebaseBootstrapper.isReady else {
+            return
+        }
+
+        Analytics.logEvent(eventName, parameters: sanitizedParams)
         #endif
     }
 
@@ -64,7 +60,7 @@ enum AIScendSuperwallAnalytics {
             params["source"] = source
         }
 
-        track(feature.superwallPlacement, params: params)
+        track(feature.paywallPlacement, params: params)
     }
 
     static func trackPlacementIfKnown(
@@ -85,22 +81,6 @@ enum AIScendSuperwallAnalytics {
         )
     }
 
-    private static var configuredAPIKey: String? {
-        let keys = [
-            "SUPERWALL_API_KEY",
-            "AISCEND_SUPERWALL_API_KEY"
-        ]
-
-        for key in keys {
-            if let value = Bundle.main.object(forInfoDictionaryKey: key) as? String,
-               let cleaned = cleanedValue(value) {
-                return cleaned
-            }
-        }
-
-        return nil
-    }
-
     private static let hardGatePlacements: Set<String> = [
         "chat_limit_reached",
         "scan_results_premium_gate",
@@ -108,14 +88,16 @@ enum AIScendSuperwallAnalytics {
         "scan_limit_reached"
     ]
 
-    private static func cleanedValue(_ value: String) -> String? {
-        let cleaned = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func analyticsEventName(from placement: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_"))
+        let normalized = placement
+            .unicodeScalars
+            .map { allowed.contains($0) ? Character($0) : "_" }
+            .reduce(into: "") { $0.append($1) }
+            .trimmingCharacters(in: CharacterSet(charactersIn: "_"))
 
-        guard !cleaned.isEmpty, !cleaned.hasPrefix("$(") else {
-            return nil
-        }
-
-        return cleaned
+        let fallback = normalized.isEmpty ? "paywall_event" : normalized
+        return String(fallback.prefix(40))
     }
 
     private static func sanitized(_ params: [String: Any]) -> [String: Any] {
@@ -136,20 +118,12 @@ enum AIScendSuperwallAnalytics {
             case let value as Float:
                 result[pair.key] = Double(value)
             case let value as Date:
-                result[pair.key] = value
+                result[pair.key] = ISO8601DateFormatter().string(from: value)
             case let value as URL:
-                result[pair.key] = value
+                result[pair.key] = value.absoluteString
             default:
                 result[pair.key] = String(describing: pair.value)
             }
         }
     }
 }
-
-#if canImport(SuperwallKit)
-enum AIScendSuperwallDeepLinkHandler {
-    static func handle(_ url: URL) -> Bool {
-        Superwall.handleDeepLink(url)
-    }
-}
-#endif

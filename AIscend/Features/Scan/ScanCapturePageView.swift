@@ -11,6 +11,7 @@ import UIKit
 
 struct ScanCapturePageView: View {
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let title: String
     let subtitle: String
@@ -30,6 +31,7 @@ struct ScanCapturePageView: View {
     @State private var showingCameraCapture = false
     @State private var cameraAlert: ScanPageCameraAlert?
     @State private var photoImportAlert: ScanPagePhotoImportAlert?
+    @State private var cardAppeared = false
 
     private var canUseCamera: Bool {
         UIImagePickerController.isSourceTypeAvailable(.camera)
@@ -78,6 +80,9 @@ struct ScanCapturePageView: View {
                         }
                         .padding(AIscendTheme.Spacing.mediumLarge)
                         .aiscendPanel(.elevated)
+                        .opacity(cardAppeared ? 1 : 0)
+                        .offset(y: cardAppeared ? 0 : 14)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: cardAppeared)
                         .accessibilityElement(children: .contain)
                     }
                     .frame(maxWidth: 560)
@@ -88,6 +93,12 @@ struct ScanCapturePageView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .onAppear {
+            cardAppeared = false
+            DispatchQueue.main.async {
+                cardAppeared = true
+            }
+        }
         .fullScreenCover(isPresented: $showingCameraCapture) {
             AIscendEditedCameraPicker(
                 preferredCameraDevice: .front,
@@ -193,6 +204,7 @@ struct ScanCapturePageView: View {
             await MainActor.run {
                 isLoading = false
                 pickerItem = nil
+                AIscendHaptics.error()
                 photoImportAlert = ScanPagePhotoImportAlert(error: error)
             }
         }
@@ -200,6 +212,7 @@ struct ScanCapturePageView: View {
 
     private func startCameraCapture() {
         guard canUseCamera else {
+            AIscendHaptics.warning()
             cameraAlert = .unavailable
             return
         }
@@ -213,13 +226,16 @@ struct ScanCapturePageView: View {
                     if granted {
                         showingCameraCapture = true
                     } else {
+                        AIscendHaptics.warning()
                         cameraAlert = .denied
                     }
                 }
             }
         case .denied, .restricted:
+            AIscendHaptics.warning()
             cameraAlert = .denied
         @unknown default:
+            AIscendHaptics.warning()
             cameraAlert = .unavailable
         }
     }
@@ -233,6 +249,7 @@ struct ScanCapturePageView: View {
             }).value else {
                 await MainActor.run {
                     isLoading = false
+                    AIscendHaptics.error()
                 }
                 return
             }
@@ -245,6 +262,7 @@ struct ScanCapturePageView: View {
 
     private func finishImport(image: UIImage, data: Data) {
         onPickImage(image, data)
+        AIscendHaptics.softImpact()
         isLoading = false
     }
 
@@ -557,9 +575,9 @@ private struct ScanCaptureHeroFrame: View {
             if let image {
                 Image(uiImage: image)
                     .resizable()
-                    .scaledToFill()
+                    .scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
+                    .padding(AIscendTheme.Spacing.small)
 
                 LinearGradient(
                     colors: [
@@ -604,7 +622,7 @@ private struct ScanCaptureHeroFrame: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .aspectRatio(ScanPhotoLayout.portraitAspectRatio, contentMode: .fit)
+        .aspectRatio(ScanPhotoLayout.displayAspectRatio(for: image), contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)

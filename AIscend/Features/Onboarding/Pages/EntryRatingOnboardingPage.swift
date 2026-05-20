@@ -29,11 +29,11 @@ struct EntryRatingOnboardingPage: View {
     ]
 
     var body: some View {
-        EntryOnboardingPageContainer(
-            title: "Leave a rating",
-            subtitle: "This helps us deliver more of what you need.",
-            usesTypewriterSubtitle: false
-        ) {
+            EntryOnboardingPageContainer(
+                title: "Leave a rating",
+                subtitle: "Rating is optional and helps AIScend improve. Continue with whatever rating honestly matches your experience.",
+                usesTypewriterSubtitle: false
+            ) {
             VStack(spacing: 22) {
                 ForEach(Array(testimonials.enumerated()), id: \.element.id) { index, testimonial in
                     testimonialCard(testimonial)
@@ -72,6 +72,8 @@ struct EntryRatingOnboardingPage: View {
                 .opacity(ratingContentVisible ? 1 : 0)
                 .offset(y: ratingContentVisible ? 0 : 24)
                 .animation(.smooth(duration: 0.34).delay(0.22), value: ratingContentVisible)
+
+                ratingRewardNote
             }
             .padding(.top, 44)
             .onAppear {
@@ -81,6 +83,33 @@ struct EntryRatingOnboardingPage: View {
                 }
             }
         }
+    }
+
+    private var ratingRewardNote: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "star.bubble.fill")
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+
+            Text("Ratings are optional and never affect Premium or chat access.")
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .foregroundStyle(Color.white.opacity(0.62))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(EntryOnboardingStyle.purple.opacity(0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(EntryOnboardingStyle.purpleSoft.opacity(0.18), lineWidth: 1)
+        )
+        .opacity(ratingContentVisible ? 1 : 0)
+        .offset(y: ratingContentVisible ? 0 : 24)
+        .animation(.smooth(duration: 0.34).delay(0.28), value: ratingContentVisible)
     }
 
     private func testimonialCard(_ testimonial: RatingTestimonial) -> some View {
@@ -156,7 +185,7 @@ struct EntryRatingPrompt: View {
                         .font(.system(size: 25, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white)
 
-                    Text("Tap a star to rate the onboarding experience.")
+                    Text("Choose the rating that honestly matches your experience, or skip and keep going.")
                         .font(.system(size: 21, weight: .semibold, design: .rounded))
                         .foregroundStyle(Color.white.opacity(0.58))
                         .fixedSize(horizontal: false, vertical: true)

@@ -126,7 +126,7 @@ struct HydrationQuickWaterLogSection: View {
             store.addWater(amountMl: amount, sourceName: "Water")
             highlightedAmount = amount
         }
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        AIscendHaptics.selection()
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) {
             withAnimation(AIscendTheme.Motion.soft) {
@@ -395,7 +395,7 @@ private struct HydrationDrinkTimelineRow: View {
                     withAnimation(AIscendTheme.Motion.reveal) {
                         if isEditing {
                             store.updateLog(entry, amountMl: draftAmountMl)
-                            UINotificationFeedbackGenerator().notificationOccurred(.success)
+                            AIscendHaptics.success()
                         } else {
                             draftAmountMl = entry.amountMl
                         }
@@ -414,7 +414,7 @@ private struct HydrationDrinkTimelineRow: View {
                     withAnimation(AIscendTheme.Motion.soft) {
                         store.deleteLog(entry)
                     }
-                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                    AIscendHaptics.softImpact()
                 } label: {
                     Label("Delete", systemImage: "trash")
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
