@@ -93,6 +93,17 @@ final class BadgeManager: ObservableObject {
         }
     }
 
+    func recordWeeklyRewardClaim(_ claim: WeeklyStreakRewardClaim) {
+        switch claim.tier {
+        case .small:
+            award(.consistencyBuilder)
+        case .medium:
+            award(.routineLockedIn)
+        case .full:
+            award(.weeklyPerfectRun)
+        }
+    }
+
     private func evaluateMilestones(for streak: Int) {
         if streak >= 3 {
             award(.threeDayStreak)

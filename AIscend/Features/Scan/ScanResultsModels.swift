@@ -464,7 +464,7 @@ struct PersistedScanRecord: Codable, Hashable, Sendable {
         case ..<80:
             "This is a strong read with real upside. Small refinements now compound faster."
         default:
-            "The scan is landing in premium territory. The value now is in sharpening the high-leverage details."
+            "Strong baseline. The useful next step is the feature breakdown and the routine it creates."
         }
     }
 

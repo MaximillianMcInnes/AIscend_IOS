@@ -12,7 +12,7 @@ struct EntryNameOnboardingPage: View {
     var body: some View {
         EntryOnboardingPageContainer(
             title: "What should we call you?",
-            subtitle: "Your plan feels sharper when the experience speaks to you directly.",
+            subtitle: "Optional, but it makes the plan feel a little more yours.",
             usesTypewriterSubtitle: false
         ) {
             VStack(alignment: .leading, spacing: 22) {
@@ -42,16 +42,13 @@ struct EntryNameOnboardingPage: View {
                         x: 0,
                         y: 14
                     )
-                    .onChange(of: draft.name) { _, _ in
-                        EntryOnboardingHaptics.selection()
-                    }
 
                 HStack(spacing: 12) {
                     Image(systemName: "sparkles")
                         .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(EntryOnboardingStyle.purpleSoft)
 
-                    Text("This stays private inside AIScend.")
+                    Text("This stays private inside AIScend. You can skip it.")
                         .font(.system(size: 17, weight: .semibold, design: .rounded))
                         .foregroundStyle(EntryOnboardingStyle.mutedText)
                 }

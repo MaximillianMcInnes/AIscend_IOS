@@ -36,6 +36,12 @@ private struct ArchivedScanPresentation: Identifiable {
     let record: PersistedScanRecord
 }
 
+private struct ScanStudioStats {
+    let savedScansCount: Int
+    let latestScoreLabel: String
+    let isLoadedFromSavedScans: Bool
+}
+
 struct AIscendScanStudioView: View {
     let model: AppModel
     let session: AuthSessionStore
@@ -53,9 +59,34 @@ struct AIscendScanStudioView: View {
     @State private var showScanFlow = false
     @State private var selectedArchivedScan: ArchivedScanPresentation?
     @StateObject private var premiumAccessManager = PremiumAccessManager.shared
+    @StateObject private var scanTrendStore = DashboardScanTrendStore()
 
     private var snapshot: DashboardSnapshot {
         .live(from: model)
+    }
+
+    private var scanStudioStats: ScanStudioStats {
+        switch scanTrendStore.phase {
+        case .loaded(let liveTrendModel):
+            return ScanStudioStats(
+                savedScansCount: liveTrendModel.scanCount,
+                latestScoreLabel: String(format: "%.1f", liveTrendModel.highlightedScore),
+                isLoadedFromSavedScans: true
+            )
+        case .empty:
+            return ScanStudioStats(
+                savedScansCount: 0,
+                latestScoreLabel: "--",
+                isLoadedFromSavedScans: true
+            )
+        case .idle, .loading, .failed:
+            let fallback = DashboardScanTrendModel.fallback(from: snapshot)
+            return ScanStudioStats(
+                savedScansCount: fallback.scanCount,
+                latestScoreLabel: String(format: "%.1f", fallback.highlightedScore),
+                isLoadedFromSavedScans: false
+            )
+        }
     }
 
     var body: some View {
@@ -104,6 +135,9 @@ struct AIscendScanStudioView: View {
                 }
             )
         }
+        .task(id: session.user?.id) {
+            await scanTrendStore.loadScans(for: session.user)
+        }
     }
 
     @ViewBuilder
@@ -112,7 +146,7 @@ struct AIscendScanStudioView: View {
         case .newScan:
             AIscendNewScanStudioPage(
                 selection: $selectedTab,
-                snapshot: snapshot,
+                stats: scanStudioStats,
                 isUserPremium: isPremium,
                 onPremiumUpsell: {
                     AIscendHaptics.warning()
@@ -136,7 +170,7 @@ struct AIscendScanStudioView: View {
         case .previousScans:
             AIscendPreviousScansStudioPage(
                 selection: $selectedTab,
-                snapshot: snapshot,
+                stats: scanStudioStats,
                 session: session,
                 isUserPremium: isPremium,
                 onOpenGlowUpTracker: onOpenGlowUpTracker,
@@ -163,13 +197,16 @@ struct AIscendScanStudioView: View {
 }
 
 private struct ScanStudioHeader: View {
-    let snapshot: DashboardSnapshot
+    let stats: ScanStudioStats
 
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             HStack(spacing: AIscendTheme.Spacing.small) {
                 ScanStudioBadge(title: "Scan Studio", symbol: "viewfinder.circle.fill")
-                ScanStudioBadge(title: "\(snapshot.scans.count) saved", symbol: "clock.fill")
+                ScanStudioBadge(title: "\(stats.savedScansCount) saved", symbol: "clock.fill")
+                if stats.isLoadedFromSavedScans {
+                    ScanStudioBadge(title: "Synced", symbol: "chart.line.uptrend.xyaxis")
+                }
             }
 
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
@@ -181,8 +218,8 @@ private struct ScanStudioHeader: View {
             }
 
             HStack(spacing: AIscendTheme.Spacing.small) {
-                studioMetric(title: "Latest", value: "\(snapshot.score)")
-                studioMetric(title: "Scans", value: "\(snapshot.scans.count)")
+                studioMetric(title: "Latest", value: stats.latestScoreLabel)
+                studioMetric(title: "Scans", value: "\(stats.savedScansCount)")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -339,7 +376,7 @@ private struct ScanStudioModeToggle: View {
 
 private struct AIscendNewScanStudioPage: View {
     @Binding var selection: ScanStudioTab
-    let snapshot: DashboardSnapshot
+    let stats: ScanStudioStats
     let isUserPremium: Bool
     let onPremiumUpsell: () -> Void
     let onStartNewScan: () -> Void
@@ -347,10 +384,10 @@ private struct AIscendNewScanStudioPage: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                ScanStudioHeader(snapshot: snapshot)
+                ScanStudioHeader(stats: stats)
                 ScanStudioModeToggle(selection: $selection)
                 AIscendNewScanTabView(
-                    snapshot: snapshot,
+                    stats: stats,
                     isUserPremium: isUserPremium,
                     onPremiumUpsell: onPremiumUpsell,
                     onStartNewScan: onStartNewScan
@@ -368,7 +405,7 @@ private struct AIscendNewScanStudioPage: View {
 
 private struct AIscendPreviousScansStudioPage: View {
     @Binding var selection: ScanStudioTab
-    let snapshot: DashboardSnapshot
+    let stats: ScanStudioStats
     let session: AuthSessionStore
     let isUserPremium: Bool
     let onOpenGlowUpTracker: () -> Void
@@ -377,7 +414,7 @@ private struct AIscendPreviousScansStudioPage: View {
     var body: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                ScanStudioHeader(snapshot: snapshot)
+                ScanStudioHeader(stats: stats)
                 ScanStudioModeToggle(selection: $selection)
                 GlowUpTrackerArchiveEntryCard(onOpenGlowUpTracker: onOpenGlowUpTracker)
                 AIscendPreviousScansTabView(
@@ -451,7 +488,7 @@ private struct GlowUpTrackerArchiveEntryCard: View {
 }
 
 private struct AIscendNewScanTabView: View {
-    let snapshot: DashboardSnapshot
+    let stats: ScanStudioStats
     let isUserPremium: Bool
     let onPremiumUpsell: () -> Void
     let onStartNewScan: () -> Void
@@ -477,12 +514,12 @@ private struct AIscendNewScanTabView: View {
                     HStack(spacing: AIscendTheme.Spacing.small) {
                         scanInfoPill(
                             title: "Scans",
-                            value: "\(snapshot.scans.count)"
+                            value: "\(stats.savedScansCount)"
                         )
 
                         scanInfoPill(
-                            title: "Current",
-                            value: "\(snapshot.score)"
+                            title: "Latest",
+                            value: stats.latestScoreLabel
                         )
                     }
 

@@ -1007,19 +1007,29 @@ enum AIscendImageLoader {
         from url: URL,
         maxPixelDimension: CGFloat
     ) async -> UIImage? {
-        await Task.detached(priority: .utility) {
-            do {
-                let data: Data
-                if url.isFileURL {
-                    data = try Data(contentsOf: url, options: [.mappedIfSafe])
-                } else {
-                    data = try Data(contentsOf: url)
-                }
-
-                return downsampledImage(from: data, maxPixelDimension: maxPixelDimension)
-            } catch {
-                return nil
+        do {
+            let data: Data
+            if url.isFileURL {
+                data = try await Task.detached(priority: .utility) {
+                    try Data(contentsOf: url, options: [.mappedIfSafe])
+                }.value
+            } else {
+                let (remoteData, _) = try await URLSession.shared.data(from: url)
+                data = remoteData
             }
+
+            return await downsampledImageAsync(from: data, maxPixelDimension: maxPixelDimension)
+        } catch {
+            return nil
+        }
+    }
+
+    private static func downsampledImageAsync(
+        from data: Data,
+        maxPixelDimension: CGFloat
+    ) async -> UIImage? {
+        await Task.detached(priority: .utility) {
+            downsampledImage(from: data, maxPixelDimension: maxPixelDimension)
         }.value
     }
 
@@ -1081,6 +1091,7 @@ struct AIscendCachedImage<Placeholder: View>: View {
                 Image(uiImage: image)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
+                    .transition(.opacity)
             } else {
                 placeholder
             }
@@ -1096,11 +1107,15 @@ struct AIscendCachedImage<Placeholder: View>: View {
     @MainActor
     private func loadImage() async {
         // Performance: decode and resize camera/remote images off-main so scroll and transitions stay smooth.
-        image = await AIscendImageLoader.cachedImage(
+        let loadedImage = await AIscendImageLoader.cachedImage(
             localURL: localURL,
             remoteURL: remoteURL,
             maxPixelDimension: maxPixelDimension
         )
+
+        withAnimation(.easeOut(duration: 0.18)) {
+            image = loadedImage
+        }
     }
 }
 #endif

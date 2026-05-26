@@ -297,32 +297,12 @@ private struct HydrationProgressOrb: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            tint.opacity(0.22),
-                            .clear
-                        ],
-                        center: .center,
-                        startRadius: 12,
-                        endRadius: 90
-                    )
-                )
-
-            Circle()
-                .stroke(AIscendTheme.Colors.surfaceHighlight.opacity(0.62), lineWidth: 15)
+                .stroke(AIscendTheme.Colors.surfaceHighlight.opacity(0.54), lineWidth: 15)
 
             Circle()
                 .trim(from: 0, to: min(max(displayedProgress, 0.04), 1))
-                .stroke(
-                    AngularGradient(
-                        colors: [tint.opacity(0.5), tint, AIscendTheme.Colors.accentGlow],
-                        center: .center
-                    ),
-                    style: StrokeStyle(lineWidth: 15, lineCap: .round)
-                )
+                .stroke(tint, style: StrokeStyle(lineWidth: 15, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .shadow(color: tint.opacity(0.28), radius: 14, x: 0, y: 8)
 
             VStack(spacing: 6) {
                 Text(HydrationTrackingEngine.formatWater(totalWaterMl, prefersCompact: true))
@@ -335,12 +315,10 @@ private struct HydrationProgressOrb: View {
         }
         .frame(width: 160, height: 160)
         .onAppear {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.88)) {
-                displayedProgress = progress
-            }
+            displayedProgress = progress
         }
         .onChange(of: progress) { _, newValue in
-            withAnimation(reduceMotion ? nil : .spring(response: 0.58, dampingFraction: 0.88)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
                 displayedProgress = newValue
             }
         }

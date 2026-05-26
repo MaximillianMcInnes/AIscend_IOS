@@ -36,15 +36,35 @@ actor GlowupSectionsRepository: GlowupSectionsWriting {
         }
 
         #if canImport(FirebaseFirestore)
-        let reference = firestore.collection("Users").document(resolvedUID)
-        let snapshot = try await getDocument(reference)
-        guard let data = snapshot.data(),
-              let rawGlowupJson = data["glowupJson"] as? [String: Any]
-        else {
-            return [:]
+        var routineLoadError: Error?
+
+        do {
+            let routineSnapshot = try await getDocument(routineReference(userId: resolvedUID))
+            if let sections = persistedGlowupSections(from: routineSnapshot.data()) {
+                return sections
+            }
+        } catch {
+            routineLoadError = error
         }
 
-        return parseGlowupJson(rawGlowupJson)
+        do {
+            let legacySnapshot = try await getDocument(legacyUserReference(userId: resolvedUID))
+            if let sections = persistedGlowupSections(from: legacySnapshot.data()) {
+                return sections
+            }
+        } catch {
+            if let routineLoadError = routineLoadError {
+                throw routineLoadError
+            }
+
+            throw error
+        }
+
+        if let routineLoadError = routineLoadError {
+            throw routineLoadError
+        }
+
+        return [:]
         #else
         return [:]
         #endif
@@ -58,13 +78,13 @@ actor GlowupSectionsRepository: GlowupSectionsWriting {
         let sectionPayload = firestorePayload(for: payload)
 
         #if canImport(FirebaseFirestore)
-        let reference = firestore.collection("Users").document(resolvedUID)
-        try await updateData(
-            [
-                "glowupJson.\(sectionKey.rawValue)": sectionPayload,
-                "updatedAt": FieldValue.serverTimestamp()
-            ],
-            on: reference
+        try await setData(
+            routineDocumentData(
+                userId: resolvedUID,
+                glowupJson: [sectionKey.rawValue: sectionPayload]
+            ),
+            on: routineReference(userId: resolvedUID),
+            merge: true
         )
         #endif
     }
@@ -79,13 +99,10 @@ actor GlowupSectionsRepository: GlowupSectionsWriting {
         }
 
         #if canImport(FirebaseFirestore)
-        let reference = firestore.collection("Users").document(resolvedUID)
-        try await updateData(
-            [
-                "glowupJson": glowupJson,
-                "updatedAt": FieldValue.serverTimestamp()
-            ],
-            on: reference
+        try await setData(
+            routineDocumentData(userId: resolvedUID, glowupJson: glowupJson),
+            on: routineReference(userId: resolvedUID),
+            merge: true
         )
         #endif
     }
@@ -152,6 +169,15 @@ actor GlowupSectionsRepository: GlowupSectionsWriting {
                 fingerprint: fingerprint
             )
         }
+    }
+
+    private func persistedGlowupSections(from data: [String: Any]?) -> [GlowupSectionKey: GlowupSectionPayload]? {
+        guard let rawGlowupJson = data?["glowupJson"] as? [String: Any] else {
+            return nil
+        }
+
+        let sections = parseGlowupJson(rawGlowupJson)
+        return sections.isEmpty ? nil : sections
     }
 
     private func stringValue(for keys: [String], in data: [String: Any]) -> String? {
@@ -347,6 +373,29 @@ actor GlowupSectionsRepository: GlowupSectionsWriting {
     }
 
     #if canImport(FirebaseFirestore)
+    private func routineReference(userId: String) -> DocumentReference {
+        firestore.collection("Routines").document(userId)
+    }
+
+    private func legacyUserReference(userId: String) -> DocumentReference {
+        firestore.collection("Users").document(userId)
+    }
+
+    private func routineDocumentData(userId: String, glowupJson: [String: Any]) -> [String: Any] {
+        [
+            "id": userId,
+            "uid": userId,
+            "uuid": userId,
+            "userId": userId,
+            "ownerUid": userId,
+            "routineId": userId,
+            "routineType": "glowup",
+            "isActive": true,
+            "glowupJson": glowupJson,
+            "updatedAt": FieldValue.serverTimestamp()
+        ]
+    }
+
     private func getDocument(_ reference: DocumentReference) async throws -> DocumentSnapshot {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<DocumentSnapshot, Error>) in
             reference.getDocument { snapshot, error in
@@ -361,9 +410,9 @@ actor GlowupSectionsRepository: GlowupSectionsWriting {
         }
     }
 
-    private func updateData(_ data: [AnyHashable: Any], on reference: DocumentReference) async throws {
+    private func setData(_ data: [String: Any], on reference: DocumentReference, merge: Bool) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            reference.updateData(data) { error in
+            reference.setData(data, merge: merge) { error in
                 if let error {
                     continuation.resume(throwing: error)
                 } else {
@@ -372,6 +421,7 @@ actor GlowupSectionsRepository: GlowupSectionsWriting {
             }
         }
     }
+
     #endif
 }
 

@@ -4,7 +4,6 @@
 //
 
 import SwiftUI
-import UIKit
 
 struct GlowupRoutineFlowView: View {
     let scanResult: PersistedScanRecord?
@@ -17,8 +16,8 @@ struct GlowupRoutineFlowView: View {
     @AppStorage("aiscend.glowupRoutineIntroCompleted") private var hasCompletedIntro = false
     @StateObject private var generationStore = GlowupRoutineGenerationStore()
     @State private var currentPageIndex = 0
-
-    private let introSlides = GlowupIntroSlide.defaultSlides
+    @State private var shouldShowIntroThisRun = false
+    @State private var completionConfettiEvent: GlowupRoutineCompletionConfettiEvent?
 
     init(
         scanResult: PersistedScanRecord?,
@@ -39,6 +38,15 @@ struct GlowupRoutineFlowView: View {
             AIscendBackdrop()
             DashboardAmbientLayer()
             content
+
+            if let completionConfettiEvent {
+                GlowupRoutineCompletionConfettiOverlay(
+                    event: completionConfettiEvent,
+                    reduceMotion: reduceMotion
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                .zIndex(3)
+            }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if shouldShowBottomControls {
@@ -51,12 +59,14 @@ struct GlowupRoutineFlowView: View {
                 uid: authenticatedUserID
             )
 
-            if hasCompletedIntro, currentPageIndex == 0, !generationStore.sections.isEmpty {
-                currentPageIndex = introSlides.count
+            if !generationStore.sections.isEmpty {
+                shouldShowIntroThisRun = !hasCompletedIntro
+                currentPageIndex = 0
             }
         }
         .onChange(of: currentPageIndex) { _, _ in
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            AIscendHaptics.selection()
+            playCompletionFeedbackIfNeeded()
         }
         .preferredColorScheme(.dark)
     }
@@ -77,16 +87,19 @@ struct GlowupRoutineFlowView: View {
 
     private var routinePager: some View {
         TabView(selection: $currentPageIndex) {
-            ForEach(Array(introSlides.enumerated()), id: \.element.id) { index, slide in
-                GlowupIntroSlidePage(slide: slide)
+            if shouldShowIntroThisRun {
+                GlowupIntroOverviewPage(
+                    detail: generationStore.detail,
+                    saveState: generationStore.state
+                )
                     .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                    .tag(index)
+                    .tag(0)
             }
 
             ForEach(Array(generationStore.sections.enumerated()), id: \.element.id) { index, section in
                 GlowupRoutineSectionPage(section: section)
                     .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                    .tag(introSlides.count + index)
+                    .tag(introPageCount + index)
             }
 
             GlowupRoutineDonePage(onOpenChat: onOpenChat)
@@ -138,7 +151,11 @@ struct GlowupRoutineFlowView: View {
     }
 
     private var totalPageCount: Int {
-        introSlides.count + generationStore.sections.count + 1
+        introPageCount + generationStore.sections.count + 1
+    }
+
+    private var introPageCount: Int {
+        shouldShowIntroThisRun ? 1 : 0
     }
 
     private var donePageIndex: Int {
@@ -151,12 +168,16 @@ struct GlowupRoutineFlowView: View {
 
     private func goBack() {
         guard currentPageIndex > 0 else { return }
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        AIscendHaptics.softImpact()
         updatePage(currentPageIndex - 1)
     }
 
     private func goForwardOrFinish() {
-        UIImpactFeedbackGenerator(style: currentPageIndex == donePageIndex ? .medium : .soft).impactOccurred()
+        if currentPageIndex == donePageIndex {
+            AIscendHaptics.mediumImpact()
+        } else {
+            AIscendHaptics.softImpact()
+        }
 
         guard currentPageIndex < donePageIndex else {
             hasCompletedIntro = true
@@ -164,11 +185,51 @@ struct GlowupRoutineFlowView: View {
             return
         }
 
-        if currentPageIndex == introSlides.count - 1 {
+        if shouldShowIntroThisRun, currentPageIndex == 0 {
             hasCompletedIntro = true
         }
 
         updatePage(currentPageIndex + 1)
+    }
+
+    private func playCompletionFeedbackIfNeeded() {
+        guard currentPageIndex == donePageIndex else {
+            return
+        }
+
+        AIscendHaptics.success()
+        AIscendRoutineFeedbackSound.completion.play(enabled: isSoundFeedbackEnabled)
+        showCompletionConfetti()
+    }
+
+    private var isSoundFeedbackEnabled: Bool {
+        let trimmedUserID = authenticatedUserID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let namespace = trimmedUserID.isEmpty ? "guest" : trimmedUserID
+        let key = "aiscend.routineIntelligence.soundFeedbackEnabled.\(namespace)"
+
+        guard UserDefaults.standard.object(forKey: key) != nil else {
+            return true
+        }
+
+        return UserDefaults.standard.bool(forKey: key)
+    }
+
+    private func showCompletionConfetti() {
+        let event = GlowupRoutineCompletionConfettiEvent(accent: .mint)
+
+        withAnimation(.easeOut(duration: 0.12)) {
+            completionConfettiEvent = event
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+            guard completionConfettiEvent?.id == event.id else {
+                return
+            }
+
+            withAnimation(.easeOut(duration: 0.2)) {
+                completionConfettiEvent = nil
+            }
+        }
     }
 
     private func updatePage(_ index: Int) {
@@ -179,11 +240,87 @@ struct GlowupRoutineFlowView: View {
         if reduceMotion {
             currentPageIndex = index
         } else {
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+            withAnimation(.spring(response: 0.48, dampingFraction: 0.90)) {
                 currentPageIndex = index
             }
         }
     }
+}
+
+private struct GlowupRoutineCompletionConfettiEvent: Identifiable {
+    let id = UUID()
+    let accent: RoutineAccent
+}
+
+private struct GlowupRoutineCompletionConfettiOverlay: View {
+    let event: GlowupRoutineCompletionConfettiEvent
+    let reduceMotion: Bool
+
+    @State private var isExpanded = false
+
+    var body: some View {
+        ZStack {
+            if reduceMotion {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 30, weight: .bold))
+                    .foregroundStyle(event.accent.tint)
+            } else {
+                ForEach(Array(Self.pieces.enumerated()), id: \.offset) { index, piece in
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(color(for: index))
+                        .frame(width: piece.width, height: piece.height)
+                        .rotationEffect(.degrees(isExpanded ? piece.rotation : 0))
+                        .offset(x: isExpanded ? piece.x : 0, y: isExpanded ? piece.y : -4)
+                        .opacity(isExpanded ? 0 : 1)
+                        .animation(.easeOut(duration: 0.58).delay(piece.delay), value: isExpanded)
+                }
+            }
+        }
+        .frame(width: 120, height: 92)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.top, 124)
+        .allowsHitTesting(false)
+        .id(event.id)
+        .onAppear {
+            guard !reduceMotion else {
+                return
+            }
+
+            isExpanded = false
+            withAnimation(.easeOut(duration: 0.58)) {
+                isExpanded = true
+            }
+        }
+    }
+
+    private func color(for index: Int) -> Color {
+        switch index % 3 {
+        case 0:
+            event.accent.tint
+        case 1:
+            AIscendTheme.Colors.accentGlow
+        default:
+            Color.white.opacity(0.86)
+        }
+    }
+
+    private static let pieces: [GlowupRoutineConfettiPiece] = [
+        GlowupRoutineConfettiPiece(x: -44, y: -24, rotation: -38, width: 5, height: 14, delay: 0.00),
+        GlowupRoutineConfettiPiece(x: -24, y: -42, rotation: 30, width: 5, height: 11, delay: 0.03),
+        GlowupRoutineConfettiPiece(x: -8, y: -50, rotation: -16, width: 4, height: 15, delay: 0.05),
+        GlowupRoutineConfettiPiece(x: 12, y: -48, rotation: 22, width: 5, height: 12, delay: 0.02),
+        GlowupRoutineConfettiPiece(x: 32, y: -38, rotation: -32, width: 5, height: 11, delay: 0.04),
+        GlowupRoutineConfettiPiece(x: 46, y: -22, rotation: 42, width: 5, height: 14, delay: 0.00)
+    ]
+}
+
+private struct GlowupRoutineConfettiPiece {
+    let x: CGFloat
+    let y: CGFloat
+    let rotation: Double
+    let width: CGFloat
+    let height: CGFloat
+    let delay: Double
 }
 
 struct FurtherRecommendations: View {
@@ -230,7 +367,106 @@ struct SkinCareRecommendations: View {
     let section: GlowupRoutineSection
 
     var body: some View {
-        RoutineSectionCard(section: section)
+        WeeklySkinCareTreatmentCard(section: section)
+    }
+}
+
+private struct WeeklySkinCareTreatmentCard: View {
+    let section: GlowupRoutineSection
+
+    var body: some View {
+        DashboardGlassCard(tone: .standard) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+                    AIscendIconOrb(symbol: section.symbol, accent: section.accent, size: 48)
+
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                        Text(section.title)
+                            .font(.system(size: 24, weight: .bold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Text(section.goal)
+                            .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                VStack(spacing: 0) {
+                    ForEach(section.goals) { treatment in
+                        WeeklyTreatmentRow(treatment: treatment, tint: section.accent.tint)
+
+                        if treatment.id != section.goals.last?.id {
+                            Divider()
+                                .overlay(AIscendTheme.Colors.borderSubtle)
+                        }
+                    }
+                }
+
+                if !section.avoid.isEmpty {
+                    WeeklyTreatmentSafetyList(items: section.avoid, tint: AIscendTheme.Colors.accentAmber)
+                }
+            }
+        }
+    }
+}
+
+private struct WeeklyTreatmentRow: View {
+    let treatment: GlowupGoalSubSection
+    let tint: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+            HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.small) {
+                Text(treatment.title)
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: AIscendTheme.Spacing.small)
+
+                if !treatment.goal.isEmpty {
+                    Text(treatment.goal)
+                        .aiscendTextStyle(.caption, color: tint)
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if let note = treatment.actions.first {
+                Text(note)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, AIscendTheme.Spacing.medium)
+    }
+}
+
+private struct WeeklyTreatmentSafetyList: View {
+    let items: [String]
+    let tint: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            HStack(spacing: AIscendTheme.Spacing.xSmall) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(tint)
+
+                Text("Safety")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+            }
+
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                ForEach(items, id: \.self) { item in
+                    Text(item)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 }
 
@@ -486,74 +722,98 @@ private struct GlowupRoutineSectionPage: View {
     }
 }
 
-private struct GlowupIntroSlide: Identifiable, Hashable {
-    let id: String
-    let title: String
-    let subtitle: String
-    let symbol: String
-    let accent: RoutineAccent
-
-    static let defaultSlides = [
-        GlowupIntroSlide(
-            id: "routine",
-            title: "This is your Glow-Up routine.",
-            subtitle: "Your saved scan plan is organised into focused sections so the next move is clear.",
-            symbol: "sparkles.rectangle.stack.fill",
-            accent: .sky
-        ),
-        GlowupIntroSlide(
-            id: "xp",
-            title: "Check in each day to gain XP.",
-            subtitle: "The routine is meant to be used daily, not admired once and forgotten.",
-            symbol: "bolt.fill",
-            accent: .dawn
-        ),
-        GlowupIntroSlide(
-            id: "scan-updates",
-            title: "Every scan updates this plan.",
-            subtitle: "New scan JSON refreshes the saved sections and keeps the advice tied to real inputs.",
-            symbol: "camera.aperture",
-            accent: .mint
-        ),
-        GlowupIntroSlide(
-            id: "advisor",
-            title: "Ask the AI about anything here.",
-            subtitle: "If a section feels unclear, the advisor can translate it into simpler next steps.",
-            symbol: "message.fill",
-            accent: .sky
-        ),
-        GlowupIntroSlide(
-            id: "ready",
-            title: "Your routine is ready.",
-            subtitle: "Swipe through the plan, finish the flow, and return from the dashboard whenever you need it.",
-            symbol: "checkmark.seal.fill",
-            accent: .mint
-        )
-    ]
-}
-
-private struct GlowupIntroSlidePage: View {
-    let slide: GlowupIntroSlide
+private struct GlowupIntroOverviewPage: View {
+    let detail: String
+    let saveState: GlowupRoutineGenerationStore.SaveState
 
     var body: some View {
-        VStack(spacing: AIscendTheme.Spacing.large) {
-            Spacer(minLength: AIscendTheme.Spacing.xLarge)
-
-            DashboardGlassCard(tone: .premium) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xLarge) {
-                    AIscendIconOrb(symbol: slide.symbol, accent: slide.accent, size: 82)
-
-                    AIscendSectionHeader(
-                        eyebrow: "Glow-Up routine",
-                        title: slide.title,
-                        subtitle: slide.subtitle,
-                        prominence: .hero
-                    )
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                HStack {
+                    AIscendBadge(title: "Glow-Up", symbol: "scope", style: .accent)
+                    Spacer()
+                    AIscendBadge(title: "One-time setup", symbol: "checkmark.seal.fill", style: .neutral)
                 }
-            }
 
-            Spacer(minLength: 150)
+                DashboardGlassCard(tone: .premium) {
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+                            AIscendIconOrb(symbol: "sparkles.rectangle.stack.fill", accent: .sky, size: 64)
+
+                            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                                Text("Your routine is saved from the scan.")
+                                    .font(.system(size: 28, weight: .black, design: .rounded))
+                                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                                    .fixedSize(horizontal: false, vertical: true)
+
+                                Text(detail)
+                                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+
+                        VStack(spacing: AIscendTheme.Spacing.small) {
+                            GlowupIntroFactRow(
+                                symbol: "tray.full.fill",
+                                title: saveState.title,
+                                detail: "The routine tab can load these saved sections after the scan."
+                            )
+
+                            GlowupIntroFactRow(
+                                symbol: "number.circle.fill",
+                                title: "Feature scores are attached",
+                                detail: "Overall, potential, eyes, jaw, side profile, and skin are saved beside the routine JSON."
+                            )
+
+                            GlowupIntroFactRow(
+                                symbol: "arrow.triangle.2.circlepath",
+                                title: "New scans refresh it",
+                                detail: "Future scans overwrite the routine with newer feature signals."
+                            )
+                        }
+                    }
+                }
+
+                Spacer(minLength: 150)
+            }
+            .padding(.top, AIscendTheme.Spacing.large)
         }
+    }
+}
+
+private struct GlowupIntroFactRow: View {
+    let symbol: String
+    let title: String
+    let detail: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(AIscendTheme.Colors.accentGlow.opacity(0.13)))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+
+                Text(detail)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(AIscendTheme.Spacing.medium)
+        .background(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.48))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+        )
     }
 }
 

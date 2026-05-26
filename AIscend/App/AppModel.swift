@@ -750,9 +750,10 @@ final class AppModel {
             updateHabitHistory(for: stepID, isCompleted: false)
         } else {
             completedStepIDs.insert(stepID)
-            routineXP += xpReward(for: stepID)
             updateHabitHistory(for: stepID, isCompleted: true)
         }
+
+        NotificationCenter.default.post(name: .aiscendRoutineStateChanged, object: nil)
     }
 
     func completeOnboarding() {

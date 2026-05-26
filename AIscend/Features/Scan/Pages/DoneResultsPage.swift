@@ -164,6 +164,12 @@ struct DoneResultsPage: View {
                             .padding(.top, 2)
                     }
 
+                    DoneResultsProgressStrip(
+                        total: slides.count,
+                        currentIndex: completionStepIndex
+                    )
+                    .padding(.top, AIscendTheme.Spacing.small)
+
                     if let secondary = slide.secondary, allowsPostResultActions {
                         Button {
                             impact(style: .soft)
@@ -194,10 +200,15 @@ struct DoneResultsPage: View {
                     }
                 }
                 .id(slide.id)
-                .transition(.opacity)
+                .transition(
+                    .asymmetric(
+                        insertion: .move(edge: .trailing).combined(with: .opacity),
+                        removal: .move(edge: .leading).combined(with: .opacity)
+                    )
+                )
             }
         }
-        .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.28), value: completionStepIndex)
+        .animation(.easeInOut(duration: reduceMotion ? 0.12 : 0.42), value: completionStepIndex)
     }
 
     private var bottomActions: some View {
@@ -211,6 +222,16 @@ struct DoneResultsPage: View {
             .buttonStyle(AIscendButtonStyle(variant: .primary))
 
             if isLastSlide {
+                if allowsPostResultActions {
+                    Button {
+                        impact(style: .soft)
+                        onShare()
+                    } label: {
+                        AIscendButtonLabel(title: "Share result card", leadingSymbol: "square.and.arrow.up")
+                    }
+                    .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                }
+
                 Button(action: onReturnHome) {
                     AIscendButtonLabel(title: isPremium ? "Back to Dashboard" : "Maybe Later", leadingSymbol: "xmark")
                 }
@@ -244,7 +265,7 @@ struct DoneResultsPage: View {
         if reduceMotion {
             completionStepIndex = nextIndex
         } else {
-            withAnimation(.easeInOut(duration: 0.28)) {
+            withAnimation(.easeInOut(duration: 0.42)) {
                 completionStepIndex = nextIndex
             }
         }
@@ -277,4 +298,27 @@ private struct ScanCompletionSecondaryAction {
     let label: String
     let symbol: String
     let action: () -> Void
+}
+
+private struct DoneResultsProgressStrip: View {
+    let total: Int
+    let currentIndex: Int
+
+    var body: some View {
+        HStack(spacing: 7) {
+            ForEach(0..<max(total, 1), id: \.self) { index in
+                Capsule(style: .continuous)
+                    .fill(index <= currentIndex ? AIscendTheme.Colors.accentGlow : Color.white.opacity(0.14))
+                    .frame(width: index == currentIndex ? 22 : 7, height: 7)
+                    .shadow(
+                        color: index == currentIndex ? AIscendTheme.Colors.accentGlow.opacity(0.35) : .clear,
+                        radius: 8,
+                        x: 0,
+                        y: 0
+                    )
+            }
+        }
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: currentIndex)
+        .accessibilityLabel("Completion step \(currentIndex + 1) of \(max(total, 1))")
+    }
 }

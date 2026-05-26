@@ -9,7 +9,7 @@ struct EntryConfidenceOnboardingPage: View {
     var body: some View {
         EntryOnboardingPageContainer(
             title: "Every check-in makes the plan sharper",
-            subtitle: "AIScend turns consistent inputs into clearer next moves, so progress feels less random."
+            subtitle: "You do not need perfect motivation. Small signals help AIScend keep your next move clear."
         ) {
             SharpeningSignalCard()
                 .padding(.top, 34)
@@ -57,7 +57,7 @@ private struct SharpeningSignalCard: View {
                 }
             }
 
-            Text("The routine improves from real patterns, not one perfect scan.")
+            Text("The routine improves from real patterns, not one perfect day.")
                 .font(.system(size: 21, weight: .bold, design: .rounded))
                 .foregroundStyle(Color.white.opacity(0.62))
                 .lineSpacing(5)

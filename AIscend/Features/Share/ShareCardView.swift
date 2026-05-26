@@ -501,7 +501,7 @@ private struct AIScendSharePhotoTile: View {
                 case .empty:
                     placeholder
                         .overlay {
-                            ProgressView()
+                            SwiftUI.ProgressView()
                                 .tint(AIscendTheme.Colors.accentGlow)
                         }
                 @unknown default:

@@ -40,6 +40,8 @@ struct SharePreviewView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xLarge) {
                         previewCard
+                        shareReadinessStrip
+                        shareSummarySection
                         templateSection
                         privacySection
                     }
@@ -113,6 +115,43 @@ struct SharePreviewView: View {
         }
     }
 
+    private var shareSummarySection: some View {
+        DashboardGlassCard(tone: .subtle) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                AIscendSectionHeader(
+                    eyebrow: "Post read",
+                    title: "What this share says",
+                    subtitle: payload.supportingLine
+                )
+
+                Text(payload.shareCaption)
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(AIscendTheme.Spacing.medium)
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(Color.white.opacity(0.055))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                    )
+
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: AIscendTheme.Spacing.small),
+                        GridItem(.flexible(), spacing: AIscendTheme.Spacing.small)
+                    ],
+                    spacing: AIscendTheme.Spacing.small
+                ) {
+                    ForEach(payload.displayedMetrics(for: privacyMode).prefix(4)) { metric in
+                        ShareSummaryMetric(metric: metric)
+                    }
+                }
+            }
+        }
+    }
+
     private var templateSection: some View {
         DashboardGlassCard {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
@@ -173,7 +212,7 @@ struct SharePreviewView: View {
         VStack(spacing: AIscendTheme.Spacing.small) {
             if isProcessing {
                 HStack(spacing: AIscendTheme.Spacing.small) {
-                    ProgressView()
+                    SwiftUI.ProgressView()
                         .tint(AIscendTheme.Colors.accentGlow)
 
                     Text("Preparing premium export")
@@ -189,13 +228,13 @@ struct SharePreviewView: View {
 
             HStack(spacing: AIscendTheme.Spacing.small) {
                 Button(action: saveToPhotos) {
-                    AIscendButtonLabel(title: "Save Image", leadingSymbol: "arrow.down.to.line")
+                    AIscendButtonLabel(title: "Save", leadingSymbol: "arrow.down.to.line")
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .secondary))
                 .disabled(isProcessing)
 
                 Button(action: shareCard) {
-                    AIscendButtonLabel(title: "Share", leadingSymbol: "square.and.arrow.up")
+                    AIscendButtonLabel(title: "Share card", leadingSymbol: "square.and.arrow.up")
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .primary))
                 .disabled(isProcessing)
@@ -215,6 +254,33 @@ struct SharePreviewView: View {
                 endPoint: .bottom
             )
         )
+    }
+
+    private var shareReadinessStrip: some View {
+        DashboardGlassCard(tone: .subtle) {
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                ShareReadinessPill(
+                    title: selectedTemplate.title,
+                    subtitle: "Template",
+                    symbol: "rectangle.portrait.fill",
+                    isActive: true
+                )
+
+                ShareReadinessPill(
+                    title: privacyMode.title,
+                    subtitle: "Privacy",
+                    symbol: privacyMode == .privateMode ? "lock.fill" : "person.crop.circle",
+                    isActive: privacyMode == .privateMode
+                )
+
+                ShareReadinessPill(
+                    title: "Ready",
+                    subtitle: "Export",
+                    symbol: "checkmark.seal.fill",
+                    isActive: !isProcessing
+                )
+            }
+        }
     }
 
     private func shareCard() {
@@ -326,6 +392,82 @@ private struct ShareSelectionChip: View {
             )
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct ShareReadinessPill: View {
+    let title: String
+    let subtitle: String
+    let symbol: String
+    let isActive: Bool
+
+    var body: some View {
+        HStack(spacing: AIscendTheme.Spacing.xSmall) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(isActive ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textSecondary)
+                .frame(width: 26, height: 26)
+                .background(
+                    Circle()
+                        .fill((isActive ? AIscendTheme.Colors.accentGlow : Color.white).opacity(0.12))
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+
+                Text(subtitle)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+        }
+        .padding(.horizontal, AIscendTheme.Spacing.small)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white.opacity(isActive ? 0.070 : 0.045))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.white.opacity(isActive ? 0.12 : 0.07), lineWidth: 1)
+        )
+    }
+}
+
+private struct ShareSummaryMetric: View {
+    let metric: AIScendShareMetric
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(metric.title)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+
+            Text(metric.value)
+                .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+
+            Text(metric.detail)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(AIscendTheme.Spacing.small)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.66))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+        )
     }
 }
 

@@ -13,6 +13,8 @@ enum EntryOnboardingStyle {
     static let purple = Color(hex: "9B4DFF")
     static let purpleSoft = Color(hex: "B273FF")
     static let purpleDeep = Color(hex: "6D2BED")
+    static let cyan = Color(hex: "56D7FF")
+    static let mint = Color(hex: "61F0B6")
     static let panel = Color.white.opacity(0.075)
     static let panelStrong = Color(hex: "171717")
     static let mutedText = Color.white.opacity(0.58)
@@ -245,6 +247,29 @@ struct EntryOnboardingBackdrop: View {
             .scaleEffect(isBreathing ? 1.12 : 0.96)
             .opacity(isBreathing ? 1 : 0.72)
 
+            RadialGradient(
+                colors: [
+                    EntryOnboardingStyle.cyan.opacity(0.10),
+                    .clear
+                ],
+                center: .topTrailing,
+                startRadius: 20,
+                endRadius: 360
+            )
+            .offset(x: 130, y: -150)
+            .scaleEffect(isBreathing ? 1.04 : 0.94)
+
+            RadialGradient(
+                colors: [
+                    EntryOnboardingStyle.mint.opacity(0.07),
+                    .clear
+                ],
+                center: .bottomLeading,
+                startRadius: 10,
+                endRadius: 320
+            )
+            .offset(x: -150, y: 220)
+
             LinearGradient(
                 colors: [
                     Color.white.opacity(0.015),
@@ -288,11 +313,11 @@ struct EntryOnboardingPageContainer<Content: View>: View {
             VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(title)
-                        .font(.system(size: 32, weight: .heavy, design: .rounded))
+                        .font(.system(size: 31, weight: .black, design: .rounded))
                         .foregroundStyle(.white)
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
-                        .minimumScaleFactor(0.82)
+                        .minimumScaleFactor(0.76)
                         .opacity(reveal ? 1 : 0)
                         .offset(y: reveal ? 0 : 16)
 
@@ -309,6 +334,8 @@ struct EntryOnboardingPageContainer<Content: View>: View {
                     .offset(y: reveal ? 0 : 24)
                     .scaleEffect(reveal ? 1 : 0.98, anchor: .top)
             }
+            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
             .padding(.horizontal, 22)
             .padding(.bottom, 22)
         }

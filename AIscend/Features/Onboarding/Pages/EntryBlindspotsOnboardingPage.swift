@@ -17,8 +17,8 @@ struct EntryBlindspotsOnboardingPage: View {
 
     var body: some View {
         EntryOnboardingPageContainer(
-            title: "Untracked progress should not feel messy",
-            subtitle: "AIScend keeps the main variables visible so a bad photo day does not blur the whole journey."
+            title: "Progress should not feel messy",
+            subtitle: "AIScend keeps the main variables visible so one bad photo day does not blur the whole journey."
         ) {
             VStack(spacing: 14) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in

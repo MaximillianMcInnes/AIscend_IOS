@@ -32,6 +32,7 @@ enum AIScendPremiumFeature: String, CaseIterable, Identifiable {
     case routineLeaderboard
     case nutritionStrategy
     case chatQuota
+    case challenge
 
     var id: String { rawValue }
 
@@ -49,7 +50,8 @@ enum AIScendPremiumFeature: String, CaseIterable, Identifiable {
              .routineWeekly,
              .routineLeaderboard,
              .nutritionStrategy,
-             .chatQuota:
+             .chatQuota,
+             .challenge:
             true
         }
     }
@@ -68,7 +70,8 @@ enum AIScendPremiumFeature: String, CaseIterable, Identifiable {
              .routineSkinCare,
              .routineWeekly,
              .routineLeaderboard,
-             .nutritionStrategy:
+             .nutritionStrategy,
+             .challenge:
             .progress
         case .chatQuota:
             .chat
@@ -77,7 +80,7 @@ enum AIScendPremiumFeature: String, CaseIterable, Identifiable {
 
     var paywallOffer: AIScendPremiumPaywallOffer {
         switch self {
-        case .lockedScanDiagnostics, .scanTransformation, .glowUpRoutine, .glowUpProgress, .previousScanHistory, .aiRoadmap, .dailyPhotoProgress, .dailyRoutineAdvanced, .routineSkinCare, .routineWeekly, .routineLeaderboard, .nutritionStrategy, .chatQuota:
+        case .lockedScanDiagnostics, .scanTransformation, .glowUpRoutine, .glowUpProgress, .previousScanHistory, .aiRoadmap, .dailyPhotoProgress, .dailyRoutineAdvanced, .routineSkinCare, .routineWeekly, .routineLeaderboard, .nutritionStrategy, .chatQuota, .challenge:
             .threeDayTrial
         }
     }
@@ -98,6 +101,8 @@ enum AIScendPremiumFeature: String, CaseIterable, Identifiable {
             return "routine_leaderboard_locked"
         case .dailyRoutineAdvanced:
             return "daily_routine_advanced_locked"
+        case .challenge:
+            return "challenge_locked"
         default:
             break
         }

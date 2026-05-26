@@ -9,7 +9,7 @@ import Foundation
 import SwiftUI
 
 struct ContentView: View {
-    private static let minimumLaunchDisplayDuration: TimeInterval = 0.72
+    private static let minimumLaunchDisplayDuration: TimeInterval = 1.15
 
     @State private var model: AppModel = AppModel()
     @State private var session: AuthSessionStore = AuthSessionStore()

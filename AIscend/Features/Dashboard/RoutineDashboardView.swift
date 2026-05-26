@@ -17,8 +17,12 @@ struct RoutineDashboardView: View {
     @ObservedObject var hydrationStore: HydrationTrackingStore
     @ObservedObject var electrolyteStore: ElectrolyteTrackingStore
     @ObservedObject var badgeManager: BadgeManager
+    @ObservedObject var gamificationStore: GamificationStore
+    @ObservedObject var routineIntelligenceStore: RoutineIntelligenceStore
+    @ObservedObject var challengeManager: ChallengeManager
     let isPremium: Bool
     @StateObject private var scanTrendStore = DashboardScanTrendStore()
+    @StateObject private var referralViewModel = ReferralViewModel()
     var onOpenAdvisor: () -> Void = {}
     var onOpenHydrationChat: (String) -> Void = { _ in }
     var onOpenRoutine: () -> Void = {}
@@ -31,6 +35,9 @@ struct RoutineDashboardView: View {
     var onOpenGlowUpRoutine: () -> Void = {}
     var onOpenHydration: () -> Void = {}
     var onOpenAccount: () -> Void = {}
+    var onOpenReferrals: () -> Void = {}
+    var onOpenChallenge: () -> Void = {}
+    var onOpenProgress: () -> Void = {}
     var onRequestPremiumFeature: (AIScendPremiumFeature, String) -> Void = { _, _ in }
     var onRefine: () -> Void = {}
 
@@ -41,7 +48,19 @@ struct RoutineDashboardView: View {
     }()
 
     private var snapshot: DashboardSnapshot {
-        .live(from: model)
+        DashboardSnapshot.live(from: model)
+    }
+
+    private var dashboardStreakSnapshot: StreakSnapshot {
+        dailyCheckInStore.snapshot
+    }
+
+    private var dashboardXPState: UserXPState {
+        gamificationStore.xpState
+    }
+
+    private var dashboardTrendPhase: DashboardScanTrendPhase {
+        scanTrendStore.phase
     }
 
     private var firstName: String {
@@ -81,11 +100,11 @@ struct RoutineDashboardView: View {
     }
 
     private var liveStreakDays: Int {
-        dailyCheckInStore.snapshot.currentStreak
+        dashboardStreakSnapshot.currentStreak
     }
 
     private var checkedInToday: Bool {
-        dailyCheckInStore.hasCheckedInToday
+        dashboardStreakSnapshot.checkedInToday
     }
 
     private var todayLabel: String {
@@ -93,11 +112,19 @@ struct RoutineDashboardView: View {
     }
 
     private var liveTrendModel: DashboardScanTrendModel? {
-        if case .loaded(let model) = scanTrendStore.phase {
+        if case .loaded(let model) = dashboardTrendPhase {
             return model
         }
 
         return nil
+    }
+
+    private var routineAnalyticsSnapshot: RoutineAnalyticsSnapshot {
+        RoutineAnalyticsEngine.makeSnapshot(
+            records: routineIntelligenceStore.completionRecords,
+            routineSections: model.dailyRoutineSections,
+            streakSnapshot: dashboardStreakSnapshot
+        )
     }
 
     private var dashboardCurrentScore: Double {
@@ -110,7 +137,11 @@ struct RoutineDashboardView: View {
     }
 
     private var currentScoreDetail: String {
-        liveTrendModel == nil ? snapshot.tier : "Latest saved scan"
+        liveTrendModel == nil ? snapshot.tier : "Score"
+    }
+
+    private var currentScoreTitle: String {
+        liveTrendModel == nil ? "Current score" : "Latest saved scan"
     }
 
     private var predictedScoreDetail: String {
@@ -172,6 +203,19 @@ struct RoutineDashboardView: View {
         }
         .task(id: session.user?.id) {
             await scanTrendStore.loadScans(for: session.user)
+            await referralViewModel.loadReferralDashboard()
+            await challengeManager.recordReferralProgress(
+                referralCount: referralViewModel.qualifiedCount,
+                premiumReferralCount: referralViewModel.hasPremium ? referralViewModel.qualifiedCount : 0
+            )
+        }
+        .onChange(of: referralViewModel.qualifiedCount) { _, count in
+            Task {
+                await challengeManager.recordReferralProgress(
+                    referralCount: count,
+                    premiumReferralCount: referralViewModel.hasPremium ? count : 0
+                )
+            }
         }
         .preferredColorScheme(.dark)
     }
@@ -193,12 +237,24 @@ struct RoutineDashboardView: View {
 
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                     reportHeader
+                    DailyStreakSection(
+                        snapshot: dashboardStreakSnapshot,
+                        onOpenConsistency: onOpenConsistency
+                    )
                     reportScoreRow
+                    referralWidget
 
                     ChartSection(
                         snapshot: snapshot,
-                        trendPhase: scanTrendStore.phase,
-                        onOpenScan: onOpenScan
+                        trendPhase: dashboardTrendPhase,
+                        onOpenScan: onOpenScan,
+                        onOpenProgress: onOpenProgress
+                    )
+
+                    ChallengeDashboardCard(
+                        manager: challengeManager,
+                        isPremium: isPremium,
+                        onOpen: onOpenChallenge
                     )
 
                     routineActionGrid
@@ -225,8 +281,78 @@ struct RoutineDashboardView: View {
         .frame(maxWidth: .infinity, alignment: .top)
     }
 
+    private var referralWidget: some View {
+        Button(action: onOpenReferrals) {
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
+                ZStack {
+                    Circle()
+                        .fill(AIscendTheme.Colors.accentGlow.opacity(0.18))
+                        .frame(width: 52, height: 52)
+
+                    Image(systemName: "gift.fill")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                }
+
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                    Text("Earn Premium")
+                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+
+                    Text("\(referralViewModel.qualifiedCount) referrals • \(dashboardReferralNextReward)")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                        .lineLimit(2)
+                }
+
+                Spacer(minLength: AIscendTheme.Spacing.small)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+            }
+            .padding(AIscendTheme.Spacing.large)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                AIscendTheme.Colors.surfaceGlass.opacity(0.96),
+                                AIscendTheme.Colors.accentDeep.opacity(0.22)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.18), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var dashboardReferralNextReward: String {
+        guard let next = ReferralMilestone.all.first(where: { referralViewModel.qualifiedCount < $0.count }) else {
+            return "Ambassador tier unlocked"
+        }
+
+        return "Next: \(next.title)"
+    }
+
     private var reportAmbientLayer: some View {
         ZStack {
+            LinearGradient(
+                colors: [
+                    Color(hex: "120425").opacity(0.82),
+                    AIscendTheme.Colors.appBackground,
+                    Color(hex: "0A0614").opacity(0.96)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+
             Circle()
                 .fill(
                     LinearGradient(
@@ -242,6 +368,12 @@ struct RoutineDashboardView: View {
                 .frame(width: 420, height: 420)
                 .blur(radius: 36)
                 .offset(x: 120, y: -220)
+
+            Circle()
+                .fill(AIscendTheme.Colors.accentDeep.opacity(0.28))
+                .frame(width: 360, height: 360)
+                .blur(radius: 42)
+                .offset(x: 170, y: 60)
 
             Circle()
                 .fill(AIscendTheme.Colors.accentGlow.opacity(0.14))
@@ -268,9 +400,9 @@ struct RoutineDashboardView: View {
                     }
                 }
 
-                DailyStreakSection(
-                    liveStreakDays: liveStreakDays,
-                    checkedInToday: checkedInToday,
+                StreakMomentumCard(
+                    snapshot: dashboardStreakSnapshot,
+                    xpState: dashboardXPState,
                     onOpenConsistency: onOpenConsistency
                 )
             }
@@ -442,12 +574,6 @@ struct RoutineDashboardView: View {
                     reportHeaderActions
                 }
             }
-
-            DailyStreakSection(
-                liveStreakDays: liveStreakDays,
-                checkedInToday: checkedInToday,
-                onOpenConsistency: onOpenConsistency
-            )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -460,16 +586,13 @@ struct RoutineDashboardView: View {
                 style: .neutral
             )
 
-            Text("Dashboard")
-                .font(.system(size: 40, weight: .bold, design: .rounded))
+            Text("Today")
+                .font(.system(size: 42, weight: .black, design: .rounded))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
-            Text("\(model.greeting), \(firstName)")
-                .font(.system(size: 20, weight: .semibold, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textSecondary)
-
-            Text(snapshot.headerSubtitle)
-                .aiscendTextStyle(.body, color: AIscendTheme.Colors.textMuted)
+            Text(checkedInToday ? "Protected today" : "\(model.greeting), \(firstName)")
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundStyle(checkedInToday ? AIscendTheme.Colors.textSecondary : AIscendTheme.Colors.accentGlow)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -478,6 +601,7 @@ struct RoutineDashboardView: View {
     private var reportHeaderActions: some View {
         HStack(spacing: AIscendTheme.Spacing.small) {
             AIscendTopBarButton(symbol: "camera.aperture", highlighted: true, action: onOpenScan)
+            headerStreakPill
 
             Button(action: onOpenAccount) {
                 ProfileAvatarView(
@@ -492,11 +616,58 @@ struct RoutineDashboardView: View {
         }
     }
 
+    private var headerStreakPill: some View {
+        Button(action: onOpenConsistency) {
+            HStack(spacing: AIscendTheme.Spacing.xSmall) {
+                Image(systemName: checkedInToday ? "flame.fill" : "flame")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+
+                Text("\(liveStreakDays) days")
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+
+                Image(systemName: snapshotHasFreeze ? "shield.fill" : "shield")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentCyan)
+            }
+            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            .padding(.horizontal, AIscendTheme.Spacing.medium)
+            .frame(height: 44)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.16),
+                                AIscendTheme.Colors.accentDeep.opacity(0.34)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .background(.ultraThinMaterial, in: Capsule(style: .continuous))
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.20), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(liveStreakDays) day streak")
+    }
+
+    private var snapshotHasFreeze: Bool {
+        dashboardStreakSnapshot.freezesRemaining > 0
+    }
+
     private var reportScoreRow: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
                 reportMetricCard(
-                    title: "Current score",
+                    title: currentScoreTitle,
                     value: scoreText(dashboardCurrentScore),
                     detail: currentScoreDetail,
                     highlighted: false
@@ -512,7 +683,7 @@ struct RoutineDashboardView: View {
 
             VStack(spacing: AIscendTheme.Spacing.small) {
                 reportMetricCard(
-                    title: "Current score",
+                    title: currentScoreTitle,
                     value: scoreText(dashboardCurrentScore),
                     detail: currentScoreDetail,
                     highlighted: false
@@ -799,29 +970,38 @@ struct RoutineDashboardView: View {
     }
 
     private func reportMetricCard(title: String, value: String, detail: String, highlighted: Bool) -> some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
             Text(title)
-                .aiscendTextStyle(.caption, color: highlighted ? Color.white.opacity(0.78) : AIscendTheme.Colors.textMuted)
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .foregroundStyle(Color.white.opacity(highlighted ? 0.88 : 0.62))
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
 
             Text(value)
-                .font(.system(size: 34, weight: .bold, design: .rounded))
+                .font(.system(size: 44, weight: .black, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
 
             Text(detail)
-                .aiscendTextStyle(.caption, color: highlighted ? Color.white.opacity(0.78) : AIscendTheme.Colors.textSecondary)
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .foregroundStyle(Color.white.opacity(highlighted ? 0.80 : 0.70))
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 128, alignment: .leading)
         .padding(AIscendTheme.Spacing.large)
         .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
                 .fill(
                     highlighted
                     ? AnyShapeStyle(
                         LinearGradient(
                             colors: [
                                 AIscendTheme.Colors.accentSoft,
-                                AIscendTheme.Colors.accentPrimary
+                                AIscendTheme.Colors.accentPrimary,
+                                AIscendTheme.Colors.accentDeep
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
@@ -830,8 +1010,8 @@ struct RoutineDashboardView: View {
                     : AnyShapeStyle(
                         LinearGradient(
                             colors: [
-                                Color(hex: "161616").opacity(0.96),
-                                AIscendTheme.Colors.surfaceMuted.opacity(0.94)
+                                Color(hex: "11131C").opacity(0.98),
+                                Color(hex: "171021").opacity(0.98)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
@@ -839,9 +1019,15 @@ struct RoutineDashboardView: View {
                     )
                 )
         )
+        .shadow(
+            color: highlighted ? AIscendTheme.Colors.accentPrimary.opacity(0.30) : Color.black.opacity(0.32),
+            radius: 22,
+            x: 0,
+            y: 12
+        )
         .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(highlighted ? Color.white.opacity(0.14) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .stroke(highlighted ? Color.white.opacity(0.16) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
         )
     }
 
@@ -1071,6 +1257,9 @@ private struct DailyPhotosWidgetPreviewCard: View {
         hydrationStore: HydrationTrackingStore(),
         electrolyteStore: ElectrolyteTrackingStore(),
         badgeManager: BadgeManager(),
+        gamificationStore: GamificationStore(),
+        routineIntelligenceStore: RoutineIntelligenceStore(),
+        challengeManager: ChallengeManager(),
         isPremium: false
     )
 }

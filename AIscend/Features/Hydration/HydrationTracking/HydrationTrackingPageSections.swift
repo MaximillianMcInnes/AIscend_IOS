@@ -151,18 +151,28 @@ struct HydrationTodayTotalsSection: View {
                     .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
 
                 LazyVGrid(columns: columns, spacing: AIscendTheme.Spacing.small) {
-                    HydrationTotalTile(title: "Total fluid", value: HydrationTrackingEngine.formatWater(summary.totalFluidMl, prefersCompact: true), symbol: "drop.fill", tint: AIscendTheme.Colors.accentCyan)
-                    HydrationTotalTile(title: "Hydration credit", value: HydrationTrackingEngine.formatWater(summary.hydrationCreditMl, prefersCompact: true), symbol: "gauge.with.dots.needle.50percent", tint: AIscendTheme.Colors.accentMint)
-                    HydrationTotalTile(title: "Water-only", value: HydrationTrackingEngine.formatWater(summary.waterOnlyMl, prefersCompact: true), symbol: "waterbottle.fill", tint: AIscendTheme.Colors.success)
-                    HydrationTotalTile(title: "Sodium", value: "\(summary.sodiumMg)mg", symbol: "waveform.path.ecg", tint: AIscendTheme.Colors.accentAmber)
-                    HydrationTotalTile(title: "Potassium", value: "\(summary.potassiumMg)mg", symbol: "leaf.fill", tint: AIscendTheme.Colors.accentMint)
-                    HydrationTotalTile(title: "Magnesium", value: "\(summary.magnesiumMg)mg", symbol: "capsule.fill", tint: AIscendTheme.Colors.accentCyan)
-                    HydrationTotalTile(title: "Caffeine", value: "\(summary.caffeineMg)mg", symbol: "cup.and.saucer.fill", tint: AIscendTheme.Colors.textSecondary)
-                    HydrationTotalTile(title: "Calories", value: "\(summary.calories)", symbol: "flame.fill", tint: AIscendTheme.Colors.accentAmber)
-                    HydrationTotalTile(title: "Sugar", value: "\(formatSugar(summary.sugarG))g", symbol: "cube.fill", tint: AIscendTheme.Colors.textMuted)
+                    HydrationTotalTile(title: "Total fluid", value: HydrationTrackingEngine.formatWater(summary.totalFluidMl, prefersCompact: true), symbol: "drop.fill", tint: AIscendTheme.Colors.accentCyan, progress: progress(summary.totalFluidMl, target: summary.targetHydrationMl))
+                    HydrationTotalTile(title: "Hydration credit", value: HydrationTrackingEngine.formatWater(summary.hydrationCreditMl, prefersCompact: true), symbol: "gauge.with.dots.needle.50percent", tint: AIscendTheme.Colors.accentMint, progress: summary.dailyGoalProgress)
+                    HydrationTotalTile(title: "Water-only", value: HydrationTrackingEngine.formatWater(summary.waterOnlyMl, prefersCompact: true), symbol: "waterbottle.fill", tint: AIscendTheme.Colors.success, progress: progress(summary.waterOnlyMl, target: summary.targetHydrationMl))
+                    HydrationTotalTile(title: "Sodium", value: "\(summary.sodiumMg)mg", symbol: "waveform.path.ecg", tint: AIscendTheme.Colors.accentAmber, progress: progress(summary.sodiumMg, target: 2_300))
+                    HydrationTotalTile(title: "Potassium", value: "\(summary.potassiumMg)mg", symbol: "leaf.fill", tint: AIscendTheme.Colors.accentMint, progress: progress(summary.potassiumMg, target: 3_400))
+                    HydrationTotalTile(title: "Magnesium", value: "\(summary.magnesiumMg)mg", symbol: "capsule.fill", tint: AIscendTheme.Colors.accentCyan, progress: progress(summary.magnesiumMg, target: 420))
+                    HydrationTotalTile(title: "Caffeine", value: "\(summary.caffeineMg)mg", symbol: "cup.and.saucer.fill", tint: AIscendTheme.Colors.textSecondary, progress: progress(summary.caffeineMg, target: 400))
+                    HydrationTotalTile(title: "Calories", value: "\(summary.calories)", symbol: "flame.fill", tint: AIscendTheme.Colors.accentAmber, progress: progress(summary.calories, target: 2_400))
+                    HydrationTotalTile(title: "Sugar", value: "\(formatSugar(summary.sugarG))g", symbol: "cube.fill", tint: AIscendTheme.Colors.textMuted, progress: progress(summary.sugarG, target: 50))
+                        .gridCellColumns(2)
                 }
             }
         }
+    }
+
+    private func progress(_ value: Int, target: Int) -> Double {
+        progress(Double(value), target: Double(target))
+    }
+
+    private func progress(_ value: Double, target: Double) -> Double {
+        guard target > 0 else { return 0 }
+        return min(max(value / target, 0), 1)
     }
 
     private func formatSugar(_ sugar: Double) -> String {
@@ -231,6 +241,8 @@ struct HydrationSmartSuggestionCard: View {
 }
 
 private struct HydrationCreditProgressRing: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let progress: Double
     let hydrationCreditMl: Int
     let targetHydrationMl: Int
@@ -241,29 +253,12 @@ private struct HydrationCreditProgressRing: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [tint.opacity(0.22), .clear],
-                        center: .center,
-                        startRadius: 14,
-                        endRadius: 92
-                    )
-                )
-
-            Circle()
-                .stroke(AIscendTheme.Colors.surfaceHighlight.opacity(0.62), lineWidth: 14)
+                .stroke(AIscendTheme.Colors.surfaceHighlight.opacity(0.54), lineWidth: 14)
 
             Circle()
                 .trim(from: 0, to: min(max(displayedProgress, 0.035), 1))
-                .stroke(
-                    AngularGradient(
-                        colors: [tint.opacity(0.55), tint, AIscendTheme.Colors.accentGlow.opacity(0.82)],
-                        center: .center
-                    ),
-                    style: StrokeStyle(lineWidth: 14, lineCap: .round)
-                )
+                .stroke(tint, style: StrokeStyle(lineWidth: 14, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .shadow(color: tint.opacity(0.24), radius: 14, x: 0, y: 8)
 
             VStack(spacing: 5) {
                 Text(HydrationTrackingEngine.formatWater(hydrationCreditMl, prefersCompact: true))
@@ -276,12 +271,10 @@ private struct HydrationCreditProgressRing: View {
         }
         .frame(width: 142, height: 142)
         .onAppear {
-            withAnimation(.spring(response: 0.62, dampingFraction: 0.88)) {
-                displayedProgress = progress
-            }
+            displayedProgress = progress
         }
         .onChange(of: progress) { _, newValue in
-            withAnimation(.spring(response: 0.58, dampingFraction: 0.88)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
                 displayedProgress = newValue
             }
         }
@@ -306,38 +299,104 @@ private struct HydrationTotalTile: View {
     let value: String
     let symbol: String
     let tint: Color
+    let progress: Double
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var displayedProgress: Double = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 30, height: 30)
-                .background(Circle().fill(tint.opacity(0.12)))
+        ZStack(alignment: .bottomLeading) {
+            HydrationLiquidFill(progress: displayedProgress, tint: tint)
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                Image(systemName: symbol)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(tint)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        Circle()
+                            .fill(tint.opacity(0.18))
+                            .overlay(Circle().stroke(tint.opacity(0.28), lineWidth: 1))
+                    )
 
-                Text(value)
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textPrimary)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
+                Spacer(minLength: 0)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+
+                    Text(value)
+                        .font(.system(size: 26, weight: .bold, design: .default))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                }
             }
+            .padding(AIscendTheme.Spacing.medium)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(AIscendTheme.Spacing.medium)
+        .frame(minHeight: 148)
         .background(
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.56))
+                .fill(
+                    AIscendTheme.Colors.surfaceHighlight.opacity(0.72)
+                )
         )
+        .clipShape(RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.22),
+                            tint.opacity(0.38),
+                            AIscendTheme.Colors.borderSubtle
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
         )
+        .onAppear {
+            displayedProgress = progress
+        }
+        .onChange(of: progress) { _, newValue in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
+                displayedProgress = newValue
+            }
+        }
+    }
+}
+
+private struct HydrationLiquidFill: View {
+    let progress: Double
+    let tint: Color
+
+    var body: some View {
+        GeometryReader { proxy in
+            let clampedProgress = min(max(progress, 0), 1)
+            let visibleProgress = max(0.08, clampedProgress)
+            let fillHeight = proxy.size.height * visibleProgress
+
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                    .fill(tint.opacity(0.24))
+                    .frame(height: fillHeight)
+                    .overlay(alignment: .top) {
+                        Capsule(style: .continuous)
+                            .fill(tint.opacity(0.34))
+                            .frame(height: 1)
+                            .padding(.horizontal, AIscendTheme.Spacing.medium)
+                    }
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 

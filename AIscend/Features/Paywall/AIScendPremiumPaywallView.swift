@@ -560,7 +560,7 @@ struct AIScendPremiumPaywallView: View {
             Button(action: handlePrimaryCTA) {
                 HStack(spacing: 8) {
                     if hasStartedPurchase {
-                        ProgressView()
+                        SwiftUI.ProgressView()
                             .tint(AIscendTheme.Colors.textPrimary)
                     } else {
                         Image(systemName: "crown.fill")
@@ -805,9 +805,9 @@ private enum AIScendPremiumPlan: String, CaseIterable, Identifiable {
     var productID: String {
         switch self {
         case .monthly:
-            "AIscend_Pro_Monthly"
+            StoreProductID.monthly.rawValue
         case .yearly:
-            "AIscend_Yearly"
+            StoreProductID.yearly.rawValue
         }
     }
 

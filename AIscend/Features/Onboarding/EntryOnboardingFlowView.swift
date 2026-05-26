@@ -42,6 +42,7 @@ enum EntryOnboardingPage: Int, CaseIterable, Identifiable {
     case celebrities
     case dedication
     case notifications
+    case analysisAdvantage
     case results
     case confidence
     case blindspots
@@ -65,7 +66,6 @@ struct EntryOnboardingFlowView: View {
     @State private var pageDirection: EntryOnboardingPageDirection = .forward
     @State private var draft = EntryOnboardingDraft()
     @State private var showsRatingPrompt = false
-    @State private var languageIsEnglish = true
     @State private var chromeAppeared = false
     @State private var routineBuildIsComplete = false
 
@@ -84,13 +84,13 @@ struct EntryOnboardingFlowView: View {
         case .gender:
             draft.gender != nil
         case .name:
-            !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            true
         case .goals:
             !draft.goals.isEmpty
         case .celebrities:
-            draft.skippedCelebrityPreferences || !draft.celebrityPreferences.isEmpty
+            true
         case .notifications:
-            draft.notificationChoice != nil
+            true
         case .routineBuild:
             routineBuildIsComplete
         default:
@@ -213,26 +213,10 @@ struct EntryOnboardingFlowView: View {
             }
             .frame(height: 7)
 
-            Button {
-                EntryOnboardingHaptics.tap()
-                withAnimation(.smooth(duration: 0.2)) {
-                    languageIsEnglish.toggle()
-                }
-            } label: {
-                HStack(spacing: 10) {
-                    Text("US")
-                        .font(.system(size: 15, weight: .black, design: .rounded))
-                        .foregroundStyle(EntryOnboardingStyle.purple)
-
-                    Text(languageIsEnglish ? "EN" : "US")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                }
-                .frame(width: 84, height: 54)
-                .background(Capsule(style: .continuous).fill(Color.white.opacity(0.08)))
-            }
-            .buttonStyle(EntryOnboardingTactileButtonStyle())
-            .accessibilityLabel("Language")
+            EntryOnboardingStagePill(
+                step: pageIndex + 1,
+                total: pages.count
+            )
         }
         .frame(height: 54)
     }
@@ -264,6 +248,8 @@ struct EntryOnboardingFlowView: View {
             EntrySleepOnboardingPage(draft: $draft)
         case .notifications:
             EntryNotificationsOnboardingPage(draft: $draft)
+        case .analysisAdvantage:
+            EntryAIAdvantageOnboardingPage()
         case .results:
             EntryLongTermResultsPage()
         case .confidence:
@@ -322,11 +308,20 @@ struct EntryOnboardingFlowView: View {
 
                 moveForward()
             } label: {
-                EntryOnboardingPrimaryButtonLabel(
-                    title: primaryButtonTitle,
-                    isActive: canAdvance,
-                    progress: currentPage.progress
-                )
+                VStack(spacing: 10) {
+                    Text(footerHint)
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(canAdvance ? 0.66 : 0.42))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.78)
+
+                    EntryOnboardingPrimaryButtonLabel(
+                        title: primaryButtonTitle,
+                        isActive: canAdvance,
+                        progress: currentPage.progress
+                    )
+                }
             }
             .buttonStyle(EntryOnboardingTactileButtonStyle())
             .accessibilityHint(canAdvance ? "Moves to the next onboarding stage" : "Choose an option to continue")
@@ -335,12 +330,41 @@ struct EntryOnboardingFlowView: View {
 
     private var primaryButtonTitle: String {
         switch currentPage {
+        case .name:
+            draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Skip for now" : "Next"
+        case .celebrities:
+            draft.celebrityPreferences.isEmpty && !draft.skippedCelebrityPreferences ? "Skip references" : "Next"
+        case .notifications:
+            draft.notificationChoice == nil ? "Set later" : "Next"
         case .faceScan:
             "Submit head scan"
         case .routineBuild:
             routineBuildIsComplete ? "Continue to sign in" : "Building your plan"
         default:
             "Next"
+        }
+    }
+
+    private var footerHint: String {
+        switch currentPage {
+        case .gender:
+            "Used only to tune the scan and recommendations."
+        case .name:
+            "Optional. You can personalize this later."
+        case .goals:
+            "Pick at least one priority so the plan has a direction."
+        case .celebrities:
+            "Optional taste signal. AIScend will never try to copy anyone."
+        case .notifications:
+            "Optional. Smart reminders can be enabled later."
+        case .analysisAdvantage:
+            "A stronger model stack makes every future scan more useful."
+        case .faceScan:
+            "One scan gives AIScend a starting point."
+        case .routineBuild:
+            "Your starter routine is being assembled from your choices."
+        default:
+            "A few quick signals make the first plan feel less generic."
         }
     }
 
@@ -371,6 +395,7 @@ struct EntryOnboardingFlowView: View {
         }
 
         withAnimation(.smooth(duration: 0.25)) {
+            applyLowFrictionDefaultsIfNeeded()
             pageDirection = .forward
             pageIndex += 1
         }
@@ -407,11 +432,48 @@ struct EntryOnboardingFlowView: View {
             model.analysisGoals = draft.goals
         }
     }
+
+    private func applyLowFrictionDefaultsIfNeeded() {
+        switch currentPage {
+        case .celebrities:
+            if draft.celebrityPreferences.isEmpty {
+                draft.skippedCelebrityPreferences = true
+            }
+        case .notifications:
+            if draft.notificationChoice == nil {
+                draft.notificationChoice = .skipped
+            }
+        default:
+            break
+        }
+    }
 }
 
 private enum EntryOnboardingPageDirection {
     case forward
     case backward
+}
+
+private struct EntryOnboardingStagePill: View {
+    let step: Int
+    let total: Int
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+
+            Text("\(step)/\(max(total, 1))")
+                .font(.system(size: 16, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+                .monospacedDigit()
+        }
+        .frame(width: 84, height: 54)
+        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.08)))
+        .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .accessibilityLabel("Onboarding step \(step) of \(max(total, 1))")
+    }
 }
 
 #Preview {

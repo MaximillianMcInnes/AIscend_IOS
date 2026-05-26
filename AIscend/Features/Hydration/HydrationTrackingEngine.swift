@@ -645,6 +645,10 @@ final class HydrationTrackingViewModel: ObservableObject {
 
         persist()
         drinkLogStore.syncToFirebaseIfAvailable(entry)
+
+        if Calendar.current.isDateInToday(entry.loggedAt) {
+            NotificationCenter.default.post(name: .aiscendHydrationLogged, object: nil)
+        }
     }
 
     func deleteLog(_ entry: DrinkLogEntry) {

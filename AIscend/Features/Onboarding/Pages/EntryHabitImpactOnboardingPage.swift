@@ -8,8 +8,8 @@ import SwiftUI
 struct EntryHabitImpactOnboardingPage: View {
     var body: some View {
         EntryOnboardingPageContainer(
-            title: "Lifestyle impact is the part you can control",
-            subtitle: "AIScend separates fixed signals from daily choices so the next action is obvious."
+            title: "Control the part that moves",
+            subtitle: "AIScend separates fixed signals from daily choices so the next action feels obvious."
         ) {
             VStack(alignment: .leading, spacing: 48) {
                 HabitImpactCard()
@@ -41,7 +41,7 @@ private struct HabitImpactCard: View {
 
                 Spacer()
 
-                Text("20%")
+                    Text("20%")
                     .font(.system(size: 34, weight: .heavy, design: .rounded))
                     .foregroundStyle(EntryOnboardingStyle.purpleSoft)
                     .contentTransition(.numericText())
@@ -57,9 +57,9 @@ private struct HabitImpactCard: View {
                         .frame(width: geometry.size.width * (animate ? 0.20 : 0.04))
                         .shadow(color: EntryOnboardingStyle.purpleSoft.opacity(0.50), radius: 18, x: 0, y: 0)
 
-                    Text("repeatable habits")
+                    Text("daily habits")
                         .font(.system(size: 14, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white)
+                    .foregroundStyle(.white)
                         .padding(.leading, 18)
                 }
             }

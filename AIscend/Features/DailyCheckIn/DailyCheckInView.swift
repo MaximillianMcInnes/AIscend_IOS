@@ -43,19 +43,19 @@ struct DailyCheckInView: View {
     var body: some View {
         ZStack {
             AIscendBackdrop()
-            DashboardAmbientLayer()
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
                     topBar
-                    heroCard
-                    commitmentCard
-                    reflectionCard
-                    reminderCard
+                    compactSummary
+                    compactMoodPicker
+                    compactCompletionRow
+                    compactNoteField
+                    submitButton
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                .padding(.top, AIscendTheme.Spacing.large)
-                .padding(.bottom, AIscendTheme.Spacing.xxLarge)
+                .padding(.top, AIscendTheme.Spacing.mediumLarge)
+                .padding(.bottom, AIscendTheme.Spacing.large)
             }
         }
         .task {
@@ -92,11 +92,13 @@ struct DailyCheckInView: View {
 
     private var topBar: some View {
         HStack {
-            AIscendBadge(
-                title: snapshot.checkedInToday ? "Protected Today" : "Daily Check-In",
-                symbol: snapshot.checkedInToday ? "checkmark.seal.fill" : "calendar.badge.checkmark",
-                style: snapshot.checkedInToday ? .success : .accent
-            )
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                Text("Daily Check-In")
+                    .aiscendTextStyle(.cardTitle)
+
+                Text(snapshot.checkedInToday ? "Today is protected" : "One quick signal")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+            }
 
             Spacer()
 
@@ -104,18 +106,159 @@ struct DailyCheckInView: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .frame(width: 38, height: 38)
+                    .frame(width: 34, height: 34)
                     .background(
                         Circle()
-                            .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.88))
+                            .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
                     )
                     .overlay(
                         Circle()
-                            .stroke(AIscendTheme.Colors.borderStrong, lineWidth: 1)
+                            .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
                     )
             }
             .buttonStyle(.plain)
         }
+    }
+
+    private var compactSummary: some View {
+        HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                Text(snapshot.checkedInToday ? "Locked for today" : "Close the loop")
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+
+                Text(completionMessage ?? snapshot.motivationalLine)
+                    .aiscendTextStyle(.secondaryBody, color: completionMessage == nil ? AIscendTheme.Colors.textSecondary : AIscendTheme.Colors.accentGlow)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: AIscendTheme.Spacing.small)
+
+            DailyCheckInStreakCounter(
+                streakDays: snapshot.currentStreak,
+                checkedInToday: snapshot.checkedInToday,
+                pulses: streakPulses
+            )
+        }
+        .padding(AIscendTheme.Spacing.mediumLarge)
+        .background(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                .fill(AIscendTheme.Colors.surfaceMuted.opacity(0.62))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+        )
+    }
+
+    private var compactMoodPicker: some View {
+        HStack(spacing: AIscendTheme.Spacing.xSmall) {
+            ForEach(DailyCheckInMood.allCases) { mood in
+                Button {
+                    AIscendHaptics.selection()
+                    withAnimation(AIscendTheme.Motion.press) {
+                        selectedMood = mood
+                    }
+                } label: {
+                    Text(mood.title)
+                        .aiscendTextStyle(.caption, color: mood == selectedMood ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.76)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(mood == selectedMood ? AIscendTheme.Colors.surfaceInteractive.opacity(0.92) : AIscendTheme.Colors.surfaceHighlight.opacity(0.44))
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .stroke(mood == selectedMood ? AIscendTheme.Colors.accentGlow.opacity(0.34) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var compactCompletionRow: some View {
+        HStack(spacing: AIscendTheme.Spacing.small) {
+            DailyCheckInMiniToggle(
+                title: "Routine",
+                symbol: "checkmark.seal.fill",
+                accent: .sky,
+                isOn: routineCompleted
+            ) {
+                withAnimation(AIscendTheme.Motion.press) {
+                    routineCompleted.toggle()
+                }
+            }
+
+            DailyCheckInMiniToggle(
+                title: "Self-care",
+                symbol: "sparkles",
+                accent: .mint,
+                isOn: selfCareCompleted
+            ) {
+                withAnimation(AIscendTheme.Motion.press) {
+                    selfCareCompleted.toggle()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var compactNoteField: some View {
+        if isPremium {
+            TextField("Optional note", text: $note, axis: .vertical)
+                .lineLimit(2...4)
+                .font(.system(size: 15, weight: .regular))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .padding(AIscendTheme.Spacing.medium)
+                .background(
+                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                        .fill(AIscendTheme.Colors.fieldFill.opacity(0.86))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                        .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+                )
+        } else {
+            Button {
+                AIscendHaptics.warning()
+                onRequestPremiumFeature(.dailyRoutineAdvanced, "daily-check-in-note")
+            } label: {
+                HStack(spacing: AIscendTheme.Spacing.small) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+
+                    Text("Notes unlock with Premium")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, AIscendTheme.Spacing.medium)
+                .padding(.vertical, AIscendTheme.Spacing.small)
+                .background(
+                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                        .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.40))
+                )
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var submitButton: some View {
+        Button(action: submitCheckIn) {
+            AIscendButtonLabel(
+                title: snapshot.checkedInToday ? "Update Check-In" : "Complete Check-In",
+                leadingSymbol: "checkmark.circle.fill"
+            )
+        }
+        .buttonStyle(AIscendButtonStyle(variant: .primary))
     }
 
     private var heroCard: some View {
@@ -133,16 +276,11 @@ struct DailyCheckInView: View {
 
                     Spacer(minLength: 0)
 
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text("\(snapshot.currentStreak)")
-                            .font(.system(size: 38, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
-
-                        Text("day streak")
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    }
-                    .scaleEffect(streakPulses && !reduceMotion ? 1.045 : 1)
+                    DailyCheckInStreakCounter(
+                        streakDays: snapshot.currentStreak,
+                        checkedInToday: snapshot.checkedInToday,
+                        pulses: streakPulses
+                    )
                 }
 
                 HStack(spacing: AIscendTheme.Spacing.small) {
@@ -419,7 +557,25 @@ struct DailyCheckInView: View {
         }
 
         Task {
-            await notificationManager.syncScheduledReminders(requestAuthorizationIfNeeded: false)
+            let context = AIScendNotificationContext(
+                currentStreak: outcome.snapshot.currentStreak,
+                hasCompletedTodayRoutine: routineCompleted,
+                hasLoggedWaterToday: false,
+                hasTakenDailyPhoto: false,
+                daysSinceLastScan: nil,
+                bestOverallScore: nil,
+                latestOverallScore: nil,
+                routineCompletionRate: routineCompleted ? 1 : 0,
+                userGoal: nil,
+                missedYesterday: false,
+                inactiveDayCount: 0,
+                oftenCompletesAtNight: true
+            )
+            await notificationManager.requestPermissionAfterMeaningfulActionIfNeeded(context: context)
+            if routineCompleted {
+                notificationManager.cancelSameDayRoutineAndStreakNotifications()
+            }
+            await notificationManager.rescheduleSmartNotifications(context: context)
         }
 
         onComplete()
@@ -494,6 +650,73 @@ private struct CheckInMetricChip: View {
     }
 }
 
+private struct DailyCheckInStreakCounter: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let streakDays: Int
+    let checkedInToday: Bool
+    let pulses: Bool
+
+    @State private var breathes = false
+
+    private var isAtRisk: Bool {
+        !checkedInToday && streakDays > 0
+    }
+
+    private var accent: Color {
+        if checkedInToday {
+            return AIscendTheme.Colors.success
+        }
+
+        return isAtRisk ? AIscendTheme.Colors.accentAmber : AIscendTheme.Colors.accentGlow
+    }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 2) {
+            ZStack {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                accent.opacity(breathes && !reduceMotion ? 0.34 : 0.20),
+                                AIscendTheme.Colors.accentDeep.opacity(0.12),
+                                .clear
+                            ],
+                            center: .center,
+                            startRadius: 6,
+                            endRadius: 42
+                        )
+                    )
+                    .frame(width: 58, height: 58)
+
+                Image(systemName: checkedInToday ? "flame.fill" : "flame")
+                    .font(.system(size: 27, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentAmber)
+                    .opacity(0.36)
+
+                Text("\(streakDays)")
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.72)
+            }
+            .scaleEffect(pulses && !reduceMotion ? 1.055 : 1)
+
+            Text(checkedInToday ? "protected" : (isAtRisk ? "at risk" : "day streak"))
+                .aiscendTextStyle(.caption, color: checkedInToday || isAtRisk ? accent : AIscendTheme.Colors.textMuted)
+        }
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.9).repeatForever(autoreverses: true)) {
+                breathes = true
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(streakDays) day streak")
+    }
+}
+
 private struct DailyCheckInToggleTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -555,6 +778,51 @@ private struct DailyCheckInToggleTile: View {
                 }
             }
         }
+    }
+}
+
+private struct DailyCheckInMiniToggle: View {
+    let title: String
+    let symbol: String
+    let accent: RoutineAccent
+    let isOn: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            if isOn {
+                AIscendHaptics.selection()
+            } else {
+                AIscendHaptics.lightTap()
+            }
+            action()
+        } label: {
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                Image(systemName: isOn ? "checkmark.circle.fill" : symbol)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(isOn ? accent.tint : AIscendTheme.Colors.textMuted)
+                    .frame(width: 22)
+
+                Text(title)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, AIscendTheme.Spacing.medium)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                    .fill(isOn ? accent.tint.opacity(0.15) : AIscendTheme.Colors.surfaceHighlight.opacity(0.44))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                    .stroke(isOn ? accent.tint.opacity(0.28) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
     }
 }
 

@@ -7,6 +7,8 @@ import SwiftUI
 import UIKit
 
 struct ScanCaptureFlowView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let session: AuthSessionStore
     let isPremium: Bool
     let onOpenRoutine: () -> Void
@@ -28,10 +30,14 @@ struct ScanCaptureFlowView: View {
     @State private var isAnalyzing = false
     @State private var scanErrorMessage: String?
     @State private var scanErrorAlert: ScanFlowErrorAlert?
+    @State private var activePostScanPaywall: AIScendPremiumPaywallPresentation?
     @State private var activeStep: ScanCaptureStep = .front
+    @State private var captureStepDirection: ScanCaptureStepDirection = .forward
     @State private var scanTask: Task<Void, Never>?
+    @State private var autoAdvanceTask: Task<Void, Never>?
     @State private var showingFaceDataConsent = false
     @State private var isRecordingFaceDataConsent = false
+    @StateObject private var premiumAccessManager = PremiumAccessManager.shared
 
     private let scanAnalysisService: ScanAnalysisServiceProtocol
 
@@ -68,14 +74,11 @@ struct ScanCaptureFlowView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             } else {
                 activeCaptureStepPage
-                    .transition(.asymmetric(
-                        insertion: .move(edge: .trailing).combined(with: .opacity),
-                        removal: .move(edge: .leading).combined(with: .opacity)
-                    ))
+                    .transition(captureStepTransition)
             }
         }
-        .animation(.smooth(duration: 0.26), value: activeStep)
-        .animation(.easeInOut(duration: 0.24), value: isAnalyzing)
+        .animation(captureStepAnimation, value: activeStep)
+        .animation(reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.24), value: isAnalyzing)
         .preferredColorScheme(ColorScheme.dark)
         .alert(item: $scanErrorAlert) { alert in
             Alert(
@@ -96,7 +99,7 @@ struct ScanCaptureFlowView: View {
                     showingFaceDataConsent = false
                 }
             )
-            .presentationDetents([.large])
+            .presentationDetents([.height(420)])
             .presentationDragIndicator(.visible)
         }
         .fullScreenCover(isPresented: $showingResults) {
@@ -106,7 +109,7 @@ struct ScanCaptureFlowView: View {
                 badgeManager: badgeManager,
                 dailyCheckInStore: dailyCheckInStore,
                 notificationManager: notificationManager,
-                isUserPremium: isPremium,
+                isUserPremium: effectivePremiumAccess,
                 onOpenScan: {
                     showingResults = false
                 },
@@ -117,6 +120,39 @@ struct ScanCaptureFlowView: View {
                 onDismiss: {
                     showingResults = false
                     onDismiss()
+                }
+            )
+        }
+        .fullScreenCover(item: $activePostScanPaywall) { presentation in
+            AIScendPremiumPaywallView(
+                variant: presentation.variant,
+                offer: presentation.offer,
+                baseplate: presentation.baseplate,
+                onDismiss: {
+                    activePostScanPaywall = nil
+                    showResultsAfterPostScanGate()
+                },
+                onPurchase: { productId in
+                    if await premiumAccessManager.purchase(productID: productId) {
+                        AIscendHaptics.success()
+                        activePostScanPaywall = nil
+                        showResultsAfterPostScanGate()
+                        return true
+                    } else {
+                        AIscendHaptics.error()
+                        return false
+                    }
+                },
+                onRestore: {
+                    if await premiumAccessManager.restorePurchases() {
+                        AIscendHaptics.success()
+                        activePostScanPaywall = nil
+                        showResultsAfterPostScanGate()
+                        return true
+                    } else {
+                        AIscendHaptics.error()
+                        return false
+                    }
                 }
             )
         }
@@ -140,10 +176,9 @@ struct ScanCaptureFlowView: View {
                     updateImage(image, data: data, slot: .front)
                 },
                 onContinue: frontImageData == nil ? nil : {
-                    withAnimation(.smooth(duration: 0.24)) {
-                        activeStep = .side
-                    }
+                    advanceToSide()
                 },
+                continueTitle: "Continue",
                 footnote: nil
             )
 
@@ -157,9 +192,7 @@ struct ScanCaptureFlowView: View {
                 buttonTitle: sidePreview == nil ? "Upload Photo" : "Replace Upload",
                 stepTitle: "Step 2 of 2",
                 onBack: {
-                    withAnimation(.smooth(duration: 0.24)) {
-                        activeStep = .front
-                    }
+                    returnToFront()
                 },
                 onClose: onDismiss,
                 onPickImage: { image, data in
@@ -168,11 +201,32 @@ struct ScanCaptureFlowView: View {
                 onContinue: sideImageData == nil ? nil : {
                     requestConsentOrAnalyze()
                 },
+                continueTitle: "Analyze Scan",
                 footnote: scanErrorMessage
             )
         }
     }
 
+    private var captureStepAnimation: Animation {
+        reduceMotion ? .easeInOut(duration: 0.12) : .smooth(duration: 0.26)
+    }
+
+    private var captureStepTransition: AnyTransition {
+        switch captureStepDirection {
+        case .forward:
+            return .asymmetric(
+                insertion: .move(edge: .trailing).combined(with: .opacity),
+                removal: .move(edge: .leading).combined(with: .opacity)
+            )
+        case .backward:
+            return .asymmetric(
+                insertion: .move(edge: .leading).combined(with: .opacity),
+                removal: .move(edge: .trailing).combined(with: .opacity)
+            )
+        }
+    }
+
+    @MainActor
     private func updateImage(_ image: UIImage?, data: Data?, slot: ScanCaptureImageSlot) {
         scanResult = nil
         scanErrorMessage = nil
@@ -181,6 +235,9 @@ struct ScanCaptureFlowView: View {
         case .front:
             frontPreview = image
             frontImageData = data
+            if data != nil {
+                scheduleAutoAdvanceFromFront()
+            }
         case .side:
             sidePreview = image
             sideImageData = data
@@ -188,6 +245,40 @@ struct ScanCaptureFlowView: View {
 
         if frontImageData != nil, sideImageData != nil {
             AIscendHaptics.success()
+        }
+    }
+
+    @MainActor
+    private func scheduleAutoAdvanceFromFront() {
+        autoAdvanceTask?.cancel()
+        autoAdvanceTask = Task { @MainActor in
+            if !reduceMotion {
+                try? await Task.sleep(nanoseconds: 220_000_000)
+            }
+
+            guard !Task.isCancelled, activeStep == .front, frontImageData != nil else {
+                return
+            }
+
+            advanceToSide()
+        }
+    }
+
+    @MainActor
+    private func advanceToSide() {
+        autoAdvanceTask?.cancel()
+        captureStepDirection = .forward
+        withAnimation(captureStepAnimation) {
+            activeStep = .side
+        }
+    }
+
+    @MainActor
+    private func returnToFront() {
+        autoAdvanceTask?.cancel()
+        captureStepDirection = .backward
+        withAnimation(captureStepAnimation) {
+            activeStep = .front
         }
     }
 
@@ -235,6 +326,7 @@ struct ScanCaptureFlowView: View {
         scanTask?.cancel()
         scanTask = nil
         isAnalyzing = false
+        captureStepDirection = .backward
         activeStep = .side
         scanErrorMessage = "Scan cancelled."
     }
@@ -267,7 +359,7 @@ struct ScanCaptureFlowView: View {
                 sideImageData: sideImageData,
                 email: session.user?.email,
                 userID: session.user?.id,
-                isPremium: isPremium,
+                isPremium: effectivePremiumAccess,
                 hasFaceDataConsent: true
             )
             let archivedResult = await ScanCaptureLocalImageStore.resultBySavingImages(
@@ -281,7 +373,8 @@ struct ScanCaptureFlowView: View {
             scanResult = archivedResult
             AIscendHaptics.success()
             await PremiumAccessManager.shared.recordFreeScanUsedIfNeeded()
-            showingResults = true
+            NotificationCenter.default.post(name: .aiscendScanCompleted, object: archivedResult)
+            await presentResultsAfterAnalysis()
         } catch is CancellationError {
             scanErrorMessage = "Scan cancelled."
         } catch {
@@ -291,6 +384,43 @@ struct ScanCaptureFlowView: View {
             }
             presentScanError(error)
         }
+    }
+
+    @MainActor
+    private func presentResultsAfterAnalysis() async {
+        isAnalyzing = false
+
+        if !reduceMotion {
+            try? await Task.sleep(nanoseconds: 160_000_000)
+        }
+
+        guard !Task.isCancelled else {
+            return
+        }
+
+        if !effectivePremiumAccess {
+            AIScendPaywallAnalytics.trackPaywallRequest(
+                feature: .scanTransformation,
+                accessPlan: .free,
+                source: "post-scan-before-results"
+            )
+            activePostScanPaywall = AIScendPremiumPaywallPresentation(
+                variant: .transformation,
+                offer: .threeDayTrial
+            )
+            return
+        }
+
+        showingResults = true
+    }
+
+    @MainActor
+    private func showResultsAfterPostScanGate() {
+        guard scanResult != nil else {
+            return
+        }
+
+        showingResults = true
     }
 
     private func presentScanError(_ error: Error) {
@@ -322,9 +452,20 @@ struct ScanCaptureFlowView: View {
     }
 }
 
+private extension ScanCaptureFlowView {
+    var effectivePremiumAccess: Bool {
+        isPremium || premiumAccessManager.isPremium
+    }
+}
+
 private enum ScanCaptureStep {
     case front
     case side
+}
+
+private enum ScanCaptureStepDirection {
+    case forward
+    case backward
 }
 
 private enum ScanCaptureImageSlot {

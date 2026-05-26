@@ -59,6 +59,7 @@ private struct AIscendChatScreen: View {
     @Bindable var viewModel: AIscendChatViewModel
     let onPremiumUpsell: () -> Void
     @FocusState private var composerFocused: Bool
+    @StateObject private var paywallRouter = PaywallRouter.shared
     @State private var isReviewBonusPromptPresented = false
     @State private var reviewBonusRating = 0
 
@@ -112,6 +113,11 @@ private struct AIscendChatScreen: View {
 
                 viewModel.dismissPremiumUpsell()
                 onPremiumUpsell()
+            }
+            .fullScreenCover(item: $paywallRouter.activePaywall) { route in
+                PaywallView(placement: route.placement) {
+                    paywallRouter.activePaywall = nil
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 composer

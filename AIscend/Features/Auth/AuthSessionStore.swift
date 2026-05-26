@@ -384,10 +384,13 @@ final class AuthSessionStore {
                 self.user = firebaseUser.map(SessionUser.init(firebaseUser:))
                 self.phase = firebaseUser == nil ? .signedOut : .signedIn
                 AIScendPaywallAnalytics.setUserID(firebaseUser?.uid)
+                AnalyticsManager.setUserID(firebaseUser?.uid)
                 AIScendPaywallAnalytics.track(
                     "auth_state_changed",
                     params: ["signed_in": firebaseUser != nil]
                 )
+                await EntitlementManager.shared.refreshEntitlementFromFirestore(userID: firebaseUser?.uid)
+                await RetentionAnalyticsManager.shared.mirrorSummaryToFirestore(userID: firebaseUser?.uid)
             }
         }
         #else
@@ -520,6 +523,7 @@ final class AuthSessionStore {
         let configuration = AIscendChatConfiguration.live
         let collectionNames = [
             "Users",
+            "Routines",
             "Scans"
         ] + configuration.chatCollectionCandidates + configuration.quotaCollectionCandidates
 
@@ -530,9 +534,11 @@ final class AuthSessionStore {
         }
 
         collect(firestore.collection("Users").document(userID))
+        collect(firestore.collection("Routines").document(userID))
 
         if let normalizedEmail, !normalizedEmail.isEmpty {
             collect(firestore.collection("Users").document(normalizedEmail))
+            collect(firestore.collection("Routines").document(normalizedEmail))
         }
 
         for collectionName in Set(collectionNames) {

@@ -22,20 +22,30 @@ struct StreakManager: Sendable {
         let checkedInToday = records[todayKey] != nil
         let current = max(state.streak, 0)
         let next = nextMilestone(for: current)
+        let freezeHistory = dedupedFreezeHistory(state.freezeUsageHistory)
+        let weeklyProgress = weeklyCompletionProgress(
+            from: records,
+            state: state,
+            now: now
+        )
 
         return StreakSnapshot(
             currentStreak: current,
             bestStreak: max(state.longest, bestStreak(from: records.keys.sorted())),
+            lastCompletedDateKey: state.lastDate,
             totalCheckIns: records.count,
             checkedInToday: checkedInToday,
             freezesRemaining: max(state.freezes, 0),
             usedFreezeRecently: usedFreezeRecently,
+            freezeUsageHistory: freezeHistory,
+            lastFreezeUsedDate: freezeHistory.max(by: { $0.usedAt < $1.usedAt })?.protectedDate,
             nextMilestone: next,
             progressToNextMilestone: progressToNextMilestone(current: current, next: next),
-            recentDays: recentDays(from: records, now: now, windowSize: windowSize),
+            recentDays: recentDays(from: records, state: state, now: now, windowSize: windowSize),
             lastCheckInDate: lastCheckInDate(from: records),
             perfectWeeks: perfectWeeks(from: records, now: now),
-            recentCompletionRate: recentCompletionRate(from: records, now: now)
+            recentCompletionRate: recentCompletionRate(from: records, now: now),
+            weeklyProgress: weeklyProgress
         )
     }
 
@@ -49,7 +59,9 @@ struct StreakManager: Sendable {
             streak: streak,
             lastDate: sortedKeys.last,
             longest: max(best, streak),
-            freezes: StreakState.default.freezes
+            freezes: StreakState.default.freezes,
+            freezeUsageHistory: [],
+            weeklyRewardsClaimed: []
         )
     }
 
@@ -60,6 +72,8 @@ struct StreakManager: Sendable {
         var updated = state
         var usedFreezeRecently = false
         let todayKey = DailyCheckInStore.ymd(for: now)
+        updated.freezeUsageHistory = dedupedFreezeHistory(updated.freezeUsageHistory)
+        updated.weeklyRewardsClaimed = dedupedWeeklyRewardClaims(updated.weeklyRewardsClaimed)
 
         guard let lastDate = updated.lastDate else {
             return (updated, false)
@@ -75,11 +89,19 @@ struct StreakManager: Sendable {
 
         var remainingGap = gap
         while remainingGap > 0, updated.freezes > 0 {
+            let preservedStreak = max(updated.streak, 0)
             updated.freezes -= 1
             usedFreezeRecently = true
 
             if let coveredDate = coveredDate(from: lastDate, offset: gap - remainingGap + 1) {
                 updated.lastDate = coveredDate
+                updated.freezeUsageHistory.append(
+                    StreakFreezeUsage(
+                        protectedDate: coveredDate,
+                        usedAt: now,
+                        streakPreserved: preservedStreak
+                    )
+                )
             }
 
             remainingGap -= 1
@@ -91,6 +113,7 @@ struct StreakManager: Sendable {
         }
 
         updated.longest = max(updated.longest, updated.streak)
+        updated.freezeUsageHistory = dedupedFreezeHistory(updated.freezeUsageHistory)
         return (updated, usedFreezeRecently)
     }
 
@@ -116,6 +139,37 @@ struct StreakManager: Sendable {
         updated.lastDate = todayKey
         updated.longest = max(updated.longest, updated.streak)
         return updated
+    }
+
+    @MainActor
+    func claimWeeklyReward(
+        state: StreakState,
+        records: [String: DailyCheckInRecord],
+        tier: WeeklyStreakRewardTier,
+        now: Date = .now
+    ) -> (state: StreakState, claim: WeeklyStreakRewardClaim, grantedFreezes: Int)? {
+        let progress = weeklyCompletionProgress(from: records, state: state, now: now)
+        guard progress.completedDays >= tier.rawValue else {
+            return nil
+        }
+
+        let claimID = WeeklyStreakRewardClaim.id(weekStart: progress.weekStart, tier: tier)
+        guard !state.weeklyRewardsClaimed.contains(where: { $0.id == claimID }) else {
+            return nil
+        }
+
+        let claim = WeeklyStreakRewardClaim(
+            weekStart: progress.weekStart,
+            tier: tier,
+            claimedAt: now
+        )
+
+        var updated = state
+        updated.weeklyRewardsClaimed.append(claim)
+        updated.weeklyRewardsClaimed = dedupedWeeklyRewardClaims(updated.weeklyRewardsClaimed)
+        updated.freezes += tier.freezeGrant
+
+        return (updated, claim, tier.freezeGrant)
     }
 
     @MainActor
@@ -223,42 +277,106 @@ struct StreakManager: Sendable {
     }
 
     @MainActor
+    private func weeklyCompletionProgress(
+        from records: [String: DailyCheckInRecord],
+        state: StreakState,
+        now: Date
+    ) -> WeeklyCompletionProgress {
+        let weekStart = startOfISOWeek(for: now)
+        let protectedDates = Set(state.freezeUsageHistory.map(\.protectedDate))
+        let days: [StreakDayModel] = (0..<7).compactMap { offset in
+            guard let date = calendar.date(byAdding: .day, value: offset, to: weekStart) else {
+                return nil
+            }
+
+            return streakDayModel(for: date, now: now, records: records, protectedDates: protectedDates)
+        }
+
+        let completedDays = days.reduce(into: 0) { partialResult, day in
+            if records[day.id]?.routineCompleted == true {
+                partialResult += 1
+            }
+        }
+
+        let weekStartKey = DailyCheckInStore.ymd(for: weekStart)
+        let rewards = WeeklyStreakRewardTier.allCases.map { tier in
+            let claimID = WeeklyStreakRewardClaim.id(weekStart: weekStartKey, tier: tier)
+            let isClaimed = state.weeklyRewardsClaimed.contains(where: { $0.id == claimID })
+            let claimState: WeeklyRewardClaimState
+
+            if isClaimed {
+                claimState = .claimed
+            } else if completedDays >= tier.rawValue {
+                claimState = .available
+            } else {
+                claimState = .locked
+            }
+
+            return WeeklyStreakRewardStatus(tier: tier, state: claimState)
+        }
+
+        let weekEnd = calendar.date(byAdding: .day, value: 6, to: weekStart) ?? weekStart
+        return WeeklyCompletionProgress(
+            weekStart: weekStartKey,
+            weekEnd: DailyCheckInStore.ymd(for: weekEnd),
+            completedDays: completedDays,
+            days: days,
+            rewards: rewards
+        )
+    }
+
+    @MainActor
     private func recentDays(
         from records: [String: DailyCheckInRecord],
+        state: StreakState,
         now: Date,
         windowSize: Int
     ) -> [StreakDayModel] {
-        let weekdayFormatter = DateFormatter()
-        weekdayFormatter.dateFormat = "E"
+        let protectedDates = Set(state.freezeUsageHistory.map(\.protectedDate))
 
         return (0..<windowSize).compactMap { offset in
             guard let date = calendar.date(byAdding: .day, value: -(windowSize - 1 - offset), to: now) else {
                 return nil
             }
 
-            let key = DailyCheckInStore.ymd(for: date)
-            let today = calendar.startOfDay(for: now)
-            let startOfDay = calendar.startOfDay(for: date)
-            let status: StreakDayStatus
-
-            if records[key] != nil {
-                status = .completed
-            } else if startOfDay > today {
-                status = .future
-            } else if calendar.isDate(startOfDay, inSameDayAs: today) {
-                status = .pending
-            } else {
-                status = .missed
-            }
-
-            return StreakDayModel(
-                id: key,
-                date: date,
-                weekdayLabel: weekdayFormatter.string(from: date).uppercased(),
-                dayNumber: String(calendar.component(.day, from: date)),
-                status: status
-            )
+            return streakDayModel(for: date, now: now, records: records, protectedDates: protectedDates)
         }
+    }
+
+    @MainActor
+    private func streakDayModel(
+        for date: Date,
+        now: Date,
+        records: [String: DailyCheckInRecord],
+        protectedDates: Set<String>
+    ) -> StreakDayModel {
+        let weekdayFormatter = DateFormatter()
+        weekdayFormatter.dateFormat = "E"
+
+        let key = DailyCheckInStore.ymd(for: date)
+        let today = calendar.startOfDay(for: now)
+        let startOfDay = calendar.startOfDay(for: date)
+        let status: StreakDayStatus
+
+        if records[key] != nil {
+            status = .completed
+        } else if protectedDates.contains(key) {
+            status = .protected
+        } else if startOfDay > today {
+            status = .future
+        } else if calendar.isDate(startOfDay, inSameDayAs: today) {
+            status = .pending
+        } else {
+            status = .missed
+        }
+
+        return StreakDayModel(
+            id: key,
+            date: date,
+            weekdayLabel: weekdayFormatter.string(from: date).uppercased(),
+            dayNumber: String(calendar.component(.day, from: date)),
+            status: status
+        )
     }
 
     @MainActor
@@ -314,5 +432,39 @@ struct StreakManager: Sendable {
         let earlierDay = calendar.startOfDay(for: earlierDate)
         let laterDay = calendar.startOfDay(for: laterDate)
         return calendar.dateComponents([.day], from: earlierDay, to: laterDay).day
+    }
+
+    private func startOfISOWeek(for date: Date) -> Date {
+        var isoCalendar = calendar
+        isoCalendar.firstWeekday = 2
+        isoCalendar.minimumDaysInFirstWeek = 4
+        let start = isoCalendar.dateInterval(of: .weekOfYear, for: date)?.start ?? calendar.startOfDay(for: date)
+        return calendar.startOfDay(for: start)
+    }
+
+    private func dedupedFreezeHistory(_ history: [StreakFreezeUsage]) -> [StreakFreezeUsage] {
+        var latestByDate: [String: StreakFreezeUsage] = [:]
+        for usage in history {
+            if let existing = latestByDate[usage.protectedDate], existing.usedAt >= usage.usedAt {
+                continue
+            }
+
+            latestByDate[usage.protectedDate] = usage
+        }
+
+        return latestByDate.values.sorted { $0.protectedDate < $1.protectedDate }
+    }
+
+    private func dedupedWeeklyRewardClaims(_ claims: [WeeklyStreakRewardClaim]) -> [WeeklyStreakRewardClaim] {
+        var latestByID: [String: WeeklyStreakRewardClaim] = [:]
+        for claim in claims {
+            if let existing = latestByID[claim.id], existing.claimedAt >= claim.claimedAt {
+                continue
+            }
+
+            latestByID[claim.id] = claim
+        }
+
+        return latestByID.values.sorted { $0.claimedAt < $1.claimedAt }
     }
 }

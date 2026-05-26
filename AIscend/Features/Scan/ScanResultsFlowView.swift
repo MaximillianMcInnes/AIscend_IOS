@@ -29,6 +29,7 @@ struct ScanResultsFlowView: View {
     @State private var showingDailyCheckIn = false
     @State private var showingStreakHub = false
     @State private var didPlayResultsReadyHaptic = false
+    @State private var didTrackAssessmentCompletion = false
 
     init(
         session: AuthSessionStore,
@@ -127,7 +128,16 @@ struct ScanResultsFlowView: View {
             await notificationManager.refreshAuthorizationStatus()
 
             if allowsPostResultActions, let result = viewModel.result {
+                if !didTrackAssessmentCompletion {
+                    didTrackAssessmentCompletion = true
+                    AnalyticsManager.noteAssessmentCompleted()
+                    AnalyticsManager.log(.assessmentCompleted, parameters: [
+                        "access_level": result.accessLevel.rawValue
+                    ])
+                    RetentionAnalyticsManager.shared.recordScanCompleted()
+                }
                 badgeManager.recordResultsViewed(accessLevel: result.accessLevel)
+                await scheduleScanProgressReminder(for: result)
                 if !didPlayResultsReadyHaptic {
                     didPlayResultsReadyHaptic = true
                     AIscendHaptics.success()
@@ -348,6 +358,33 @@ struct ScanResultsFlowView: View {
 private extension ScanResultsFlowView {
     var effectivePremiumAccess: Bool {
         isUserPremium || premiumAccessManager.isPremium
+    }
+
+    func scheduleScanProgressReminder(for result: PersistedScanRecord) async {
+        let calendar = Calendar.current
+        let savedAt = result.savedAt ?? .now
+        let daysSinceScan = calendar.dateComponents(
+            [.day],
+            from: calendar.startOfDay(for: savedAt),
+            to: calendar.startOfDay(for: .now)
+        ).day ?? 0
+        let roundedScore = Int(result.overallScore.rounded())
+        let context = AIScendNotificationContext(
+            currentStreak: dailyCheckInStore.snapshot.currentStreak,
+            hasCompletedTodayRoutine: dailyCheckInStore.hasCheckedInToday,
+            hasLoggedWaterToday: false,
+            hasTakenDailyPhoto: false,
+            daysSinceLastScan: max(daysSinceScan, 0),
+            bestOverallScore: roundedScore,
+            latestOverallScore: roundedScore,
+            routineCompletionRate: dailyCheckInStore.hasCheckedInToday ? 1 : 0,
+            userGoal: nil,
+            missedYesterday: false,
+            inactiveDayCount: 0,
+            oftenCompletesAtNight: true
+        )
+
+        await notificationManager.scheduleScanProgressReminder(context: context)
     }
 }
 

@@ -254,8 +254,17 @@ final class ScanArchiveViewModel: ObservableObject {
         let localItems = await loadLocalArchiveItems()
         defer { isLoading = false }
 
+        guard await AIscendNetworkRefreshPolicy.allowsRemoteFetch() else {
+            items = Array(localItems.prefix(Self.maxLoadedArchiveItems))
+            errorMessage = nil
+            return
+        }
+
         do {
             let remoteItems = try await fetchArchive(for: user)
+            for item in remoteItems {
+                await repository.storeLatestPersistedResult(item.record)
+            }
             items = Array(mergeArchiveItems(localItems, remoteItems).prefix(Self.maxLoadedArchiveItems))
             errorMessage = nil
         } catch {
@@ -379,19 +388,20 @@ final class ScanArchiveViewModel: ObservableObject {
             documentsByID[document.documentID] = document
         }
 
-        if let rawEmail = user.email?.trimmedNonEmpty {
-            let emailCandidates = Set([rawEmail, rawEmail.lowercased()])
-            for field in ["email", "email_lower", "emailLower"] {
-                for email in emailCandidates {
-                    let emailSnapshot = try await firestore
-                        .collection("Scans")
-                        .whereField(field, isEqualTo: email)
-                        .getDocuments()
+        if let email = user.email?.trimmedNonEmpty {
+            do {
+                let legacySnapshot = try await firestore
+                    .collection("Scans")
+                    .whereField("email", isEqualTo: email)
+                    .getDocuments()
 
-                    for document in emailSnapshot.documents {
-                        documentsByID[document.documentID] = document
-                    }
+                for document in legacySnapshot.documents where document.data()["ownerUid"] == nil {
+                    documentsByID[document.documentID] = document
                 }
+            } catch {
+                #if DEBUG
+                print("AIScend legacy scan archive lookup skipped:", error.localizedDescription)
+                #endif
             }
         }
 
@@ -418,7 +428,7 @@ final class ScanArchiveViewModel: ObservableObject {
 }
 
 #if canImport(FirebaseFirestore)
-private enum ScanArchiveRecordBuilder {
+enum ScanArchiveRecordBuilder {
     static func item(from document: QueryDocumentSnapshot) -> ScanArchiveItem? {
         let object = document.data()
         let createdAt = resolveDate(

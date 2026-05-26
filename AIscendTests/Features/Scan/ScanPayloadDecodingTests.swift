@@ -53,6 +53,33 @@ struct ScanPayloadDecodingTests {
         #expect(record.accessLevel == .premium)
     }
 
+    @Test func skincareRoutineUsesAcneLevelAndSkinFeaturesFromScanPayload() throws {
+        let payload = try JSONDecoder().decode(ScanPayload.self, from: Data(Self.backendPayload.utf8))
+        let record = PersistedScanRecord(
+            payload: payload,
+            meta: ScanResultMeta(type: "paid"),
+            savedAt: nil
+        )
+
+        let input = buildGlowupInputFromScanResult(scanResult: record)
+        let routine = try #require(input.skincareRoutine)
+        let skinSection = try #require(input.sections.first { $0.key == .skin })
+
+        #expect(routine.acneLevel == "Clear Skin")
+        #expect(routine.skinFeatures.contains("FOREHEAD WRINKLES"))
+        #expect(routine.skinFeatures.contains("FACE REDNESS"))
+        #expect(routine.skinFeatures.contains("RAZOR BUMPS"))
+        #expect(routine.am.contains { $0.step.contains("SPF") })
+        #expect(routine.pm.contains { $0.step.contains("Retinoid") || $0.step.contains("Salicylic") })
+        #expect(routine.weekly.contains { $0.step == "Retinol Night" && $0.frequency == "2-5x/week" })
+        #expect(routine.weekly.contains { $0.step == "Barrier Recovery Night" })
+        #expect(routine.weekly.contains { $0.ingredients.contains("Centella") })
+        #expect(routine.warnings.contains { $0.contains("retinol") || $0.contains("exfoliants") })
+        #expect(skinSection.title == "Weekly Skin Care")
+        #expect(skinSection.goals.map(\.title).contains("Retinol Night"))
+        #expect(!skinSection.goals.map(\.title).contains("Daily AM routine"))
+    }
+
     private static let backendEnvelopePayload = """
     {
         "status": "success",

@@ -7,6 +7,9 @@
 
 import Foundation
 import SwiftUI
+#if canImport(FirebaseFirestore)
+import FirebaseFirestore
+#endif
 
 enum DailyCheckInMood: String, CaseIterable, Codable, Identifiable, Sendable {
     case lockedIn
@@ -106,6 +109,10 @@ final class DailyCheckInStore: ObservableObject {
     private let decoder: JSONDecoder
     private let streakManager: StreakManager
     private var usedFreezeRecently = false
+    private var authenticatedUserID: String?
+#if canImport(FirebaseFirestore)
+    private let firestore = Firestore.firestore()
+#endif
 
     init(
         defaults: UserDefaults = .standard,
@@ -156,6 +163,15 @@ final class DailyCheckInStore: ObservableObject {
         recordsByDay[Self.ymd(for: .now)] != nil
     }
 
+    func applyAuthenticatedUserID(_ userID: String?) {
+        let normalizedID = userID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nextUserID = normalizedID?.isEmpty == false ? normalizedID : nil
+        guard authenticatedUserID != nextUserID else { return }
+
+        authenticatedUserID = nextUserID
+        persist()
+    }
+
     func record(for date: Date) -> DailyCheckInRecord? {
         recordsByDay[Self.ymd(for: date)]
     }
@@ -184,7 +200,6 @@ final class DailyCheckInStore: ObservableObject {
         recordsByDay[key] = record
         streakState = streakManager.recordCheckIn(state: streakState)
         usedFreezeRecently = false
-        persist()
 
         let updatedSnapshot = streakManager.makeSnapshot(
             from: recordsByDay,
@@ -192,11 +207,45 @@ final class DailyCheckInStore: ObservableObject {
             usedFreezeRecently: usedFreezeRecently
         )
         snapshot = updatedSnapshot
+        persist()
 
         return DailyCheckInOutcome(
             record: record,
             snapshot: updatedSnapshot,
             wasNewCheckIn: wasNewCheckIn
+        )
+    }
+
+    func claimWeeklyReward(
+        _ tier: WeeklyStreakRewardTier,
+        now: Date = .now
+    ) -> WeeklyRewardClaimOutcome? {
+        refreshForCurrentDate(now: now)
+
+        guard let result = streakManager.claimWeeklyReward(
+            state: streakState,
+            records: recordsByDay,
+            tier: tier,
+            now: now
+        ) else {
+            return nil
+        }
+
+        streakState = result.state
+        usedFreezeRecently = false
+        let updatedSnapshot = streakManager.makeSnapshot(
+            from: recordsByDay,
+            state: streakState,
+            usedFreezeRecently: usedFreezeRecently,
+            now: now
+        )
+        snapshot = updatedSnapshot
+        persist()
+
+        return WeeklyRewardClaimOutcome(
+            claim: result.claim,
+            grantedFreezes: result.grantedFreezes,
+            snapshot: updatedSnapshot
         )
     }
 
@@ -260,7 +309,79 @@ final class DailyCheckInStore: ObservableObject {
 
         defaults.set(encodedRecords, forKey: Keys.records)
         defaults.set(encodedState, forKey: Keys.streakState)
+        persistRemoteIfAvailable()
     }
+
+    private func persistRemoteIfAvailable() {
+#if canImport(FirebaseFirestore)
+        guard let authenticatedUserID else { return }
+
+        let userRef = firestore.collection("Users").document(authenticatedUserID)
+        let batch = firestore.batch()
+
+        batch.setData(
+            Self.firestoreStatePayload(state: streakState, snapshot: snapshot),
+            forDocument: userRef.collection("dailyCheckIn").document("streakState"),
+            merge: true
+        )
+
+        for record in recordsByDay.values {
+            batch.setData(
+                Self.firestoreRecordPayload(record),
+                forDocument: userRef.collection("dailyCheckIns").document(record.ymd),
+                merge: true
+            )
+        }
+
+        batch.commit { _ in
+            // Local state remains authoritative if network persistence is unavailable.
+        }
+#endif
+    }
+
+#if canImport(FirebaseFirestore)
+    private nonisolated static func firestoreStatePayload(
+        state: StreakState,
+        snapshot: StreakSnapshot
+    ) -> [String: Any] {
+        [
+            "currentStreak": state.streak,
+            "bestStreak": state.longest,
+            "lastCompletedDateKey": state.lastDate as Any,
+            "freezesRemaining": state.freezes,
+            "freezeUsageHistory": state.freezeUsageHistory.map { usage in
+                [
+                    "protectedDate": usage.protectedDate,
+                    "usedAt": Timestamp(date: usage.usedAt),
+                    "streakPreserved": usage.streakPreserved
+                ] as [String: Any]
+            },
+            "weeklyRewardsClaimed": state.weeklyRewardsClaimed.map { claim in
+                [
+                    "weekStart": claim.weekStart,
+                    "tier": claim.tier.rawValue,
+                    "claimedAt": Timestamp(date: claim.claimedAt)
+                ] as [String: Any]
+            },
+            "weeklyCompletedDays": snapshot.weeklyProgress.completedDays,
+            "weeklyProgressWeekStart": snapshot.weeklyProgress.weekStart,
+            "weeklyProgressWeekEnd": snapshot.weeklyProgress.weekEnd,
+            "updatedAt": FieldValue.serverTimestamp()
+        ]
+    }
+
+    private nonisolated static func firestoreRecordPayload(_ record: DailyCheckInRecord) -> [String: Any] {
+        [
+            "ymd": record.ymd,
+            "mood": record.mood.rawValue,
+            "note": record.note,
+            "routineCompleted": record.routineCompleted,
+            "selfCareCompleted": record.selfCareCompleted,
+            "createdAt": Timestamp(date: record.createdAt),
+            "updatedAt": FieldValue.serverTimestamp()
+        ]
+    }
+#endif
 
     nonisolated static func ymd(for date: Date) -> String {
         let formatter = DateFormatter()

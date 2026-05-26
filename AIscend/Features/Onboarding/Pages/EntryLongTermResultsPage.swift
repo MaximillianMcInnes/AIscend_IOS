@@ -6,13 +6,39 @@
 import SwiftUI
 
 struct EntryLongTermResultsPage: View {
+    @StateObject private var paywallRouter = PaywallRouter.shared
+    @State private var didPresentResultPaywall = false
+
     var body: some View {
         EntryOnboardingPageContainer(
-            title: "Your attractiveness curve should be visible",
-            subtitle: "Consistent photos and tiny daily actions make progress easier to see instead of guess."
+            title: "Your looks progress should be visible",
+            subtitle: "Consistent scans and tiny daily actions make change easier to see instead of guess."
         ) {
             ResultsChartCard()
                 .padding(.top, 26)
+        }
+        .fullScreenCover(item: $paywallRouter.activePaywall) { route in
+            PaywallView(placement: route.placement) {
+                paywallRouter.activePaywall = nil
+            }
+        }
+        .onAppear {
+            AnalyticsManager.noteResultPreviewSeen()
+            AnalyticsManager.log(.resultPreviewSeen, parameters: [
+                "preview_type": "onboarding_progress_curve"
+            ])
+
+            guard !didPresentResultPaywall else {
+                return
+            }
+
+            didPresentResultPaywall = true
+            Task {
+                try? await Task.sleep(nanoseconds: 650_000_000)
+                await MainActor.run {
+                    paywallRouter.requirePremium(placement: .onboardingResultReveal) {}
+                }
+            }
         }
     }
 }
@@ -23,7 +49,7 @@ private struct ResultsChartCard: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            Text("Attractiveness curve")
+            Text("Progress curve")
                 .font(.system(size: 22, weight: .heavy, design: .rounded))
                 .foregroundStyle(.white)
 
@@ -44,20 +70,20 @@ private struct ResultsChartCard: View {
                         .stroke(Color(hex: "FF553E"), style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
                         .shadow(color: Color(hex: "FF553E").opacity(0.28), radius: 10, x: 0, y: 0)
 
-                    CurvePath(yOffset: 0, endLift: 0.78)
+                    CurvePath(yOffset: -8, endLift: 0.86)
                         .trim(from: 0, to: drawProgress ? 1 : 0)
-                        .stroke(EntryOnboardingStyle.purpleSoft, style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
-                        .shadow(color: EntryOnboardingStyle.purpleSoft.opacity(0.52), radius: 16, x: 0, y: 0)
+                        .stroke(EntryOnboardingStyle.mint, style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
+                        .shadow(color: EntryOnboardingStyle.mint.opacity(0.56), radius: 18, x: 0, y: 0)
                         .animation(.easeInOut(duration: 1.05).delay(0.18), value: drawProgress)
 
                     chartPoint(
-                        color: EntryOnboardingStyle.purple,
+                        color: EntryOnboardingStyle.mint,
                         position: CGPoint(x: 26, y: geometry.size.height * 0.76)
                     )
 
                     chartPoint(
-                        color: EntryOnboardingStyle.purpleSoft,
-                        position: CGPoint(x: geometry.size.width - 26, y: geometry.size.height * 0.15)
+                        color: EntryOnboardingStyle.mint,
+                        position: CGPoint(x: geometry.size.width - 26, y: geometry.size.height * 0.08)
                     )
                     .opacity(drawProgress ? 1 : 0)
                     .scaleEffect(drawProgress ? 1 : 0.72)
@@ -68,7 +94,7 @@ private struct ResultsChartCard: View {
 
             HStack(spacing: 18) {
                 legend(color: Color(hex: "FF553E"), title: "Untracked")
-                legend(color: EntryOnboardingStyle.purpleSoft, title: "AIScend plan")
+                legend(color: EntryOnboardingStyle.mint, title: "AIscend Premium")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }

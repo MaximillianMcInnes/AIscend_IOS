@@ -187,7 +187,7 @@ private extension FaceScanAPIClient {
                     sideUrl: sideURL,
                     email: response.email ?? fallbackEmail,
                     type: response.subscription ?? subscription,
-                    scanId: response.uid,
+                    scanId: nil,
                     source: "scan-flow"
                 ),
                 savedAt: .now

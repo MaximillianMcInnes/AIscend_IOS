@@ -8,6 +8,7 @@ import SwiftUI
 private struct EntrySlideshowPage: Identifiable {
     let id: Int
     let imageName: String
+    let badge: String
     let title: String
     let subtitle: String
 }
@@ -19,33 +20,31 @@ struct EntrySlideshowOnboardingView: View {
     private let pages: [EntrySlideshowPage] = [
         EntrySlideshowPage(
             id: 0,
-            imageName: "onboarding-slide-1",
-            title: "Predict your score",
-            subtitle: "Start with a facial harmony estimate"
+            imageName: "AISCEND_IMAGE_1",
+            badge: "Dashboard",
+            title: "Welcome to AIScend",
+            subtitle: "Your routine, scans, progress, and AI guidance in one place."
         ),
         EntrySlideshowPage(
             id: 1,
-            imageName: "onboarding-slide-2",
-            title: "Track your changes",
-            subtitle: "Watch every scan turn into a clear progress update"
+            imageName: "AISCEND_IMAGE_2",
+            badge: "Face scan",
+            title: "Upload your face",
+            subtitle: "Take or upload a scan, then see clear results you can act on."
         ),
         EntrySlideshowPage(
             id: 2,
-            imageName: "onboarding-slide-3",
-            title: "Find your best angles",
-            subtitle: "Use front and side reads to understand what stands out"
+            imageName: "AISCEND_IMAGE_3",
+            badge: "Routine",
+            title: "Get your custom routine",
+            subtitle: "Turn your scan into daily steps for skin, habits, and consistency."
         ),
         EntrySlideshowPage(
             id: 3,
-            imageName: "onboarding-slide-4",
-            title: "Build your routine",
-            subtitle: "Turn your scan into practical daily improvements"
-        ),
-        EntrySlideshowPage(
-            id: 4,
-            imageName: "onboarding-slide-5",
-            title: "Start your ascent",
-            subtitle: "Sign in once and keep your results in one place"
+            imageName: "AISCEND_IMAGE_4",
+            badge: "Progress",
+            title: "Track visible progress",
+            subtitle: "Compare updates over time and see what is actually changing."
         )
     ]
 
@@ -70,7 +69,7 @@ struct EntrySlideshowOnboardingView: View {
                     Spacer(minLength: metrics.bottomHeight - metrics.panelOverlap)
                 }
 
-                languagePill(metrics: metrics)
+                brandPill(metrics: metrics)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.horizontal, metrics.sideInset)
                     .padding(.top, metrics.languageTop)
@@ -105,12 +104,13 @@ struct EntrySlideshowOnboardingView: View {
         .ignoresSafeArea()
     }
 
-    private func languagePill(metrics: EntrySlideshowMetrics) -> some View {
-        HStack(spacing: 14) {
-            Text("🇺🇸")
-                .font(.system(size: metrics.languageFontSize))
+    private func brandPill(metrics: EntrySlideshowMetrics) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "sparkles")
+                .font(.system(size: metrics.languageFontSize * 0.72, weight: .bold))
+                .foregroundStyle(.white)
 
-            Text("EN")
+            Text("AIScend")
                 .font(.system(size: metrics.languageFontSize, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
         }
@@ -124,43 +124,55 @@ struct EntrySlideshowOnboardingView: View {
 
     private func phoneStage(page: EntrySlideshowPage, metrics: EntrySlideshowMetrics) -> some View {
         ZStack {
-            phoneMock(page: page, metrics: metrics)
-                .frame(width: metrics.phoneWidth)
+            introScreenshot(page: page, metrics: metrics)
+                .frame(width: metrics.previewWidth, height: metrics.previewHeight)
                 .offset(y: metrics.phoneYOffset)
 
-            Text("Monthly update")
-                .font(.system(size: metrics.calloutFontSize, weight: .semibold, design: .rounded))
+            Text(page.badge)
+                .font(.system(size: metrics.calloutFontSize, weight: .heavy, design: .rounded))
                 .foregroundStyle(.black)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
                 .padding(.horizontal, metrics.calloutHorizontalPadding)
                 .frame(height: metrics.calloutHeight)
-                .frame(maxWidth: metrics.calloutMaxWidth)
                 .background(
                     Capsule(style: .continuous)
                         .fill(.white)
-                        .shadow(color: .black.opacity(0.18), radius: 2, x: 0, y: 0)
+                        .shadow(color: .black.opacity(0.18), radius: 8, x: 0, y: 4)
                 )
-                .overlay(Capsule(style: .continuous).stroke(Color.black.opacity(0.18), lineWidth: metrics.calloutStrokeWidth))
-                .offset(x: -metrics.phoneWidth * 0.36, y: metrics.phoneWidth * 0.52)
-
-            Text("+0.1 inches")
-                .font(.system(size: metrics.calloutFontSize, weight: .bold, design: .rounded))
-                .foregroundStyle(.black)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .padding(.horizontal, metrics.calloutHorizontalPadding)
-                .frame(height: metrics.calloutHeight)
-                .frame(maxWidth: metrics.calloutMaxWidth)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(.white)
-                        .shadow(color: .black.opacity(0.18), radius: 2, x: 0, y: 0)
-                )
-                .overlay(Capsule(style: .continuous).stroke(Color.black.opacity(0.18), lineWidth: metrics.calloutStrokeWidth))
-                .offset(x: metrics.phoneWidth * 0.44, y: metrics.phoneWidth * 0.34)
+                .overlay(Capsule(style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: metrics.calloutStrokeWidth))
+                .offset(x: -metrics.previewWidth * 0.34, y: metrics.previewHeight * 0.33)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func introScreenshot(page: EntrySlideshowPage, metrics: EntrySlideshowMetrics) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: metrics.phoneCornerRadius, style: .continuous)
+                .fill(Color.black.opacity(0.92))
+                .overlay(
+                    RoundedRectangle(cornerRadius: metrics.phoneCornerRadius, style: .continuous)
+                        .stroke(Color.white.opacity(0.36), lineWidth: metrics.phoneBorderWidth)
+                )
+
+            EntryOpenImage(name: page.imageName)
+                .padding(metrics.phoneInset)
+                .clipShape(RoundedRectangle(cornerRadius: metrics.phoneCornerRadius - 6, style: .continuous))
+
+            LinearGradient(
+                colors: [
+                    Color.white.opacity(0.18),
+                    .clear,
+                    Color.black.opacity(0.18)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .clipShape(RoundedRectangle(cornerRadius: metrics.phoneCornerRadius, style: .continuous))
+            .allowsHitTesting(false)
+        }
+        .shadow(color: Color.black.opacity(0.30), radius: 30, x: 0, y: 20)
+        .shadow(color: Color(red: 0.60, green: 0.27, blue: 0.96).opacity(0.24), radius: 34, x: 0, y: 0)
     }
 
     private func phoneMock(page: EntrySlideshowPage, metrics: EntrySlideshowMetrics) -> some View {
@@ -344,7 +356,7 @@ struct EntrySlideshowOnboardingView: View {
                 pageDots(metrics: metrics)
 
                 Button(action: handlePrimaryAction) {
-                    Text("Let’s start")
+                    Text(isLastPage ? "Let’s start" : "Next")
                         .font(.system(size: metrics.buttonFontSize, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
@@ -406,7 +418,7 @@ struct EntrySlideshowOnboardingView: View {
     }
 
     private func handlePrimaryAction() {
-        guard selection != 0, !isLastPage else {
+        guard !isLastPage else {
             finishIntro()
             return
         }
@@ -433,6 +445,46 @@ struct EntrySlideshowOnboardingView: View {
     EntrySlideshowOnboardingView(model: AppModel())
 }
 
+private struct EntryOpenImage: View {
+    let name: String
+
+    var body: some View {
+        Group {
+            if let image = UIImage(named: name) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else if let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "OpenImages"),
+                      let image = UIImage(contentsOfFile: url.path) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else if let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Resources/OpenImages"),
+                      let image = UIImage(contentsOfFile: url.path) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.10),
+                            Color(red: 0.42, green: 0.18, blue: 0.76).opacity(0.28)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 34, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.70))
+                }
+            }
+        }
+        .clipped()
+    }
+}
+
 private struct EntrySlideshowMetrics {
     let size: CGSize
     let safeAreaInsets: EdgeInsets
@@ -451,6 +503,12 @@ private struct EntrySlideshowMetrics {
     var phoneAvailableHeight: CGFloat { stageHeight - safeAreaInsets.top - 24 }
     var phoneWidth: CGFloat {
         min(size.width * 0.58, phoneAvailableHeight * 0.53, isCompactHeight ? 218 : 248)
+    }
+    var previewWidth: CGFloat {
+        min(size.width * 0.74, phoneAvailableHeight * 0.58, isCompactHeight ? 260 : 292)
+    }
+    var previewHeight: CGFloat {
+        min(phoneAvailableHeight * 0.86, previewWidth * 1.92)
     }
     var phoneYOffset: CGFloat { safeAreaInsets.top + (isCompactHeight ? 18 : 32) }
     var phoneCornerRadius: CGFloat { phoneWidth * 0.13 }

@@ -16,10 +16,10 @@ struct OverviewResultsPage: View {
             pageIndex: pageIndex,
             totalPages: viewModel.pageCount,
             title: viewModel.title(for: .overview),
-            subtitle: viewModel.subtitle(for: .overview),
+            subtitle: "",
             result: viewModel.result,
             scoreCards: viewModel.scoreCards,
-            showsOnlyOverallScore: !viewModel.isPremium,
+            showsOnlyOverallScore: false,
             continueTitle: viewModel.isPremium ? "Continue to Placement" : "Continue to Harmony",
             onShare: onShare,
             onContinue: onContinue

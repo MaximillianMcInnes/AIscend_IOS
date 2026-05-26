@@ -33,6 +33,55 @@ struct GlowupGoalSubSection: Identifiable, Hashable, Sendable {
     }
 }
 
+enum SkincareRoutineDifficulty: String, Codable, Hashable, Sendable {
+    case simple
+    case medium
+    case advanced
+}
+
+struct SkincareRoutineStep: Codable, Hashable, Sendable {
+    let step: String
+    let reason: String
+    let frequency: String?
+    let ingredients: [String]
+
+    init(step: String, reason: String, frequency: String? = nil, ingredients: [String] = []) {
+        self.step = step
+        self.reason = reason
+        self.frequency = frequency
+        self.ingredients = ingredients
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case step
+        case reason
+        case frequency
+        case ingredients
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        step = try container.decode(String.self, forKey: .step)
+        reason = try container.decode(String.self, forKey: .reason)
+        frequency = try container.decodeIfPresent(String.self, forKey: .frequency)
+        ingredients = try container.decodeIfPresent([String].self, forKey: .ingredients) ?? []
+    }
+
+    var ingredientSummary: String? {
+        ingredients.isEmpty ? nil : ingredients.joined(separator: ", ")
+    }
+}
+
+struct GeneratedSkincareRoutine: Codable, Hashable, Sendable {
+    let difficulty: SkincareRoutineDifficulty
+    let acneLevel: String
+    let skinFeatures: [String]
+    let am: [SkincareRoutineStep]
+    let pm: [SkincareRoutineStep]
+    let weekly: [SkincareRoutineStep]
+    let warnings: [String]
+}
+
 struct GlowupRoutineSection: Identifiable, Hashable, Sendable {
     let key: GlowupSectionKey
     let title: String
@@ -57,6 +106,7 @@ struct GlowupRoutineInput: Hashable, Sendable {
     let overallScore: Double
     let potentialScore: Double
     let generatedFromSummary: String
+    let skincareRoutine: GeneratedSkincareRoutine?
     let sections: [GlowupRoutineSection]
 
     var firestoreSections: [GlowupSectionKey: GlowupSectionPayload] {

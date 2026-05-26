@@ -8,9 +8,29 @@
 import Foundation
 import SwiftUI
 
+#if canImport(FirebaseFirestore)
+import FirebaseFirestore
+#endif
+
+#if canImport(FirebaseStorage)
+import FirebaseStorage
+#endif
+
 enum DailyPhotoPromptTrigger {
     case firstOpen
     case engagement
+}
+
+enum DailyPhotoVisibilityState: String, Codable, CaseIterable, Sendable {
+    case `private`
+    case shared
+}
+
+enum DailyPhotoUploadState: String, Codable, Sendable {
+    case localOnly
+    case uploading
+    case synced
+    case failed
 }
 
 enum DailyPhotoSortOrder: String, CaseIterable, Identifiable, Sendable {
@@ -39,11 +59,98 @@ enum DailyPhotoSortOrder: String, CaseIterable, Identifiable, Sendable {
 }
 
 struct DailyPhotoEntry: Codable, Hashable, Identifiable, Sendable {
-    let ymd: String
-    let relativePath: String
-    let createdAt: Date
+    var ymd: String
+    var userId: String
+    var photoUrl: String?
+    var storagePath: String?
+    var relativePath: String
+    var createdAt: Date
+    var notes: String
+    var weight: Double?
+    var mood: String?
+    var routineCompleted: Bool
+    var scanLinked: Bool
+    var linkedScanScore: Double?
+    var visibilityState: DailyPhotoVisibilityState
+    var uploadState: DailyPhotoUploadState
+    var failedUploadReason: String?
 
     var id: String { ymd }
+
+    var date: Date? {
+        DailyPhotoStore.date(from: ymd)
+    }
+
+    init(
+        ymd: String,
+        userId: String,
+        photoUrl: String? = nil,
+        storagePath: String? = nil,
+        relativePath: String,
+        createdAt: Date,
+        notes: String = "",
+        weight: Double? = nil,
+        mood: String? = nil,
+        routineCompleted: Bool = false,
+        scanLinked: Bool = false,
+        linkedScanScore: Double? = nil,
+        visibilityState: DailyPhotoVisibilityState = .private,
+        uploadState: DailyPhotoUploadState = .localOnly,
+        failedUploadReason: String? = nil
+    ) {
+        self.ymd = ymd
+        self.userId = userId
+        self.photoUrl = photoUrl
+        self.storagePath = storagePath
+        self.relativePath = relativePath
+        self.createdAt = createdAt
+        self.notes = notes
+        self.weight = weight
+        self.mood = mood
+        self.routineCompleted = routineCompleted
+        self.scanLinked = scanLinked
+        self.linkedScanScore = linkedScanScore
+        self.visibilityState = visibilityState
+        self.uploadState = uploadState
+        self.failedUploadReason = failedUploadReason
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case ymd
+        case userId
+        case photoUrl
+        case storagePath
+        case relativePath
+        case createdAt
+        case notes
+        case weight
+        case mood
+        case routineCompleted
+        case scanLinked
+        case linkedScanScore
+        case visibilityState
+        case uploadState
+        case failedUploadReason
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ymd = try container.decode(String.self, forKey: .ymd)
+        userId = try container.decodeIfPresent(String.self, forKey: .userId) ?? ""
+        photoUrl = try container.decodeIfPresent(String.self, forKey: .photoUrl)
+        storagePath = try container.decodeIfPresent(String.self, forKey: .storagePath)
+        relativePath = try container.decode(String.self, forKey: .relativePath)
+        createdAt = try container.decode(Date.self, forKey: .createdAt)
+        notes = try container.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        weight = try container.decodeIfPresent(Double.self, forKey: .weight)
+        mood = try container.decodeIfPresent(String.self, forKey: .mood)
+        routineCompleted = try container.decodeIfPresent(Bool.self, forKey: .routineCompleted) ?? false
+        scanLinked = try container.decodeIfPresent(Bool.self, forKey: .scanLinked) ?? false
+        linkedScanScore = try container.decodeIfPresent(Double.self, forKey: .linkedScanScore)
+        visibilityState = try container.decodeIfPresent(DailyPhotoVisibilityState.self, forKey: .visibilityState) ?? .private
+        uploadState = try container.decodeIfPresent(DailyPhotoUploadState.self, forKey: .uploadState) ?? .localOnly
+        failedUploadReason = try container.decodeIfPresent(String.self, forKey: .failedUploadReason)
+    }
 }
 
 struct DailyPhotoPromptRecord: Codable, Hashable, Sendable {
@@ -80,17 +187,21 @@ final class DailyPhotoStore: ObservableObject {
 
     @Published private(set) var entriesByDay: [String: DailyPhotoEntry] = [:]
     @Published private(set) var promptRecord: DailyPhotoPromptRecord
+    @Published private(set) var isSyncing = false
+    @Published private(set) var syncErrorMessage: String?
 
     private let defaults: UserDefaults
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
     private var storageNamespace: String
+    private var authenticatedUserID: String?
 
     init(
         defaults: UserDefaults = .standard,
         userID: String? = nil
     ) {
         self.defaults = defaults
+        self.authenticatedUserID = Self.normalizedUserID(userID)
         self.storageNamespace = Self.namespace(for: userID)
 
         let encoder = JSONEncoder()
@@ -128,7 +239,12 @@ final class DailyPhotoStore: ObservableObject {
         }
 
         storageNamespace = newNamespace
+        authenticatedUserID = Self.normalizedUserID(userID)
         restorePersistedState()
+        Task {
+            await loadRemoteEntries()
+            await recoverFailedUploads()
+        }
     }
 
     func entry(for date: Date) -> DailyPhotoEntry? {
@@ -209,13 +325,64 @@ final class DailyPhotoStore: ObservableObject {
 
         let entry = DailyPhotoEntry(
             ymd: today,
+            userId: authenticatedUserID ?? storageNamespace,
             relativePath: filename,
-            createdAt: now
+            createdAt: now,
+            uploadState: authenticatedUserID == nil ? .localOnly : .uploading
         )
 
         entriesByDay[today] = entry
         persistEntries()
+        Task {
+            await syncEntryForDay(today)
+        }
+        NotificationCenter.default.post(name: .aiscendDailyPhotoTaken, object: nil)
         return entry
+    }
+
+    func updateEntryMetadata(
+        _ entry: DailyPhotoEntry,
+        notes: String,
+        mood: String?,
+        weight: Double?,
+        routineCompleted: Bool,
+        scanLinked: Bool,
+        linkedScanScore: Double?
+    ) {
+        guard var current = entriesByDay[entry.ymd] else {
+            return
+        }
+
+        current.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        current.mood = mood?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        current.weight = weight
+        current.routineCompleted = routineCompleted
+        current.scanLinked = scanLinked
+        current.linkedScanScore = linkedScanScore
+        entriesByDay[entry.ymd] = current
+        persistEntries()
+
+        Task {
+            await persistFirestoreDocument(for: current)
+        }
+    }
+
+    func deleteEntry(_ entry: DailyPhotoEntry) {
+        entriesByDay[entry.ymd] = nil
+        persistEntries()
+
+        let localURL = photoStorageDirectory.appendingPathComponent(entry.relativePath, isDirectory: false)
+        try? FileManager.default.removeItem(at: localURL)
+
+        Task {
+            await deleteRemoteEntry(entry)
+        }
+    }
+
+    func retryFailedUploads() {
+        Task {
+            await recoverFailedUploads()
+        }
     }
 
     func shouldPresentPrompt(for trigger: DailyPhotoPromptTrigger, now: Date = .now) -> Bool {
@@ -317,6 +484,10 @@ final class DailyPhotoStore: ObservableObject {
         return "user.\(userID)"
     }
 
+    private static func normalizedUserID(_ userID: String?) -> String? {
+        userID?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+    }
+
     private var photoStorageDirectory: URL {
         defaultsDirectory
             .appendingPathComponent("AIscendDailyPhotos", isDirectory: true)
@@ -351,5 +522,372 @@ final class DailyPhotoStore: ObservableObject {
         let calendar = Calendar.current
         let components = calendar.dateComponents([.hour, .minute], from: date)
         return (components.hour ?? 0) * 60 + (components.minute ?? 0)
+    }
+}
+
+private extension DailyPhotoStore {
+    func loadRemoteEntries() async {
+        guard authenticatedUserID != nil else {
+            return
+        }
+
+        #if canImport(FirebaseFirestore)
+        guard let userID = authenticatedUserID else {
+            return
+        }
+
+        isSyncing = true
+        defer {
+            isSyncing = false
+        }
+
+        do {
+            let snapshot = try await getDocuments(
+                Firestore.firestore()
+                    .collection("Users")
+                    .document(userID)
+                    .collection("dailyPhotos")
+                    .order(by: "date", descending: true)
+            )
+
+            var mergedEntries = entriesByDay
+            for document in snapshot.documents {
+                guard let remoteEntry = dailyPhotoEntry(from: document.data(), documentID: document.documentID) else {
+                    continue
+                }
+
+                let existing = mergedEntries[remoteEntry.ymd]
+                mergedEntries[remoteEntry.ymd] = merge(local: existing, remote: remoteEntry)
+            }
+
+            entriesByDay = mergedEntries
+            persistEntries()
+            syncErrorMessage = nil
+
+            for entry in mergedEntries.values where imageURL(for: entry) == nil && entry.photoUrl != nil {
+                Task {
+                    await warmLocalImageCache(for: entry)
+                }
+            }
+        } catch {
+            syncErrorMessage = "Daily photo sync will retry when the connection settles."
+        }
+        #endif
+    }
+
+    func recoverFailedUploads() async {
+        for entry in entriesByDay.values where entry.uploadState == .failed || entry.uploadState == .uploading {
+            await syncEntryForDay(entry.ymd)
+        }
+    }
+
+    func syncEntryForDay(_ ymd: String) async {
+        guard var entry = entriesByDay[ymd],
+              authenticatedUserID != nil,
+              imageURL(for: entry) != nil else {
+            return
+        }
+
+        entry.uploadState = .uploading
+        entry.failedUploadReason = nil
+        entriesByDay[ymd] = entry
+        persistEntries()
+
+        do {
+            let syncedEntry = try await uploadAndPersist(entry)
+            entriesByDay[ymd] = syncedEntry
+            persistEntries()
+            syncErrorMessage = nil
+        } catch {
+            var failedEntry = entry
+            failedEntry.uploadState = .failed
+            failedEntry.failedUploadReason = "Upload paused. AIScend will retry."
+            entriesByDay[ymd] = failedEntry
+            persistEntries()
+            syncErrorMessage = failedEntry.failedUploadReason
+        }
+    }
+
+    func uploadAndPersist(_ entry: DailyPhotoEntry) async throws -> DailyPhotoEntry {
+        #if canImport(FirebaseStorage) && canImport(FirebaseFirestore)
+        guard let userID = authenticatedUserID else {
+            return entry
+        }
+
+        guard let localURL = imageURL(for: entry) else {
+            return entry
+        }
+
+        let data = try Data(contentsOf: localURL)
+        let storagePath = "users/\(userID)/dailyPhotos/\(entry.ymd).jpg"
+        let reference = Storage.storage().reference().child(storagePath)
+        let metadata = StorageMetadata()
+        metadata.contentType = "image/jpeg"
+        metadata.cacheControl = "private, max-age=31536000"
+        metadata.customMetadata = [
+            "uid": userID,
+            "userId": userID,
+            "uploadDate": entry.ymd,
+            "source": "daily-photo",
+            "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+        ]
+
+        try await putData(data, metadata: metadata, on: reference)
+        let url = try await downloadURL(for: reference)
+
+        var synced = entry
+        synced.userId = userID
+        synced.photoUrl = url.absoluteString
+        synced.storagePath = storagePath
+        synced.uploadState = .synced
+        synced.failedUploadReason = nil
+
+        try await setData(firestorePayload(for: synced), on: firestoreReference(for: synced, userID: userID), merge: true)
+        return synced
+        #else
+        return entry
+        #endif
+    }
+
+    func persistFirestoreDocument(for entry: DailyPhotoEntry) async {
+        #if canImport(FirebaseFirestore)
+        guard let userID = authenticatedUserID else {
+            return
+        }
+
+        do {
+            try await setData(firestorePayload(for: entry), on: firestoreReference(for: entry, userID: userID), merge: true)
+            syncErrorMessage = nil
+        } catch {
+            syncErrorMessage = "Metadata saved locally and will sync later."
+        }
+        #endif
+    }
+
+    func deleteRemoteEntry(_ entry: DailyPhotoEntry) async {
+        #if canImport(FirebaseStorage) && canImport(FirebaseFirestore)
+        guard let userID = authenticatedUserID else {
+            return
+        }
+
+        try? await deleteDocument(firestoreReference(for: entry, userID: userID))
+
+        if let storagePath = entry.storagePath?.nilIfEmpty {
+            try? await deleteStorageObject(Storage.storage().reference().child(storagePath))
+        }
+        #endif
+    }
+
+    func warmLocalImageCache(for entry: DailyPhotoEntry) async {
+        guard let photoUrl = entry.photoUrl,
+              let remoteURL = URL(string: photoUrl) else {
+            return
+        }
+
+        do {
+            let (data, _) = try await URLSession.shared.data(from: remoteURL)
+            try FileManager.default.createDirectory(
+                at: photoStorageDirectory,
+                withIntermediateDirectories: true
+            )
+            let localPath = entry.relativePath.isEmpty ? cachedFilename(for: entry) : entry.relativePath
+            let localURL = photoStorageDirectory.appendingPathComponent(localPath, isDirectory: false)
+            try data.write(to: localURL, options: .atomic)
+
+            if var refreshed = entriesByDay[entry.ymd] {
+                refreshed.relativePath = localPath
+                entriesByDay[entry.ymd] = refreshed
+                persistEntries()
+            }
+        } catch {
+            // The remote URL remains available; offline cache can retry on next launch.
+        }
+    }
+
+    func merge(local: DailyPhotoEntry?, remote: DailyPhotoEntry) -> DailyPhotoEntry {
+        guard var local else {
+            var remoteWithPath = remote
+            if remoteWithPath.relativePath.isEmpty {
+                remoteWithPath.relativePath = cachedFilename(for: remoteWithPath)
+            }
+            return remoteWithPath
+        }
+
+        local.userId = remote.userId
+        local.photoUrl = remote.photoUrl ?? local.photoUrl
+        local.storagePath = remote.storagePath ?? local.storagePath
+        local.notes = remote.notes.isEmpty ? local.notes : remote.notes
+        local.weight = remote.weight ?? local.weight
+        local.mood = remote.mood ?? local.mood
+        local.routineCompleted = remote.routineCompleted || local.routineCompleted
+        local.scanLinked = remote.scanLinked || local.scanLinked
+        local.linkedScanScore = remote.linkedScanScore ?? local.linkedScanScore
+        local.visibilityState = remote.visibilityState
+        local.uploadState = local.uploadState == .failed ? .failed : remote.uploadState
+        local.failedUploadReason = local.uploadState == .failed ? local.failedUploadReason : nil
+        return local
+    }
+
+    func cachedFilename(for entry: DailyPhotoEntry) -> String {
+        let sanitizedNamespace = storageNamespace.replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "-", options: .regularExpression)
+        return "daily-photo-\(sanitizedNamespace)-\(entry.ymd).jpg"
+    }
+
+    #if canImport(FirebaseFirestore)
+    func firestoreReference(for entry: DailyPhotoEntry, userID: String) -> DocumentReference {
+        Firestore.firestore()
+            .collection("Users")
+            .document(userID)
+            .collection("dailyPhotos")
+            .document(entry.ymd)
+    }
+
+    func firestorePayload(for entry: DailyPhotoEntry) -> [String: Any] {
+        var payload: [String: Any] = [
+            "userId": authenticatedUserID ?? entry.userId,
+            "date": entry.ymd,
+            "createdAt": Timestamp(date: entry.createdAt),
+            "notes": entry.notes,
+            "routineCompleted": entry.routineCompleted,
+            "scanLinked": entry.scanLinked,
+            "visibilityState": entry.visibilityState.rawValue,
+            "source": "daily-photo-ios",
+            "updatedAt": Timestamp(date: .now)
+        ]
+
+        if let photoUrl = entry.photoUrl?.nilIfEmpty {
+            payload["photoUrl"] = photoUrl
+        }
+        if let storagePath = entry.storagePath?.nilIfEmpty {
+            payload["storagePath"] = storagePath
+        }
+        if let mood = entry.mood?.nilIfEmpty {
+            payload["mood"] = mood
+        }
+        if let weight = entry.weight {
+            payload["weight"] = weight
+        }
+        if let linkedScanScore = entry.linkedScanScore {
+            payload["linkedScanScore"] = linkedScanScore
+        }
+
+        return payload
+    }
+
+    func dailyPhotoEntry(from data: [String: Any], documentID: String) -> DailyPhotoEntry? {
+        let date = (data["date"] as? String)?.nilIfEmpty ?? documentID
+        let createdAt: Date
+        if let timestamp = data["createdAt"] as? Timestamp {
+            createdAt = timestamp.dateValue()
+        } else {
+            createdAt = Self.date(from: date) ?? .now
+        }
+
+        let stateRaw = data["visibilityState"] as? String ?? DailyPhotoVisibilityState.private.rawValue
+        let visibility = DailyPhotoVisibilityState(rawValue: stateRaw) ?? .private
+        let remotePath = data["storagePath"] as? String
+        let entry = DailyPhotoEntry(
+            ymd: date,
+            userId: (data["userId"] as? String) ?? authenticatedUserID ?? "",
+            photoUrl: data["photoUrl"] as? String,
+            storagePath: remotePath,
+            relativePath: cachedFilename(for: DailyPhotoEntry(ymd: date, userId: "", relativePath: "", createdAt: createdAt)),
+            createdAt: createdAt,
+            notes: data["notes"] as? String ?? "",
+            weight: data["weight"] as? Double,
+            mood: data["mood"] as? String,
+            routineCompleted: data["routineCompleted"] as? Bool ?? false,
+            scanLinked: data["scanLinked"] as? Bool ?? false,
+            linkedScanScore: data["linkedScanScore"] as? Double,
+            visibilityState: visibility,
+            uploadState: .synced
+        )
+        return entry
+    }
+
+    func getDocuments(_ query: Query) async throws -> QuerySnapshot {
+        try await withCheckedThrowingContinuation { continuation in
+            query.getDocuments { snapshot, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let snapshot {
+                    continuation.resume(returning: snapshot)
+                } else {
+                    continuation.resume(throwing: NSError(domain: "AIscendDailyPhotos", code: -1))
+                }
+            }
+        }
+    }
+
+    func setData(_ data: [String: Any], on reference: DocumentReference, merge: Bool) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            reference.setData(data, merge: merge) { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
+    func deleteDocument(_ reference: DocumentReference) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            reference.delete { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
+    }
+    #endif
+
+    #if canImport(FirebaseStorage)
+    func putData(_ data: Data, metadata: StorageMetadata, on reference: StorageReference) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            reference.putData(data, metadata: metadata) { _, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
+    func downloadURL(for reference: StorageReference) async throws -> URL {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
+            reference.downloadURL { url, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let url {
+                    continuation.resume(returning: url)
+                } else {
+                    continuation.resume(throwing: NSError(domain: "AIscendDailyPhotos", code: -2))
+                }
+            }
+        }
+    }
+
+    func deleteStorageObject(_ reference: StorageReference) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            reference.delete { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
+    }
+    #endif
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }

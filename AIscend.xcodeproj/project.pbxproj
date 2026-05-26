@@ -13,6 +13,7 @@
 		82C0A1012F86000100B0974B /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = 82C0A1022F86000100B0974B /* FirebaseFirestore */; };
 		82C0A1062F86012100B0974B /* FirebaseStorage in Frameworks */ = {isa = PBXBuildFile; productRef = 82C0A1072F86012100B0974B /* FirebaseStorage */; };
 		82C0A1082F86012200B0974B /* FirebaseAnalytics in Frameworks */ = {isa = PBXBuildFile; productRef = 82C0A1092F86012200B0974B /* FirebaseAnalytics */; };
+		CD69D3012FC0200100B89683 /* FirebaseRemoteConfig in Frameworks */ = {isa = PBXBuildFile; productRef = CD69D3022FC0200100B89683 /* FirebaseRemoteConfig */; };
 		CD69CD6F2FB75B0700B89683 /* StoreKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CD69CD6E2FB75B0700B89683 /* StoreKit.framework */; };
 /* End PBXBuildFile section */
 
@@ -85,6 +86,7 @@
 				82C0A1012F86000100B0974B /* FirebaseFirestore in Frameworks */,
 				82C0A1062F86012100B0974B /* FirebaseStorage in Frameworks */,
 				82C0A1082F86012200B0974B /* FirebaseAnalytics in Frameworks */,
+				CD69D3012FC0200100B89683 /* FirebaseRemoteConfig in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -172,6 +174,7 @@
 				82C0A1022F86000100B0974B /* FirebaseFirestore */,
 				82C0A1072F86012100B0974B /* FirebaseStorage */,
 				82C0A1092F86012200B0974B /* FirebaseAnalytics */,
+				CD69D3022FC0200100B89683 /* FirebaseRemoteConfig */,
 			);
 			productName = AIscend;
 			productReference = 82B6F7372F85246100B0974B /* AIscend.app */;
@@ -532,14 +535,15 @@
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "AIscend uses your photo library so you can choose daily photos and scan images, and save premium share cards.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = NO;
+				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -577,14 +581,15 @@
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "AIscend uses your photo library so you can choose daily photos and scan images, and save premium share cards.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
-				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = NO;
+				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 1.1;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -769,6 +774,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 82B6F7662F85300000B0974B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseAnalytics;
+		};
+		CD69D3022FC0200100B89683 /* FirebaseRemoteConfig */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 82B6F7662F85300000B0974B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseRemoteConfig;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

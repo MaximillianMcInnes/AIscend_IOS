@@ -6,6 +6,8 @@
 import SwiftUI
 
 struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let title: String
     let subtitle: String
     let step: Int
@@ -16,6 +18,7 @@ struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: V
     private let topRight: TopRight
     private let bottomCTA: BottomCTA
     private let content: Content
+    @State private var contentAppeared = false
 
     init(
         title: String,
@@ -43,19 +46,26 @@ struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: V
 
     var body: some View {
         GeometryReader { geometry in
+            let horizontalInset = geometry.size.width < 380 ? AIscendTheme.Spacing.medium : AIscendTheme.Spacing.screenInset
+            let topPadding = geometry.safeAreaInsets.top + (geometry.size.height < 720 ? AIscendTheme.Spacing.medium : AIscendTheme.Spacing.large)
+            let bottomPadding = geometry.safeAreaInsets.bottom + (showsBottomCTA ? 142 : 108)
+
             ZStack {
                 ResultsFullscreenBackground()
 
                 ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xLarge) {
+                    VStack(alignment: .leading, spacing: geometry.size.height < 720 ? AIscendTheme.Spacing.large : AIscendTheme.Spacing.xLarge) {
                         header
                         content
+                            .opacity(contentAppeared ? 1 : 0)
+                            .offset(y: reduceMotion ? 0 : (contentAppeared ? 0 : 16))
+                            .scaleEffect(reduceMotion ? 1 : (contentAppeared ? 1 : 0.985), anchor: .top)
                     }
                     .frame(maxWidth: maxContentWidth, alignment: .topLeading)
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.horizontal, AIscendTheme.Spacing.medium)
-                    .padding(.top, geometry.safeAreaInsets.top + AIscendTheme.Spacing.large)
-                    .padding(.bottom, geometry.safeAreaInsets.bottom + (showsBottomCTA ? 132 : 180))
+                    .padding(.horizontal, horizontalInset)
+                    .padding(.top, topPadding)
+                    .padding(.bottom, bottomPadding)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
             }
@@ -63,6 +73,16 @@ struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: V
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showsBottomCTA {
                 bottomBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .onAppear {
+            if reduceMotion {
+                contentAppeared = true
+            } else {
+                withAnimation(.easeOut(duration: 0.48)) {
+                    contentAppeared = true
+                }
             }
         }
     }
@@ -79,17 +99,22 @@ struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: V
                 topRight
             }
 
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                 Text(title)
-                    .font(.system(size: 34, weight: .bold, design: .default))
+                    .font(.system(size: 33, weight: .black, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .lineSpacing(1)
                     .lineLimit(2)
-                    .minimumScaleFactor(0.82)
+                    .minimumScaleFactor(0.74)
 
-                Text(subtitle)
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text(subtitle)
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+            .padding(.top, AIscendTheme.Spacing.xxSmall)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -112,22 +137,28 @@ struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: V
             bottomCTA
                 .frame(maxWidth: maxContentWidth)
                 .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.horizontal, AIscendTheme.Spacing.medium)
+                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
                 .padding(.top, AIscendTheme.Spacing.small)
-                .padding(.bottom, AIscendTheme.Spacing.small)
-                .background(AIscendTheme.Colors.appBackground.opacity(0.82))
+                .padding(.bottom, AIscendTheme.Spacing.medium)
+                .background(
+                    AIscendTheme.Colors.appBackground.opacity(0.90)
+                        .background(.ultraThinMaterial)
+                )
         }
     }
 }
 
 private struct ResultsFullscreenBackground: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var auraIsDrifting = false
+
     var body: some View {
         ZStack {
             LinearGradient(
                 colors: [
-                    Color(hex: "070A11"),
+                    Color(hex: "080314"),
                     AIscendTheme.Colors.appBackground,
-                    Color(hex: "10111B")
+                    Color(hex: "11101F")
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -143,18 +174,31 @@ private struct ResultsFullscreenBackground: View {
                 startRadius: 12,
                 endRadius: 390
             )
-            .offset(x: 150, y: -170)
+            .scaleEffect(auraIsDrifting ? 1.10 : 0.94)
+            .offset(x: auraIsDrifting ? 124 : 164, y: auraIsDrifting ? -146 : -184)
 
             RadialGradient(
                 colors: [
-                    Color(hex: "E858FF").opacity(0.13),
+                    Color(hex: "E858FF").opacity(0.16),
                     .clear
                 ],
                 center: .topLeading,
                 startRadius: 0,
                 endRadius: 320
             )
-            .offset(x: -170, y: -110)
+            .scaleEffect(auraIsDrifting ? 1.12 : 0.92)
+            .offset(x: auraIsDrifting ? -142 : -184, y: auraIsDrifting ? -88 : -124)
+
+            RadialGradient(
+                colors: [
+                    AIscendTheme.Colors.accentCyan.opacity(0.08),
+                    .clear
+                ],
+                center: .bottomTrailing,
+                startRadius: 20,
+                endRadius: 360
+            )
+            .offset(x: auraIsDrifting ? 130 : 170, y: auraIsDrifting ? 180 : 230)
 
             LinearGradient(
                 colors: [
@@ -166,6 +210,16 @@ private struct ResultsFullscreenBackground: View {
             )
         }
         .ignoresSafeArea()
+        .onAppear {
+            guard !reduceMotion else {
+                auraIsDrifting = true
+                return
+            }
+
+            withAnimation(.easeInOut(duration: 8.2).repeatForever(autoreverses: true)) {
+                auraIsDrifting = true
+            }
+        }
     }
 }
 

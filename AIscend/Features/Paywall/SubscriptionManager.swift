@@ -21,14 +21,14 @@ final class SubscriptionManager: ObservableObject {
     enum ProductID {
         // These must EXACTLY match App Store Connect:
         // Monetization -> Subscriptions -> AIscend subs -> Product ID
-        static let monthly = "AIscend_Pro_Monthly"
-        static let yearly = "AIscend_Yearly"
-        static let legacyYearly = "AIscend_Pro_Yearly"
+        static let monthly = StoreProductID.monthly.rawValue
+        static let yearly = StoreProductID.yearly.rawValue
+        static let singleReport = StoreProductID.singleReport.rawValue
 
         static let all = [
             monthly,
             yearly,
-            legacyYearly
+            singleReport
         ]
     }
 
@@ -89,7 +89,7 @@ final class SubscriptionManager: ObservableObject {
                 print("""
                 ⚠️ StoreKit returned zero products.
                 Check:
-                1. Product IDs are exactly AIscend_Pro_Monthly and AIscend_Yearly.
+                1. Product IDs are exactly aiscend_premium_monthly, aiscend_premium_yearly, and aiscend_single_ai_report.
                 2. Xcode target has In-App Purchase capability.
                 3. Local Xcode uses a .storekit config OR TestFlight uses App Store Connect products.
                 4. Paid Apps Agreement, tax, and banking are complete.

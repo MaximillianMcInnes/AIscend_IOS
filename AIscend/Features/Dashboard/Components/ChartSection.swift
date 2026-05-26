@@ -88,44 +88,75 @@ enum DashboardScanTrendPhase {
 @MainActor
 final class DashboardScanTrendStore: ObservableObject {
     @Published private(set) var phase: DashboardScanTrendPhase = .idle
+    private let repository: ScanResultsRepositoryProtocol
 
     #if canImport(FirebaseFirestore)
     private let firestore: Firestore
     #endif
 
-    init() {
+    init(repository: ScanResultsRepositoryProtocol = ScanResultsRepository()) {
+        self.repository = repository
+
         #if canImport(FirebaseFirestore)
         self.firestore = Firestore.firestore()
         #endif
     }
 
     func loadScans(for user: SessionUser?) async {
-        guard let user else {
+        phase = .loading
+
+        let cachedRecords = await repository.loadPersistedArchive()
+        if let cachedModel = DashboardScanTrendBuilder.model(from: cachedRecords) {
+            phase = .loaded(cachedModel)
+        } else if user == nil {
             phase = .empty
             return
         }
 
-        phase = .loading
+        guard let user else {
+            return
+        }
+
+        guard await AIscendNetworkRefreshPolicy.allowsRemoteFetch() else {
+            if case .loading = phase {
+                phase = .empty
+            }
+            return
+        }
 
         do {
             #if canImport(FirebaseFirestore)
-            let scans = try await fetchScanPoints(for: user)
-            guard let model = DashboardScanTrendBuilder.model(from: scans) else {
-                phase = .empty
+            let records = try await fetchScanRecords(for: user)
+
+            for record in records {
+                await repository.storeLatestPersistedResult(record)
+            }
+
+            guard let model = DashboardScanTrendBuilder.model(from: records) else {
+                if case .loading = phase {
+                    phase = .empty
+                }
                 return
             }
+
             phase = .loaded(model)
             #else
-            phase = .empty
+            if case .loading = phase {
+                phase = .empty
+            }
             #endif
         } catch {
+            if case .loaded = phase {
+                return
+            }
+
             let message = (error as NSError).localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
             phase = .failed(message.isEmpty ? "AIScend could not load your scan trend right now." : message)
         }
     }
 
     #if canImport(FirebaseFirestore)
-    private func fetchScanPoints(for user: SessionUser) async throws -> [DashboardRawScanPoint] {
+    private func fetchScanRecords(for user: SessionUser) async throws -> [PersistedScanRecord] {
         var documentsByID: [String: QueryDocumentSnapshot] = [:]
 
         let uidSnapshot = try await firestore
@@ -140,41 +171,29 @@ final class DashboardScanTrendStore: ObservableObject {
         if let email = user.email?.trimmingCharacters(in: .whitespacesAndNewlines),
            !email.isEmpty
         {
-            let emailCandidates = Set([email, email.lowercased()])
-            for field in ["email", "email_lower", "emailLower"] {
-                for emailCandidate in emailCandidates {
-                    let emailSnapshot = try await firestore
-                        .collection("Scans")
-                        .whereField(field, isEqualTo: emailCandidate)
-                        .getDocuments()
+            do {
+                let legacySnapshot = try await firestore
+                    .collection("Scans")
+                    .whereField("email", isEqualTo: email)
+                    .getDocuments()
 
-                    for document in emailSnapshot.documents {
-                        documentsByID[document.documentID] = document
-                    }
+                for document in legacySnapshot.documents where document.data()["ownerUid"] == nil {
+                    documentsByID[document.documentID] = document
                 }
+            } catch {
+                #if DEBUG
+                print("AIScend legacy scan trend lookup skipped:", error.localizedDescription)
+                #endif
             }
         }
 
-        let rawDocuments = Array(documentsByID.values)
-        let today = Date()
-
-        return rawDocuments.enumerated().compactMap { index, document in
-            let object = document.data()
-            guard let score = DashboardScanTrendBuilder.score(from: object) else {
-                return nil
+        return documentsByID.values
+            .compactMap(ScanArchiveRecordBuilder.item(from:))
+            .map(\.record)
+            .filter(\.isDisplayable)
+            .sorted {
+                ($0.savedAt ?? .distantPast) < ($1.savedAt ?? .distantPast)
             }
-
-            let date = DashboardScanTrendBuilder.date(from: object)
-                ?? Calendar.current.date(
-                    byAdding: .day,
-                    value: -(rawDocuments.count - 1 - index) * 7,
-                    to: today
-                )
-                ?? today
-
-            return DashboardRawScanPoint(date: date, score: score)
-        }
-        .sorted { $0.date < $1.date }
     }
     #endif
 }
@@ -264,6 +283,27 @@ private enum DashboardScanTrendBuilder {
             latestScore: lastActualValue,
             latestScanDate: lastScan.date
         )
+    }
+
+    static func model(from records: [PersistedScanRecord]) -> DashboardScanTrendModel? {
+        let points = records
+            .filter(\.isDisplayable)
+            .compactMap { record -> DashboardRawScanPoint? in
+                let score = record.payload.scores.overall
+                    ?? record.payload.scores.potential
+                    ?? record.overallScore
+
+                guard score.isFinite else {
+                    return nil
+                }
+
+                return DashboardRawScanPoint(
+                    date: record.savedAt ?? .now,
+                    score: score
+                )
+            }
+
+        return model(from: points)
     }
 
     static func score(from object: [String: Any]) -> Double? {
@@ -415,11 +455,15 @@ private extension Array where Element == Double {
 }
 
 struct ChartSection: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let snapshot: DashboardSnapshot
     var trendPhase: DashboardScanTrendPhase = .idle
     var onOpenScan: () -> Void = {}
+    var onOpenProgress: () -> Void = {}
 
     @State private var selectedRange: DashboardTrendRange = .yearly
+    @State private var arrowHintBounces = false
 
     private var rangeSelection: Binding<DashboardTrendRange> {
         Binding(
@@ -631,18 +675,75 @@ struct ChartSection: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(hex: "151515").opacity(0.98),
+                            Color(hex: "11131C").opacity(0.98),
+                            Color(hex: "171021").opacity(0.98),
                             AIscendTheme.Colors.surfaceMuted.opacity(0.96)
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.06),
+                                    Color.clear,
+                                    AIscendTheme.Colors.accentPrimary.opacity(0.10)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                )
         )
         .overlay(
             RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+                .stroke(
+                    LinearGradient(
+                        colors: [
+                            AIscendTheme.Colors.borderStrong,
+                            AIscendTheme.Colors.accentGlow.opacity(0.16),
+                            AIscendTheme.Colors.borderSubtle
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
         )
+        .overlay(alignment: .topTrailing) {
+            Button(action: onOpenProgress) {
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary.opacity(0.82))
+                    .frame(width: 36, height: 36)
+                    .background(
+                        Circle()
+                            .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.58))
+                    )
+                    .overlay(
+                        Circle()
+                            .stroke(AIscendTheme.Colors.accentGlow.opacity(0.18), lineWidth: 1)
+                    )
+                    .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.16), radius: 12, x: 0, y: 6)
+            }
+            .buttonStyle(PressableScaleButtonStyle())
+            .offset(x: arrowHintBounces ? 2 : 0, y: arrowHintBounces ? -2 : 0)
+            .scaleEffect(arrowHintBounces ? 1.035 : 1)
+            .padding(14)
+            .onAppear {
+                guard !reduceMotion else {
+                    return
+                }
+
+                withAnimation(.easeInOut(duration: 1.15).delay(1.1).repeatForever(autoreverses: true)) {
+                    arrowHintBounces = true
+                }
+            }
+            .accessibilityLabel("Open Progress")
+        }
         .shadow(color: Color.black.opacity(0.34), radius: 24, x: 0, y: 16)
     }
 
@@ -666,18 +767,32 @@ struct ChartSection: View {
         }
         .pickerStyle(.segmented)
         .frame(maxWidth: 220)
+        .tint(Color.white.opacity(0.28))
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color.white.opacity(0.07))
+        )
     }
 
     private var predictedScoreBlock: some View {
         HStack(spacing: AIscendTheme.Spacing.small) {
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(AIscendTheme.Colors.accentPrimary.opacity(0.24))
-                    .frame(width: 38, height: 38)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                AIscendTheme.Colors.accentPrimary.opacity(0.86),
+                                AIscendTheme.Colors.accentDeep.opacity(0.88)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 44, height: 44)
 
                 Image(systemName: "sparkles")
                     .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .foregroundStyle(Color.white)
             }
 
             VStack(alignment: .leading, spacing: 2) {
@@ -690,14 +805,23 @@ struct ChartSection: View {
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
             }
         }
-        .padding(.horizontal, AIscendTheme.Spacing.small)
-        .padding(.vertical, AIscendTheme.Spacing.xSmall)
+        .padding(.horizontal, AIscendTheme.Spacing.medium)
+        .padding(.vertical, AIscendTheme.Spacing.small)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.82))
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.09),
+                            AIscendTheme.Colors.surfaceHighlight.opacity(0.88)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
         )
     }

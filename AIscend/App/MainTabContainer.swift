@@ -77,14 +77,18 @@ struct MainTabContainer: View {
     @State private var isKeyboardPresented = false
     @State private var usesQuickFadeSelection = false
     @State private var subscriptionQuota: AIscendChatQuota = .unknown
+    @State private var didPresentAppOpenPaywallThisSession = false
     @StateObject private var premiumAccessManager = PremiumAccessManager.shared
     @StateObject private var badgeManager = BadgeManager()
+    @StateObject private var gamificationStore = GamificationStore()
     @StateObject private var dailyCheckInStore = DailyCheckInStore()
     @StateObject private var dailyPhotoStore = DailyPhotoStore()
     @StateObject private var hydrationStore = HydrationTrackingStore()
     @StateObject private var electrolyteStore = ElectrolyteTrackingStore()
     @StateObject private var nutritionStore = NutritionStore()
+    @StateObject private var routineIntelligenceStore = RoutineIntelligenceStore()
     @StateObject private var notificationManager = NotificationManager()
+    @StateObject private var challengeManager = ChallengeManager()
     @Namespace private var tabNamespace
 
     var body: some View {
@@ -115,8 +119,12 @@ struct MainTabContainer: View {
             hydrationStore.applyAuthenticatedUserID(session.user?.id)
             electrolyteStore.applyAuthenticatedUserID(session.user?.id)
             nutritionStore.applyAuthenticatedUserID(session.user?.id)
+            routineIntelligenceStore.applyAuthenticatedUserID(session.user?.id)
+            dailyCheckInStore.applyAuthenticatedUserID(session.user?.id)
+            gamificationStore.applyAuthenticatedUserID(session.user?.id)
             model.refreshForCurrentDate()
             dailyCheckInStore.refreshForCurrentDate()
+            gamificationStore.refreshForCurrentDate(streakSnapshot: dailyCheckInStore.snapshot)
             hydrationStore.importLegacyIfNeeded(
                 waterCups: model.trackerState.waterIntake,
                 waterGoalCups: model.trackerState.waterGoal
@@ -124,9 +132,15 @@ struct MainTabContainer: View {
             electrolyteStore.importLegacyIfNeeded(servings: model.trackerState.electrolyteIntake)
             if session.user != nil {
                 await notificationManager.activateRemindersForSignedInUser()
+                await rescheduleNotificationsForCurrentContext()
             }
             await premiumAccessManager.start(userID: session.user?.id, email: session.user?.email)
             await refreshSubscriptionStatus()
+            await refreshChallengeContext()
+            if maybePresentAppOpenPaywallAfterSignIn() {
+                return
+            }
+
             if !queueInitialScanFlowAfterSignUpIfNeeded() {
                 maybePresentDailyPhotoPrompt(.firstOpen)
                 maybePresentRoutineStreakPromptIfNeeded()
@@ -136,8 +150,12 @@ struct MainTabContainer: View {
             if newPhase == .active {
                 model.refreshForCurrentDate()
                 dailyCheckInStore.refreshForCurrentDate()
+                gamificationStore.refreshForCurrentDate(streakSnapshot: dailyCheckInStore.snapshot)
                 maybePresentDailyPhotoPrompt(.engagement)
                 maybePresentRoutineStreakPromptIfNeeded()
+                Task {
+                    await rescheduleNotificationsForCurrentContext()
+                }
             }
         }
         .onChange(of: selectedTab) { oldValue, newValue in
@@ -150,6 +168,9 @@ struct MainTabContainer: View {
         }
         .onChange(of: hasPremiumAccess) { _, isPremium in
             AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: isPremium)
+            Task {
+                await refreshChallengeContext()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             withAnimation(.easeOut(duration: 0.22)) {
@@ -161,6 +182,27 @@ struct MainTabContainer: View {
                 isKeyboardPresented = false
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .aiscendRoutineStateChanged)) { _ in
+            Task {
+                await handleRoutineNotificationChange()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiscendHydrationLogged)) { _ in
+            Task {
+                await handleHydrationNotificationChange()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiscendDailyPhotoTaken)) { _ in
+            Task {
+                await handleDailyPhotoNotificationChange()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiscendScanCompleted)) { notification in
+            Task {
+                let scanID = (notification.object as? PersistedScanRecord)?.meta.scanId
+                await handleScanNotificationChange(scanID: scanID)
+            }
+        }
         .fullScreenCover(isPresented: $showingDailyPhotoCapture) {
             DailyPhotoCaptureSheet(
                 store: dailyPhotoStore,
@@ -170,6 +212,10 @@ struct MainTabContainer: View {
         .fullScreenCover(isPresented: $showingDailyPhotoArchive) {
             DailyPhotoArchiveView(
                 store: dailyPhotoStore,
+                isPremium: hasPremiumAccess,
+                onRequestPremiumFeature: { feature, source in
+                    presentPremiumPaywall(for: feature, source: source)
+                },
                 onDismiss: { showingDailyPhotoArchive = false }
             )
         }
@@ -185,7 +231,7 @@ struct MainTabContainer: View {
                 },
                 onDismiss: { showingDailyCheckIn = false }
             )
-            .presentationDetents([.large])
+            .presentationDetents([.height(520), .medium])
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showingStreaks) {
@@ -372,6 +418,9 @@ struct MainTabContainer: View {
                 hydrationStore: hydrationStore,
                 electrolyteStore: electrolyteStore,
                 badgeManager: badgeManager,
+                gamificationStore: gamificationStore,
+                routineIntelligenceStore: routineIntelligenceStore,
+                challengeManager: challengeManager,
                 isPremium: hasPremiumAccess,
                 onOpenAdvisor: { select(.chat) },
                 onOpenHydrationChat: openHydrationChat,
@@ -379,14 +428,10 @@ struct MainTabContainer: View {
                 onOpenCheckIn: { showingDailyCheckIn = true },
                 onOpenConsistency: { showingStreaks = true },
                 onOpenDailyPhoto: {
-                    requirePremium(.dailyPhotoProgress, source: "dashboard-daily-photo-archive") {
-                        showingDailyPhotoArchive = true
-                    }
+                    showingDailyPhotoArchive = true
                 },
                 onCaptureDailyPhoto: {
-                    requirePremium(.dailyPhotoProgress, source: "dashboard-daily-photo-capture") {
-                        showingDailyPhotoCapture = true
-                    }
+                    showingDailyPhotoCapture = true
                 },
                 onOpenRoadmap: {
                     requirePremium(.aiRoadmap, source: "dashboard-roadmap") {
@@ -399,6 +444,16 @@ struct MainTabContainer: View {
                 },
                 onOpenHydration: openRoutineHydration,
                 onOpenAccount: openHomeProfile,
+                onOpenReferrals: {
+                    homePath.append(.referrals)
+                },
+                onOpenChallenge: {
+                    AIScendPaywallAnalytics.track("challenge_opened", params: ["source": "dashboard_card"])
+                    homePath.append(.challenge)
+                },
+                onOpenProgress: {
+                    homePath.append(.progress)
+                },
                 onRequestPremiumFeature: { feature, source in
                     presentPremiumPaywall(for: feature, source: source)
                 },
@@ -414,6 +469,43 @@ struct MainTabContainer: View {
                         badgeManager: badgeManager,
                         notificationManager: notificationManager
                     )
+                case .progress:
+                    ProgressView(
+                        dailyPhotoStore: dailyPhotoStore,
+                        isPremium: hasPremiumAccess,
+                        onRequestPremiumFeature: { feature, source in
+                            presentPremiumPaywall(for: feature, source: source)
+                        },
+                        onDismiss: {
+                            if !homePath.isEmpty {
+                                homePath.removeLast()
+                            }
+                        }
+                    )
+                case .referrals:
+                    ReferralDashboardView()
+                case .challenge:
+                    ChallengeView(
+                        manager: challengeManager,
+                        isPremium: hasPremiumAccess,
+                        onUnlockChallenge: {
+                            presentPremiumPaywall(for: .challenge, source: "challenge_locked")
+                        },
+                        onCompleteRoutine: {
+                            homePath.removeAll()
+                            select(.routine)
+                        },
+                        onInviteFriends: {
+                            homePath.append(.referrals)
+                        },
+                        onUploadProgressPhoto: {
+                            showingDailyPhotoCapture = true
+                        },
+                        onStartScan: {
+                            homePath.removeAll()
+                            select(.scan)
+                        }
+                    )
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -428,6 +520,9 @@ struct MainTabContainer: View {
                 hydrationStore: hydrationStore,
                 electrolyteStore: electrolyteStore,
                 badgeManager: badgeManager,
+                gamificationStore: gamificationStore,
+                routineIntelligenceStore: routineIntelligenceStore,
+                notificationManager: notificationManager,
                 authenticatedUserID: session.user?.id,
                 isPremium: hasPremiumAccess,
                 onOpenCheckIn: { showingDailyCheckIn = true },
@@ -498,7 +593,8 @@ struct MainTabContainer: View {
                 session: session,
                 dailyCheckInStore: dailyCheckInStore,
                 badgeManager: badgeManager,
-                notificationManager: notificationManager
+                notificationManager: notificationManager,
+                isPremium: hasPremiumAccess
             )
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -567,6 +663,24 @@ struct MainTabContainer: View {
         AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: hasPremiumAccess)
     }
 
+    private func refreshChallengeContext() async {
+        await challengeManager.configure(
+            userID: session.user?.id,
+            email: session.user?.email,
+            displayName: session.user?.displayName ?? model.profile.displayName,
+            photoURL: session.user?.photoURL,
+            isPremium: hasPremiumAccess
+        )
+        challengeManager.seedBaselines(
+            routinesCompleted: model.completedRoutineCount,
+            referralCount: 0,
+            premiumReferralCount: 0,
+            scansCompleted: challengeManager.participant?.scansCompleted ?? 0,
+            progressPhotosUploaded: dailyPhotoStore.captureCount
+        )
+        await challengeManager.syncXPPoints(gamificationStore.xpState.totalXP)
+    }
+
     private func mergeQuota(repository: AIscendChatQuota, auth: AIscendChatQuota) -> AIscendChatQuota {
         var merged = repository
         merged.isPremium = repository.isPremium || auth.isPremium
@@ -618,6 +732,30 @@ struct MainTabContainer: View {
         }
 
         showingDailyPhotoCapture = true
+    }
+
+    @discardableResult
+    private func maybePresentAppOpenPaywallAfterSignIn() -> Bool {
+        guard session.user != nil else {
+            didPresentAppOpenPaywallThisSession = false
+            return false
+        }
+
+        guard !hasPremiumAccess else {
+            return false
+        }
+
+        guard !didPresentAppOpenPaywallThisSession else {
+            return false
+        }
+
+        guard !isPresentingBlockingModal else {
+            return false
+        }
+
+        didPresentAppOpenPaywallThisSession = true
+        presentPremiumPaywall(for: .scanTransformation, source: "app-open-free-user")
+        return true
     }
 
     private func queueInitialScanFlowAfterSignUpIfNeeded() -> Bool {
@@ -747,6 +885,75 @@ struct MainTabContainer: View {
             select(.routine)
         }
     }
+
+    private func currentNotificationContext(
+        daysSinceLastScan: Int? = nil,
+        latestOverallScore: Int? = nil,
+        bestOverallScore: Int? = nil
+    ) -> AIScendNotificationContext {
+        let totalRoutineCount = max(model.totalRoutineCount, 1)
+        let hasCompletedRoutine = model.completedRoutineCount >= totalRoutineCount
+        let hasLoggedWater = hydrationStore.todayHydrationSummary.waterOnlyMl > 0
+
+        return AIScendNotificationContext(
+            currentStreak: dailyCheckInStore.snapshot.currentStreak,
+            hasCompletedTodayRoutine: hasCompletedRoutine,
+            hasLoggedWaterToday: hasLoggedWater,
+            hasTakenDailyPhoto: dailyPhotoStore.hasPhotoToday,
+            daysSinceLastScan: daysSinceLastScan,
+            bestOverallScore: bestOverallScore,
+            latestOverallScore: latestOverallScore,
+            routineCompletionRate: model.progress,
+            userGoal: model.profile.focusTrack.title,
+            missedYesterday: false,
+            inactiveDayCount: 0,
+            oftenCompletesAtNight: true
+        )
+    }
+
+    private func rescheduleNotificationsForCurrentContext() async {
+        await notificationManager.rescheduleSmartNotifications(context: currentNotificationContext())
+    }
+
+    private func handleRoutineNotificationChange() async {
+        let context = currentNotificationContext()
+        await notificationManager.requestPermissionAfterMeaningfulActionIfNeeded(context: context)
+
+        if context.hasCompletedTodayRoutine {
+            notificationManager.cancelSameDayRoutineAndStreakNotifications()
+        }
+
+        await notificationManager.rescheduleSmartNotifications(context: context)
+        await challengeManager.syncXPPoints(gamificationStore.xpState.totalXP)
+        await challengeManager.recordRoutineProgress(
+            completedCount: model.completedRoutineCount,
+            totalCount: model.totalRoutineCount,
+            streakDays: dailyCheckInStore.snapshot.currentStreak,
+            longestStreak: dailyCheckInStore.snapshot.bestStreak
+        )
+    }
+
+    private func handleHydrationNotificationChange() async {
+        let context = currentNotificationContext()
+        await notificationManager.requestPermissionAfterMeaningfulActionIfNeeded(context: context)
+        notificationManager.cancelHydrationReminder()
+        await notificationManager.rescheduleSmartNotifications(context: context)
+    }
+
+    private func handleDailyPhotoNotificationChange() async {
+        let context = currentNotificationContext()
+        await notificationManager.requestPermissionAfterMeaningfulActionIfNeeded(context: context)
+        notificationManager.cancelDailyPhotoReminder()
+        await notificationManager.rescheduleSmartNotifications(context: context)
+        await challengeManager.recordProgressPhotoUploaded()
+    }
+
+    private func handleScanNotificationChange(scanID: String? = nil) async {
+        let context = currentNotificationContext(daysSinceLastScan: 0)
+        await notificationManager.requestPermissionAfterMeaningfulActionIfNeeded(context: context)
+        await notificationManager.scheduleScanProgressReminder(context: context)
+        await challengeManager.recordWeeklyScanCompleted(scanID: scanID)
+    }
 }
 
 private extension MainTabContainer {
@@ -775,6 +982,9 @@ private extension MainTabContainer {
 
     enum HomeDestination: Hashable {
         case profile
+        case progress
+        case referrals
+        case challenge
     }
 }
 

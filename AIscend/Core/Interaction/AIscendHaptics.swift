@@ -5,6 +5,10 @@
 
 import UIKit
 
+#if canImport(AudioToolbox)
+import AudioToolbox
+#endif
+
 enum AIscendHaptics {
     static func lightTap() {
         impact(.light, intensity: 0.55)
@@ -63,4 +67,36 @@ enum AIscendHaptics {
         _ = feedback
         #endif
     }
+}
+
+enum AIscendRoutineFeedbackSound {
+    case completion
+    case undo
+    case apply
+    case selection
+
+    func play(enabled: Bool) {
+        guard enabled else {
+            return
+        }
+
+        #if canImport(AudioToolbox)
+        AudioServicesPlaySystemSound(soundID)
+        #endif
+    }
+
+    #if canImport(AudioToolbox)
+    private var soundID: SystemSoundID {
+        switch self {
+        case .completion:
+            1104
+        case .undo:
+            1156
+        case .apply:
+            1113
+        case .selection:
+            1105
+        }
+    }
+    #endif
 }

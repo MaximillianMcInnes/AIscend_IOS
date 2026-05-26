@@ -62,6 +62,7 @@ struct ResultsTraitRow<ExpandedContent: View>: View {
 
     var body: some View {
         Button {
+            AIscendHaptics.selection()
             withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
                 isExpanded.toggle()
             }

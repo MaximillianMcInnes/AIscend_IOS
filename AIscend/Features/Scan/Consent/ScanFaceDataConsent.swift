@@ -121,10 +121,10 @@ enum ScanLocalAccountDataStore {
 }
 
 enum ScanFaceDataConsentCopy {
-    static let requiredDisclosure = "AIscend processes front and side facial photos only when you voluntarily upload or capture them for scan analysis. AIScend may generate facial landmark data, facial ratios, symmetry metrics, placement and harmony metrics, feature classifications, scan metadata, timestamps, and analysis outputs. This is used to provide the scan result, show scan history, operate the app, protect security, debug issues, and meet legal obligations."
-    static let storageDisclosure = "Facial scan analysis is handled by AIScend's own backend infrastructure. Facial scan photos are not sent to OpenAI for facial scan analysis. OpenAI is only used for chat responses when you choose to use the chat feature. Face data may be stored in Firebase Storage and Firebase Firestore, and processed through Google Cloud Run / Google Cloud infrastructure. Service providers only process data as needed to operate the service and must protect data appropriately."
-    static let limitsDisclosure = "AIscend does not use face data for identity verification, authentication, surveillance, advertising, or matching users against external databases. AIScend does not sell face data."
-    static let deletionDisclosure = "Face data is retained only as long as necessary to provide scan history, app functionality, security, debugging, legal compliance, or until deletion is requested. You can request deletion through the in-app account deletion flow or by emailing maxmcinnes08@gmail.com."
+    static let requiredDisclosure = "AIscend uses the front and side facial photos you choose to upload to generate your scan, save scan history where enabled, keep the service reliable, and meet legal obligations. The scan may create landmarks, ratios, symmetry, placement, harmony, classifications, metadata, timestamps, and analysis outputs."
+    static let storageDisclosure = "Scan photos and scan outputs may be stored in Firebase Storage/Firestore and processed by AIscend backend services on Google Cloud infrastructure. Service providers process data only as needed to operate the service."
+    static let limitsDisclosure = "AIscend does not use face data for identity verification, authentication, surveillance, advertising, or matching users against external databases. AIscend does not sell face data."
+    static let deletionDisclosure = "Face data is retained only as long as needed for scan history, app functionality, security, debugging, legal compliance, or until deletion is requested. You can request deletion in-app or by emailing maxmcinnes08@gmail.com."
     static let consentLabel = "I consent to my front and side facial photos and related scan data being processed for this scan."
 }
 
@@ -140,26 +140,28 @@ struct ScanFaceDataConsentView: View {
         ZStack {
             AIscendBackdrop()
 
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
                 header
                 consentCopy
                 actionButtons
             }
             .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-            .padding(.vertical, AIscendTheme.Spacing.large)
+            .padding(.top, AIscendTheme.Spacing.mediumLarge)
+            .padding(.bottom, AIscendTheme.Spacing.medium)
+            .frame(maxWidth: 540, maxHeight: .infinity, alignment: .top)
         }
         .preferredColorScheme(.dark)
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
-            AIscendIconOrb(symbol: "faceid", accent: .mint, size: 46)
+        HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+            AIscendIconOrb(symbol: "faceid", accent: .mint, size: 36)
 
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
                 Text("Face scan consent")
-                    .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
+                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
 
-                Text("Required before scan upload or processing.")
+                Text("Required before upload.")
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
             }
         }
@@ -167,64 +169,58 @@ struct ScanFaceDataConsentView: View {
     }
 
     private var consentCopy: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            Text(ScanFaceDataConsentCopy.requiredDisclosure)
-                .aiscendTextStyle(.body, color: AIscendTheme.Colors.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text(ScanFaceDataConsentCopy.storageDisclosure)
-                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text(ScanFaceDataConsentCopy.limitsDisclosure)
-                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text(ScanFaceDataConsentCopy.deletionDisclosure)
-                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
+        ScrollView(showsIndicators: true) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                ConsentBullet(text: "Collected: voluntary front and side facial photos plus scan metadata.")
-                ConsentBullet(text: "Generated: landmarks, ratios, symmetry, placement, harmony, classifications, timestamps, and analysis outputs.")
-                ConsentBullet(text: "Stored/processed: Firebase Storage, Firebase Firestore, and Google Cloud Run / Google Cloud infrastructure.")
-                ConsentBullet(text: "Deletion: use in-app account deletion or email maxmcinnes08@gmail.com.")
-            }
+                Text(ScanFaceDataConsentCopy.requiredDisclosure)
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: AIscendTheme.Spacing.medium) {
-                if let privacyPolicyURL {
-                    Link("Privacy Policy", destination: privacyPolicyURL)
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                    ConsentBullet(text: ScanFaceDataConsentCopy.storageDisclosure)
+                    ConsentBullet(text: ScanFaceDataConsentCopy.limitsDisclosure)
+                    ConsentBullet(text: ScanFaceDataConsentCopy.deletionDisclosure)
                 }
 
-                if let termsURL {
-                    Link("Terms", destination: termsURL)
-                }
+                links
             }
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+            .padding(AIscendTheme.Spacing.medium)
         }
-        .padding(AIscendTheme.Spacing.mediumLarge)
+        .frame(maxHeight: 238)
         .aiscendPanel(.standard)
     }
 
     private var actionButtons: some View {
-        VStack(spacing: AIscendTheme.Spacing.small) {
+        HStack(spacing: AIscendTheme.Spacing.small) {
+            Button(action: onCancel) {
+                AIscendButtonLabel(title: "Cancel", leadingSymbol: "xmark.circle.fill")
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .secondary))
+            .disabled(isWorking)
+
             Button(action: onAgree) {
                 AIscendButtonLabel(
-                    title: isWorking ? "Saving Consent" : "I Consent",
+                    title: isWorking ? "Saving" : "I Consent",
                     leadingSymbol: isWorking ? "clock.fill" : "checkmark.shield.fill"
                 )
             }
             .buttonStyle(AIscendButtonStyle(variant: .primary))
             .disabled(isWorking)
             .accessibilityIdentifier("scan-face-data-consent-confirm")
-
-            Button(action: onCancel) {
-                AIscendButtonLabel(title: "Cancel", leadingSymbol: "xmark.circle.fill")
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .secondary))
-            .disabled(isWorking)
         }
+    }
+
+    private var links: some View {
+        HStack(spacing: AIscendTheme.Spacing.medium) {
+            if let privacyPolicyURL {
+                Link("Privacy Policy", destination: privacyPolicyURL)
+            }
+
+            if let termsURL {
+                Link("Terms", destination: termsURL)
+            }
+        }
+        .font(.system(size: 13, weight: .semibold))
+        .foregroundStyle(AIscendTheme.Colors.accentGlow)
     }
 }
 

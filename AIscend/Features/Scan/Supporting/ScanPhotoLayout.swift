@@ -51,7 +51,52 @@ enum ScanCaptureGuide: Equatable {
             "Turn 90 degrees and line up your forehead, nose, lips, and chin."
         }
     }
+
+    var overlayArtworkName: String {
+        switch self {
+        case .front:
+            "Front"
+        case .side:
+            "side"
+        }
+    }
+
+    #if canImport(UIKit)
+    var overlayArtworkImage: UIImage? {
+        ScanGuideOverlayArtworkLoader.image(named: overlayArtworkName)
+    }
+    #endif
 }
+
+#if canImport(UIKit)
+private enum ScanGuideOverlayArtworkLoader {
+    static func image(named name: String) -> UIImage? {
+        if let namedImage = UIImage(named: name) ??
+            UIImage(named: "Svgs/\(name)") ??
+            UIImage(named: "Resources/Svgs/\(name)") {
+            return namedImage
+        }
+
+        let candidateDirectories: [String?] = [
+            "Resources/Svgs",
+            "Svgs",
+            nil
+        ]
+
+        for directory in candidateDirectories {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: directory),
+                  let image = UIImage(contentsOfFile: url.path)
+            else {
+                continue
+            }
+
+            return image
+        }
+
+        return nil
+    }
+}
+#endif
 
 struct ScanPhotoSource {
     let localURL: URL?

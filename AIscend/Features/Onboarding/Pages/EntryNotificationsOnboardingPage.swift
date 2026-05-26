@@ -14,8 +14,8 @@ struct EntryNotificationsOnboardingPage: View {
 
     var body: some View {
         EntryOnboardingPageContainer(
-            title: "Turn on progress nudges?",
-            subtitle: "AIScend can remind you at the right moments, without crowding your day.",
+            title: "Want progress nudges?",
+            subtitle: "Optional reminders can help on low-motivation days, and you can change this later.",
             usesTypewriterSubtitle: false
         ) {
             VStack(spacing: 26) {
@@ -27,7 +27,7 @@ struct EntryNotificationsOnboardingPage: View {
                     } label: {
                         HStack(spacing: 14) {
                             if isRequestingPermission {
-                                ProgressView()
+                                SwiftUI.ProgressView()
                                     .tint(.white)
                             } else {
                                 Image(systemName: "bell.badge.fill")

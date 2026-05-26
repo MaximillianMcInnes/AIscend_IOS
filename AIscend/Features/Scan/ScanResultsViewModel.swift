@@ -72,7 +72,7 @@ final class ScanResultsViewModel: ObservableObject {
             return []
         }
 
-        let previewCards = [
+        return [
             ResultsMetricCardModel(
                 title: "Overall",
                 value: scoreText(result.overallScore),
@@ -81,20 +81,6 @@ final class ScanResultsViewModel: ObservableObject {
                 accent: .sky
             ),
             ResultsMetricCardModel(
-                title: "Eyes",
-                value: scoreText(result.payload.scores.eyes ?? result.overallScore - 3),
-                detail: "Upper-face read",
-                symbol: "eye.fill",
-                accent: .mint
-            )
-        ]
-
-        guard isPremium else {
-            return previewCards
-        }
-
-        return previewCards + [
-            ResultsMetricCardModel(
                 title: "Potential",
                 value: scoreText(result.potentialScore),
                 detail: "Visible upside",
@@ -102,11 +88,32 @@ final class ScanResultsViewModel: ObservableObject {
                 accent: .dawn
             ),
             ResultsMetricCardModel(
+                title: "Eyes",
+                value: scoreText(result.payload.scores.eyes ?? result.overallScore - 3),
+                detail: "Upper-face read",
+                symbol: "eye.fill",
+                accent: .mint
+            ),
+            ResultsMetricCardModel(
                 title: "Jaw",
                 value: scoreText(result.payload.scores.jaw ?? result.overallScore - 1),
                 detail: "Lower-third strength",
                 symbol: "triangle.bottomhalf.filled",
                 accent: .sky
+            ),
+            ResultsMetricCardModel(
+                title: "Side profile",
+                value: scoreText(result.payload.scores.side ?? result.overallScore - 2),
+                detail: "Profile balance",
+                symbol: "person.crop.rectangle.stack.fill",
+                accent: .mint
+            ),
+            ResultsMetricCardModel(
+                title: "Skin",
+                value: scoreText(result.payload.scores.skin ?? result.overallScore - 4),
+                detail: "Surface quality",
+                symbol: "drop.fill",
+                accent: .dawn
             )
         ]
     }
@@ -248,7 +255,7 @@ final class ScanResultsViewModel: ObservableObject {
 
         AIscendHaptics.softImpact()
 
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+        withAnimation(.spring(response: 0.48, dampingFraction: 0.90)) {
             currentPageIndex += 1
         }
     }
@@ -260,7 +267,7 @@ final class ScanResultsViewModel: ObservableObject {
 
         AIscendHaptics.lightTap()
 
-        withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+        withAnimation(.spring(response: 0.48, dampingFraction: 0.90)) {
             currentPageIndex = index
         }
     }

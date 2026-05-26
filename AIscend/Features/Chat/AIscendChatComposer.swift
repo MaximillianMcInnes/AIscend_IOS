@@ -75,7 +75,7 @@ struct AIscendChatComposer: View {
                         .frame(width: 48, height: 48)
 
                     if isSending {
-                        ProgressView()
+                        SwiftUI.ProgressView()
                             .progressViewStyle(.circular)
                             .tint(AIscendTheme.Colors.textPrimary)
                     } else {

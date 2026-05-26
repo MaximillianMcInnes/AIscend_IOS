@@ -18,7 +18,7 @@ struct PlacementResultsPage: View {
     var body: some View {
         ResultsFullscreenShell(
             title: "Your placement",
-            subtitle: subtitle,
+            subtitle: "",
             step: pageIndex + 1,
             total: totalPages,
             showsBottomCTA: false,
@@ -32,24 +32,15 @@ struct PlacementResultsPage: View {
         ) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                 PlacementClassPanel(
-                    percentile: percentile,
+                    stats: placementStats,
                     accessLevel: result?.accessLevel ?? .free
                 )
 
-                PlacementBellCurveHero(percentile: percentile)
+                PlacementBellCurveHero(stats: placementStats)
+
+                PlacementScoreBreakdownCard(features: placementFeatures)
 
                 PlacementBestFeatureCard(feature: bestFeature)
-
-                ResultsAuroraPanel(intensity: .quiet, cornerRadius: 26) {
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                        Text("What this means")
-                            .aiscendTextStyle(.cardTitle)
-
-                        Text(result?.placementNarrative ?? "AIScend places this scan into a stronger-than-average band.")
-                            .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
 
                 ResultsNextButton(
                     title: "Continue to Harmony",
@@ -59,49 +50,147 @@ struct PlacementResultsPage: View {
         }
     }
 
-    private var percentile: Int {
-        min(max(result?.percentile ?? 18, 1), 100)
+    private var placementStats: PlacementStats {
+        PlacementStats(score: result?.overallScore ?? 0)
+    }
+
+    private var placementFeatures: [PlacementFeature] {
+        let fallback = result?.overallScore ?? 72
+        return [
+            PlacementFeature(title: "Overall", value: result?.overallScore ?? fallback, note: "Total scan read."),
+            PlacementFeature(title: "Potential", value: result?.potentialScore ?? min(fallback + 6, 99), note: "Projected upside from the routine."),
+            PlacementFeature(title: "Eyes", value: result?.payload.scores.eyes ?? max(fallback - 3, 0), note: "Upper-face signal."),
+            PlacementFeature(title: "Jaw", value: result?.payload.scores.jaw ?? max(fallback - 1, 0), note: "Lower-third structure."),
+            PlacementFeature(title: "Side profile", value: result?.payload.scores.side ?? max(fallback - 2, 0), note: "Profile balance."),
+            PlacementFeature(title: "Skin", value: result?.payload.scores.skin ?? max(fallback - 4, 0), note: "Surface quality.")
+        ]
     }
 
     private var bestFeature: PlacementFeature {
         let fallback = result?.overallScore ?? 72
         let candidates = [
-            PlacementFeature(title: "Overall", value: result?.overallScore ?? fallback, note: "The total read is your headline signal."),
-            PlacementFeature(title: "Potential", value: result?.potentialScore ?? min(fallback + 6, 99), note: "There is visible upside left in the scan."),
             PlacementFeature(title: "Eyes", value: result?.payload.scores.eyes ?? max(fallback - 3, 0), note: "Keep this strong and avoid over-correcting."),
             PlacementFeature(title: "Skin", value: result?.payload.scores.skin ?? max(fallback - 4, 0), note: "Surface quality supports the overall read."),
             PlacementFeature(title: "Jaw", value: result?.payload.scores.jaw ?? max(fallback - 1, 0), note: "Lower-third structure is carrying visual weight."),
-            PlacementFeature(title: "Side", value: result?.payload.scores.side ?? max(fallback - 2, 0), note: "Profile balance shapes the total impression.")
+            PlacementFeature(title: "Side profile", value: result?.payload.scores.side ?? max(fallback - 2, 0), note: "Profile balance shapes the total impression.")
         ]
 
         return candidates.max(by: { $0.value < $1.value }) ?? candidates[0]
     }
 }
 
+private enum PlacementLooksTier: String {
+    case sub5 = "Sub-5"
+    case ltn = "LTN"
+    case mtn = "MTN"
+    case htn = "HTN"
+    case chadlite = "Chadlite"
+    case chad = "Chad"
+    case adamlite = "Adamlite"
+
+    static func from(score: Double) -> PlacementLooksTier {
+        switch score {
+        case ..<35:
+            .sub5
+        case ..<45:
+            .ltn
+        case ..<55:
+            .mtn
+        case ..<65:
+            .htn
+        case ..<75:
+            .chadlite
+        case ..<88:
+            .chad
+        default:
+            .adamlite
+        }
+    }
+}
+
+private struct PlacementStats {
+    let score: Double
+    let zScore: Double
+    let percentile: Double
+    let topPercent: Double
+    let tier: PlacementLooksTier
+
+    init(score: Double) {
+        let safeScore = min(max(score.isFinite ? score : 0, 0), 100)
+        self.score = safeScore
+        self.zScore = (safeScore - Self.mean) / Self.standardDeviation
+        self.percentile = Self.percentile(forScore: safeScore)
+        self.topPercent = max(0.0001, 100 - percentile)
+        self.tier = PlacementLooksTier.from(score: safeScore)
+    }
+
+    var topPercentLabel: String {
+        let formatted: String
+        switch topPercent {
+        case ..<0.001:
+            formatted = String(format: "%.4f", topPercent)
+        case ..<0.01:
+            formatted = String(format: "%.3f", topPercent)
+        case ..<0.1:
+            formatted = String(format: "%.2f", topPercent)
+        case ..<1:
+            formatted = String(format: "%.1f", topPercent)
+        default:
+            formatted = String(Int(topPercent.rounded()))
+        }
+
+        return "Top \(formatted)%"
+    }
+
+    static func percentile(forScore score: Double) -> Double {
+        let safeScore = min(max(score.isFinite ? score : 0, 0), 100)
+        let z = (safeScore - mean) / standardDeviation
+        let cdf = 0.5 * (1 + erfApproximation(z / sqrt(2.0)))
+        return min(max(cdf * 100, 0.0000001), 99.9999999)
+    }
+
+    private static let mean = 50.0
+    private static let standardDeviation = 10.0
+
+    private static func erfApproximation(_ x: Double) -> Double {
+        let sign = x < 0 ? -1.0 : 1.0
+        let ax = abs(x)
+        let a1 = 0.254829592
+        let a2 = -0.284496736
+        let a3 = 1.421413741
+        let a4 = -1.453152027
+        let a5 = 1.061405429
+        let p = 0.3275911
+        let t = 1 / (1 + p * ax)
+        let y = 1 - (((((a5 * t + a4) * t + a3) * t + a2) * t + a1) * t) * exp(-ax * ax)
+        return sign * y
+    }
+}
+
 private struct PlacementClassPanel: View {
-    let percentile: Int
+    let stats: PlacementStats
     let accessLevel: ScanResultsAccess
 
     var body: some View {
         ResultsAuroraPanel(intensity: .standard, cornerRadius: 28) {
             HStack(alignment: .center, spacing: AIscendTheme.Spacing.mediumLarge) {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    Text("PLACEMENT ENGINE")
+                    Text("YOU ARE")
                         .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
 
                     HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.xSmall) {
-                        Text("AIScend")
+                        Text(stats.tier.rawValue)
                             .font(.system(size: 36, weight: .black, design: .default))
                             .foregroundStyle(AIscendTheme.Colors.textPrimary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.66)
 
-                        Text("read")
+                        Text("class")
                             .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                             .lineLimit(1)
                     }
 
-                    Text("A cleaner ranking pass before the deeper feature breakdown.")
+                    Text("Normal model: mean 50, standard deviation 10.")
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -112,11 +201,11 @@ private struct PlacementClassPanel: View {
                     Text("PLACEMENT")
                         .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
 
-                    Text("Top \(percentile)%")
+                    Text(stats.topPercentLabel)
                         .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
                         .monospacedDigit()
 
-                    Text(accessLevel == .premium ? "Full read" : "Preview")
+                    Text("\(accessLevel == .premium ? "Full" : "Preview") | \(String(format: "z %.1f", stats.zScore))")
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.medium)
@@ -136,10 +225,25 @@ private struct PlacementClassPanel: View {
 }
 
 private struct PlacementBellCurveHero: View {
-    let percentile: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let stats: PlacementStats
+    @State private var appeared = false
 
     private var markerProgress: Double {
-        min(max(1 - (Double(percentile) / 100.0), 0.06), 0.94)
+        min(max(stats.percentile / 100.0, 0.04), 0.96)
+    }
+
+    private var minusOneSDProgress: Double {
+        PlacementStats.percentile(forScore: 40) / 100.0
+    }
+
+    private var meanProgress: Double {
+        PlacementStats.percentile(forScore: 50) / 100.0
+    }
+
+    private var plusOneSDProgress: Double {
+        PlacementStats.percentile(forScore: 60) / 100.0
     }
 
     var body: some View {
@@ -153,7 +257,8 @@ private struct PlacementBellCurveHero: View {
                     width: max(size.width - 48, 1),
                     height: chartHeight
                 )
-                let markerX = chartRect.minX + chartRect.width * CGFloat(markerProgress)
+                let liveMarkerProgress = appeared || reduceMotion ? markerProgress : 0.50
+                let markerX = chartRect.minX + chartRect.width * CGFloat(liveMarkerProgress)
                 let markerHeight = chartRect.height + 34
 
                 ZStack {
@@ -195,8 +300,10 @@ private struct PlacementBellCurveHero: View {
                         )
                         .frame(width: chartRect.width, height: chartRect.height)
                         .position(x: chartRect.midX, y: chartRect.midY)
+                        .opacity(appeared || reduceMotion ? 1 : 0)
 
                     PlacementBellLine()
+                        .trim(from: 0, to: appeared || reduceMotion ? 1 : 0.001)
                         .stroke(
                             LinearGradient(
                                 colors: [
@@ -213,10 +320,10 @@ private struct PlacementBellCurveHero: View {
                         .position(x: chartRect.midX, y: chartRect.midY)
                         .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.42), radius: 18, x: 0, y: 0)
 
-                    ForEach([0.40, 0.50, 0.60], id: \.self) { xRatio in
+                    ForEach([minusOneSDProgress, meanProgress, plusOneSDProgress], id: \.self) { xRatio in
                         PlacementDashedVerticalLine()
                             .stroke(
-                                Color.white.opacity(xRatio == 0.50 ? 0.34 : 0.16),
+                                Color.white.opacity(abs(xRatio - meanProgress) < 0.001 ? 0.34 : 0.16),
                                 style: StrokeStyle(lineWidth: 1.4, dash: [7, 7])
                             )
                             .frame(width: 1, height: chartRect.height + 18)
@@ -233,32 +340,25 @@ private struct PlacementBellCurveHero: View {
                         )
                         .frame(width: 1, height: markerHeight)
                         .position(x: markerX, y: chartRect.midY + 4)
+                        .opacity(appeared || reduceMotion ? 1 : 0.2)
 
                     Rectangle()
                         .fill(Color.white.opacity(0.10))
                         .frame(width: chartRect.width, height: 2)
                         .position(x: chartRect.midX, y: chartRect.maxY)
 
-                    Circle()
-                        .fill(AIscendTheme.Colors.textPrimary)
-                        .frame(width: 13, height: 13)
-                        .overlay(
-                            Circle()
-                                .stroke(AIscendTheme.Colors.accentGlow, lineWidth: 3)
-                        )
-                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.48), radius: 14, x: 0, y: 0)
-                        .position(x: markerX, y: chartRect.maxY - 4)
-
                     HStack {
-                        Text("Average")
+                        Text("-1 SD")
                         Spacer()
-                        Text("Stronger")
+                        Text("Mean")
+                        Spacer()
+                        Text("+1 SD")
                     }
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                     .padding(.horizontal, 28)
                     .position(x: size.width / 2, y: chartRect.maxY + 30)
 
-                    Text("Placement line")
+                    Text(stats.topPercentLabel)
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
                         .lineLimit(1)
                         .padding(.horizontal, AIscendTheme.Spacing.small)
@@ -273,7 +373,7 @@ private struct PlacementBellCurveHero: View {
                         )
                 }
                 .overlay(alignment: .topTrailing) {
-                    Text("Top \(percentile)%")
+                    Text(stats.topPercentLabel)
                         .aiscendTextStyle(.buttonLabel, color: AIscendTheme.Colors.textPrimary)
                         .monospacedDigit()
                         .padding(.horizontal, AIscendTheme.Spacing.medium)
@@ -309,6 +409,11 @@ private struct PlacementBellCurveHero: View {
                 )
         )
         .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.16), radius: 28, x: 0, y: 18)
+        .onAppear {
+            withAnimation(reduceMotion ? nil : .spring(response: 1.04, dampingFraction: 0.86).delay(0.10)) {
+                appeared = true
+            }
+        }
     }
 }
 
@@ -362,8 +467,59 @@ private struct PlacementFeature: Identifiable {
     }
 }
 
+private struct PlacementScoreBreakdownCard: View {
+    let features: [PlacementFeature]
+
+    private let columns = [
+        GridItem(.adaptive(minimum: 132), spacing: AIscendTheme.Spacing.small)
+    ]
+
+    var body: some View {
+        ResultsAuroraPanel(intensity: .quiet, cornerRadius: 26) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                Text("SCORES")
+                    .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
+
+                LazyVGrid(columns: columns, spacing: AIscendTheme.Spacing.small) {
+                    ForEach(features) { feature in
+                        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                                Text(ScanJSONValue.formatted(number: feature.clampedValue.rounded()))
+                                    .font(.system(size: 22, weight: .black, design: .rounded))
+                                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                                    .monospacedDigit()
+
+                                Text("/100")
+                                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                            }
+
+                            Text(feature.title)
+                                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.76)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(AIscendTheme.Spacing.small)
+                        .background(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(Color.white.opacity(0.055))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct PlacementBestFeatureCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let feature: PlacementFeature
+    @State private var revealed = false
 
     var body: some View {
         ResultsAuroraPanel(intensity: .quiet, cornerRadius: 26) {
@@ -411,7 +567,7 @@ private struct PlacementBestFeatureCard: View {
                                     endPoint: .trailing
                                 )
                             )
-                            .frame(width: max(geometry.size.width * CGFloat(feature.clampedValue / 100), 10))
+                            .frame(width: max(geometry.size.width * CGFloat(revealed ? feature.clampedValue / 100 : 0), 10))
                             .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.32), radius: 10, x: 0, y: 0)
                     }
                 }
@@ -419,6 +575,11 @@ private struct PlacementBestFeatureCard: View {
 
                 Text(feature.note)
                     .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+            }
+        }
+        .onAppear {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.84, dampingFraction: 0.88).delay(0.14)) {
+                revealed = true
             }
         }
     }

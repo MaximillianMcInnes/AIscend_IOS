@@ -95,9 +95,7 @@ struct ElectrolyteTrackingView: View {
                 HStack(spacing: AIscendTheme.Spacing.small) {
                     ForEach(store.presets) { preset in
                         Button {
-                            withAnimation(AIscendTheme.Motion.reveal) {
-                                store.addPreset(preset)
-                            }
+                            store.addPreset(preset)
                             AIscendHaptics.selection()
                             highlightedPresetID = preset.id
                             resetPresetHighlight()
@@ -300,14 +298,9 @@ private struct ElectrolytePresetChip: View {
         .background(
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
                 .fill(
-                    LinearGradient(
-                        colors: [
-                            AIscendTheme.Colors.surfaceHighlight.opacity(highlighted ? 0.92 : 0.78),
-                            AIscendTheme.Colors.surfaceInteractive.opacity(highlighted ? 0.88 : 0.72)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
+                    highlighted
+                        ? AIscendTheme.Colors.surfaceInteractive.opacity(0.82)
+                        : AIscendTheme.Colors.surfaceHighlight.opacity(0.74)
                 )
         )
         .overlay(
@@ -317,8 +310,7 @@ private struct ElectrolytePresetChip: View {
                     lineWidth: 1
                 )
         )
-        .scaleEffect(highlighted ? 1.02 : 1)
-        .shadow(color: highlighted ? AIscendTheme.Colors.accentPrimary.opacity(0.18) : .clear, radius: 14, x: 0, y: 8)
+        .animation(.easeOut(duration: 0.16), value: highlighted)
     }
 }
 

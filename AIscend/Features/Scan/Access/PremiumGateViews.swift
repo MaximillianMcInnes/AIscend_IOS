@@ -12,6 +12,7 @@ struct PremiumGateView: View {
     var secondaryTitle: String = "Start Free Trial"
     let onUnlock: () -> Void
     let onStartTrial: () -> Void
+    @StateObject private var paywallRouter = PaywallRouter.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
@@ -41,6 +42,19 @@ struct PremiumGateView: View {
                 .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: AIscendTheme.Spacing.small),
+                    GridItem(.flexible(), spacing: AIscendTheme.Spacing.small)
+                ],
+                spacing: AIscendTheme.Spacing.small
+            ) {
+                PremiumGateInfoPill(symbol: "chart.xyaxis.line", text: "Score context")
+                PremiumGateInfoPill(symbol: "face.smiling.inverse", text: "Feature geometry")
+                PremiumGateInfoPill(symbol: "figure.mind.and.body", text: "Actionable focus")
+                PremiumGateInfoPill(symbol: "clock.arrow.circlepath", text: "Progress tracking")
+            }
+
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: AIscendTheme.Spacing.small) {
                     unlockButton
@@ -61,12 +75,17 @@ struct PremiumGateView: View {
                 .stroke(PremiumGateBackground.borderGradient, lineWidth: 1)
         )
         .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.18), radius: 28, x: 0, y: 14)
+        .fullScreenCover(item: $paywallRouter.activePaywall) { route in
+            PaywallView(placement: route.placement) {
+                paywallRouter.activePaywall = nil
+            }
+        }
     }
 
     private var unlockButton: some View {
         Button {
             print("Unlock Premium tapped")
-            onUnlock()
+            paywallRouter.requirePremium(placement: .lockedScanSection, action: onUnlock)
         } label: {
             AIscendButtonLabel(title: primaryTitle, leadingSymbol: "crown.fill")
         }
@@ -78,7 +97,7 @@ struct PremiumGateView: View {
     private var startTrialButton: some View {
         Button {
             print("Unlock Premium tapped")
-            onStartTrial()
+            paywallRouter.requirePremium(placement: .lockedScanSection, action: onStartTrial)
         } label: {
             Text(secondaryTitle)
                 .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
@@ -103,6 +122,7 @@ struct PremiumGateView: View {
 struct LockedSectionOverlay: View {
     let onUnlock: () -> Void
     let onStartTrial: () -> Void
+    @StateObject private var paywallRouter = PaywallRouter.shared
 
     var body: some View {
         ZStack {
@@ -131,13 +151,14 @@ struct LockedSectionOverlay: View {
                     .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
                     .multilineTextAlignment(.center)
 
-                Text("Premium reveals this result.")
+                Text("See the score context, feature geometry, and improvement notes behind this section.")
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 Button {
                     print("Unlock Premium tapped")
-                    onUnlock()
+                    paywallRouter.requirePremium(placement: .lockedScanSection, action: onUnlock)
                 } label: {
                     AIscendButtonLabel(title: "Unlock Premium", leadingSymbol: "crown.fill")
                 }
@@ -151,7 +172,12 @@ struct LockedSectionOverlay: View {
         .contentShape(Rectangle())
         .onTapGesture {
             print("Unlock Premium tapped")
-            onUnlock()
+            paywallRouter.requirePremium(placement: .lockedScanSection, action: onUnlock)
+        }
+        .fullScreenCover(item: $paywallRouter.activePaywall) { route in
+            PaywallView(placement: route.placement) {
+                paywallRouter.activePaywall = nil
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Upgrade to unlock")
@@ -181,6 +207,36 @@ struct PremiumBlurContainer<Placeholder: View>: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
         .compositingGroup()
+    }
+}
+
+private struct PremiumGateInfoPill: View {
+    let symbol: String
+    let text: String
+
+    var body: some View {
+        HStack(spacing: AIscendTheme.Spacing.xSmall) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                .frame(width: 18)
+
+            Text(text)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, AIscendTheme.Spacing.small)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.white.opacity(0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 1)
+        )
     }
 }
 

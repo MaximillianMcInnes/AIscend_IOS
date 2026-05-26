@@ -59,7 +59,7 @@ struct ResultsSectionShell<Content: View>: View {
     }
 
     private var topRightChrome: some View {
-        VStack(alignment: .trailing, spacing: AIscendTheme.Spacing.xSmall) {
+        HStack(spacing: AIscendTheme.Spacing.xSmall) {
             if let onShare {
                 AIScendShareEntryButton(title: shareActionTitle ?? "Share", action: onShare)
             }

@@ -518,16 +518,15 @@ final class PremiumAccessManager: ObservableObject {
             return Array(Set(configured + defaultProductIDs))
         }
 
-        let monthly = stringValue(for: "AISCEND_PREMIUM_MONTHLY_PRODUCT_ID") ?? "AIscend_Pro_Monthly"
-        let yearly = stringValue(for: "AISCEND_PREMIUM_YEARLY_PRODUCT_ID") ?? "AIscend_Yearly"
+        let monthly = stringValue(for: "AISCEND_PREMIUM_MONTHLY_PRODUCT_ID") ?? StoreProductID.monthly.rawValue
+        let yearly = stringValue(for: "AISCEND_PREMIUM_YEARLY_PRODUCT_ID") ?? StoreProductID.yearly.rawValue
         return Array(Set([monthly, yearly] + defaultProductIDs))
     }
 
     private static var defaultProductIDs: [String] {
         [
-            "AIscend_Pro_Monthly",
-            "AIscend_Yearly",
-            "AIscend_Pro_Yearly"
+            StoreProductID.monthly.rawValue,
+            StoreProductID.yearly.rawValue
         ]
     }
 
@@ -643,15 +642,23 @@ private extension PremiumAccessManager {
             scansLeft = Self.intValue(for: ["scansLeft", "ScansLeft"], in: data)
             monthlyChatsLeft = Self.intValue(for: ["monthlyChatsLeft", "MonthlyChatsLeft"], in: data)
 
-            let plan = Self.stringValue(for: ["subscription", "plan", "tier", "subscriptionStatus"], in: data)?.lowercased()
-            let serverPremium = Self.boolValue(for: ["isPremium", "premium", "paid", "hasPremium"], in: data)
-                ?? ["paid", "premium", "pro", "active", "trialing"].contains(plan ?? "")
-            let expiresAt = Self.dateValue(for: ["premiumExpiresAt", "subscriptionExpiresAt", "expiresAt", "expirationDate"], in: data)
+            let plan = Self.stringValue(for: ["subscription", "plan", "tier", "subscriptionStatus"], in: data)
+            let normalizedPlan = plan?.lowercased()
+            let premiumUntil = Self.dateValue(for: ["premiumUntil", "premiumExpiresAt", "subscriptionExpiresAt", "expiresAt", "expirationDate"], in: data)
+            let lifetimePremium = Self.boolValue(for: ["lifetimePremium"], in: data) ?? false
+            let resolvedPremium = PremiumAccessResolver.hasPremium(
+                subscription: plan,
+                premiumUntil: premiumUntil,
+                lifetimePremium: lifetimePremium
+            )
+            let serverPremium = resolvedPremium
+                || (Self.boolValue(for: ["isPremium", "premium", "paid", "hasPremium"], in: data)
+                    ?? ["paid", "premium", "pro", "active", "trialing"].contains(normalizedPlan ?? ""))
             let status: AIScendSubscriptionStatus
 
             if serverPremium {
-                status = plan == "trialing" ? .trialing : .active
-            } else if let plan, ["expired", "cancelled", "canceled"].contains(plan) {
+                status = normalizedPlan == "trialing" ? .trialing : .active
+            } else if let normalizedPlan, ["expired", "cancelled", "canceled"].contains(normalizedPlan) {
                 status = .expired
             } else {
                 status = .free
@@ -661,7 +668,7 @@ private extension PremiumAccessManager {
                 isPremium: serverPremium,
                 status: status,
                 productID: Self.stringValue(for: ["premiumProductID", "productID", "appleProductID", "storeKitProductID"], in: data),
-                expiresAt: expiresAt,
+                expiresAt: premiumUntil,
                 transactionID: Self.stringValue(for: ["premiumTransactionID", "transactionID", "appleTransactionID"], in: data),
                 originalTransactionID: Self.stringValue(for: ["premiumOriginalTransactionID", "originalTransactionID", "appleOriginalTransactionID"], in: data),
                 verifiedAt: Date()

@@ -14,36 +14,45 @@ struct ResultsLockedRow: View {
 
     var body: some View {
         Button {
+            AIscendHaptics.softImpact()
             onTap?()
         } label: {
-            ZStack(alignment: .trailing) {
-                HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
-                    RoundedRectangle(cornerRadius: 999, style: .continuous)
-                        .fill(AIscendTheme.Colors.accentGlow.opacity(0.55))
-                        .frame(width: 4, height: 44)
-                        .blur(radius: 1)
+            HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+                lockGlyph
 
-                    VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                    HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.xSmall) {
                         Text(label)
-                            .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary.opacity(0.70))
+                            .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.78)
 
-                        Text(value)
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                        Text("Premium")
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(AIscendTheme.Colors.accentGlow.opacity(0.14))
+                            )
                     }
 
-                    Spacer(minLength: AIscendTheme.Spacing.medium)
+                    Text(detail)
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                        .lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .blur(radius: 2.5)
-                .opacity(0.58)
+
+                Spacer(minLength: AIscendTheme.Spacing.xSmall)
 
                 HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 11, weight: .bold))
-
                     Text(pillTitle)
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.76)
+                        .minimumScaleFactor(0.74)
+
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.small)
                 .padding(.vertical, 8)
@@ -56,24 +65,40 @@ struct ResultsLockedRow: View {
                         .stroke(AIscendTheme.Colors.accentGlow.opacity(0.34), lineWidth: 1)
                 )
             }
-            .overlay(alignment: .bottomLeading) {
-                Text(detail)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.76)
-                    .padding(.leading, AIscendTheme.Spacing.medium)
-                    .padding(.bottom, 10)
-            }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AIscendTheme.Spacing.medium)
-            .padding(.bottom, AIscendTheme.Spacing.medium)
             .background(rowBackground)
             .clipShape(rowShape)
             .overlay(rowShape.stroke(borderGradient, lineWidth: 1))
-            .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.08), radius: 18, x: 0, y: 0)
+            .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.10), radius: 18, x: 0, y: 0)
         }
         .buttonStyle(.plain)
         .disabled(onTap == nil)
+    }
+
+    private var lockGlyph: some View {
+        ZStack {
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            AIscendTheme.Colors.accentGlow.opacity(0.24),
+                            AIscendTheme.Colors.accentPrimary.opacity(0.10)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: 44, height: 44)
+
+            Image(systemName: "lock.fill")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+        }
+        .overlay(
+            Circle()
+                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.24), lineWidth: 1)
+        )
     }
 
     private var rowShape: RoundedRectangle {

@@ -237,6 +237,9 @@ struct ScanResultsTraitRowsPanel: View {
     let lockedDetail: String
     let explanation: (PremiumResultTrait) -> String
     let onUpgrade: () -> Void
+    @State private var showsAllRows = false
+
+    private let collapsedRowLimit = 4
 
     var body: some View {
         ResultsAuroraPanel(intensity: .standard, cornerRadius: 30) {
@@ -248,13 +251,35 @@ struct ScanResultsTraitRowsPanel: View {
                         .minimumScaleFactor(0.78)
                 }
 
+                ScanResultsTraitReadPanel(
+                    isPaid: isPaid,
+                    visibleCount: visibleRowsCount,
+                    totalCount: rows.count
+                )
+
                 VStack(spacing: AIscendTheme.Spacing.small) {
-                    ForEach(rows) { row in
+                    ForEach(displayedRows) { row in
                         rowView(row)
                     }
                 }
+
+                if rows.count > collapsedRowLimit {
+                    disclosureButton
+                }
             }
         }
+    }
+
+    private var displayedRows: [PremiumResultTrait] {
+        showsAllRows ? rows : Array(rows.prefix(collapsedRowLimit))
+    }
+
+    private var visibleRowsCount: Int {
+        if isPaid {
+            return rows.count
+        }
+
+        return rows.filter { !$0.locked && ScanResultsPremiumPageSupport.matches($0, keys: freeKeys) }.count
     }
 
     @ViewBuilder
@@ -277,5 +302,88 @@ struct ScanResultsTraitRowsPanel: View {
                 onTap: onUpgrade
             )
         }
+    }
+
+    private var disclosureButton: some View {
+        Button {
+            AIscendHaptics.selection()
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                showsAllRows.toggle()
+            }
+        } label: {
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                Image(systemName: showsAllRows ? "chevron.up.circle.fill" : "sparkles")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+
+                Text(showsAllRows ? "Show fewer signals" : "Show all \(rows.count) signals")
+                    .aiscendTextStyle(.buttonLabel, color: AIscendTheme.Colors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
+
+                Spacer(minLength: 0)
+
+                Text(showsAllRows ? "Focused" : "+\(rows.count - collapsedRowLimit)")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .monospacedDigit()
+            }
+            .padding(AIscendTheme.Spacing.medium)
+            .background(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(Color.white.opacity(0.055))
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.18), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct ScanResultsTraitReadPanel: View {
+    let isPaid: Bool
+    let visibleCount: Int
+    let totalCount: Int
+
+    var body: some View {
+        HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+            Image(systemName: isPaid ? "checkmark.seal.fill" : "lock.shield.fill")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(isPaid ? AIscendTheme.Colors.success : AIscendTheme.Colors.accentGlow)
+                .frame(width: 28, height: 28)
+                .background(
+                    Circle()
+                        .fill((isPaid ? AIscendTheme.Colors.success : AIscendTheme.Colors.accentGlow).opacity(0.14))
+                )
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(isPaid ? "Full read unlocked" : "\(visibleCount)/\(max(totalCount, 1)) signals visible")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                    .monospacedDigit()
+
+                Text(copy)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(AIscendTheme.Spacing.small)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color.white.opacity(0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 1)
+        )
+    }
+
+    private var copy: String {
+        if isPaid {
+            return "The first signals are the highest-value read. Deeper context stays tucked behind each signal."
+        }
+
+        return "Preview rows keep the headline read light. Premium holds the deeper context and placement detail."
     }
 }

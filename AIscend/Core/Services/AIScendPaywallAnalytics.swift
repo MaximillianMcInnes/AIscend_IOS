@@ -5,21 +5,11 @@
 
 import Foundation
 
-#if canImport(FirebaseAnalytics)
-import FirebaseAnalytics
-#endif
-
 enum AIScendPaywallAnalytics {
     static func setUserID(_ userID: String?) {
-        #if canImport(FirebaseAnalytics)
-        guard FirebaseBootstrapper.shouldCollectAnalytics else {
-            return
+        Task { @MainActor in
+            AnalyticsManager.setUserID(userID)
         }
-
-        Analytics.setUserID(userID)
-        #else
-        _ = userID
-        #endif
     }
 
     static func updateSubscriptionStatus(isPremium: Bool) {
@@ -29,23 +19,9 @@ enum AIScendPaywallAnalytics {
     static func track(_ placement: String, params: [String: Any] = [:]) {
         let eventName = analyticsEventName(from: placement)
         let sanitizedParams = sanitized(params)
-
-        #if DEBUG
-        print("AIScend analytics event:", eventName, sanitizedParams)
-        #endif
-
-        #if canImport(FirebaseAnalytics)
-        guard FirebaseBootstrapper.shouldCollectAnalytics else {
-            return
+        Task { @MainActor in
+            AnalyticsManager.logRaw(eventName, parameters: sanitizedParams)
         }
-
-        FirebaseBootstrapper.configure()
-        guard FirebaseBootstrapper.isReady else {
-            return
-        }
-
-        Analytics.logEvent(eventName, parameters: sanitizedParams)
-        #endif
     }
 
     static func trackPaywallRequest(

@@ -141,7 +141,7 @@ struct EntryFaceScanOnboardingPage: View {
 
                 if isImportingPhoto {
                     HStack(spacing: 10) {
-                        ProgressView()
+                        SwiftUI.ProgressView()
                             .tint(.white)
 
                         Text("Importing image")

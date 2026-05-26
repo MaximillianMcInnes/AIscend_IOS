@@ -24,6 +24,7 @@ struct ScanCapturePageView: View {
     let onClose: () -> Void
     let onPickImage: (UIImage, Data) -> Void
     let onContinue: (() -> Void)?
+    let continueTitle: String
     let footnote: String?
 
     @State private var pickerItem: PhotosPickerItem?
@@ -71,7 +72,8 @@ struct ScanCapturePageView: View {
                                 canUseCamera: canUseCamera,
                                 pickerItem: $pickerItem,
                                 onStartCamera: startCameraCapture,
-                                onContinue: onContinue
+                                onContinue: onContinue,
+                                continueTitle: continueTitle
                             )
 
                             if let footnote, !footnote.isEmpty {
@@ -592,6 +594,9 @@ private struct ScanCaptureHeroFrame: View {
                 ScanGuideGrid()
                     .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 1, dash: [7, 9]))
                     .padding(AIscendTheme.Spacing.medium)
+
+                ScanGuideOverlayArtwork(guide: guide, opacity: 0.58)
+                    .padding(AIscendTheme.Spacing.mediumLarge)
             } else {
                 ScanFaceGuidePlaceholder(guide: guide, symbol: symbol)
                     .padding(AIscendTheme.Spacing.medium)
@@ -616,7 +621,7 @@ private struct ScanCaptureHeroFrame: View {
                 RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
                     .fill(Color.black.opacity(0.46))
 
-                ProgressView()
+                SwiftUI.ProgressView()
                     .tint(AIscendTheme.Colors.accentGlow)
                     .scaleEffect(1.12)
             }
@@ -749,12 +754,13 @@ private struct ScanCaptureActionStack: View {
     @Binding var pickerItem: PhotosPickerItem?
     let onStartCamera: () -> Void
     let onContinue: (() -> Void)?
+    let continueTitle: String
 
     var body: some View {
         VStack(spacing: AIscendTheme.Spacing.small) {
             if image != nil, let onContinue {
                 Button(action: onContinue) {
-                    AIscendButtonLabel(title: "Continue", trailingSymbol: "arrow.right")
+                    AIscendButtonLabel(title: continueTitle, trailingSymbol: "arrow.right")
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .primary))
             }
@@ -823,14 +829,8 @@ private struct ScanFaceGuidePlaceholder: View {
                 ScanGuideGrid()
                     .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [7, 8]))
 
-                ScanGuideMesh(guide: guide)
-                    .stroke(Color.white.opacity(0.30), lineWidth: 1)
-
-                ScanGuideLandmarks(guide: guide)
-
-                ScanFaceGuideShape(guide: guide)
-                    .stroke(Color.white.opacity(0.92), style: StrokeStyle(lineWidth: max(1.6, geometry.size.width * 0.010), lineCap: .round, lineJoin: .round))
-                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.24), radius: 10, x: 0, y: 0)
+                ScanGuideOverlayArtwork(guide: guide, fallbackLineWidth: max(1.6, geometry.size.width * 0.010))
+                    .padding(AIscendTheme.Spacing.small)
 
                 VStack(spacing: 8) {
                     Image(systemName: symbol)
@@ -852,6 +852,44 @@ private struct ScanFaceGuidePlaceholder: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct ScanGuideOverlayArtwork: View {
+    let guide: ScanCaptureGuide
+    var opacity: Double = 0.92
+    var fallbackLineWidth: CGFloat = 2
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                if let image = guide.overlayArtworkImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped()
+                        .opacity(opacity)
+                        .shadow(color: Color.black.opacity(0.36), radius: 10, x: 0, y: 7)
+                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.20), radius: 12, x: 0, y: 0)
+                } else {
+                    ScanGuideMesh(guide: guide)
+                        .stroke(Color.white.opacity(0.30), lineWidth: 1)
+
+                    ScanGuideLandmarks(guide: guide)
+
+                    ScanFaceGuideShape(guide: guide)
+                        .stroke(
+                            Color.white.opacity(0.92),
+                            style: StrokeStyle(lineWidth: fallbackLineWidth, lineCap: .round, lineJoin: .round)
+                        )
+                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.24), radius: 10, x: 0, y: 0)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }

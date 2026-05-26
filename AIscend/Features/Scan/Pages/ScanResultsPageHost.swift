@@ -219,6 +219,8 @@ private struct LockedPremiumSectionPage: View {
                 ResultsNextButton(title: "Unlock Premium", systemImage: "lock.open.fill", action: onUpgrade)
             },
             content: {
+                LockedPremiumPreviewSummary(title: title)
+
                 PremiumBlurContainer(
                     onUnlock: onUpgrade,
                     onStartTrial: onUpgrade
@@ -227,6 +229,10 @@ private struct LockedPremiumSectionPage: View {
                 }
                 .opacity(appeared ? 1 : 0)
                 .offset(y: appeared ? 0 : 14)
+
+                LockedPremiumValueStack()
+                    .opacity(appeared ? 1 : 0)
+                    .offset(y: appeared ? 0 : 14)
 
                 VStack(spacing: AIscendTheme.Spacing.small) {
                     Button(action: onBackToOverview) {
@@ -260,7 +266,7 @@ private struct HardPaywallResultsPage: View {
     var body: some View {
         ResultsFullscreenShell(
             title: title,
-            subtitle: "The full report is ready.",
+            subtitle: "The deeper read is ready when you want it.",
             step: step,
             total: total,
             topRight: {
@@ -271,14 +277,132 @@ private struct HardPaywallResultsPage: View {
             },
             content: {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                    PremiumGateView(onUnlock: onUpgrade, onStartTrial: onUpgrade)
+                    PremiumGateView(
+                        headline: "Unlock the deeper scan map",
+                        subheadline: "Open the sections that explain why each score landed where it did, plus the most useful next moves.",
+                        onUnlock: onUpgrade,
+                        onStartTrial: onUpgrade
+                    )
+
+                    ResultsPremiumComparisonPanel()
 
                     Button(action: onContinue) {
-                        AIscendButtonLabel(title: "Preview Locked Sections", trailingSymbol: "arrow.right")
+                        AIscendButtonLabel(title: "Preview locked sections", trailingSymbol: "arrow.right")
                     }
                     .buttonStyle(AIscendButtonStyle(variant: .secondary))
                 }
             }
+        )
+    }
+}
+
+private struct LockedPremiumPreviewSummary: View {
+    let title: String
+
+    var body: some View {
+        ResultsAuroraPanel(intensity: .standard, cornerRadius: 26) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                HStack(spacing: AIscendTheme.Spacing.small) {
+                    AIscendIconOrb(symbol: "lock.fill", accent: .dawn, size: 42)
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("\(title) is locked")
+                            .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+
+                        Text("Premium section")
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
+                    }
+                }
+
+                Text("This page holds the deeper context: score placement, feature-specific notes, and what the result means for your routine. The preview keeps the report understandable without throwing a locked list at you.")
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct LockedPremiumValueStack: View {
+    private let rows = [
+        ("Why it scored this way", "Feature notes, placement context, and signal confidence."),
+        ("What to do next", "Routine priorities that map back to the scan result."),
+        ("Progress comparison", "Use future scans to see whether the signal is moving.")
+    ]
+
+    var body: some View {
+        ResultsAuroraPanel(intensity: .quiet, cornerRadius: 26) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                Text("Premium adds the interpretation layer")
+                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+
+                VStack(spacing: AIscendTheme.Spacing.small) {
+                    ForEach(rows, id: \.0) { row in
+                        HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+                            Image(systemName: "checkmark.seal.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                                .frame(width: 26, height: 26)
+                                .background(Circle().fill(AIscendTheme.Colors.accentGlow.opacity(0.13)))
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(row.0)
+                                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+
+                                Text(row.1)
+                                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct ResultsPremiumComparisonPanel: View {
+    private let columns = [
+        GridItem(.flexible(), spacing: AIscendTheme.Spacing.small),
+        GridItem(.flexible(), spacing: AIscendTheme.Spacing.small)
+    ]
+
+    var body: some View {
+        ResultsAuroraPanel(intensity: .standard, cornerRadius: 26) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                Text("What changes after unlock")
+                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+
+                LazyVGrid(columns: columns, spacing: AIscendTheme.Spacing.small) {
+                    comparisonTile(title: "Preview", detail: "Overall score, harmony read, and a light section sample.", symbol: "eye.fill", isHighlighted: false)
+                    comparisonTile(title: "Premium", detail: "Full placement, feature rows, explanations, and next moves.", symbol: "crown.fill", isHighlighted: true)
+                }
+            }
+        }
+    }
+
+    private func comparisonTile(title: String, detail: String, symbol: String, isHighlighted: Bool) -> some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(isHighlighted ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textSecondary)
+
+            Text(title)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+
+            Text(detail)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .frame(maxWidth: .infinity, minHeight: 138, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(isHighlighted ? AIscendTheme.Colors.accentGlow.opacity(0.12) : Color.white.opacity(0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(isHighlighted ? AIscendTheme.Colors.accentGlow.opacity(0.28) : Color.white.opacity(0.10), lineWidth: 1)
         )
     }
 }

@@ -15,8 +15,8 @@ struct EntryCelebrityPreferenceOnboardingPage: View {
 
     var body: some View {
         EntryOnboardingPageContainer(
-            title: "Which celebrity looks inspire you?",
-            subtitle: "Choose the references you like most. AIScend uses this to understand your taste, not to copy anyone.",
+            title: "Any reference style you like?",
+            subtitle: "Optional. Pick references you like, or skip this and let your scan guide the plan.",
             usesTypewriterSubtitle: false
         ) {
             VStack(spacing: 12) {
@@ -111,7 +111,7 @@ struct EntryCelebrityPreferenceOnboardingPage: View {
                 case .failure:
                     fallbackPortrait(for: preference)
                 case .empty:
-                    ProgressView()
+                    SwiftUI.ProgressView()
                         .tint(.white)
                 @unknown default:
                     fallbackPortrait(for: preference)

@@ -249,7 +249,8 @@ final class AIscendChatViewModel {
 
         if !canCreateNewThread {
             errorMessage = AIscendChatError.quotaExhausted.localizedDescription
-            isPremiumUpsellPresented = true
+            RetentionAnalyticsManager.shared.recordPremiumActionAttempted()
+            PaywallRouter.shared.present(placement: .aiCoachLimit)
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
             return
         }
@@ -280,6 +281,9 @@ final class AIscendChatViewModel {
                 userID: chatIdentity.userID,
                 filters: filters
             )
+            AnalyticsManager.log(.aiCoachMessageSent, parameters: [
+                "conversation_state": isCreatingNewThread ? "new" : "existing"
+            ])
 
             isAwaitingReply = false
 
@@ -310,6 +314,8 @@ final class AIscendChatViewModel {
             activate(savedThread, closeHistory: false)
 
             await refreshQuota(for: chatIdentity)
+            let referralViewModel = ReferralViewModel()
+            await referralViewModel.activateAfterFirstChatIfNeeded()
 
             do {
                 let refreshedThreads = try await repository.loadThreads(for: chatIdentity.email, userID: chatIdentity.userID)
@@ -340,7 +346,8 @@ final class AIscendChatViewModel {
     }
 
     func presentPremiumUpsell() {
-        isPremiumUpsellPresented = true
+        RetentionAnalyticsManager.shared.recordPremiumActionAttempted()
+        PaywallRouter.shared.present(placement: .aiCoachLimit)
     }
 
     func dismissPremiumUpsell() {
