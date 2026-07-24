@@ -6,8 +6,6 @@
 import SwiftUI
 
 struct ResultsAuroraPanel<Content: View>: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     enum Intensity: Equatable {
         case standard
         case hero
@@ -17,7 +15,6 @@ struct ResultsAuroraPanel<Content: View>: View {
     let intensity: Intensity
     let cornerRadius: CGFloat
     private let content: Content
-    @State private var glowIsAwake = false
 
     init(
         intensity: Intensity = .standard,
@@ -38,16 +35,6 @@ struct ResultsAuroraPanel<Content: View>: View {
             .overlay(shape.stroke(borderGradient, lineWidth: 1))
             .shadow(color: Color.black.opacity(shadowOpacity), radius: shadowRadius, x: 0, y: 16)
             .shadow(color: glowColor, radius: glowRadius, x: 0, y: 0)
-            .onAppear {
-                guard !reduceMotion, intensity != .quiet else {
-                    glowIsAwake = true
-                    return
-                }
-
-                withAnimation(.easeInOut(duration: 6.8).repeatForever(autoreverses: true)) {
-                    glowIsAwake = true
-                }
-            }
     }
 
     private var shape: RoundedRectangle {
@@ -129,15 +116,15 @@ struct ResultsAuroraPanel<Content: View>: View {
             if intensity != .quiet {
                 Circle()
                     .fill(AIscendTheme.Colors.accentGlow.opacity(intensity == .hero ? 0.18 : 0.12))
-                    .frame(width: glowIsAwake ? 250 : 206, height: glowIsAwake ? 250 : 206)
-                    .blur(radius: glowIsAwake ? 38 : 30)
-                    .offset(x: glowIsAwake ? 124 : 150, y: glowIsAwake ? -126 : -150)
+                    .frame(width: 226, height: 226)
+                    .blur(radius: 32)
+                    .offset(x: 138, y: -138)
 
                 Circle()
                     .fill(Color(hex: "E858FF").opacity(intensity == .hero ? 0.09 : 0.055))
-                    .frame(width: glowIsAwake ? 190 : 154, height: glowIsAwake ? 190 : 154)
-                    .blur(radius: glowIsAwake ? 32 : 24)
-                    .offset(x: glowIsAwake ? -108 : -136, y: glowIsAwake ? 104 : 128)
+                    .frame(width: 172, height: 172)
+                    .blur(radius: 27)
+                    .offset(x: -120, y: 116)
             }
         }
     }

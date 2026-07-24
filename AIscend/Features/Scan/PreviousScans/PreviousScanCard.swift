@@ -17,7 +17,7 @@ struct PreviousScanCard: View {
     let onTap: () -> Void
 
     private var clampedScore: Double {
-        let score = record.overallScore
+        guard let score = record.overallScoreValue else { return 0 }
         guard score.isFinite else {
             return 0
         }
@@ -26,7 +26,7 @@ struct PreviousScanCard: View {
     }
 
     private var scoreText: String {
-        "\(Int(clampedScore.rounded()))"
+        record.overallScoreValue.map { "\(Int(min(max($0, 0), 100).rounded()))" } ?? "—"
     }
 
     private var tierText: String {
@@ -41,6 +41,7 @@ struct PreviousScanCard: View {
         guard isUserPremium else {
             return nil
         }
+        guard record.overallScoreValue != nil else { return nil }
 
         let percentile = min(max(record.percentile, 1), 100)
         return "Top \(percentile)%"
@@ -359,7 +360,6 @@ private struct PreviousScanCardPhotoTile: View {
         .frame(maxWidth: .infinity)
         .aspectRatio(ScanPhotoLayout.portraitAspectRatio, contentMode: .fit)
         .clipShape(tileShape)
-        .overlay(tileShape.stroke(Color.white.opacity(0.10), lineWidth: 1))
         .shadow(color: Color.black.opacity(0.24), radius: 16, x: 0, y: 10)
     }
 
@@ -371,7 +371,7 @@ private struct PreviousScanCardPhotoTile: View {
                 localURL: source.localURL,
                 remoteURL: source.remoteURL,
                 maxPixelDimension: 700,
-                contentMode: .fit
+                contentMode: .fill
             ) {
                 tilePlaceholder
             }
@@ -389,7 +389,7 @@ private struct PreviousScanCardPhotoTile: View {
             case .success(let image):
                 image
                     .resizable()
-                    .scaledToFit()
+                    .scaledToFill()
             case .empty:
                 tilePlaceholder
                     .overlay(PreviousScanCardShimmer(cornerRadius: 24))

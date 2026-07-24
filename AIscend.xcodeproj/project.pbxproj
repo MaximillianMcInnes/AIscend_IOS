@@ -13,8 +13,10 @@
 		82C0A1012F86000100B0974B /* FirebaseFirestore in Frameworks */ = {isa = PBXBuildFile; productRef = 82C0A1022F86000100B0974B /* FirebaseFirestore */; };
 		82C0A1062F86012100B0974B /* FirebaseStorage in Frameworks */ = {isa = PBXBuildFile; productRef = 82C0A1072F86012100B0974B /* FirebaseStorage */; };
 		82C0A1082F86012200B0974B /* FirebaseAnalytics in Frameworks */ = {isa = PBXBuildFile; productRef = 82C0A1092F86012200B0974B /* FirebaseAnalytics */; };
-		CD69D3012FC0200100B89683 /* FirebaseRemoteConfig in Frameworks */ = {isa = PBXBuildFile; productRef = CD69D3022FC0200100B89683 /* FirebaseRemoteConfig */; };
+		82C0A10A2F86012300B0974B /* FirebaseAppCheck in Frameworks */ = {isa = PBXBuildFile; productRef = 82C0A10B2F86012300B0974B /* FirebaseAppCheck */; };
+		CD41861D2FC71DB900A74378 /* AIscend: AI Face & Glow Up.storekit in Resources */ = {isa = PBXBuildFile; fileRef = CD41861C2FC71DB900A74378 /* AIscend: AI Face & Glow Up.storekit */; };
 		CD69CD6F2FB75B0700B89683 /* StoreKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CD69CD6E2FB75B0700B89683 /* StoreKit.framework */; };
+		CD69D3012FC0200100B89683 /* FirebaseRemoteConfig in Frameworks */ = {isa = PBXBuildFile; productRef = CD69D3022FC0200100B89683 /* FirebaseRemoteConfig */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -40,6 +42,7 @@
 		82B6F7512F85246200B0974B /* AIscendUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AIscendUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		82C0A1102FAB000100B0974B /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		82C0A1112FAB000100B0974B /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+		CD41861C2FC71DB900A74378 /* AIscend: AI Face & Glow Up.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = "AIscend: AI Face & Glow Up.storekit"; sourceTree = "<group>"; };
 		CD69CD6E2FB75B0700B89683 /* StoreKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = StoreKit.framework; path = System/Library/Frameworks/StoreKit.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
@@ -86,6 +89,7 @@
 				82C0A1012F86000100B0974B /* FirebaseFirestore in Frameworks */,
 				82C0A1062F86012100B0974B /* FirebaseStorage in Frameworks */,
 				82C0A1082F86012200B0974B /* FirebaseAnalytics in Frameworks */,
+				82C0A10A2F86012300B0974B /* FirebaseAppCheck in Frameworks */,
 				CD69D3012FC0200100B89683 /* FirebaseRemoteConfig in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -110,6 +114,7 @@
 		82B6F72E2F85246100B0974B = {
 			isa = PBXGroup;
 			children = (
+				CD41861C2FC71DB900A74378 /* AIscend: AI Face & Glow Up.storekit */,
 				82C0A1122FAB000100B0974B /* Config */,
 				82B6F7392F85246100B0974B /* AIscend */,
 				82B6F74A2F85246200B0974B /* AIscendTests */,
@@ -174,6 +179,7 @@
 				82C0A1022F86000100B0974B /* FirebaseFirestore */,
 				82C0A1072F86012100B0974B /* FirebaseStorage */,
 				82C0A1092F86012200B0974B /* FirebaseAnalytics */,
+				82C0A10B2F86012300B0974B /* FirebaseAppCheck */,
 				CD69D3022FC0200100B89683 /* FirebaseRemoteConfig */,
 			);
 			productName = AIscend;
@@ -279,6 +285,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				CD41861D2FC71DB900A74378 /* AIscend: AI Face & Glow Up.storekit in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -418,7 +425,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = Y62MKRS69V;
+				DEVELOPMENT_TEAM = XG4ZNJKHN3;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -486,7 +493,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = Y62MKRS69V;
+				DEVELOPMENT_TEAM = XG4ZNJKHN3;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -521,7 +528,7 @@
 				CODE_SIGN_ENTITLEMENTS = AIscend/Resources/Configuration/AIscend.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 1.1.1;
 				DEVELOPMENT_ASSET_PATHS = "\"AIscend/Resources/Preview Content\"";
 				DEVELOPMENT_TEAM = XG4ZNJKHN3;
 				ENABLE_PREVIEWS = YES;
@@ -531,6 +538,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = AIscend;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
 				INFOPLIST_KEY_NSCameraUsageDescription = "AIscend uses the camera so you can capture daily photos and scan images inside the app.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "AIscend uses the microphone only when you choose to record a voice sample for on-device training analysis.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "AIScend saves premium share cards to your photo library when you choose Save Image.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "AIscend uses your photo library so you can choose daily photos and scan images, and save premium share cards.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -543,7 +551,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1;
+				MARKETING_VERSION = 1.1.1;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -552,6 +560,10 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE = "";
 				PROVISIONING_PROFILE_SPECIFIER = "";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -567,7 +579,7 @@
 				CODE_SIGN_ENTITLEMENTS = AIscend/Resources/Configuration/AIscend.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 1.1.1;
 				DEVELOPMENT_ASSET_PATHS = "\"AIscend/Resources/Preview Content\"";
 				DEVELOPMENT_TEAM = XG4ZNJKHN3;
 				ENABLE_PREVIEWS = YES;
@@ -577,6 +589,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = AIscend;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
 				INFOPLIST_KEY_NSCameraUsageDescription = "AIscend uses the camera so you can capture daily photos and scan images inside the app.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "AIscend uses the microphone only when you choose to record a voice sample for on-device training analysis.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "AIScend saves premium share cards to your photo library when you choose Save Image.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "AIscend uses your photo library so you can choose daily photos and scan images, and save premium share cards.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
@@ -589,7 +602,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1;
+				MARKETING_VERSION = 1.1.1;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -598,6 +611,10 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE = "";
 				PROVISIONING_PROFILE_SPECIFIER = "";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
@@ -774,6 +791,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 82B6F7662F85300000B0974B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseAnalytics;
+		};
+		82C0A10B2F86012300B0974B /* FirebaseAppCheck */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 82B6F7662F85300000B0974B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
+			productName = FirebaseAppCheck;
 		};
 		CD69D3022FC0200100B89683 /* FirebaseRemoteConfig */ = {
 			isa = XCSwiftPackageProductDependency;

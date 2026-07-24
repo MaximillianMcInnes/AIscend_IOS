@@ -51,30 +51,6 @@ struct DashboardScanTrendModel {
         return latestScanDate >= threshold
     }
 
-    static func fallback(from snapshot: DashboardSnapshot) -> DashboardScanTrendModel {
-        let actualPoints = snapshot.trendPoints.map {
-            DashboardScanTrendPoint(label: $0.label, actual: $0.score, predicted: nil)
-        }
-        let latestScore = Double(snapshot.score)
-        let target = min(98, latestScore + max(8, snapshot.delta * 2.15))
-        let forecastLabels = ["+1m", "+2m", "+3m", "+4m", "+5m", "+6m"]
-        let forecastPoints = forecastLabels.enumerated().map { index, label in
-            let progress = Double(index + 1) / Double(forecastLabels.count)
-            let eased = 1 - pow(1 - progress, 1.82)
-            return DashboardScanTrendPoint(
-                label: label,
-                actual: nil,
-                predicted: latestScore + (target - latestScore) * eased
-            )
-        }
-
-        return DashboardScanTrendModel(
-            points: actualPoints + forecastPoints,
-            scanCount: snapshot.scans.count,
-            latestScore: latestScore,
-            latestScanDate: nil
-        )
-    }
 }
 
 enum DashboardScanTrendPhase {
@@ -484,8 +460,8 @@ struct ChartSection: View {
         return nil
     }
 
-    private var chartModel: DashboardScanTrendModel {
-        liveTrendModel ?? .fallback(from: snapshot)
+    private var chartModel: DashboardScanTrendModel? {
+        liveTrendModel
     }
 
     private var isLoading: Bool {
@@ -501,9 +477,9 @@ struct ChartSection: View {
 
         switch selectedRange {
         case .monthly:
-            points = monthlyPoints(from: chartModel.points)
+            points = chartModel.map { monthlyPoints(from: $0.points) } ?? []
         case .yearly:
-            points = yearlyPoints(from: chartModel.points)
+            points = chartModel.map { yearlyPoints(from: $0.points) } ?? []
         }
 
         return points.enumerated().map { index, point in
@@ -511,34 +487,41 @@ struct ChartSection: View {
         }
     }
 
+    private var finiteDisplayedPoints: [DashboardTrendPlotPoint] {
+        displayedPoints.filter { plotPoint in
+            let values = [plotPoint.point.actual, plotPoint.point.predicted].compactMap { $0 }
+            return values.contains { $0.isFinite }
+        }
+    }
+
     private var displayedHighlight: DashboardTrendPlotPoint {
-        displayedPoints.last(where: { $0.point.actual != nil })
-            ?? displayedPoints.first(where: { $0.point.predicted != nil })
+        finiteDisplayedPoints.last(where: { $0.point.actual?.isFinite == true })
+            ?? finiteDisplayedPoints.first(where: { $0.point.predicted?.isFinite == true })
             ?? DashboardTrendPlotPoint(
                 index: 0,
-                point: DashboardScanTrendPoint(label: "Now", actual: Double(snapshot.score), predicted: nil)
+                point: DashboardScanTrendPoint(label: "Scan", actual: nil, predicted: nil)
             )
     }
 
     private var displayedPredictedScore: Double {
-        displayedPoints.last(where: { $0.point.predicted != nil })?.point.predicted
+        finiteDisplayedPoints.last(where: { $0.point.predicted?.isFinite == true })?.point.predicted
             ?? displayedHighlight.score
     }
 
     private var minTrendValue: Double {
-        let values = displayedPoints.flatMap { [$0.point.actual, $0.point.predicted].compactMap { $0 } }
-        return max((values.min() ?? Double(snapshot.score)) - 4, 0)
+        let values = finiteDisplayedPoints.flatMap { [$0.point.actual, $0.point.predicted].compactMap { $0 }.filter { $0.isFinite } }
+        return max((values.min() ?? 0) - 4, 0)
     }
 
     private var maxTrendValue: Double {
-        let values = displayedPoints.flatMap { [$0.point.actual, $0.point.predicted].compactMap { $0 } }
-        return values.max() ?? Double(snapshot.score)
+        let values = finiteDisplayedPoints.flatMap { [$0.point.actual, $0.point.predicted].compactMap { $0 }.filter { $0.isFinite } }
+        return max(values.max() ?? 1, minTrendValue + 1)
     }
 
     var body: some View {
         if isLoading {
             ChartSectionSkeleton()
-        } else if case .empty = trendPhase {
+        } else if liveTrendModel == nil {
             ChartSectionEmptyState(onOpenScan: onOpenScan)
         } else {
             chartCard
@@ -549,7 +532,7 @@ struct ChartSection: View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                    Text(liveTrendModel == nil ? "Score / cycle" : "\(chartModel.scanCount) scans tracked")
+                    Text("\(chartModel?.scanCount ?? 0) scans tracked")
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
 
                     Text("Scan trajectory")
@@ -581,14 +564,14 @@ struct ChartSection: View {
             }
 
             Chart {
-                ForEach(displayedPoints) { plotPoint in
-                    if let actual = plotPoint.point.actual {
+                ForEach(finiteDisplayedPoints) { plotPoint in
+                    if let actual = plotPoint.point.actual, actual.isFinite {
                         AreaMark(
                             x: .value("Period", plotPoint.index),
                             yStart: .value("Baseline", minTrendValue),
                             yEnd: .value("Score", actual)
                         )
-                        .interpolationMethod(.catmullRom)
+                        .interpolationMethod(.monotone)
                         .foregroundStyle(
                             LinearGradient(
                                 colors: [
@@ -602,27 +585,27 @@ struct ChartSection: View {
                     }
                 }
 
-                ForEach(displayedPoints) { plotPoint in
-                    if let actual = plotPoint.point.actual {
+                ForEach(finiteDisplayedPoints) { plotPoint in
+                    if let actual = plotPoint.point.actual, actual.isFinite {
                         LineMark(
                             x: .value("Period", plotPoint.index),
                             y: .value("Score", actual),
                             series: .value("Series", "Actual")
                         )
-                        .interpolationMethod(.catmullRom)
+                        .interpolationMethod(.monotone)
                         .foregroundStyle(AIscendTheme.Colors.accentGlow)
                         .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
                     }
                 }
 
-                ForEach(displayedPoints) { plotPoint in
-                    if let predicted = plotPoint.point.predicted {
+                ForEach(finiteDisplayedPoints) { plotPoint in
+                    if let predicted = plotPoint.point.predicted, predicted.isFinite {
                         LineMark(
                             x: .value("Period", plotPoint.index),
                             y: .value("Forecast", predicted),
                             series: .value("Series", "Forecast")
                         )
-                        .interpolationMethod(.catmullRom)
+                        .interpolationMethod(.monotone)
                         .foregroundStyle(AIscendTheme.Colors.accentPrimary.opacity(0.62))
                         .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [8, 7]))
                     }

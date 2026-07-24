@@ -7,6 +7,7 @@ import SwiftUI
 
 struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
 
     let title: String
     let subtitle: String
@@ -18,6 +19,7 @@ struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: V
     private let topRight: TopRight
     private let bottomCTA: BottomCTA
     private let content: Content
+    @State private var headerAppeared = false
     @State private var contentAppeared = false
 
     init(
@@ -56,10 +58,11 @@ struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: V
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: geometry.size.height < 720 ? AIscendTheme.Spacing.large : AIscendTheme.Spacing.xLarge) {
                         header
+                            .opacity(voiceOverEnabled || headerAppeared ? 1 : 0)
+                            .offset(y: reduceMotion || voiceOverEnabled ? 0 : (headerAppeared ? 0 : 10))
                         content
-                            .opacity(contentAppeared ? 1 : 0)
-                            .offset(y: reduceMotion ? 0 : (contentAppeared ? 0 : 16))
-                            .scaleEffect(reduceMotion ? 1 : (contentAppeared ? 1 : 0.985), anchor: .top)
+                            .opacity(voiceOverEnabled || contentAppeared ? 1 : 0)
+                            .offset(y: reduceMotion || voiceOverEnabled ? 0 : (contentAppeared ? 0 : 16))
                     }
                     .frame(maxWidth: maxContentWidth, alignment: .topLeading)
                     .frame(maxWidth: .infinity, alignment: .center)
@@ -73,16 +76,24 @@ struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: V
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if showsBottomCTA {
                 bottomBar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
         .onAppear {
-            if reduceMotion {
+            guard !headerAppeared || !contentAppeared else { return }
+            guard !voiceOverEnabled else {
+                headerAppeared = true
                 contentAppeared = true
-            } else {
-                withAnimation(.easeOut(duration: 0.48)) {
-                    contentAppeared = true
-                }
+                return
+            }
+            withAnimation(ResultsMotion.animation(ResultsMotion.cardEntrance, reduceMotion: reduceMotion)) {
+                headerAppeared = true
+            }
+            withAnimation(
+                ResultsMotion.animation(ResultsMotion.cardEntrance, reduceMotion: reduceMotion)
+                    .delay(reduceMotion ? 0 : ResultsMotion.staggerInterval)
+            ) {
+                contentAppeared = true
             }
         }
     }
@@ -149,9 +160,6 @@ struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: V
 }
 
 private struct ResultsFullscreenBackground: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var auraIsDrifting = false
-
     var body: some View {
         ZStack {
             LinearGradient(
@@ -174,8 +182,8 @@ private struct ResultsFullscreenBackground: View {
                 startRadius: 12,
                 endRadius: 390
             )
-            .scaleEffect(auraIsDrifting ? 1.10 : 0.94)
-            .offset(x: auraIsDrifting ? 124 : 164, y: auraIsDrifting ? -146 : -184)
+            .scaleEffect(1.02)
+            .offset(x: 142, y: -164)
 
             RadialGradient(
                 colors: [
@@ -186,8 +194,8 @@ private struct ResultsFullscreenBackground: View {
                 startRadius: 0,
                 endRadius: 320
             )
-            .scaleEffect(auraIsDrifting ? 1.12 : 0.92)
-            .offset(x: auraIsDrifting ? -142 : -184, y: auraIsDrifting ? -88 : -124)
+            .scaleEffect(1.01)
+            .offset(x: -160, y: -106)
 
             RadialGradient(
                 colors: [
@@ -198,7 +206,7 @@ private struct ResultsFullscreenBackground: View {
                 startRadius: 20,
                 endRadius: 360
             )
-            .offset(x: auraIsDrifting ? 130 : 170, y: auraIsDrifting ? 180 : 230)
+            .offset(x: 150, y: 205)
 
             LinearGradient(
                 colors: [
@@ -210,16 +218,6 @@ private struct ResultsFullscreenBackground: View {
             )
         }
         .ignoresSafeArea()
-        .onAppear {
-            guard !reduceMotion else {
-                auraIsDrifting = true
-                return
-            }
-
-            withAnimation(.easeInOut(duration: 8.2).repeatForever(autoreverses: true)) {
-                auraIsDrifting = true
-            }
-        }
     }
 }
 

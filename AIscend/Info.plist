@@ -12,6 +12,8 @@
 	<string>$(RAG_BASE_URL)</string>
 	<key>AISCEND_API_BASE_URL</key>
 	<string>$(AISCEND_API_BASE_URL)</string>
+	<key>AISCEND_BEST_VERSION_API_URL</key>
+	<string>$(AISCEND_BEST_VERSION_API_URL)</string>
 	<key>AISCEND_CHATBOT_API_URL</key>
 	<string>$(AISCEND_CHATBOT_API_URL)</string>
 	<key>AISCEND_RAG_BASE_URL</key>

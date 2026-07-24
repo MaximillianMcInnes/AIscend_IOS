@@ -73,49 +73,49 @@ final class ScanResultsViewModel: ObservableObject {
         }
 
         return [
-            ResultsMetricCardModel(
+            result.overallScoreValue.map { value in ResultsMetricCardModel(
                 title: "Overall",
-                value: scoreText(result.overallScore),
+                value: scoreText(value),
                 detail: result.tierTitle,
                 symbol: "sparkles.rectangle.stack.fill",
                 accent: .sky
-            ),
-            ResultsMetricCardModel(
+            ) },
+            result.potentialScoreValue.map { value in ResultsMetricCardModel(
                 title: "Potential",
-                value: scoreText(result.potentialScore),
+                value: scoreText(value),
                 detail: "Visible upside",
                 symbol: "arrow.up.right",
                 accent: .dawn
-            ),
-            ResultsMetricCardModel(
+            ) },
+            result.payload.result.scores.eyes.map { value in ResultsMetricCardModel(
                 title: "Eyes",
-                value: scoreText(result.payload.scores.eyes ?? result.overallScore - 3),
+                value: scoreText(value),
                 detail: "Upper-face read",
                 symbol: "eye.fill",
                 accent: .mint
-            ),
-            ResultsMetricCardModel(
+            ) },
+            result.payload.result.scores.jaw.map { value in ResultsMetricCardModel(
                 title: "Jaw",
-                value: scoreText(result.payload.scores.jaw ?? result.overallScore - 1),
+                value: scoreText(value),
                 detail: "Lower-third strength",
                 symbol: "triangle.bottomhalf.filled",
                 accent: .sky
-            ),
-            ResultsMetricCardModel(
+            ) },
+            result.payload.result.scores.sideProfile.map { value in ResultsMetricCardModel(
                 title: "Side profile",
-                value: scoreText(result.payload.scores.side ?? result.overallScore - 2),
+                value: scoreText(value),
                 detail: "Profile balance",
                 symbol: "person.crop.rectangle.stack.fill",
                 accent: .mint
-            ),
-            ResultsMetricCardModel(
+            ) },
+            result.payload.result.scores.skin.map { value in ResultsMetricCardModel(
                 title: "Skin",
-                value: scoreText(result.payload.scores.skin ?? result.overallScore - 4),
+                value: scoreText(value),
                 detail: "Surface quality",
                 symbol: "drop.fill",
                 accent: .dawn
-            )
-        ]
+            ) }
+        ].compactMap { $0 }
     }
 
     func configureAccess(isUserPremium: Bool) {
@@ -255,7 +255,12 @@ final class ScanResultsViewModel: ObservableObject {
 
         AIscendHaptics.softImpact()
 
-        withAnimation(.spring(response: 0.48, dampingFraction: 0.90)) {
+        withAnimation(
+            ResultsMotion.animation(
+                ResultsMotion.pageTransition.animation,
+                reduceMotion: UIAccessibility.isReduceMotionEnabled
+            )
+        ) {
             currentPageIndex += 1
         }
     }
@@ -267,7 +272,12 @@ final class ScanResultsViewModel: ObservableObject {
 
         AIscendHaptics.lightTap()
 
-        withAnimation(.spring(response: 0.48, dampingFraction: 0.90)) {
+        withAnimation(
+            ResultsMotion.animation(
+                ResultsMotion.pageTransition.animation,
+                reduceMotion: UIAccessibility.isReduceMotionEnabled
+            )
+        ) {
             currentPageIndex = index
         }
     }
@@ -286,6 +296,8 @@ final class ScanResultsViewModel: ObservableObject {
             "The read is in"
         case .placement:
             "Where you place"
+        case .facialScoring:
+            "Facial Scoring"
         case .harmony:
             "Harmony and facial balance"
         case .eyes:
@@ -296,6 +308,8 @@ final class ScanResultsViewModel: ObservableObject {
             "Jaw and lower third"
         case .sideProfile:
             "Side profile read"
+        case .colourAnalysis:
+            "Colour analysis"
         case .premiumPush:
             "Unlock the full report"
         case .done:
@@ -313,6 +327,8 @@ final class ScanResultsViewModel: ObservableObject {
             return result.headline
         case .placement:
             return result.placementNarrative
+        case .facialScoring:
+            return "Landmark geometry and measured proportions are combined into separate computational scoring systems."
         case .harmony:
             return "AIScend is reading how the face holds together as a whole, not just how isolated features score."
         case .eyes:
@@ -325,6 +341,8 @@ final class ScanResultsViewModel: ObservableObject {
             return "Jawline structure changes how the full face reads. Premium goes deeper into leverage and visual payoff."
         case .sideProfile:
             return "The side profile often changes the total impression more than expected. This page isolates that angle cleanly."
+        case .colourAnalysis:
+            return "Observed skin, hair, eye, and brow colouring is organized into a practical image-based palette read."
         case .premiumPush:
             return "Move from preview mode into the complete report with jaw, skin, side profile detail, and deeper guidance."
         case .done:
@@ -342,42 +360,11 @@ final class ScanResultsViewModel: ObservableObject {
             return harmonyTraitsCache
         }
 
-        let rows: [ScanTraitRowModel]
-        if let matched = traits(
-            keywords: ["harmony", "symmetry", "balance", "proportion", "ratio", "alignment"],
-            in: combinedFrontProfile()
-        ), !matched.isEmpty {
-            rows = Array(matched.prefix(4))
-            harmonyTraitsCache = rows
-            return rows
-        }
-
         guard let result else {
             return []
         }
 
-        rows = [
-            trait(
-                label: "Overall symmetry",
-                value: qualitativeLabel(for: result.overallScore - 1),
-                explanation: "The face reads composed when the major planes stay orderly relative to each other."
-            ),
-            trait(
-                label: "Feature balance",
-                value: qualitativeLabel(for: result.overallScore),
-                explanation: "The strongest global improvement now comes from keeping each feature working in the same direction."
-            ),
-            trait(
-                label: "Lower-third composition",
-                value: qualitativeLabel(for: result.payload.scores.jaw ?? result.overallScore - 2),
-                explanation: "The lower third has enough structure to keep the read masculine without feeling forced."
-            ),
-            trait(
-                label: "Presentation coherence",
-                value: qualitativeLabel(for: result.potentialScore),
-                explanation: "The scan suggests the total impression responds well to disciplined routine and cleaner captures."
-            )
-        ]
+        let rows = Array(normalizedTraits(for: .harmony, result: result).prefix(4))
         harmonyTraitsCache = rows
         return rows
     }
@@ -391,52 +378,18 @@ final class ScanResultsViewModel: ObservableObject {
             return []
         }
 
-        let baseTraits: [ScanTraitRowModel]
-
+        let category: ScanMetricCategory?
         switch page {
-        case .eyes:
-            baseTraits = traits(
-                keywords: ["eye", "brow", "canthal", "orbital", "eyelid"],
-                in: combinedFrontProfile()
-            ) ?? fallbackTraits(for: .eyes, result: result)
-        case .lips:
-            baseTraits = traits(
-                keywords: ["lip", "mouth", "philtrum", "smile"],
-                in: combinedFrontProfile()
-            ) ?? fallbackTraits(for: .lips, result: result)
-        case .jaw:
-            baseTraits = traits(
-                keywords: ["jaw", "chin", "mandible", "lower"],
-                in: combinedFrontProfile()
-            ) ?? fallbackTraits(for: .jaw, result: result)
-        case .sideProfile:
-            baseTraits = traits(
-                keywords: ["side", "profile", "nose", "projection", "convexity", "chin"],
-                in: combinedSideProfile()
-            ) ?? fallbackTraits(for: .sideProfile, result: result)
-        default:
-            baseTraits = []
+        case .eyes: category = .eyes
+        case .lips: category = .lips
+        case .jaw: category = .jaw
+        case .sideProfile: category = .sideProfile
+        default: category = nil
         }
+        let baseTraits = category.map { normalizedTraits(for: $0, result: result) } ?? []
 
-        guard page == .eyes, !isPremium else {
-            sectionTraitsCache[page] = baseTraits
-            return baseTraits
-        }
-
-        let descriptiveTraits = baseTraits.filter { !isSensitiveEyeMetric($0) }
-        let unlocked = Array(descriptiveTraits.prefix(3)).map {
-            ScanTraitRowModel(
-                id: $0.id,
-                label: $0.label,
-                value: "Insight",
-                explanation: sanitizeDescriptiveText($0.explanation),
-                locked: false
-            )
-        }
-
-        let rows = unlocked.isEmpty ? fallbackDescriptiveEyeTraits() : unlocked
-        sectionTraitsCache[page] = rows
-        return rows
+        sectionTraitsCache[page] = baseTraits
+        return baseTraits
     }
 
     func photoURL(for sideProfile: Bool) -> URL? {
@@ -465,6 +418,8 @@ final class ScanResultsViewModel: ObservableObject {
             return .scanResult(from: result, identityLine: shareIdentityLine)
         case .placement:
             return .placement(from: result, identityLine: shareIdentityLine)
+        case .facialScoring:
+            return .scanResult(from: result, identityLine: shareIdentityLine)
         case .eyes, .lips, .jaw, .sideProfile:
             guard let highlight = sectionTraits(for: page).first(where: { !$0.locked }) else {
                 return nil
@@ -473,6 +428,21 @@ final class ScanResultsViewModel: ObservableObject {
             return .traitHighlight(
                 sectionTitle: title(for: page),
                 trait: highlight,
+                record: result,
+                identityLine: shareIdentityLine
+            )
+        case .colourAnalysis:
+            guard let highlight = result.payload.result.colouring.metrics.first else { return nil }
+            let trait = ScanTraitRowModel(
+                id: highlight.id,
+                label: highlight.displayName,
+                value: highlight.formattedValue,
+                explanation: "An image-based colour characteristic from this scan.",
+                locked: false
+            )
+            return .traitHighlight(
+                sectionTitle: title(for: page),
+                trait: trait,
                 record: result,
                 identityLine: shareIdentityLine
             )
@@ -496,111 +466,49 @@ final class ScanResultsViewModel: ObservableObject {
         ScanJSONValue.formatted(number: value.rounded())
     }
 
-    func qualitativeLabel(for value: Double) -> String {
-        switch value {
-        case ..<62:
-            "Developing"
-        case ..<72:
-            "Balanced"
-        case ..<82:
-            "Strong"
-        default:
-            "Elite"
-        }
-    }
-
-    func trait(label: String, value: String, explanation: String, locked: Bool = false) -> ScanTraitRowModel {
-        ScanTraitRowModel(
-            id: label.lowercased().replacingOccurrences(of: " ", with: "-"),
-            label: label,
-            value: value,
-            explanation: explanation,
-            locked: locked
-        )
-    }
-
-    func traits(
-        keywords: [String],
-        in source: [String: ScanJSONValue]
-    ) -> [ScanTraitRowModel]? {
-        let flattened = flatten(source)
-        let matches = flattened
-            .filter { item in
-                let lowered = item.key.lowercased()
-                return keywords.contains(where: { lowered.contains($0) })
-            }
-            .compactMap { makeTraitRow(key: $0.key, value: $0.value) }
-
-        guard !matches.isEmpty else {
-            return nil
-        }
-
-        return deduplicated(matches)
-    }
-
-    func fallbackTraits(
-        for page: ScanResultsPageID,
+    private func normalizedTraits(
+        for category: ScanMetricCategory,
         result: PersistedScanRecord
     ) -> [ScanTraitRowModel] {
-        switch page {
+        descriptiveMetrics(for: category, in: result.payload.result).map { metric in
+            let explanation = metric.unsupportedReason
+                ?? metric.interpretation
+                ?? metric.details.first?.interpretation
+                ?? "This value comes directly from the normalized scan analysis."
+            return ScanTraitRowModel(
+                id: metric.id,
+                label: metric.displayName,
+                value: metric.formattedValue,
+                explanation: explanation,
+                locked: false
+            )
+        }
+    }
+
+    private func descriptiveMetrics(
+        for category: ScanMetricCategory,
+        in result: ScanResult
+    ) -> [NormalizedScanMetric] {
+        let additionalFrontMetrics = result.frontProfile.additionalSections
+            .keys
+            .sorted()
+            .flatMap { result.frontProfile.additionalSections[$0] ?? [] }
+            .filter { $0.category == category }
+
+        switch category {
+        case .harmony:
+            return result.frontProfile.face + additionalFrontMetrics
         case .eyes:
-            return [
-                trait(label: "Eye spacing", value: qualitativeLabel(for: result.payload.scores.eyes ?? result.overallScore - 3), explanation: "Spacing is one of the main variables that shapes how calm or intense the face reads."),
-                trait(label: "Brow frame", value: qualitativeLabel(for: result.payload.scores.eyes ?? result.overallScore - 1), explanation: "The brow line influences eye presence more than most users expect."),
-                trait(label: "Upper lid exposure", value: qualitativeLabel(for: result.overallScore - 2), explanation: "Cleaner upper-lid support helps the eyes read more awake and more composed."),
-                trait(label: "Canthal tilt", value: qualitativeLabel(for: result.overallScore - 1), explanation: "Tilt influences how sharp and energised the eyes feel at first glance."),
-                trait(label: "Orbital support", value: qualitativeLabel(for: result.potentialScore - 4), explanation: "Orbital structure affects how stable and rested the eye area appears.")
-            ]
+            return result.frontProfile.eyes + additionalFrontMetrics
         case .lips:
-            return [
-                trait(label: "Lip balance", value: qualitativeLabel(for: result.overallScore - 1), explanation: "Balanced lip proportion keeps the centre face looking composed."),
-                trait(label: "Upper lip definition", value: qualitativeLabel(for: result.payload.scores.skin ?? result.overallScore - 4), explanation: "Definition can be lifted through hydration, skin quality, and better contrast."),
-                trait(label: "Mouth width", value: qualitativeLabel(for: result.overallScore - 2), explanation: "Width changes how grounded the lower half of the face feels."),
-                trait(label: "Philtrum read", value: qualitativeLabel(for: result.potentialScore - 5), explanation: "The philtrum subtly shapes balance through the centre face.")
-            ]
+            return result.frontProfile.lips + additionalFrontMetrics
         case .jaw:
-            return [
-                trait(label: "Jaw definition", value: qualitativeLabel(for: result.payload.scores.jaw ?? result.overallScore), explanation: "This is one of the strongest masculine-read levers in the scan."),
-                trait(label: "Chin support", value: qualitativeLabel(for: result.payload.scores.jaw ?? result.overallScore - 2), explanation: "Chin support determines how complete the lower third feels."),
-                trait(label: "Lower-third balance", value: qualitativeLabel(for: result.payload.scores.jaw ?? result.overallScore - 1), explanation: "A stable lower third helps the whole face read cleaner."),
-                trait(label: "Mandible sharpness", value: qualitativeLabel(for: result.potentialScore - 2), explanation: "Sharper angles usually amplify presence when paired with clean body composition.")
-            ]
+            return result.frontProfile.jawArea + additionalFrontMetrics + result.classifications
         case .sideProfile:
-            return [
-                trait(label: "Nasal profile", value: qualitativeLabel(for: result.payload.scores.side ?? result.overallScore - 2), explanation: "Profile harmony depends on nose, chin, and neck line reading together."),
-                trait(label: "Chin projection", value: qualitativeLabel(for: result.payload.scores.side ?? result.overallScore - 1), explanation: "Projection controls how supported the profile line feels."),
-                trait(label: "Facial convexity", value: qualitativeLabel(for: result.potentialScore - 3), explanation: "Convexity changes whether the profile reads calm, balanced, or over-pronounced."),
-                trait(label: "Posture line", value: qualitativeLabel(for: result.overallScore), explanation: "The profile often improves more from posture and capture discipline than from anything else.")
-            ]
+            return result.sideProfile.allMetrics
         default:
             return []
         }
-    }
-
-    func combinedFrontProfile() -> [String: ScanJSONValue] {
-        result?.payload.frontProfile ?? [:]
-    }
-
-    func lipsProfile() -> [String: ScanJSONValue] {
-        combinedFrontProfile()["lips"]?.objectValue ?? [:]
-    }
-
-    func combinedSideProfile() -> [String: ScanJSONValue] {
-        result?.payload.sideProfile ?? [:]
-    }
-
-    func harmonyProfile() -> [String: ScanJSONValue] {
-        var profile = combinedSideProfile().merging(combinedFrontProfile()) { _, front in front }
-
-        if let ratios = result?.payload.raw["ratios"]?.objectValue {
-            profile["ratios"] = .object(ratios)
-
-            for (key, value) in ratios {
-                profile[key] = value
-            }
-        }
-
-        return profile
     }
 
     private func resetDerivedCaches() {
@@ -608,108 +516,6 @@ final class ScanResultsViewModel: ObservableObject {
         // Cache the flattened payload rows per result so body updates avoid repeated JSON walking.
         harmonyTraitsCache = nil
         sectionTraitsCache.removeAll(keepingCapacity: true)
-    }
-
-    func flatten(
-        _ values: [String: ScanJSONValue],
-        prefix: String = ""
-    ) -> [(key: String, value: ScanJSONValue)] {
-        values.flatMap { key, value in
-            let composedKey = prefix.isEmpty ? key : "\(prefix).\(key)"
-
-            if let object = value.objectValue {
-                return flatten(object, prefix: composedKey)
-            }
-
-            return [(key: composedKey, value: value)]
-        }
-    }
-
-    func makeTraitRow(key: String, value: ScanJSONValue) -> ScanTraitRowModel? {
-        let normalizedLabel = PersistedScanRecord.normalizedLabel(
-            for: key.components(separatedBy: ".").last ?? key
-        )
-        let displayValue = value.displayString ?? qualitativeLabel(for: (result?.overallScore ?? 72) - 1)
-
-        let explanation: String
-        if let object = value.objectValue {
-            explanation = object["description"]?.stringValue
-                ?? object["why"]?.stringValue
-                ?? object["notes"]?.stringValue
-                ?? "AIScend is reading this feature as part of the wider facial presentation, not in isolation."
-        } else {
-            explanation = "AIScend is reading this feature as part of the wider facial presentation, not in isolation."
-        }
-
-        return trait(label: normalizedLabel, value: displayValue, explanation: explanation)
-    }
-
-    private func sanitizeDescriptiveText(_ value: String) -> String {
-        var sanitized = value.replacingOccurrences(
-            of: #"(?i)\b(top\s*)?\d+(\.\d+)?\s*(%|percentile|/100)\b"#,
-            with: "the premium range",
-            options: .regularExpression
-        )
-        sanitized = sanitized.replacingOccurrences(
-            of: #"(?i)\b\d+(\.\d+)?\s*(ratio|score|degrees?)\b"#,
-            with: "the measured read",
-            options: .regularExpression
-        )
-        return sanitized.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-            ?? "The eye area has readable structure. Premium unlocks the numeric scoring and deeper geometry."
-    }
-
-    private func isSensitiveEyeMetric(_ row: ScanTraitRowModel) -> Bool {
-        let text = (row.id + " " + row.label + " " + row.value).lowercased()
-        let sensitiveTerms = [
-            "score",
-            "percentile",
-            "ratio",
-            "geometry",
-            "angle",
-            "degree",
-            "tilt",
-            "canthal",
-            "distance",
-            "width",
-            "orbital"
-        ]
-
-        return sensitiveTerms.contains { text.contains($0) }
-            || text.range(of: #"\d"#, options: .regularExpression) != nil
-    }
-
-    private func fallbackDescriptiveEyeTraits() -> [ScanTraitRowModel] {
-        [
-            trait(
-                label: "Eye area read",
-                value: "Insight",
-                explanation: "The upper-face frame is one of the clearest first-impression signals in this scan."
-            ),
-            trait(
-                label: "Brow frame",
-                value: "Insight",
-                explanation: "Brows shape the eye area and can change how focused, rested, and composed the face reads."
-            ),
-            trait(
-                label: "Expression balance",
-                value: "Insight",
-                explanation: "The scan is reading how the eyes sit inside the wider facial balance without exposing premium geometry."
-            )
-        ]
-    }
-
-    func deduplicated(_ rows: [ScanTraitRowModel]) -> [ScanTraitRowModel] {
-        var seen = Set<String>()
-        var unique: [ScanTraitRowModel] = []
-
-        for row in rows {
-            if seen.insert(row.id).inserted {
-                unique.append(row)
-            }
-        }
-
-        return unique
     }
 
     private var completionArchiveTitle: String {
@@ -761,10 +567,4 @@ struct ResultsCompletionCardModel: Identifiable, Hashable {
     let detail: String
     let symbol: String
     let accent: RoutineAccent
-}
-
-private extension String {
-    var nilIfEmpty: String? {
-        isEmpty ? nil : self
-    }
 }

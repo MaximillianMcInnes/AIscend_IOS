@@ -15,6 +15,7 @@ struct FoodScannerView: View {
     @State private var selectedImage: UIImage?
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var showingCameraCapture = false
+    @State private var showingPhotoLibrary = false
     @State private var cameraAlert: FoodScannerCameraAlert?
     @State private var phase: FoodScannerPhase = .idle
     @State private var scanProgress = 0.0
@@ -74,6 +75,11 @@ struct FoodScannerView: View {
             guard let newItem else { return }
             Task { await importPhoto(from: newItem) }
         }
+        .photosPicker(
+            isPresented: $showingPhotoLibrary,
+            selection: $selectedPhotoItem,
+            matching: .images
+        )
         .fullScreenCover(isPresented: $showingCameraCapture) {
             AIscendEditedCameraPicker(
                 preferredCameraDevice: .rear,
@@ -89,7 +95,13 @@ struct FoodScannerView: View {
             .ignoresSafeArea()
         }
         .alert(item: $cameraAlert) { alert in
-            Alert(title: Text(alert.title), message: Text(alert.message), dismissButton: .default(Text("OK")))
+            Alert(
+                title: Text(alert.title),
+                message: Text(alert.message),
+                dismissButton: .default(Text("Upload Photo")) {
+                    openPhotoLibrary()
+                }
+            )
         }
     }
 
@@ -263,12 +275,9 @@ struct FoodScannerView: View {
                     pipelineChip("Face impact", "sparkles")
                 }
 
-                Button {
-                    Task { await analyze(image: nil) }
-                } label: {
-                    AIscendButtonLabel(title: "Run Demo Scan", leadingSymbol: "sparkles")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .ghost))
+                Text("Upload or capture a meal photo to generate nutrition analysis from real user data.")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -433,6 +442,11 @@ struct FoodScannerView: View {
         }
     }
 
+    private func openPhotoLibrary() {
+        selectedPhotoItem = nil
+        showingPhotoLibrary = true
+    }
+
     private func resetScanner() {
         withAnimation(AIscendTheme.Motion.reveal) {
             selectedImage = nil
@@ -482,9 +496,9 @@ private enum FoodScannerCameraAlert: Identifiable {
     var message: String {
         switch self {
         case .unavailable:
-            return "This device does not have an available camera for food scanning."
+            return "We can't access your camera right now. Let's try image upload."
         case .denied:
-            return "Allow camera access in Settings to scan meals without leaving AIScend."
+            return "We can't access your camera right now. Let's try image upload."
         }
     }
 }

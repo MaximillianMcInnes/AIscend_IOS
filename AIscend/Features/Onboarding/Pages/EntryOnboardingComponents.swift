@@ -204,17 +204,30 @@ struct EntryOnboardingPrimaryButtonLabel: View {
             .scaleEffect(isActive && breathes ? 1.012 : 1)
             .animation(.smooth(duration: 0.22), value: isActive)
             .onAppear {
-                shimmer = false
-                breathes = false
-
-                withAnimation(.linear(duration: 1.55).repeatForever(autoreverses: false)) {
-                    shimmer = true
-                }
-
-                withAnimation(.easeInOut(duration: 1.45).repeatForever(autoreverses: true)) {
-                    breathes = true
-                }
+                runMotionIfNeeded()
             }
+            .onChange(of: isActive) { _, _ in
+                runMotionIfNeeded()
+            }
+    }
+
+    private func runMotionIfNeeded() {
+        shimmer = false
+        breathes = false
+
+        guard isActive else {
+            return
+        }
+
+        DispatchQueue.main.async {
+            withAnimation(.linear(duration: 1.35).delay(0.08).repeatForever(autoreverses: false)) {
+                shimmer = true
+            }
+
+            withAnimation(.easeInOut(duration: 1.45).repeatForever(autoreverses: true)) {
+                breathes = true
+            }
+        }
     }
 }
 

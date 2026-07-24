@@ -24,9 +24,9 @@ struct ScanAccessController: Hashable, Sendable {
         }
 
         switch section {
-        case .overview, .harmony, .eyes, .premiumPush, .done:
+        case .overview, .facialScoring, .harmony, .eyes, .premiumPush, .done:
             return true
-        case .placement, .lips, .jaw, .sideProfile:
+        case .placement, .lips, .jaw, .sideProfile, .colourAnalysis:
             return false
         }
     }
@@ -41,9 +41,9 @@ struct ScanAccessController: Hashable, Sendable {
         }
 
         switch section {
-        case .overview:
+        case .overview, .facialScoring:
             return false
-        case .harmony, .eyes, .placement, .lips, .jaw, .sideProfile, .premiumPush, .done:
+        case .harmony, .eyes, .placement, .lips, .jaw, .sideProfile, .colourAnalysis, .premiumPush, .done:
             return true
         }
     }
@@ -62,13 +62,15 @@ struct ScanAccessController: Hashable, Sendable {
         // premium payload fields underneath the overlays.
         return [
             .overview,
-            .harmony,
-            .premiumPush,
-            .eyes,
             .placement,
+            .facialScoring,
+            .harmony,
+            .eyes,
             .lips,
             .jaw,
             .sideProfile,
+            .colourAnalysis,
+            .premiumPush,
             .done
         ]
     }

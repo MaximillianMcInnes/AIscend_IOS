@@ -8,6 +8,7 @@ import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
+import Vision
 
 struct ScanCapturePageView: View {
     @Environment(\.openURL) private var openURL
@@ -20,6 +21,11 @@ struct ScanCapturePageView: View {
     let guide: ScanCaptureGuide
     let buttonTitle: String
     let stepTitle: String
+    var flowTitle: String = "Face Scan"
+    var showsSideProfileStep: Bool = true
+    var cropsPhotoToPortrait: Bool = true
+    var validatesFaceOnImport: Bool = true
+    var fitsPhotoInFrame: Bool = false
     let onBack: (() -> Void)?
     let onClose: () -> Void
     let onPickImage: (UIImage, Data) -> Void
@@ -30,9 +36,12 @@ struct ScanCapturePageView: View {
     @State private var pickerItem: PhotosPickerItem?
     @State private var isLoading = false
     @State private var showingCameraCapture = false
+    @State private var showingPhotoLibrary = false
     @State private var cameraAlert: ScanPageCameraAlert?
     @State private var photoImportAlert: ScanPagePhotoImportAlert?
     @State private var cardAppeared = false
+    @State private var importTask: Task<Void, Never>?
+    @State private var importGeneration = 0
 
     private var canUseCamera: Bool {
         UIImagePickerController.isSourceTypeAvailable(.camera)
@@ -47,7 +56,12 @@ struct ScanCapturePageView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                         topBar(topInset: geometry.safeAreaInsets.top)
-                        ScanCaptureProgressStrip(stepTitle: stepTitle, guide: guide, isReady: image != nil)
+                        ScanCaptureProgressStrip(
+                            stepTitle: stepTitle,
+                            guide: guide,
+                            isReady: image != nil,
+                            showsSideProfileStep: showsSideProfileStep
+                        )
 
                         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
                             AIscendSectionHeader(
@@ -61,7 +75,8 @@ struct ScanCapturePageView: View {
                                 image: image,
                                 guide: guide,
                                 symbol: symbol,
-                                isLoading: isLoading
+                                isLoading: isLoading,
+                                fitsPhotoInFrame: fitsPhotoInFrame
                             )
 
                             ScanCaptureGuidanceChips(guide: guide)
@@ -102,8 +117,7 @@ struct ScanCapturePageView: View {
             }
         }
         .fullScreenCover(isPresented: $showingCameraCapture) {
-            AIscendEditedCameraPicker(
-                preferredCameraDevice: .front,
+            ScanFaceGuidedCameraCaptureView(
                 guide: guide,
                 onImagePicked: { image in
                     showingCameraCapture = false
@@ -111,27 +125,42 @@ struct ScanCapturePageView: View {
                 },
                 onCancel: {
                     showingCameraCapture = false
+                },
+                onCameraUnavailable: {
+                    showingCameraCapture = false
+                    AIscendHaptics.warning()
+                    cameraAlert = .unavailable
                 }
             )
             .ignoresSafeArea()
         }
+        .photosPicker(
+            isPresented: $showingPhotoLibrary,
+            selection: $pickerItem,
+            matching: .images,
+            preferredItemEncoding: .compatible
+        )
         .alert(item: $cameraAlert) { alert in
             switch alert {
             case .unavailable:
                 return Alert(
                     title: Text(alert.title),
                     message: Text(alert.message),
-                    dismissButton: .default(Text("OK"))
+                    dismissButton: .default(Text("Upload Photo")) {
+                        openPhotoLibrary()
+                    }
                 )
 
             case .denied:
                 return Alert(
                     title: Text(alert.title),
                     message: Text(alert.message),
-                    primaryButton: .default(Text("Settings")) {
-                        openAppSettings()
+                    primaryButton: .default(Text("Upload Photo")) {
+                        openPhotoLibrary()
                     },
-                    secondaryButton: .cancel()
+                    secondaryButton: .default(Text("Settings")) {
+                        openAppSettings()
+                    }
                 )
             }
         }
@@ -143,10 +172,17 @@ struct ScanCapturePageView: View {
             )
         }
         .onChange(of: pickerItem) { _, newValue in
+            importTask?.cancel()
             guard let newValue else { return }
-            Task {
-                await importPhoto(from: newValue)
+            importGeneration += 1
+            let generation = importGeneration
+            importTask = Task {
+                await importPhoto(from: newValue, generation: generation)
             }
+        }
+        .onDisappear {
+            importTask?.cancel()
+            importTask = nil
         }
     }
 
@@ -170,7 +206,7 @@ struct ScanCapturePageView: View {
             .buttonStyle(.plain)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Face Scan")
+                Text(flowTitle)
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
 
                 Text(stepTitle)
@@ -190,20 +226,35 @@ struct ScanCapturePageView: View {
         .padding(.top, topInset + AIscendTheme.Spacing.small)
     }
 
-    private func importPhoto(from item: PhotosPickerItem) async {
+    private func importPhoto(from item: PhotosPickerItem, generation: Int) async {
         await MainActor.run {
             isLoading = true
         }
 
         do {
-            let preparedImage = try await ScanPhotoImportLoader.preparedScanImage(from: item)
+            let preparedImage = try await ScanPhotoImportLoader.preparedScanImage(
+                from: item,
+                cropsToPortrait: cropsPhotoToPortrait
+            )
+            try Task.checkCancellation()
+            if validatesFaceOnImport {
+                try await validateFaceForImport(in: preparedImage.image)
+            }
+            try Task.checkCancellation()
 
             await MainActor.run {
+                guard generation == importGeneration else { return }
                 finishImport(image: preparedImage.image, data: preparedImage.data)
                 pickerItem = nil
             }
+        } catch is CancellationError {
+            await MainActor.run {
+                guard generation == importGeneration else { return }
+                isLoading = false
+            }
         } catch {
             await MainActor.run {
+                guard generation == importGeneration else { return }
                 isLoading = false
                 pickerItem = nil
                 AIscendHaptics.error()
@@ -242,12 +293,17 @@ struct ScanCapturePageView: View {
         }
     }
 
+    private func openPhotoLibrary() {
+        pickerItem = nil
+        showingPhotoLibrary = true
+    }
+
     private func importCapturedPhoto(_ image: UIImage) {
         isLoading = true
 
         Task {
             guard let preparedImage = await Task.detached(priority: .userInitiated, operation: {
-                image.aiscendPreparedScanImage()
+                image.aiscendPreparedScanImage(cropToPortrait: cropsPhotoToPortrait)
             }).value else {
                 await MainActor.run {
                     isLoading = false
@@ -256,9 +312,29 @@ struct ScanCapturePageView: View {
                 return
             }
 
+            if validatesFaceOnImport {
+                do {
+                    try await validateFaceForImport(in: preparedImage.image)
+                } catch {
+                    await MainActor.run {
+                        isLoading = false
+                        AIscendHaptics.warning()
+                        photoImportAlert = ScanPagePhotoImportAlert(error: error)
+                    }
+                    return
+                }
+            }
+
             await MainActor.run {
                 finishImport(image: preparedImage.image, data: preparedImage.data)
             }
+        }
+    }
+
+    private func validateFaceForImport(in image: UIImage) async throws {
+        let result = try await FaceVerificationService.validateExactlyOneFace(in: image)
+        guard result.isValid else {
+            throw ScanPhotoImportError.faceValidation(result.errorMessage ?? FaceVerificationUserMessage.unreadableImage)
         }
     }
 
@@ -278,10 +354,16 @@ struct ScanCapturePageView: View {
 }
 
 private enum ScanPhotoImportLoader {
-    static func preparedScanImage(from item: PhotosPickerItem) async throws -> (image: UIImage, data: Data) {
+    static func preparedScanImage(
+        from item: PhotosPickerItem,
+        cropsToPortrait: Bool
+    ) async throws -> (image: UIImage, data: Data) {
         let data = try await bestAvailableImageData(from: item)
 
-        guard let preparedImage = await UIImage.aiscendPreparedScanImage(from: data) else {
+        guard let preparedImage = await UIImage.aiscendPreparedScanImage(
+            from: data,
+            cropToPortrait: cropsToPortrait
+        ) else {
             throw ScanPhotoImportError.unsupportedFormat
         }
 
@@ -368,6 +450,7 @@ private enum ScanPhotoImportLoader {
 private enum ScanPhotoImportError: LocalizedError {
     case unavailable
     case unsupportedFormat
+    case faceValidation(String)
     case loadingFailed(Error)
 
     var errorDescription: String? {
@@ -376,6 +459,8 @@ private enum ScanPhotoImportError: LocalizedError {
             return "AIScend could not load that photo."
         case .unsupportedFormat:
             return "That photo format is not supported."
+        case .faceValidation(let message):
+            return message
         case .loadingFailed(let error):
             return error.localizedDescription
         }
@@ -419,9 +504,336 @@ private enum ScanPageCameraAlert: Int, Identifiable {
     var message: String {
         switch self {
         case .unavailable:
-            "This device does not have a camera available for in-app scan capture."
+            "We can't access your camera right now. Let's try image upload."
         case .denied:
-            "Allow camera access in Settings to capture and crop scan photos without leaving the app."
+            "We can't access your camera right now. Let's try image upload."
+        }
+    }
+}
+
+private struct ScanFaceGuidedCameraCaptureView: View {
+    @StateObject private var camera = ScanFaceGuidedCameraModel()
+
+    let guide: ScanCaptureGuide
+    let onImagePicked: (UIImage) -> Void
+    let onCancel: () -> Void
+    let onCameraUnavailable: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            ScanFaceGuidedCameraPreview(session: camera.session)
+                .ignoresSafeArea()
+
+            ScanFaceGuidedOverlay(
+                guide: guide,
+                faceCount: camera.faceCount,
+                primaryFaceBoundingBox: camera.primaryFaceBoundingBox
+            )
+            .ignoresSafeArea()
+
+            VStack {
+                HStack {
+                    Button(action: onCancel) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 16, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(Circle().fill(Color.black.opacity(0.48)))
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 18)
+
+                Spacer()
+
+                VStack(spacing: 14) {
+                    HStack(spacing: 10) {
+                        Image(systemName: camera.faceCount == 1 ? "face.smiling.fill" : "camera.viewfinder")
+                            .font(.system(size: 16, weight: .bold))
+
+                        Text(camera.guidanceText)
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(Color.black.opacity(0.54))
+                    )
+
+                    Button {
+                        camera.capturePhoto()
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(camera.canCapture ? AIscendTheme.Colors.accentGlow : Color.white.opacity(0.30))
+                                .frame(width: 76, height: 76)
+
+                            Circle()
+                                .stroke(Color.white.opacity(0.88), lineWidth: 4)
+                                .frame(width: 88, height: 88)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!camera.canCapture)
+                    .accessibilityLabel("Capture scan photo")
+                }
+                .padding(.horizontal, 22)
+                .padding(.bottom, 36)
+            }
+        }
+        .preferredColorScheme(.dark)
+        .onAppear {
+            camera.onImagePicked = onImagePicked
+            camera.onCameraUnavailable = onCameraUnavailable
+            camera.start()
+        }
+        .onDisappear {
+            camera.stop()
+        }
+    }
+}
+
+private struct ScanFaceGuidedOverlay: View {
+    let guide: ScanCaptureGuide
+    let faceCount: Int
+    let primaryFaceBoundingBox: CGRect?
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Rectangle()
+                    .fill(Color.black.opacity(0.18))
+
+                ScanGuideGrid()
+                    .stroke(Color.white.opacity(0.14), style: StrokeStyle(lineWidth: 1, dash: [7, 9]))
+                    .padding(26)
+
+                ScanGuideOverlayArtwork(guide: guide, opacity: faceCount == 1 ? 0.46 : 0.28)
+                    .padding(38)
+
+                if let rect = largestFaceRect(in: proxy.size) {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(AIscendTheme.Colors.accentGlow.opacity(0.92), lineWidth: 2.4)
+                        .frame(width: rect.width, height: rect.height)
+                        .position(x: rect.midX, y: rect.midY)
+                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.32), radius: 14)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func largestFaceRect(in size: CGSize) -> CGRect? {
+        guard let primaryFaceBoundingBox, size.width > 0, size.height > 0 else {
+            return nil
+        }
+
+        return CGRect(
+            x: primaryFaceBoundingBox.minX * size.width,
+            y: (1.0 - primaryFaceBoundingBox.maxY) * size.height,
+            width: primaryFaceBoundingBox.width * size.width,
+            height: primaryFaceBoundingBox.height * size.height
+        )
+    }
+}
+
+private struct ScanFaceGuidedCameraPreview: UIViewRepresentable {
+    let session: AVCaptureSession
+
+    func makeUIView(context: Context) -> PreviewView {
+        let view = PreviewView()
+        view.videoPreviewLayer.session = session
+        view.videoPreviewLayer.videoGravity = .resizeAspectFill
+        return view
+    }
+
+    func updateUIView(_ uiView: PreviewView, context: Context) {
+        uiView.videoPreviewLayer.session = session
+    }
+
+    final class PreviewView: UIView {
+        override class var layerClass: AnyClass {
+            AVCaptureVideoPreviewLayer.self
+        }
+
+        var videoPreviewLayer: AVCaptureVideoPreviewLayer {
+            layer as! AVCaptureVideoPreviewLayer
+        }
+    }
+}
+
+private final class ScanFaceGuidedCameraModel: NSObject, ObservableObject {
+    let session = AVCaptureSession()
+    var onImagePicked: ((UIImage) -> Void)?
+    var onCameraUnavailable: (() -> Void)?
+
+    @Published var faceCount = 0
+    @Published var primaryFaceBoundingBox: CGRect?
+    @Published var isCapturing = false
+
+    private let sessionQueue = DispatchQueue(label: "uk.co.aiscend.scan.guided-camera.session")
+    private let visionQueue = DispatchQueue(label: "uk.co.aiscend.scan.guided-camera.vision")
+    private let photoOutput = AVCapturePhotoOutput()
+    private var didConfigureSession = false
+    private var lastVisionRequestAt = Date.distantPast
+
+    var canCapture: Bool {
+        faceCount == 1 && !isCapturing
+    }
+
+    var guidanceText: String {
+        switch faceCount {
+        case 0:
+            return "Move your face into frame."
+        case 1:
+            return "Hold steady, then capture."
+        default:
+            return "Only one face should be in frame."
+        }
+    }
+
+    func start() {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            guard self.configureSessionIfNeeded() else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onCameraUnavailable?()
+                }
+                return
+            }
+            if !self.session.isRunning {
+                self.session.startRunning()
+            }
+        }
+    }
+
+    func stop() {
+        sessionQueue.async { [weak self] in
+            guard let self, self.session.isRunning else { return }
+            self.session.stopRunning()
+        }
+    }
+
+    func capturePhoto() {
+        guard canCapture else {
+            return
+        }
+
+        isCapturing = true
+        let settings = AVCapturePhotoSettings()
+        settings.flashMode = .off
+        photoOutput.capturePhoto(with: settings, delegate: self)
+    }
+
+    private func configureSessionIfNeeded() -> Bool {
+        guard !didConfigureSession else {
+            return true
+        }
+
+        session.beginConfiguration()
+        session.sessionPreset = .photo
+        defer {
+            session.commitConfiguration()
+        }
+
+        guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front),
+              let input = try? AVCaptureDeviceInput(device: camera),
+              session.canAddInput(input) else {
+            return false
+        }
+
+        session.addInput(input)
+
+        guard session.canAddOutput(photoOutput) else {
+            return false
+        }
+        session.addOutput(photoOutput)
+
+        let videoOutput = AVCaptureVideoDataOutput()
+        videoOutput.alwaysDiscardsLateVideoFrames = true
+        videoOutput.videoSettings = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+        ]
+        videoOutput.setSampleBufferDelegate(self, queue: visionQueue)
+
+        guard session.canAddOutput(videoOutput) else {
+            return false
+        }
+        session.addOutput(videoOutput)
+
+        if let connection = videoOutput.connection(with: .video),
+           connection.isVideoMirroringSupported {
+            connection.isVideoMirrored = true
+        }
+
+        didConfigureSession = true
+        return true
+    }
+
+    private func updateFaces(_ observations: [VNFaceObservation]) {
+        let largestFace = FaceVerificationService.getLargestFace(observations)
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let nextFaceCount = observations.count
+            let nextBoundingBox = largestFace?.boundingBox
+            guard self.faceCount != nextFaceCount || self.primaryFaceBoundingBox != nextBoundingBox else {
+                return
+            }
+
+            self.faceCount = nextFaceCount
+            self.primaryFaceBoundingBox = nextBoundingBox
+        }
+    }
+}
+
+extension ScanFaceGuidedCameraModel: AVCaptureVideoDataOutputSampleBufferDelegate {
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard Date().timeIntervalSince(lastVisionRequestAt) > 0.33 else {
+            return
+        }
+        lastVisionRequestAt = Date()
+
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+            updateFaces([])
+            return
+        }
+
+        let request = VNDetectFaceRectanglesRequest { [weak self] request, _ in
+            let observations = (request.results ?? []).compactMap { $0 as? VNFaceObservation }
+            self?.updateFaces(observations)
+        }
+
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .leftMirrored, options: [:])
+        try? handler.perform([request])
+    }
+}
+
+extension ScanFaceGuidedCameraModel: AVCapturePhotoCaptureDelegate {
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        defer {
+            DispatchQueue.main.async { [weak self] in
+                self?.isCapturing = false
+            }
+        }
+
+        guard error == nil,
+              let data = photo.fileDataRepresentation(),
+              let image = UIImage(data: data) else {
+            return
+        }
+
+        DispatchQueue.main.async { [weak self] in
+            self?.onImagePicked?(image)
         }
     }
 }
@@ -430,11 +842,14 @@ private struct ScanCaptureProgressStrip: View {
     let stepTitle: String
     let guide: ScanCaptureGuide
     let isReady: Bool
+    let showsSideProfileStep: Bool
 
     var body: some View {
         HStack(spacing: AIscendTheme.Spacing.small) {
             progressItem(title: "Front", symbol: "face.smiling", state: frontState)
-            progressItem(title: "Side", symbol: "person.crop.square", state: sideState)
+            if showsSideProfileStep {
+                progressItem(title: "Side", symbol: "person.crop.square", state: sideState)
+            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(stepTitle), \(guide.title)")
@@ -558,6 +973,7 @@ private struct ScanCaptureHeroFrame: View {
     let guide: ScanCaptureGuide
     let symbol: String
     let isLoading: Bool
+    let fitsPhotoInFrame: Bool
 
     var body: some View {
         ZStack {
@@ -577,9 +993,9 @@ private struct ScanCaptureHeroFrame: View {
             if let image {
                 Image(uiImage: image)
                     .resizable()
-                    .scaledToFit()
+                    .aspectRatio(contentMode: fitsPhotoInFrame ? .fit : .fill)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(AIscendTheme.Spacing.small)
+                    .clipped()
 
                 LinearGradient(
                     colors: [
@@ -594,9 +1010,6 @@ private struct ScanCaptureHeroFrame: View {
                 ScanGuideGrid()
                     .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: 1, dash: [7, 9]))
                     .padding(AIscendTheme.Spacing.medium)
-
-                ScanGuideOverlayArtwork(guide: guide, opacity: 0.58)
-                    .padding(AIscendTheme.Spacing.mediumLarge)
             } else {
                 ScanFaceGuidePlaceholder(guide: guide, symbol: symbol)
                     .padding(AIscendTheme.Spacing.medium)

@@ -74,6 +74,7 @@ struct ResultsSectionShell<Content: View>: View {
 }
 
 struct ResultsDotsBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let totalPages: Int
     let currentPage: Int
     let onTap: (Int) -> Void
@@ -108,7 +109,10 @@ struct ResultsDotsBar: View {
                             x: 0,
                             y: 0
                         )
-                        .animation(.spring(response: 0.32, dampingFraction: 0.84), value: currentPage)
+                        .animation(
+                            ResultsMotion.animation(ResultsMotion.standardSpring, reduceMotion: reduceMotion),
+                            value: currentPage
+                        )
                 }
                 .buttonStyle(.plain)
             }
@@ -232,10 +236,6 @@ struct ResultsPhotoCard: View {
         .frame(maxWidth: .infinity)
         .aspectRatio(ScanPhotoLayout.portraitAspectRatio, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderStrong, lineWidth: 1)
-        )
     }
 
     @ViewBuilder
@@ -246,11 +246,12 @@ struct ResultsPhotoCard: View {
                 localURL: source.localURL,
                 remoteURL: source.remoteURL,
                 maxPixelDimension: 900,
-                contentMode: .fit
+                contentMode: .fill
             ) {
                 ResultsPhotoPlaceholder()
             }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
         } else {
             ResultsPhotoPlaceholder()
         }
@@ -269,8 +270,9 @@ struct ResultsPhotoCard: View {
             case .success(let image):
                 image
                     .resizable()
-                    .scaledToFit()
+                    .scaledToFill()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
             default:
                 ResultsPhotoPlaceholder()
             }

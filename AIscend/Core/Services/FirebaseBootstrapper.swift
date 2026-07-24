@@ -15,6 +15,10 @@ import FirebaseCore
 import FirebaseAnalytics
 #endif
 
+#if canImport(FirebaseAppCheck)
+import FirebaseAppCheck
+#endif
+
 enum FirebaseBootstrapper {
     enum State: Equatable {
         case idle
@@ -68,6 +72,13 @@ enum FirebaseBootstrapper {
         FirebaseConfiguration.shared.setLoggerLevel(.min)
         #endif
 
+        #if canImport(FirebaseAppCheck)
+        #if DEBUG
+        AppCheck.setAppCheckProviderFactory(AppCheckDebugProviderFactory())
+        #else
+        AppCheck.setAppCheckProviderFactory(AppAttestProviderFactory())
+        #endif
+        #endif
         FirebaseApp.configure()
         #if canImport(FirebaseAnalytics)
         Analytics.setAnalyticsCollectionEnabled(shouldCollectAnalytics)

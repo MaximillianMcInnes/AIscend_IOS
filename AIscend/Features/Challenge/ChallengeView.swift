@@ -28,19 +28,11 @@ struct ChallengeView: View {
     }
 
     var body: some View {
-        Group {
-            if !isPremium {
-                ChallengeLockedView(onUnlockChallenge: onUnlockChallenge)
-            } else {
-                challengeDashboard
-            }
-        }
+        challengeDashboard
         .task {
-            if isPremium {
-                await manager.loadCurrentChallenge()
-                await manager.loadParticipant()
-                await manager.loadLeaderboard()
-            }
+            await manager.loadCurrentChallenge()
+            await manager.loadParticipant()
+            await manager.loadLeaderboard()
         }
         .onAppear {
             AIScendPaywallAnalytics.track("challenge_opened", params: ["is_premium": isPremium])
@@ -52,7 +44,7 @@ struct ChallengeView: View {
         .onChange(of: manager.lastEarnedEvent) { _, event in
             guard let event else { return }
             animatePoints(to: totalPoints)
-            if event.eventType.points >= 100 || event.eventType.pointBucket == .streak {
+            if event.points >= 100 || event.eventType.pointBucket == .streak {
                 triggerMilestoneFeedback(event)
             }
         }
@@ -71,6 +63,7 @@ struct ChallengeView: View {
                         joinCard
                     }
 
+                    premiumBoostCard
                     metricsGrid
                     breakdownCard
                     rewardProgressCard
@@ -100,14 +93,14 @@ struct ChallengeView: View {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                        Text("AIscend $100 Challenge")
+                        Text(manager.challenge.title)
                             .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
-                        Text("Earn up to $100")
+                        Text("Earn up to \(manager.challenge.rewardDisplayAmount)")
                             .font(.system(size: 38, weight: .bold))
                             .foregroundStyle(AIscendTheme.Colors.textPrimary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.72)
-                        Text("Complete your glow-up missions, build streaks, refer friends, and climb the AIscend leaderboard.")
+                        Text("Complete your summer glow-up missions, build streaks, refer friends, and climb the AIscend leaderboard before August ends.")
                             .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -141,9 +134,9 @@ struct ChallengeView: View {
     private var joinCard: some View {
         DashboardGlassCard(tone: .premium) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                Text("Join the current challenge")
+                Text("Join the summer challenge")
                     .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
-                Text("Your challenge events are saved as audit records and rechecked server-side before any reward eligibility is confirmed.")
+                Text("Free and premium users can enter. Your challenge events are saved as audit records and rechecked server-side before any reward eligibility is confirmed.")
                     .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button {
@@ -152,6 +145,33 @@ struct ChallengeView: View {
                     AIscendButtonLabel(title: "Join Challenge", leadingSymbol: "sparkles", trailingSymbol: "arrow.right")
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .primary))
+            }
+        }
+    }
+
+    private var premiumBoostCard: some View {
+        DashboardGlassCard(tone: .premium) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                HStack(spacing: AIscendTheme.Spacing.small) {
+                    Image(systemName: "bolt.fill")
+                        .foregroundStyle(AIscendTheme.Colors.accentAmber)
+                    Text(isPremium ? "Premium boost active" : "Premium boost")
+                        .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
+                }
+
+                Text(isPremium ? "You are earning 3x challenge points on routines, streaks, scans, referrals, and synced XP." : "Challenge access is free. Premium users earn 3x points to climb faster.")
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !isPremium {
+                    Button {
+                        AIScendPaywallAnalytics.track("challenge_premium_boost_tapped")
+                        onUnlockChallenge()
+                    } label: {
+                        AIscendButtonLabel(title: "Unlock 3x Points", leadingSymbol: "crown.fill", trailingSymbol: "arrow.right")
+                    }
+                    .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                }
             }
         }
     }
@@ -187,7 +207,7 @@ struct ChallengeView: View {
                     Text("Reward tier progress")
                         .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
                     Spacer()
-                    Text("up to $\(manager.challenge.rewardAmount)")
+                    Text("up to \(manager.challenge.rewardDisplayAmount)")
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
                 }
 

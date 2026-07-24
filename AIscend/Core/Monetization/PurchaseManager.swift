@@ -54,31 +54,50 @@ final class PurchaseManager: ObservableObject {
             }
         } catch {
             purchaseState = .failed(error.localizedDescription)
-            AnalyticsManager.log(.purchaseFailed, parameters: [
-                AnalyticsPropertyKey.error.rawValue: error.localizedDescription
-            ])
+            AnalyticsManager.logSubscriptionFunnelEvent(
+                .purchaseFailed,
+                sourceScreen: activePlacement.trigger,
+                extra: [
+                    AnalyticsPropertyKey.error.rawValue: error.localizedDescription,
+                    AnalyticsPropertyKey.failureReason.rawValue: "product_load_failed"
+                ]
+            )
         }
     }
 
     func purchase(product: Product) async -> Bool {
         guard let productID = StoreProductID(rawValue: product.id) else {
             purchaseState = .failed("Unknown product.")
+            AnalyticsManager.logSubscriptionFunnelEvent(
+                .purchaseFailed,
+                planID: product.id,
+                price: priceValue(for: product),
+                currency: currencyCode(for: product),
+                billingPeriod: product.aiscendPlan.analyticsValue,
+                sourceScreen: activePlacement.trigger,
+                extra: [AnalyticsPropertyKey.failureReason.rawValue: "unknown_product"]
+            )
             return false
         }
 
         purchaseState = .purchasing(productID)
-        AnalyticsManager.logPaywallEvent(
-            .planSelected,
+        AnalyticsManager.logPaywallCTAClicked(
             placement: activePlacement,
             product: productID,
-            priceLocal: product.displayPrice,
+            price: priceValue(for: product),
             currency: currencyCode(for: product)
         )
-        AnalyticsManager.logPaywallEvent(
+        AnalyticsManager.logPricingOptionSelected(
+            placement: activePlacement,
+            product: productID,
+            price: priceValue(for: product),
+            currency: currencyCode(for: product)
+        )
+        AnalyticsManager.logSubscriptionFunnelEvent(
             .checkoutStarted,
             placement: activePlacement,
             product: productID,
-            priceLocal: product.displayPrice,
+            price: priceValue(for: product),
             currency: currencyCode(for: product)
         )
 
@@ -91,54 +110,86 @@ final class PurchaseManager: ObservableObject {
                 await EntitlementManager.shared.updateEntitlementAfterPurchase(productID: productID, transaction: transaction)
                 await transaction.finish()
                 purchaseState = .purchased(productID)
-                AnalyticsManager.logPaywallEvent(
-                    .initialPurchase,
+                AnalyticsManager.logSubscriptionFunnelEvent(
+                    .checkoutCompleted,
                     placement: activePlacement,
                     product: productID,
-                    priceLocal: product.displayPrice,
+                    price: priceValue(for: product),
                     currency: currencyCode(for: product),
                     extra: [
-                        "transaction_id": String(transaction.id),
-                        "original_transaction_id": String(transaction.originalID)
+                        AnalyticsPropertyKey.transactionID.rawValue: String(transaction.id),
+                        AnalyticsPropertyKey.originalTransactionID.rawValue: String(transaction.originalID)
                     ]
                 )
+                AnalyticsManager.logSubscriptionFunnelEvent(
+                    .purchaseCompleted,
+                    placement: activePlacement,
+                    product: productID,
+                    price: priceValue(for: product),
+                    currency: currencyCode(for: product),
+                    extra: [
+                        AnalyticsPropertyKey.transactionID.rawValue: String(transaction.id),
+                        AnalyticsPropertyKey.originalTransactionID.rawValue: String(transaction.originalID)
+                    ]
+                )
+                if productID != .singleReport {
+                    AnalyticsManager.logSubscriptionFunnelEvent(
+                        .subscriptionStarted,
+                        placement: activePlacement,
+                        product: productID,
+                        price: priceValue(for: product),
+                        currency: currencyCode(for: product),
+                        extra: [
+                            AnalyticsPropertyKey.transactionID.rawValue: String(transaction.id),
+                            AnalyticsPropertyKey.originalTransactionID.rawValue: String(transaction.originalID)
+                        ]
+                    )
+                }
                 return true
 
             case .pending:
                 purchaseState = .failed("Purchase pending approval.")
-                AnalyticsManager.logPaywallEvent(
+                AnalyticsManager.logSubscriptionFunnelEvent(
                     .purchaseFailed,
                     placement: activePlacement,
                     product: productID,
-                    priceLocal: product.displayPrice,
+                    price: priceValue(for: product),
                     currency: currencyCode(for: product),
-                    extra: ["failure_reason": "pending"]
+                    extra: [AnalyticsPropertyKey.failureReason.rawValue: "pending"]
                 )
                 return false
 
             case .userCancelled:
                 purchaseState = .idle
+                AnalyticsManager.logSubscriptionFunnelEvent(
+                    .purchaseFailed,
+                    placement: activePlacement,
+                    product: productID,
+                    price: priceValue(for: product),
+                    currency: currencyCode(for: product),
+                    extra: [AnalyticsPropertyKey.failureReason.rawValue: "user_cancelled"]
+                )
                 return false
 
             @unknown default:
                 purchaseState = .failed("Unknown purchase result.")
-                AnalyticsManager.logPaywallEvent(
+                AnalyticsManager.logSubscriptionFunnelEvent(
                     .purchaseFailed,
                     placement: activePlacement,
                     product: productID,
-                    priceLocal: product.displayPrice,
+                    price: priceValue(for: product),
                     currency: currencyCode(for: product),
-                    extra: ["failure_reason": "unknown_result"]
+                    extra: [AnalyticsPropertyKey.failureReason.rawValue: "unknown_result"]
                 )
                 return false
             }
         } catch {
             purchaseState = .failed(error.localizedDescription)
-            AnalyticsManager.logPaywallEvent(
+            AnalyticsManager.logSubscriptionFunnelEvent(
                 .purchaseFailed,
                 placement: activePlacement,
                 product: productID,
-                priceLocal: product.displayPrice,
+                price: priceValue(for: product),
                 currency: currencyCode(for: product),
                 extra: [AnalyticsPropertyKey.error.rawValue: error.localizedDescription]
             )
@@ -209,14 +260,27 @@ final class PurchaseManager: ObservableObject {
             }
 
             if transaction.revocationDate != nil {
-                AnalyticsManager.log(.refundIssued, parameters: ["product_id": transaction.productID])
+                AnalyticsManager.logSubscriptionFunnelEvent(
+                    .refundIssued,
+                    placement: activePlacement,
+                    product: productID,
+                    extra: [AnalyticsPropertyKey.transactionID.rawValue: String(transaction.id)]
+                )
                 await EntitlementManager.shared.refreshEntitlementFromFirestore()
                 await transaction.finish()
                 return
             }
 
             if let expirationDate = transaction.expirationDate, expirationDate <= Date() {
-                AnalyticsManager.log(.subscriptionExpired, parameters: ["product_id": transaction.productID])
+                AnalyticsManager.logSubscriptionFunnelEvent(
+                    .subscriptionExpired,
+                    placement: activePlacement,
+                    product: productID,
+                    extra: [
+                        AnalyticsPropertyKey.transactionID.rawValue: String(transaction.id),
+                        "expiration_date": expirationDate
+                    ]
+                )
                 await EntitlementManager.shared.refreshEntitlementFromFirestore()
                 await transaction.finish()
                 return
@@ -224,11 +288,20 @@ final class PurchaseManager: ObservableObject {
 
             await EntitlementManager.shared.updateEntitlementAfterPurchase(productID: productID, transaction: transaction)
             if productID != .singleReport {
-                AnalyticsManager.log(.subscriptionRenewed, parameters: ["product_id": transaction.productID])
+                AnalyticsManager.logSubscriptionFunnelEvent(
+                    .subscriptionRenewed,
+                    placement: activePlacement,
+                    product: productID,
+                    extra: [AnalyticsPropertyKey.transactionID.rawValue: String(transaction.id)]
+                )
             }
             await transaction.finish()
         } catch {
-            AnalyticsManager.log(.purchaseFailed, parameters: [AnalyticsPropertyKey.error.rawValue: error.localizedDescription])
+            AnalyticsManager.logSubscriptionFunnelEvent(
+                .purchaseFailed,
+                sourceScreen: activePlacement.trigger,
+                extra: [AnalyticsPropertyKey.error.rawValue: error.localizedDescription]
+            )
         }
     }
 
@@ -243,5 +316,9 @@ final class PurchaseManager: ObservableObject {
 
     private func currencyCode(for product: Product) -> String {
         product.priceFormatStyle.currencyCode
+    }
+
+    private func priceValue(for product: Product) -> String {
+        NSDecimalNumber(decimal: product.price).stringValue
     }
 }

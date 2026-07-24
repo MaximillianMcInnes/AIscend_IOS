@@ -271,6 +271,8 @@ struct NotificationSettingsView: View {
             "Suggests a comparison scan after 14 days."
         case .comebackReminder:
             "Encouraging restart copy after a short inactive stretch."
+        case .protocolTracking:
+            "A protocol checklist nudge when stack or dose actions are open."
         }
     }
 
@@ -288,6 +290,8 @@ struct NotificationSettingsView: View {
             "faceid"
         case .comebackReminder:
             "arrow.counterclockwise.circle.fill"
+        case .protocolTracking:
+            "atom"
         }
     }
 

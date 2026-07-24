@@ -146,21 +146,25 @@ struct AIScendPremiumPaywallPresentation: Identifiable, Hashable, Sendable {
     let variant: AIScendPremiumPaywallVariant
     let offer: AIScendPremiumPaywallOffer
     let baseplate: AIScendPremiumPaywallBaseplate
+    let isDismissable: Bool
 
     init(
         variant: AIScendPremiumPaywallVariant,
         offer: AIScendPremiumPaywallOffer = .startNow,
-        baseplate: AIScendPremiumPaywallBaseplate = .random()
+        baseplate: AIScendPremiumPaywallBaseplate = .random(),
+        isDismissable: Bool = true
     ) {
         self.variant = variant
         self.offer = offer
         self.baseplate = baseplate
+        self.isDismissable = isDismissable
     }
 }
 
 struct AIScendPremiumPaywallView: View {
     let variant: AIScendPremiumPaywallVariant
     let offer: AIScendPremiumPaywallOffer
+    let isDismissable: Bool
     let onDismiss: () -> Void
     let onPurchase: (String) async -> Bool
     let onRestore: () async -> Bool
@@ -177,12 +181,14 @@ struct AIScendPremiumPaywallView: View {
         variant: AIScendPremiumPaywallVariant,
         offer: AIScendPremiumPaywallOffer,
         baseplate: AIScendPremiumPaywallBaseplate? = nil,
+        isDismissable: Bool = true,
         onDismiss: @escaping () -> Void,
         onPurchase: @escaping (String) async -> Bool,
         onRestore: @escaping () async -> Bool
     ) {
         self.variant = variant
         self.offer = offer
+        self.isDismissable = isDismissable
         self.onDismiss = onDismiss
         self.onPurchase = onPurchase
         self.onRestore = onRestore
@@ -211,6 +217,7 @@ struct AIScendPremiumPaywallView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             bottomCTA
         }
+        .interactiveDismissDisabled(!isDismissable)
         .preferredColorScheme(.dark)
         .onAppear {
             guard !hasTrackedShown else { return }
@@ -220,7 +227,8 @@ struct AIScendPremiumPaywallView: View {
                 "variant": variant.rawValue,
                 "baseplate": baseplate.rawValue,
                 "offer": offer.rawValue,
-                "default_plan": selectedPlan.rawValue
+                "default_plan": selectedPlan.rawValue,
+                "is_hard_paywall": !isDismissable
             ])
         }
     }
@@ -235,19 +243,21 @@ struct AIScendPremiumPaywallView: View {
 
             Spacer()
 
-            Button(action: handleCloseTap) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .frame(width: 40, height: 40)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(
-                        Circle()
-                            .stroke(Color.white.opacity(0.16), lineWidth: 1)
-                    )
+            if isDismissable {
+                Button(action: handleCloseTap) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .frame(width: 40, height: 40)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .overlay(
+                            Circle()
+                                .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close paywall")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Close paywall")
         }
     }
 
@@ -511,7 +521,7 @@ struct AIScendPremiumPaywallView: View {
                 .frame(width: 38, height: 38)
                 .background(AIscendTheme.Colors.accentMint.opacity(0.12), in: Circle())
 
-            Text("Premium is linked to your AIscend account and unlocks iOS + web access, cloud scan history, progress tracking, routines, and AI features.")
+            Text("Premium unlocks immediately with your Apple ID. Sign in after purchase to link cloud scan history, progress tracking, routines, and AI features to your AIscend account.")
                 .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -740,13 +750,37 @@ struct AIScendPremiumPaywallView: View {
             let didPurchase = await onPurchase(selectedPlan.productID)
             hasStartedPurchase = false
             if !didPurchase {
-                purchaseErrorMessage = "We could not start or complete the Premium purchase. Please try again, or use Restore Purchases if you already subscribed."
-                AIscendHaptics.error()
+                if let message = premiumFailureMessage(fallback: nil) {
+                    purchaseErrorMessage = message
+                    AIscendHaptics.error()
+                }
             }
         }
     }
 
+    private func premiumFailureMessage(fallback: String?) -> String? {
+        if let rawMessage = PremiumAccessManager.shared.lastErrorMessage {
+            let message = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !message.isEmpty {
+                return message
+            }
+        }
+
+        if let rawMessage = SubscriptionManager.shared.errorMessage {
+            let message = rawMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !message.isEmpty {
+                return message
+            }
+        }
+
+        return fallback
+    }
+
     private func handleCloseTap() {
+        guard isDismissable else {
+            return
+        }
+
         track("paywall_close_tapped", [
             "variant": variant.rawValue,
             "baseplate": baseplate.rawValue,
@@ -1122,8 +1156,33 @@ private struct AIScendPremiumAmbientBackground: View {
 
 private func track(_ name: String, _ params: [String: Any] = [:]) {
     print("AIScend paywall event:", name, params)
-    // Firebase Analytics.logEvent(name, parameters: params)
-    // StoreKit purchase is handled by SubscriptionManager.
+    var analyticsParams = params
+    let eventName: String
+
+    switch name {
+    case "paywall_cta_tapped":
+        eventName = AnalyticsEventName.paywallCtaClicked.rawValue
+        analyticsParams[AnalyticsPropertyKey.planID.rawValue] = params["product_id"] ?? ""
+        analyticsParams[AnalyticsPropertyKey.billingPeriod.rawValue] = params["plan"] ?? ""
+        analyticsParams[AnalyticsPropertyKey.sourceScreen.rawValue] = params["source"] ?? "premium_paywall"
+        analyticsParams[AnalyticsPropertyKey.experimentVariant.rawValue] = params["variant"] ?? "unknown"
+    case "paywall_plan_selected":
+        eventName = AnalyticsEventName.pricingOptionSelected.rawValue
+        analyticsParams[AnalyticsPropertyKey.planID.rawValue] = params["product_id"] ?? ""
+        analyticsParams[AnalyticsPropertyKey.billingPeriod.rawValue] = params["plan"] ?? ""
+        analyticsParams[AnalyticsPropertyKey.sourceScreen.rawValue] = "premium_paywall"
+        analyticsParams[AnalyticsPropertyKey.experimentVariant.rawValue] = params["variant"] ?? "unknown"
+    case "paywall_shown":
+        eventName = AnalyticsEventName.paywallViewed.rawValue
+        analyticsParams[AnalyticsPropertyKey.sourceScreen.rawValue] = "premium_paywall"
+        analyticsParams[AnalyticsPropertyKey.experimentVariant.rawValue] = params["variant"] ?? "unknown"
+    default:
+        eventName = name
+    }
+
+    Task { @MainActor in
+        AnalyticsManager.logEvent(name: eventName, properties: analyticsParams)
+    }
 }
 
 #Preview("Transformation Premium") {

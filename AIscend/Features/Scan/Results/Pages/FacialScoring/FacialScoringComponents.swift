@@ -1,0 +1,542 @@
+//
+//  FacialScoringComponents.swift
+//  AIscend
+//
+
+import SwiftUI
+
+extension ScoringBand {
+    var tint: Color {
+        switch self {
+        case .exceptional: AIscendTheme.Colors.accentCyan
+        case .strong: AIscendTheme.Colors.accentPrimary
+        case .moderate: AIscendTheme.Colors.accentGlow
+        case .developing: AIscendTheme.Colors.accentAmber
+        case .low: AIscendTheme.Colors.textSecondary
+        }
+    }
+}
+
+extension RatioDisplayCategory {
+    var symbol: String {
+        switch self {
+        case .eyesBrows: "eye.fill"
+        case .jawLowerFace: "triangle.bottomhalf.filled"
+        case .facialProportions: "ruler.fill"
+        case .noseMidface: "face.smiling.inverse"
+        case .lipsMouth: "mouth.fill"
+        case .faceWidthStructure: "arrow.left.and.right"
+        case .other: "circle.grid.2x2.fill"
+        }
+    }
+}
+
+struct AnimatedMetricRing: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let score: Double?
+    var diameter: CGFloat = 132
+    var lineWidth: CGFloat = 12
+    var tint: Color = AIscendTheme.Colors.accentPrimary
+    var animate: Bool = true
+
+    @State private var displayedScore = 0.0
+    @State private var hasAnimated = false
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(Color.white.opacity(0.10), lineWidth: lineWidth)
+
+            Circle()
+                .trim(from: 0, to: score == nil ? 0 : min(max(displayedScore / 100, 0), 1))
+                .stroke(
+                    AngularGradient(
+                        colors: [tint.opacity(0.52), tint, AIscendTheme.Colors.accentGlow],
+                        center: .center
+                    ),
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+                .shadow(color: tint.opacity(0.42), radius: 12)
+
+            VStack(spacing: 2) {
+                if score != nil {
+                    ResultsAnimatedScoreText(
+                        value: displayedScore,
+                        fontSize: diameter * 0.24,
+                        fractionDigits: 1
+                    )
+
+                    Text("out of 100")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                } else {
+                    Text("—")
+                        .font(.system(size: diameter * 0.25, weight: .black, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+
+                    Text("Unavailable")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                }
+            }
+        }
+        .frame(width: diameter, height: diameter)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .onAppear(perform: startIfNeeded)
+        .onChange(of: animate) { _, _ in startIfNeeded() }
+    }
+
+    private var accessibilityLabel: String {
+        guard let score else { return "Score unavailable" }
+        return "\(ScanResultValueFormatter.raw(score, maximumFractionDigits: 1)) out of 100"
+    }
+
+    private func startIfNeeded() {
+        guard animate, !hasAnimated, let score else { return }
+        hasAnimated = true
+        if reduceMotion {
+            displayedScore = score
+        } else {
+            withAnimation(ResultsMotion.countUp) {
+                displayedScore = score
+            }
+        }
+    }
+}
+
+struct ScoringBandBadge: View {
+    let band: ScoringBand
+
+    var body: some View {
+        Text(band.rawValue)
+            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(band.tint.opacity(0.18), in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).stroke(band.tint.opacity(0.42), lineWidth: 1))
+            .accessibilityLabel(band.accessibilityDescription)
+    }
+}
+
+struct LandmarkScoreCard: View {
+    let metric: LandmarkScoreMetric
+    let animate: Bool
+    let namespace: Namespace.ID
+    let isMatchedSource: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+                    Text(metric.title)
+                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                }
+
+                AnimatedMetricRing(
+                    score: metric.score,
+                    diameter: 104,
+                    lineWidth: 9,
+                    tint: metric.band.tint,
+                    animate: animate
+                )
+                .frame(maxWidth: .infinity)
+
+                ScoringBandBadge(band: metric.band)
+
+                Text(metric.explanation)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 270, alignment: .topLeading)
+            .padding(AIscendTheme.Spacing.medium)
+            .background(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(Color.white.opacity(0.055))
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(metric.band.tint.opacity(0.30), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .matchedGeometryEffect(id: "landmark-score-\(metric.id)", in: namespace, isSource: isMatchedSource)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(metric.title), \(ScanResultValueFormatter.score(metric.score)), \(metric.band.rawValue). \(metric.explanation)")
+        .accessibilityHint("Opens score details")
+    }
+}
+
+struct DimorphismMetricBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let metric: DimorphismMetric
+    let animate: Bool
+    var delay: Double = 0
+
+    @State private var progress = 0.0
+    @State private var hasAnimated = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.small) {
+                Text(metric.title)
+                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 8)
+
+                Text(metric.formattedScore)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .monospacedDigit()
+            }
+
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(Color.white.opacity(0.10))
+
+                Capsule(style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [AIscendTheme.Colors.accentPrimary, AIscendTheme.Colors.accentGlow],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .scaleEffect(
+                        x: min(max(progress / 100, 0.001), 1),
+                        y: 1,
+                        anchor: .leading
+                    )
+            }
+            .frame(height: 9)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(metric.title) component score, \(metric.formattedScore)")
+        .onAppear(perform: startIfNeeded)
+        .onChange(of: animate) { _, _ in startIfNeeded() }
+    }
+
+    private func startIfNeeded() {
+        guard animate, !hasAnimated else { return }
+        hasAnimated = true
+        if reduceMotion {
+            progress = metric.score
+        } else {
+            withAnimation(ResultsMotion.progressDraw.delay(min(delay, ResultsMotion.maximumStaggerDuration))) {
+                progress = metric.score
+            }
+        }
+    }
+}
+
+struct RatioContributionCard: View {
+    let item: RatioRankingDisplay
+    var namespace: Namespace.ID? = nil
+    var isMatchedSource = true
+    var onTap: (() -> Void)? = nil
+
+    var body: some View {
+        Group {
+            if let onTap {
+                Button(action: onTap) {
+                    cardContent
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Opens ratio details")
+            } else {
+                cardContent
+            }
+        }
+        .modifier(
+            OptionalRatioMatchedGeometryModifier(
+                id: item.id,
+                namespace: namespace,
+                isSource: isMatchedSource
+            )
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+    }
+
+    private var cardContent: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+                Image(systemName: item.category.symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AIscendTheme.Colors.accentCyan)
+                    .frame(width: 22, height: 22)
+
+                Text(item.ranking.displayName)
+                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            HStack(spacing: 8) {
+                Text(item.ranking.formattedValue)
+                    .aiscendTextStyle(.metricCompact, color: AIscendTheme.Colors.textPrimary)
+                    .monospacedDigit()
+
+                Spacer(minLength: 4)
+
+                if let rank = item.ranking.rank {
+                    Text("Rank \(rank)")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                }
+            }
+
+            if let points = item.ranking.points {
+                Text(Self.pointsText(points))
+                    .aiscendTextStyle(.caption, color: points < 0 ? AIscendTheme.Colors.accentAmber : AIscendTheme.Colors.accentCyan)
+                    .monospacedDigit()
+            }
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 1))
+    }
+
+    static func pointsText(_ points: Double) -> String {
+        let prefix = points > 0 ? "+" : ""
+        return "\(prefix)\(ScanResultValueFormatter.raw(points)) points"
+    }
+
+    private var accessibilityLabel: String {
+        var parts = [item.ranking.displayName, item.ranking.formattedValue]
+        if let rank = item.ranking.rank { parts.append("rank \(rank)") }
+        if let points = item.ranking.points {
+            parts.append(Self.pointsText(points))
+            if points < 0 { parts.append("Negative points reduce the computed total and are not a personal judgment") }
+        }
+        return parts.joined(separator: ", ")
+    }
+}
+
+struct RatioRankingCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let item: RatioRankingDisplay
+    @State private var isExpanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                AIscendHaptics.selection()
+                withAnimation(ResultsMotion.animation(ResultsMotion.standardSpring, reduceMotion: reduceMotion)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+                    Image(systemName: item.category.symbol)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.accentCyan)
+                        .frame(width: 32, height: 32)
+                        .background(AIscendTheme.Colors.accentCyan.opacity(0.12), in: Circle())
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(item.ranking.displayName)
+                            .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Text(item.category.title)
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+
+                        HStack(spacing: 10) {
+                            Text(item.ranking.formattedValue)
+                                .aiscendTextStyle(.metricCompact, color: AIscendTheme.Colors.textPrimary)
+                                .monospacedDigit()
+
+                            if let rank = item.ranking.rank {
+                                Text("Rank \(rank)")
+                                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                            }
+
+                            if let points = item.ranking.points {
+                                Text(RatioContributionCard.pointsText(points))
+                                    .aiscendTextStyle(.caption, color: points < 0 ? AIscendTheme.Colors.accentAmber : AIscendTheme.Colors.accentCyan)
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+            .accessibilityHint(isExpanded ? "Collapses ratio details" : "Expands ratio details")
+
+            if isExpanded {
+                Divider()
+                    .overlay(Color.white.opacity(0.10))
+                    .padding(.vertical, AIscendTheme.Spacing.medium)
+
+                RatioDetailsDisclosure(item: item)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.11), lineWidth: 1))
+    }
+
+    private var accessibilityLabel: String {
+        var parts = [item.ranking.displayName, "supported measurement", item.category.title, item.ranking.formattedValue]
+        if let rank = item.ranking.rank { parts.append("rank \(rank)") }
+        if let points = item.ranking.points {
+            parts.append(RatioContributionCard.pointsText(points))
+            if points < 0 { parts.append("Negative points indicate a computational contribution, not a personal judgment") }
+        }
+        return parts.joined(separator: ", ")
+    }
+}
+
+struct RatioDetailsDisclosure: View {
+    let item: RatioRankingDisplay
+    @State private var showsRawValue = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            Text(item.explanation)
+                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if !item.ranking.details.isEmpty {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                    Text("Measurement details")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+
+                    MetricDetailRows(metrics: item.ranking.details, depth: 0)
+                }
+            }
+
+            if item.ranking.value != nil {
+                DisclosureGroup(isExpanded: $showsRawValue) {
+                    Text("Backend measurement: \(item.ranking.formattedValue)")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                        .padding(.top, 6)
+                } label: {
+                    Text("Raw measurement")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                }
+                .tint(AIscendTheme.Colors.accentCyan)
+            }
+        }
+    }
+}
+
+struct UnsupportedMetricCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let item: RatioRankingDisplay
+    @State private var isExpanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            Button {
+                AIscendHaptics.selection()
+                withAnimation(ResultsMotion.animation(ResultsMotion.standardSpring, reduceMotion: reduceMotion)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
+                    Image(systemName: "slash.circle.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.ranking.displayName)
+                            .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                        Text("Unsupported measurement")
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    }
+
+                    Spacer()
+
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                Text(item.ranking.unsupportedReason ?? "The available landmarks could not support this measurement reliably.")
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(item.ranking.displayName), unsupported measurement. \(item.ranking.unsupportedReason ?? "No supported value is available")")
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+    }
+}
+
+private struct MetricDetailRows: View {
+    let metrics: [NormalizedScanMetric]
+    let depth: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(metrics) { metric in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.small) {
+                        Text(metric.displayName)
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Text(metric.formattedValue)
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                            .multilineTextAlignment(.trailing)
+                    }
+
+                    if !metric.details.isEmpty {
+                        MetricDetailRows(metrics: metric.details, depth: depth + 1)
+                            .padding(.leading, 12)
+                    }
+                }
+                .padding(.leading, CGFloat(depth) * 8)
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+}
+
+private struct OptionalRatioMatchedGeometryModifier: ViewModifier {
+    let id: String
+    let namespace: Namespace.ID?
+    let isSource: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let namespace {
+            content.matchedGeometryEffect(id: "ratio-contribution-\(id)", in: namespace, isSource: isSource)
+        } else {
+            content
+        }
+    }
+}

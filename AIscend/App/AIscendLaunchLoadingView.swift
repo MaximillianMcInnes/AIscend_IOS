@@ -7,221 +7,355 @@
 
 import SwiftUI
 
-struct AIscendLaunchLoadingView: View {
+struct InitialAppLoader: View {
+    var onComplete: () -> Void = {}
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @State private var didAppear = false
-    @State private var glowPulse = false
-    @State private var orbitRotation: Double = 0
-    @State private var progress: CGFloat = 0.12
-    @State private var shimmerOffset: CGFloat = -0.34
-    @State private var activeStep: LaunchStatusStep = .vault
+    @State private var hasStarted = false
+    @State private var currentStepIndex = 0
+    @State private var completedStepIDs: Set<InitialAppLoaderStep.ID> = []
+    @State private var isFinishing = false
+    @State private var loaderProgress: CGFloat = 0.08
+    @State private var sweepOffset: CGFloat = -0.32
+    @State private var markScale: CGFloat = 0.96
+    @State private var didCallComplete = false
+
+    private let steps = InitialAppLoaderStep.defaultSteps
 
     var body: some View {
         GeometryReader { proxy in
-            let size = proxy.size
-            let shortSide = min(size.width, size.height)
-            let contentWidth = min(max(size.width - AIscendTheme.Spacing.screenInset * 2, 268), 386)
-            let stageSize = min(max(shortSide * 0.38, 156), 216)
-            let isCompactHeight = size.height < 660
-            let showsFooter = size.height >= 900
-
             ZStack {
-                AIscendLaunchBackground(
-                    pulse: glowPulse,
-                    rotation: orbitRotation,
-                    reduceMotion: reduceMotion
-                )
+                InitialAppLoaderBackground()
 
-                VStack(spacing: isCompactHeight ? AIscendTheme.Spacing.medium : AIscendTheme.Spacing.large) {
-                    Spacer(minLength: AIscendTheme.Spacing.large)
+                VStack(spacing: AIscendTheme.Spacing.large) {
+                    Spacer(minLength: 0)
 
-                    VStack(spacing: isCompactHeight ? AIscendTheme.Spacing.medium : AIscendTheme.Spacing.large) {
-                        AIscendLaunchMarkStage(
-                            size: stageSize,
-                            didAppear: didAppear,
-                            glowPulse: glowPulse,
-                            orbitRotation: orbitRotation,
-                            reduceMotion: reduceMotion
-                        )
-
-                        AIscendLaunchTitleBlock()
-                            .opacity(didAppear ? 1 : 0)
-                            .offset(y: didAppear ? 0 : 10)
-
-                        AIscendLaunchProgressStrip(
-                            progress: progress,
-                            shimmerOffset: shimmerOffset,
-                            activeStep: activeStep,
-                            reduceMotion: reduceMotion
-                        )
-                        .opacity(didAppear ? 1 : 0)
-                        .offset(y: didAppear ? 0 : 12)
-
-                        if !isCompactHeight {
-                            AIscendLaunchStatusRail(activeStep: activeStep)
-                                .opacity(didAppear ? 1 : 0)
-                                .offset(y: didAppear ? 0 : 10)
-                        }
+                    VStack(spacing: AIscendTheme.Spacing.large) {
+                        logoMark
+                        statusStack
+                        progressTrack
                     }
-                    .frame(width: contentWidth)
+                    .frame(width: min(max(proxy.size.width - AIscendTheme.Spacing.screenInset * 2, 260), 380))
+                    .scaleEffect(isFinishing && !reduceMotion ? 0.985 : 1)
+                    .opacity(isFinishing ? 0 : 1)
+                    .offset(y: isFinishing && !reduceMotion ? -8 : 0)
 
-                    Spacer(minLength: AIscendTheme.Spacing.large)
-
-                    if showsFooter {
-                        AIscendLaunchFooter()
-                            .frame(width: contentWidth)
-                            .opacity(didAppear ? 0.92 : 0)
-                            .offset(y: didAppear ? 0 : 8)
-                    }
+                    Spacer(minLength: 0)
                 }
-                .frame(width: size.width, height: size.height)
-                .padding(.top, proxy.safeAreaInsets.top + AIscendTheme.Spacing.medium)
-                .padding(.bottom, proxy.safeAreaInsets.bottom + AIscendTheme.Spacing.medium)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                .safeAreaPadding(.vertical, AIscendTheme.Spacing.large)
             }
         }
         .ignoresSafeArea()
+        .preferredColorScheme(.dark)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("AIscend is opening your private analysis workspace")
-        .onAppear(perform: startAnimation)
-        .task(id: didAppear) {
-            await cycleStatusSteps()
+        .accessibilityLabel(activeStep.message)
+        .task {
+            await runSequence()
         }
     }
 
-    private func startAnimation() {
-        guard !didAppear else {
+    private var activeStep: InitialAppLoaderStep {
+        steps[min(currentStepIndex, steps.count - 1)]
+    }
+
+    private var logoMark: some View {
+        VStack(spacing: AIscendTheme.Spacing.medium) {
+            ZStack {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                AIscendTheme.Colors.accentGlow.opacity(0.22),
+                                AIscendTheme.Colors.accentPrimary.opacity(0.10),
+                                .clear
+                            ],
+                            center: .center,
+                            startRadius: 8,
+                            endRadius: 112
+                        )
+                    )
+                    .frame(width: 168, height: 168)
+                    .scaleEffect(hasStarted && !reduceMotion ? 1.04 : 0.96)
+                    .opacity(hasStarted ? 1 : 0)
+
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.12),
+                                AIscendTheme.Colors.surfaceGlass.opacity(0.82),
+                                AIscendTheme.Colors.elevatedSurface.opacity(0.94)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .frame(width: 96, height: 96)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .stroke(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(0.24),
+                                        AIscendTheme.Colors.accentGlow.opacity(0.34),
+                                        Color.white.opacity(0.08)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 1
+                            )
+                    )
+                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.18), radius: 26, y: 14)
+
+                AIscendBrandMark(size: 70, showsWordmark: false)
+            }
+            .scaleEffect(markScale)
+            .opacity(hasStarted ? 1 : 0)
+            .offset(y: hasStarted ? 0 : 8)
+
+            Text("AIscend")
+                .font(.system(size: 32, weight: .bold, design: .default))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+                .opacity(hasStarted ? 1 : 0)
+                .offset(y: hasStarted ? 0 : 6)
+        }
+    }
+
+    private var statusStack: some View {
+        VStack(spacing: AIscendTheme.Spacing.small) {
+            ZStack {
+                ForEach(steps.indices, id: \.self) { index in
+                    InitialAppLoaderStatusLine(
+                        step: steps[index],
+                        isActive: currentStepIndex == index,
+                        isComplete: completedStepIDs.contains(steps[index].id)
+                    )
+                    .opacity(currentStepIndex == index ? 1 : 0)
+                    .scaleEffect(currentStepIndex == index && !reduceMotion ? 1 : 0.985)
+                    .offset(y: currentStepIndex == index || reduceMotion ? 0 : 8)
+                }
+            }
+            .frame(height: 28)
+
+            HStack(spacing: AIscendTheme.Spacing.xSmall) {
+                ForEach(steps) { step in
+                    Circle()
+                        .fill(completedStepIDs.contains(step.id) ? AIscendTheme.Colors.success : AIscendTheme.Colors.textMuted.opacity(0.34))
+                        .frame(width: 5, height: 5)
+                        .scaleEffect(activeStep.id == step.id && !reduceMotion ? 1.2 : 1)
+                        .animation(.easeOut(duration: 0.22), value: completedStepIDs)
+                }
+            }
+            .opacity(0.82)
+        }
+    }
+
+    private var progressTrack: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(Color.white.opacity(0.09))
+
+                Capsule(style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                AIscendTheme.Colors.accentCyan.opacity(0.88),
+                                AIscendTheme.Colors.accentGlow,
+                                Color.white.opacity(0.92)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: max(18, width * loaderProgress))
+                    .overlay(alignment: .leading) {
+                        if !reduceMotion {
+                            Rectangle()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            .clear,
+                                            Color.white.opacity(0.42),
+                                            .clear
+                                        ],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .frame(width: width * 0.28)
+                                .offset(x: width * sweepOffset)
+                                .blendMode(.screen)
+                        }
+                    }
+                    .clipShape(Capsule(style: .continuous))
+                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.20), radius: 12)
+            }
+        }
+        .frame(height: 4)
+        .opacity(hasStarted ? 1 : 0)
+        .offset(y: hasStarted ? 0 : 6)
+    }
+
+    @MainActor
+    private func runSequence() async {
+        guard !didCallComplete else {
             return
         }
 
         if reduceMotion {
-            didAppear = true
-            progress = 0.9
-            shimmerOffset = 0.7
-            activeStep = .dashboard
+            hasStarted = true
+            markScale = 1
+            currentStepIndex = steps.count - 1
+            completedStepIDs = Set(steps.map(\.id))
+            loaderProgress = 1
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            completeOnce()
             return
         }
 
-        withAnimation(.spring(response: 0.68, dampingFraction: 0.84)) {
-            didAppear = true
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
+            hasStarted = true
+            markScale = 1
         }
 
-        withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
-            glowPulse = true
+        withAnimation(.linear(duration: 0.72).repeatForever(autoreverses: false)) {
+            sweepOffset = 1.08
         }
 
-        withAnimation(.linear(duration: 3.2).repeatForever(autoreverses: false)) {
-            orbitRotation = 360
+        for index in steps.indices {
+            guard !Task.isCancelled else { return }
+
+            withAnimation(.easeOut(duration: 0.16)) {
+                currentStepIndex = index
+                loaderProgress = CGFloat(index) / CGFloat(max(steps.count, 1)) + 0.16
+            }
+
+            try? await Task.sleep(nanoseconds: steps[index].displayNanoseconds)
+            guard !Task.isCancelled else { return }
+
+            withAnimation(.spring(response: 0.20, dampingFraction: 0.80)) {
+                completedStepIDs.insert(steps[index].id)
+                loaderProgress = CGFloat(index + 1) / CGFloat(max(steps.count, 1))
+                markScale = 1.018
+            }
+
+            try? await Task.sleep(nanoseconds: 80_000_000)
+
+            withAnimation(.easeOut(duration: 0.14)) {
+                markScale = 1
+            }
         }
 
-        withAnimation(.easeOut(duration: 1.55).delay(0.12)) {
-            progress = 0.92
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        withAnimation(.easeInOut(duration: 0.22)) {
+            isFinishing = true
         }
 
-        withAnimation(.linear(duration: 1.55).repeatForever(autoreverses: false)) {
-            shimmerOffset = 1.08
-        }
+        try? await Task.sleep(nanoseconds: 160_000_000)
+        completeOnce()
     }
 
     @MainActor
-    private func cycleStatusSteps() async {
-        guard didAppear, !reduceMotion else {
+    private func completeOnce() {
+        guard !didCallComplete else {
             return
         }
 
-        let steps = LaunchStatusStep.allCases
-        for index in 1..<8 {
-            try? await Task.sleep(nanoseconds: 520_000_000)
-            guard !Task.isCancelled else { return }
+        didCallComplete = true
+        onComplete()
+    }
+}
 
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.84)) {
-                activeStep = steps[index % steps.count]
+struct AIscendLaunchLoadingView: View {
+    var onComplete: () -> Void = {}
+
+    var body: some View {
+        InitialAppLoader(onComplete: onComplete)
+    }
+}
+
+private struct InitialAppLoaderStep: Identifiable, Hashable {
+    let id: String
+    let message: String
+    let displayNanoseconds: UInt64
+
+    static let defaultSteps: [InitialAppLoaderStep] = [
+        InitialAppLoaderStep(
+            id: "routine",
+            message: "Fetching your routine",
+            displayNanoseconds: 220_000_000
+        ),
+        InitialAppLoaderStep(
+            id: "insights",
+            message: "Searching your new data and insights",
+            displayNanoseconds: 260_000_000
+        ),
+        InitialAppLoaderStep(
+            id: "dashboard",
+            message: "Preparing your dashboard",
+            displayNanoseconds: 200_000_000
+        )
+    ]
+}
+
+private struct InitialAppLoaderStatusLine: View {
+    let step: InitialAppLoaderStep
+    let isActive: Bool
+    let isComplete: Bool
+
+    var body: some View {
+        HStack(spacing: AIscendTheme.Spacing.xSmall) {
+            Text(step.message)
+                .aiscendTextStyle(.secondaryBody, color: isActive ? AIscendTheme.Colors.textSecondary : AIscendTheme.Colors.textMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+
+            ZStack {
+                Circle()
+                    .fill(isComplete ? AIscendTheme.Colors.success.opacity(0.16) : Color.white.opacity(0.08))
+                    .frame(width: 18, height: 18)
+
+                Image(systemName: isComplete ? "checkmark" : "ellipsis")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(isComplete ? AIscendTheme.Colors.success : AIscendTheme.Colors.textMuted)
             }
+            .opacity(isActive || isComplete ? 1 : 0)
+            .scaleEffect(isComplete ? 1 : 0.94)
         }
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 }
 
-private enum LaunchStatusStep: Int, CaseIterable, Identifiable {
-    case vault
-    case session
-    case dashboard
-
-    var id: Int { rawValue }
-
-    var title: String {
-        switch self {
-        case .vault:
-            "Local vault"
-        case .session:
-            "Secure session"
-        case .dashboard:
-            "Dashboard warmup"
-        }
-    }
-
-    var detail: String {
-        switch self {
-        case .vault:
-            "Restoring private device state"
-        case .session:
-            "Checking sign-in handoff"
-        case .dashboard:
-            "Preparing your workspace"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .vault:
-            "lock.shield.fill"
-        case .session:
-            "person.crop.circle.badge.checkmark"
-        case .dashboard:
-            "sparkles"
-        }
-    }
-}
-
-private struct AIscendLaunchBackground: View {
-    let pulse: Bool
-    let rotation: Double
-    let reduceMotion: Bool
-
+private struct InitialAppLoaderBackground: View {
     var body: some View {
         ZStack {
             AIscendBackdrop()
 
             RadialGradient(
                 colors: [
-                    AIscendTheme.Colors.accentPrimary.opacity(pulse && !reduceMotion ? 0.24 : 0.16),
-                    AIscendTheme.Colors.accentDeep.opacity(0.14),
+                    AIscendTheme.Colors.accentGlow.opacity(0.12),
+                    AIscendTheme.Colors.accentPrimary.opacity(0.08),
                     .clear
                 ],
                 center: .center,
                 startRadius: 0,
-                endRadius: 360
+                endRadius: 340
             )
-
-            AngularGradient(
-                colors: [
-                    .clear,
-                    AIscendTheme.Colors.accentCyan.opacity(0.12),
-                    .clear,
-                    AIscendTheme.Colors.accentGlow.opacity(0.14),
-                    .clear
-                ],
-                center: .center
-            )
-            .rotationEffect(.degrees(reduceMotion ? 0 : rotation * 0.25))
-            .blur(radius: 34)
-            .opacity(0.72)
 
             LinearGradient(
                 colors: [
-                    Color.black.opacity(0.20),
+                    Color.black.opacity(0.12),
                     .clear,
-                    Color.black.opacity(0.42)
+                    Color.black.opacity(0.30)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -231,336 +365,13 @@ private struct AIscendLaunchBackground: View {
     }
 }
 
-private struct AIscendLaunchMarkStage: View {
-    let size: CGFloat
-    let didAppear: Bool
-    let glowPulse: Bool
-    let orbitRotation: Double
-    let reduceMotion: Bool
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            AIscendTheme.Colors.accentGlow.opacity(glowPulse && !reduceMotion ? 0.34 : 0.20),
-                            AIscendTheme.Colors.accentPrimary.opacity(0.10),
-                            .clear
-                        ],
-                        center: .center,
-                        startRadius: 8,
-                        endRadius: size * 0.72
-                    )
-                )
-                .scaleEffect(glowPulse && !reduceMotion ? 1.08 : 0.98)
-
-            Circle()
-                .stroke(AIscendTheme.Colors.borderSubtle.opacity(0.58), lineWidth: AIscendTheme.Stroke.thin)
-                .frame(width: size * 0.96, height: size * 0.96)
-
-            AIscendLaunchOrbitRing(size: size, rotation: orbitRotation, reduceMotion: reduceMotion)
-
-            RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            AIscendTheme.Colors.surfaceGlass.opacity(0.96),
-                            AIscendTheme.Colors.elevatedSurface.opacity(0.96)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .frame(width: size * 0.55, height: size * 0.55)
-                .overlay(
-                    RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
-                        .stroke(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.24),
-                                    AIscendTheme.Colors.accentGlow.opacity(0.38),
-                                    Color.white.opacity(0.07)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: AIscendTheme.Stroke.thin
-                        )
-                )
-                .shadow(color: AIscendTheme.Colors.accentGlow.opacity(glowPulse && !reduceMotion ? 0.30 : 0.18), radius: size * 0.18, y: size * 0.07)
-
-            AIscendBrandMark(size: size * 0.42, showsWordmark: false)
-                .scaleEffect(glowPulse && !reduceMotion ? 1.02 : 0.98)
-
-            AIscendLaunchGlassSweep(size: size, isActive: glowPulse, reduceMotion: reduceMotion)
-        }
-        .frame(width: size * 1.18, height: size * 1.18)
-        .scaleEffect(didAppear ? 1 : 0.9)
-        .opacity(didAppear ? 1 : 0)
-    }
-}
-
-private struct AIscendLaunchOrbitRing: View {
-    let size: CGFloat
-    let rotation: Double
-    let reduceMotion: Bool
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .trim(from: 0.05, to: 0.28)
-                .stroke(
-                    LinearGradient(
-                        colors: [
-                            AIscendTheme.Colors.accentCyan.opacity(0.0),
-                            AIscendTheme.Colors.accentCyan.opacity(0.88)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    ),
-                    style: StrokeStyle(lineWidth: 2.25, lineCap: .round)
-                )
-                .rotationEffect(.degrees(reduceMotion ? 0 : rotation))
-
-            Circle()
-                .trim(from: 0.56, to: 0.76)
-                .stroke(
-                    LinearGradient(
-                        colors: [
-                            AIscendTheme.Colors.accentGlow.opacity(0.0),
-                            AIscendTheme.Colors.accentGlow.opacity(0.75)
-                        ],
-                        startPoint: .trailing,
-                        endPoint: .leading
-                    ),
-                    style: StrokeStyle(lineWidth: 1.7, lineCap: .round)
-                )
-                .rotationEffect(.degrees(reduceMotion ? 0 : -rotation * 0.72))
-
-            ForEach(0..<6, id: \.self) { index in
-                Circle()
-                    .fill(index.isMultiple(of: 2) ? AIscendTheme.Colors.accentCyan : AIscendTheme.Colors.accentGlow)
-                    .frame(width: index.isMultiple(of: 3) ? 4.5 : 3.2, height: index.isMultiple(of: 3) ? 4.5 : 3.2)
-                    .opacity(0.68)
-                    .offset(y: -size * 0.51)
-                    .rotationEffect(.degrees(Double(index) * 60 + (reduceMotion ? 0 : rotation * 0.32)))
-            }
-        }
-        .frame(width: size, height: size)
-    }
-}
-
-private struct AIscendLaunchGlassSweep: View {
-    let size: CGFloat
-    let isActive: Bool
-    let reduceMotion: Bool
-
-    var body: some View {
-        LinearGradient(
-            colors: [
-                .clear,
-                Color.white.opacity(0.24),
-                .clear
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-        .frame(width: size * 0.70, height: size * 0.18)
-        .rotationEffect(.degrees(-24))
-        .offset(x: reduceMotion ? -size * 0.38 : (isActive ? size * 0.30 : -size * 0.42), y: -size * 0.10)
-        .mask(
-            RoundedRectangle(cornerRadius: size * 0.22, style: .continuous)
-                .frame(width: size * 0.55, height: size * 0.55)
-        )
-        .opacity(reduceMotion ? 0.14 : 0.66)
-    }
-}
-
-private struct AIscendLaunchTitleBlock: View {
-    var body: some View {
-        VStack(spacing: AIscendTheme.Spacing.xSmall) {
-            Text("AIscend")
-                .font(.system(size: 42, weight: .bold, design: .default))
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.82)
-
-            Text("Private analysis workspace")
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                .textCase(.uppercase)
-                .lineLimit(1)
-                .minimumScaleFactor(0.78)
-        }
-    }
-}
-
-private struct AIscendLaunchProgressStrip: View {
-    let progress: CGFloat
-    let shimmerOffset: CGFloat
-    let activeStep: LaunchStatusStep
-    let reduceMotion: Bool
-
-    var body: some View {
-        VStack(spacing: AIscendTheme.Spacing.small) {
-            GeometryReader { proxy in
-                let width = proxy.size.width
-
-                ZStack(alignment: .leading) {
-                    Capsule(style: .continuous)
-                        .fill(AIscendTheme.Colors.surfaceInteractive.opacity(0.62))
-
-                    Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    AIscendTheme.Colors.accentCyan.opacity(0.92),
-                                    AIscendTheme.Colors.accentGlow,
-                                    AIscendTheme.Colors.accentPrimary
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: max(16, width * progress))
-                        .overlay(alignment: .leading) {
-                            if !reduceMotion {
-                                Rectangle()
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [
-                                                .clear,
-                                                Color.white.opacity(0.48),
-                                                .clear
-                                            ],
-                                            startPoint: .leading,
-                                            endPoint: .trailing
-                                        )
-                                    )
-                                    .frame(width: width * 0.30)
-                                    .offset(x: width * shimmerOffset)
-                                    .blendMode(.screen)
-                            }
-                        }
-                        .clipShape(Capsule(style: .continuous))
-                        .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.28), radius: 14, y: 0)
-                }
-            }
-            .frame(height: 5)
-
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                Image(systemName: activeStep.symbol)
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    .frame(width: 16)
-
-                Text(activeStep.detail)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.76)
-
-                Spacer(minLength: 0)
-            }
-        }
-    }
-}
-
-private struct AIscendLaunchStatusRail: View {
-    let activeStep: LaunchStatusStep
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.small) {
-            ForEach(LaunchStatusStep.allCases) { step in
-                AIscendLaunchStatusChip(
-                    step: step,
-                    isActive: activeStep == step,
-                    isComplete: step.rawValue < activeStep.rawValue
-                )
-            }
-        }
-    }
-}
-
-private struct AIscendLaunchStatusChip: View {
-    let step: LaunchStatusStep
-    let isActive: Bool
-    let isComplete: Bool
-
-    private var accent: Color {
-        isComplete ? AIscendTheme.Colors.success : (isActive ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted)
-    }
-
-    var body: some View {
-        VStack(spacing: AIscendTheme.Spacing.xSmall) {
-            ZStack {
-                Circle()
-                    .fill(accent.opacity(isActive || isComplete ? 0.18 : 0.08))
-                    .frame(width: 34, height: 34)
-
-                Image(systemName: isComplete ? "checkmark" : step.symbol)
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(accent)
-            }
-
-            Text(step.title)
-                .aiscendTextStyle(.caption, color: isActive || isComplete ? AIscendTheme.Colors.textSecondary : AIscendTheme.Colors.textMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, AIscendTheme.Spacing.small)
-        .padding(.horizontal, AIscendTheme.Spacing.xSmall)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(isActive ? 0.86 : 0.50))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .stroke(accent.opacity(isActive ? 0.28 : 0.10), lineWidth: AIscendTheme.Stroke.thin)
-        )
-    }
-}
-
-private struct AIscendLaunchFooter: View {
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.xSmall) {
-            Circle()
-                .fill(AIscendTheme.Colors.accentMint)
-                .frame(width: 6, height: 6)
-                .shadow(color: AIscendTheme.Colors.accentMint.opacity(0.42), radius: 8)
-
-            Text("Encrypted local state")
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.74)
-
-            Spacer(minLength: AIscendTheme.Spacing.small)
-
-            Text("Ready on device")
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted.opacity(0.86))
-                .lineLimit(1)
-                .minimumScaleFactor(0.70)
-        }
-        .padding(.horizontal, AIscendTheme.Spacing.medium)
-        .padding(.vertical, AIscendTheme.Spacing.small)
-        .background(
-            Capsule(style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.64))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: AIscendTheme.Stroke.thin)
-        )
-    }
-}
-
-#Preview("Launch Loading") {
-    AIscendLaunchLoadingView()
+#Preview("Initial App Loader") {
+    InitialAppLoader()
         .preferredColorScheme(.dark)
 }
 
-#Preview("Launch Loading Compact") {
-    AIscendLaunchLoadingView()
+#Preview("Initial App Loader Compact") {
+    InitialAppLoader()
         .preferredColorScheme(.dark)
         .frame(width: 375, height: 620)
 }

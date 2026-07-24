@@ -65,11 +65,7 @@ actor ScanResultsRepository: ScanResultsRepositoryProtocol {
 
     func loadLatestPersistedResult() async -> PersistedScanRecord? {
         let archive = await loadPersistedArchive()
-        return archive
-            .filter(\.isDisplayable)
-            .max { lhs, rhs in
-                (lhs.savedAt ?? .distantPast) < (rhs.savedAt ?? .distantPast)
-            }
+        return LatestCompletedScanSelector.latest(in: archive)
     }
 
     func loadPersistedArchive() async -> [PersistedScanRecord] {
@@ -144,7 +140,7 @@ actor ScanResultsRepository: ScanResultsRepositoryProtocol {
             let frontURL,
             let sideURL,
             let scanType,
-            result.payload.scores.overall != nil
+            result.isDisplayable
         else {
             return ScanAutoSaveResult(
                 result: result,
@@ -171,6 +167,25 @@ actor ScanResultsRepository: ScanResultsRepositoryProtocol {
         inFlightFingerprints.insert(fingerprint)
         defer {
             inFlightFingerprints.remove(fingerprint)
+        }
+
+        if let backendScanID = result.meta.scanId?.trimmedNonEmpty {
+            do {
+                try await ScanGeneratedGlowupRoutineRepository().saveGeneratedRoutine(
+                    from: result,
+                    userId: sessionUser.id
+                )
+                try? await ScanGeneratedRoutineTaskRepository().overwriteGeneratedTasks(
+                    for: result,
+                    userId: sessionUser.id
+                )
+                return ScanAutoSaveResult(result: result, state: .saved(backendScanID))
+            } catch {
+                return ScanAutoSaveResult(
+                    result: result,
+                    state: .failed("Scan saved, but the Glow-Up routine could not finish saving right now.")
+                )
+            }
         }
 
         #if canImport(FirebaseFirestore)
@@ -213,6 +228,16 @@ actor ScanResultsRepository: ScanResultsRepositoryProtocol {
             state: .failed("Scan archive sync is not configured in this build.")
         )
         #endif
+    }
+}
+
+enum LatestCompletedScanSelector {
+    static func latest(in scans: [PersistedScanRecord]) -> PersistedScanRecord? {
+        scans
+            .filter(\.isDisplayable)
+            .max { lhs, rhs in
+                (lhs.savedAt ?? .distantPast) < (rhs.savedAt ?? .distantPast)
+            }
     }
 }
 
@@ -376,6 +401,8 @@ private extension ScanResultsRepository {
     ) async throws -> PersistedScanRecord {
         let reference = firestore.collection("Scans").document()
         let createdAt = result.savedAt ?? .now
+        let email = result.meta.email?.trimmedNonEmpty
+            ?? sessionUser.email?.trimmedNonEmpty
 
         var data: [String: Any] = [
             "id": reference.documentID,
@@ -386,10 +413,16 @@ private extension ScanResultsRepository {
             "accessLevel": result.accessLevel.rawValue,
             "source": result.meta.source ?? "scan-flow",
             "overallScore": result.overallScore,
-            "jsonData": try firestoreJSONObject(for: result.payload),
+            "jsonData": try firestoreJSONMap(for: result.payload),
             "createdAt": Timestamp(date: createdAt),
             "updatedAt": Timestamp(date: .now)
         ]
+
+        if let email {
+            data["email"] = email
+            data["email_lower"] = email.lowercased()
+            data["emailLower"] = email.lowercased()
+        }
 
         if let potential = result.payload.scores.potential {
             data["potentialScore"] = potential
@@ -420,9 +453,49 @@ private extension ScanResultsRepository {
         return saved
     }
 
-    func firestoreJSONObject(for payload: ScanPayload) throws -> Any {
+    func firestoreJSONMap(for payload: ScanPayload) throws -> [String: Any] {
+        let persistenceRoot = payload.rootRaw.isEmpty ? payload.raw : payload.rootRaw
+        if !persistenceRoot.isEmpty {
+            return try persistenceRoot.reduce(into: [String: Any]()) { partialResult, element in
+                partialResult[element.key] = try firestoreValue(for: element.value)
+            }
+        }
+
         let data = try encoder.encode(payload)
-        return try JSONSerialization.jsonObject(with: data)
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NSError(domain: "AIscendScans", code: -2)
+        }
+        return object
+    }
+
+    func firestoreValue(for value: ScanJSONValue) throws -> Any {
+        switch value {
+        case .string(let string):
+            return string
+        case .number(let number):
+            guard number.isFinite else {
+                return NSNull()
+            }
+
+            if number.rounded(.towardZero) == number,
+               number >= Double(Int64.min),
+               number <= Double(Int64.max)
+            {
+                return Int64(number)
+            }
+
+            return number
+        case .bool(let bool):
+            return bool
+        case .object(let object):
+            return try object.reduce(into: [String: Any]()) { partialResult, element in
+                partialResult[element.key] = try firestoreValue(for: element.value)
+            }
+        case .array(let array):
+            return try array.map { try firestoreValue(for: $0) }
+        case .null:
+            return NSNull()
+        }
     }
 
     func setData(_ data: [String: Any], on reference: DocumentReference) async throws {

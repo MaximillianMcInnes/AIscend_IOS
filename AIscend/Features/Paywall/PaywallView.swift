@@ -384,8 +384,7 @@ struct PaywallView: View {
         }
 
         hasTrackedViewed = true
-        AnalyticsManager.notePaywallViewed()
-        AnalyticsManager.logPaywallEvent(.paywallViewed, placement: placement, product: selectedProductID)
+        AnalyticsManager.logPaywallViewed(placement: placement, product: selectedProductID)
         RetentionAnalyticsManager.shared.recordPaywallViewed()
     }
 

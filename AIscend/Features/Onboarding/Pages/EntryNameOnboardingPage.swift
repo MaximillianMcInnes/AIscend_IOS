@@ -9,20 +9,37 @@ struct EntryNameOnboardingPage: View {
     @Binding var draft: EntryOnboardingDraft
     @FocusState private var isNameFocused: Bool
 
+    private var filteredName: Binding<String> {
+        Binding(
+            get: { draft.name },
+            set: { newValue in
+                let filteredValue = EntryOnboardingNameValidator.filtered(newValue)
+                guard filteredValue != draft.name else {
+                    return
+                }
+
+                draft.name = filteredValue
+            }
+        )
+    }
+
     var body: some View {
         EntryOnboardingPageContainer(
             title: "What should we call you?",
-            subtitle: "Optional, but it makes the plan feel a little more yours.",
+            subtitle: "Your first name personalises the plan and stays private inside AIScend.",
             usesTypewriterSubtitle: false
         ) {
             VStack(alignment: .leading, spacing: 22) {
-                TextField("Your name", text: $draft.name)
+                TextField("First name", text: filteredName)
                     .font(.system(size: 28, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                     .textInputAutocapitalization(.words)
                     .autocorrectionDisabled()
                     .submitLabel(.next)
                     .focused($isNameFocused)
+                    .onSubmit {
+                        draft.name = EntryOnboardingNameValidator.normalized(draft.name)
+                    }
                     .padding(.horizontal, 28)
                     .frame(height: 82)
                     .background(
@@ -48,18 +65,13 @@ struct EntryNameOnboardingPage: View {
                         .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(EntryOnboardingStyle.purpleSoft)
 
-                    Text("This stays private inside AIScend. You can skip it.")
+                    Text("Letters, spaces, hyphens, and apostrophes only.")
                         .font(.system(size: 17, weight: .semibold, design: .rounded))
                         .foregroundStyle(EntryOnboardingStyle.mutedText)
                 }
                 .padding(.horizontal, 4)
             }
             .padding(.top, 46)
-        }
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.38) {
-                isNameFocused = true
-            }
         }
     }
 }

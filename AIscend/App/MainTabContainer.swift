@@ -70,14 +70,16 @@ struct MainTabContainer: View {
     @State private var showingGlowUpTracker = false
     @State private var activeGlowUpRoutine: GlowupRoutinePresentation?
     @State private var activePremiumPaywall: AIScendPremiumPaywallPresentation?
-    @State private var showingRoadmap = false
+    @State private var showingMogBattle = false
     @State private var showingNutrition = false
+    @State private var isProtocolTrackerPresented = false
     @State private var routineHydrationNavigationRequest = 0
     @State private var pendingChatPrompt: String?
     @State private var isKeyboardPresented = false
     @State private var usesQuickFadeSelection = false
     @State private var subscriptionQuota: AIscendChatQuota = .unknown
     @State private var didPresentAppOpenPaywallThisSession = false
+    @State private var ratioBattleUITestConfiguration = RatioBattleUITestConfiguration.current()
     @StateObject private var premiumAccessManager = PremiumAccessManager.shared
     @StateObject private var badgeManager = BadgeManager()
     @StateObject private var gamificationStore = GamificationStore()
@@ -130,6 +132,12 @@ struct MainTabContainer: View {
                 waterGoalCups: model.trackerState.waterGoal
             )
             electrolyteStore.importLegacyIfNeeded(servings: model.trackerState.electrolyteIntake)
+
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else {
+                return
+            }
+
             if session.user != nil {
                 await notificationManager.activateRemindersForSignedInUser()
                 await rescheduleNotificationsForCurrentContext()
@@ -172,6 +180,7 @@ struct MainTabContainer: View {
                 await refreshChallengeContext()
             }
         }
+        .onOpenURL(perform: handleDeepLink)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             withAnimation(.easeOut(duration: 0.22)) {
                 isKeyboardPresented = true
@@ -231,7 +240,7 @@ struct MainTabContainer: View {
                 },
                 onDismiss: { showingDailyCheckIn = false }
             )
-            .presentationDetents([.height(520), .medium])
+            .presentationDetents([.height(520)])
             .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showingStreaks) {
@@ -346,6 +355,7 @@ struct MainTabContainer: View {
                 variant: presentation.variant,
                 offer: presentation.offer,
                 baseplate: presentation.baseplate,
+                isDismissable: presentation.isDismissable,
                 onDismiss: {
                     activePremiumPaywall = nil
                 },
@@ -374,21 +384,35 @@ struct MainTabContainer: View {
                 }
             )
         }
-        .fullScreenCover(isPresented: $showingRoadmap) {
-            AIScendRoadmapView(
-                onDismiss: {
-                    showingRoadmap = false
-                },
-                onOpenScan: {
-                    select(.scan)
-                }
-            )
-        }
         .fullScreenCover(isPresented: $showingNutrition) {
             NutritionDashboardView(store: nutritionStore) {
                 showingNutrition = false
             }
         }
+        .fullScreenCover(isPresented: $showingMogBattle) {
+            NavigationStack {
+                MogBattleView(session: session) {
+                    HStack {
+                        Button {
+                            showingMogBattle = false
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                                .frame(width: 42, height: 42)
+                                .background(Circle().fill(AIscendTheme.Colors.surfaceGlass))
+                                .overlay(Circle().stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Close Mog Battle")
+
+                        Spacer(minLength: 0)
+                    }
+                }
+                .toolbar(.hidden, for: .navigationBar)
+            }
+        }
+        .modifier(RatioBattleUITestPresentationModifier(configuration: $ratioBattleUITestConfiguration))
         .preferredColorScheme(.dark)
     }
 
@@ -433,12 +457,23 @@ struct MainTabContainer: View {
                 onCaptureDailyPhoto: {
                     showingDailyPhotoCapture = true
                 },
-                onOpenRoadmap: {
-                    requirePremium(.aiRoadmap, source: "dashboard-roadmap") {
-                        showingRoadmap = true
-                    }
-                },
                 onOpenScan: { select(.scan) },
+                onOpenSkinLabs: {
+                    homePath.append(.skinLabs)
+                },
+                onOpenLookalike: {
+                    homePath.append(.lookalike)
+                },
+                onOpenStyle: {
+                    homePath.append(.style)
+                },
+                onOpenVoiceMaxxing: {
+                    homePath.append(.voiceMaxxing)
+                },
+                onOpenMogBattle: {
+                    AIScendPaywallAnalytics.track("mog_battle_opened", params: ["source": "dashboard_quick_action"])
+                    showingMogBattle = true
+                },
                 onOpenGlowUpRoutine: {
                     openSavedGlowUpRoutine()
                 },
@@ -506,6 +541,29 @@ struct MainTabContainer: View {
                             select(.scan)
                         }
                     )
+                case .skinLabs:
+                    AIscendSkinLabsRouteView(onStartSkinScan: {
+                        showingScanCapture = true
+                    })
+                case .lookalike:
+                    CelebrityLookalikeView(onStartScan: {
+                        showingScanCapture = true
+                    })
+                case .style:
+                    AIscendStyleDashboardView(onStartScan: {
+                        showingScanCapture = true
+                    })
+                case .voiceMaxxing:
+                    VoiceMaxxingDashboardView(userId: session.user?.id ?? "local-user", notificationManager: notificationManager)
+                case .previousBattles(let initialBattleID):
+                    PreviousBattlesRouteView(
+                        session: session,
+                        initialBattleID: initialBattleID,
+                        onRunAnotherBattle: {
+                            homePath.removeAll()
+                            showingMogBattle = true
+                        }
+                    )
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -525,6 +583,7 @@ struct MainTabContainer: View {
                 notificationManager: notificationManager,
                 authenticatedUserID: session.user?.id,
                 isPremium: hasPremiumAccess,
+                isProtocolTrackerPresented: $isProtocolTrackerPresented,
                 onOpenCheckIn: { showingDailyCheckIn = true },
                 onOpenConsistency: { showingStreaks = true },
                 onOpenHydrationChat: openHydrationChat,
@@ -594,7 +653,14 @@ struct MainTabContainer: View {
                 dailyCheckInStore: dailyCheckInStore,
                 badgeManager: badgeManager,
                 notificationManager: notificationManager,
-                isPremium: hasPremiumAccess
+                isPremium: hasPremiumAccess,
+                isProtocolTrackerPresented: $isProtocolTrackerPresented,
+                onStartSkinScan: {
+                    showingScanCapture = true
+                },
+                onStartLookalikeScan: {
+                    showingScanCapture = true
+                }
             )
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -611,7 +677,7 @@ struct MainTabContainer: View {
             || showingGlowUpTracker
             || activeGlowUpRoutine != nil
             || activePremiumPaywall != nil
-            || showingRoadmap
+            || showingMogBattle
             || showingNutrition
     }
 
@@ -646,6 +712,18 @@ struct MainTabContainer: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
                 activeGlowUpRoutine = GlowupRoutinePresentation(scanResult: result)
             }
+        }
+    }
+
+    private func handleDeepLink(_ url: URL) {
+        guard let route = RatioBattleDeepLink.parse(url) else { return }
+        showingMogBattle = false
+        select(.home)
+        switch route {
+        case .history:
+            homePath = [.previousBattles(initialBattleID: nil)]
+        case .result(let id):
+            homePath = [.previousBattles(initialBattleID: id)]
         }
     }
 
@@ -707,7 +785,9 @@ struct MainTabContainer: View {
     }
 
     private var shouldShowTabBar: Bool {
-        !(selectedTab == .chat && isKeyboardPresented) && !showingInitialWelcome
+        !(selectedTab == .chat && isKeyboardPresented)
+            && !showingInitialWelcome
+            && !isProtocolTrackerPresented
     }
 
     private func tabIndex(for tab: MainTabDestination) -> Int {
@@ -736,6 +816,10 @@ struct MainTabContainer: View {
 
     @discardableResult
     private func maybePresentAppOpenPaywallAfterSignIn() -> Bool {
+        guard !Self.shouldDisableAppOpenPaywallForUITests() else {
+            return false
+        }
+
         guard session.user != nil else {
             didPresentAppOpenPaywallThisSession = false
             return false
@@ -754,7 +838,13 @@ struct MainTabContainer: View {
         }
 
         didPresentAppOpenPaywallThisSession = true
-        presentPremiumPaywall(for: .scanTransformation, source: "app-open-free-user")
+        let isPostOnboardingGate = model.hasCompletedEntryOnboarding && !model.hasCompletedOnboarding
+        let source = isPostOnboardingGate ? "post-onboarding-free-user" : "app-open-free-user"
+        let isDismissable = isPostOnboardingGate
+            ? !Self.isInPostOnboardingHardPaywallCohort(userID: session.user?.id)
+            : true
+
+        presentPremiumPaywall(for: .scanTransformation, source: source, isDismissable: isDismissable)
         return true
     }
 
@@ -804,7 +894,7 @@ struct MainTabContainer: View {
         }
 
         lastRoutineStreakPromptDay = todayKey
-        showingStreaks = true
+        showingDailyCheckIn = true
     }
 
     private func select(_ tab: MainTabDestination) {
@@ -855,7 +945,8 @@ struct MainTabContainer: View {
 
     private func presentPremiumPaywall(
         for feature: AIScendPremiumFeature,
-        source: String
+        source: String,
+        isDismissable: Bool = true
     ) {
         print("Unlock Premium tapped")
         AIScendPaywallAnalytics.trackPaywallRequest(
@@ -867,9 +958,31 @@ struct MainTabContainer: View {
 
         activePremiumPaywall = AIScendPremiumPaywallPresentation(
             variant: feature.paywallVariant,
-            offer: feature.paywallOffer
+            offer: feature.paywallOffer,
+            isDismissable: isDismissable
         )
         AIscendHaptics.softImpact()
+    }
+
+    private static func isInPostOnboardingHardPaywallCohort(userID: String?) -> Bool {
+        let cohortID = userID.flatMap { $0.isEmpty ? nil : $0 } ?? "guest"
+        let key = "aiscend.onboarding.postPaywallHardCohort.\(cohortID)"
+        let defaults = UserDefaults.standard
+
+        if defaults.object(forKey: key) != nil {
+            return defaults.bool(forKey: key)
+        }
+
+        let seed = userID.flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
+        let isHardCohort = stableParityHash(seed).isMultiple(of: 2)
+        defaults.set(isHardCohort, forKey: key)
+        return isHardCohort
+    }
+
+    private static func stableParityHash(_ value: String) -> UInt64 {
+        value.utf8.reduce(5_381) { hash, byte in
+            ((hash << 5) &+ hash) &+ UInt64(byte)
+        }
     }
 
     private func openHydrationChat(_ prompt: String) {
@@ -980,11 +1093,22 @@ private extension MainTabContainer {
         arguments.contains("--uitest-disable-daily-streak-prompts")
     }
 
+    static func shouldDisableAppOpenPaywallForUITests(
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> Bool {
+        arguments.contains("--uitest-disable-app-open-paywall")
+    }
+
     enum HomeDestination: Hashable {
         case profile
         case progress
         case referrals
         case challenge
+        case skinLabs
+        case lookalike
+        case style
+        case voiceMaxxing
+        case previousBattles(initialBattleID: String?)
     }
 }
 
@@ -1245,10 +1369,10 @@ private struct PostSignInWelcomePage {
         ),
         PostSignInWelcomePage(
             title: "Follow the plan",
-            subtitle: "AIScend turns your scan into routines, roadmap actions, and coach prompts.",
-            symbol: "map.fill",
+            subtitle: "AIScend turns your scan into routines, Glow-Up actions, and coach prompts.",
+            symbol: "sparkles",
             accent: .dawn,
-            cues: ["Glow-Up routine", "90-day roadmap", "AI coach"]
+            cues: ["Glow-Up routine", "Daily actions", "AI coach"]
         )
     ]
 }

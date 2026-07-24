@@ -26,11 +26,10 @@ struct ChallengeDashboardCard: View {
             return "#\(rank)"
         }
 
-        return isPremium ? "--" : "Locked"
+        return "--"
     }
 
     private var progress: Double {
-        guard isPremium else { return 0.12 }
         let target = max(points, 0) < 5_000 ? 5_000 : 12_000
         return min(Double(points) / Double(target), 1)
     }
@@ -45,21 +44,24 @@ struct ChallengeDashboardCard: View {
                     HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
                         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
                             HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                                Image(systemName: isPremium ? "crown.fill" : "lock.fill")
+                                Image(systemName: isPremium ? "crown.fill" : "sparkles")
                                     .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                                Text("AIscend $100 Challenge")
+                                Text(manager.challenge.title)
                                     .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
                             }
 
-                            Text("Earn up to $100")
+                            Text("Earn up to \(manager.challenge.rewardDisplayAmount)")
                                 .font(.system(size: 28, weight: .bold))
                                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.78)
 
-                            Text("Complete glow-up missions, build streaks, refer friends, and climb the leaderboard.")
+                            Text("Complete summer glow-up missions, build streaks, refer friends, and climb the leaderboard before August ends.")
                                 .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
+
+                            Text(isPremium ? "Premium boost active: 3x points." : "Open to everyone. Premium earns 3x points.")
+                                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentAmber)
                         }
 
                         Spacer(minLength: AIscendTheme.Spacing.small)

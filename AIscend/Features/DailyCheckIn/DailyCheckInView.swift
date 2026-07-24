@@ -59,9 +59,13 @@ struct DailyCheckInView: View {
             }
         }
         .task {
-            await notificationManager.refreshAuthorizationStatus()
             hydrateExistingRecordIfNeeded()
             lastRenderedStreak = snapshot.currentStreak
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            guard !Task.isCancelled else {
+                return
+            }
+            await notificationManager.refreshAuthorizationStatus()
         }
         .onChange(of: snapshot.currentStreak) { oldValue, newValue in
             guard newValue > max(oldValue, lastRenderedStreak), !reduceMotion else {

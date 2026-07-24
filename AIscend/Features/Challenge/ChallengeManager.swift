@@ -31,6 +31,9 @@ final class ChallengeManager: ObservableObject {
     private var baselinePremiumReferralCount: Int?
     private var baselineScanCount: Int?
     private var baselinePhotoCount: Int?
+    private var pointMultiplier: Int {
+        isPremium ? 3 : 1
+    }
 
     #if canImport(FirebaseFirestore)
     private let firestore: Firestore
@@ -95,7 +98,7 @@ final class ChallengeManager: ObservableObject {
 
         #if canImport(FirebaseFirestore)
         do {
-            let snapshot = try await getDocument(firestore.collection("challenges").document("current_month"))
+            let snapshot = try await getDocument(firestore.collection("challenges").document(Challenge.currentChallengeID))
             if let loaded = Challenge(snapshot: snapshot) {
                 challenge = loaded
             } else {
@@ -116,13 +119,6 @@ final class ChallengeManager: ObservableObject {
             return
         }
 
-        guard isPremium else {
-            errorMessage = "Premium is required to enter the AIscend $100 Challenge."
-            AIScendPaywallAnalytics.track("challenge_locked_viewed")
-            AnalyticsManager.logPremiumFeatureAttempted(placement: .premiumChallenge, source: "challenge_join")
-            return
-        }
-
         var joinedParticipant = participant ?? ChallengeParticipant.empty(
             uid: uid,
             email: email,
@@ -137,7 +133,7 @@ final class ChallengeManager: ObservableObject {
         joinedParticipant.photoURL = photoURL
         joinedParticipant.joinedAt = joinedParticipant.joinedAt ?? .now
         joinedParticipant.updatedAt = .now
-        joinedParticipant.eligibleForReward = challengeEligibility(for: joinedParticipant).isEligible
+        joinedParticipant.eligibleForReward = false
 
         participant = joinedParticipant
         isJoined = true
@@ -149,7 +145,8 @@ final class ChallengeManager: ObservableObject {
             "referral_count": joinedParticipant.referralCount,
             "total_xp": joinedParticipant.xpPoints,
             "current_streak": joinedParticipant.currentStreak,
-            "active_days": RetentionAnalyticsManager.shared.activeDays.count
+            "active_days": RetentionAnalyticsManager.shared.activeDays.count,
+            "point_multiplier": pointMultiplier
         ])
 
         #if canImport(FirebaseFirestore)
@@ -178,7 +175,7 @@ final class ChallengeManager: ObservableObject {
             let snapshot = try await getDocument(participantReference(uid: uid))
             if let loaded = ChallengeParticipant(snapshot: snapshot) {
                 participant = loaded
-                isJoined = loaded.joinedAt != nil || loaded.isPremium
+                isJoined = loaded.joinedAt != nil
             } else {
                 participant = ChallengeParticipant.empty(
                     uid: uid,
@@ -229,20 +226,22 @@ final class ChallengeManager: ObservableObject {
     }
 
     func syncXPPoints(_ totalXP: Int) async {
-        guard isPremium, var participant else { return }
+        guard isJoined, var participant else { return }
 
         let previous = participant.xpPoints
-        participant.xpPoints = max(totalXP, previous)
+        let previousPremiumStatus = participant.isPremium
+        participant.isPremium = isPremium
+        participant.xpPoints = max(max(totalXP, 0) * pointMultiplier, previous)
         participant.totalPoints = participant.calculatedTotalPoints
         participant.updatedAt = .now
         self.participant = participant
 
-        guard participant.xpPoints != previous else { return }
+        guard participant.xpPoints != previous || participant.isPremium != previousPremiumStatus else { return }
         await persistParticipant(participant)
     }
 
     func recordRoutineProgress(completedCount: Int, totalCount: Int, streakDays: Int, longestStreak: Int) async {
-        guard isPremium, isJoined else {
+        guard isJoined else {
             baselineRoutineCount = completedCount
             return
         }
@@ -273,7 +272,7 @@ final class ChallengeManager: ObservableObject {
     }
 
     func recordReferralProgress(referralCount: Int, premiumReferralCount: Int) async {
-        guard isPremium, isJoined else {
+        guard isJoined else {
             baselineReferralCount = referralCount
             baselinePremiumReferralCount = premiumReferralCount
             return
@@ -318,7 +317,7 @@ final class ChallengeManager: ObservableObject {
     }
 
     func recordWeeklyScanCompleted(scanID: String? = nil, now: Date = .now) async {
-        guard isPremium, isJoined else { return }
+        guard isJoined else { return }
         let weekKey = XPSystem.weekStartKey(for: now)
         await award(
             .weeklyScanCompleted,
@@ -328,13 +327,13 @@ final class ChallengeManager: ObservableObject {
     }
 
     func recordProgressPhotoUploaded(now: Date = .now) async {
-        guard isPremium, isJoined else { return }
+        guard isJoined else { return }
         let dateKey = DailyCheckInStore.ymd(for: now)
         await award(.progressPhotoUploaded, dedupeKey: dateKey, metadata: ["dateKey": dateKey])
     }
 
     func recordStreakFreezeUsed(dateKey: String) async {
-        guard isPremium, isJoined else { return }
+        guard isJoined else { return }
         await award(.streakFreezeUsed, dedupeKey: dateKey, metadata: ["dateKey": dateKey])
     }
 
@@ -369,10 +368,11 @@ final class ChallengeManager: ObservableObject {
         dedupeKey: String,
         metadata: [String: String] = [:]
     ) async {
-        guard let uid = userID, isPremium, challenge.isActive else { return }
+        guard let uid = userID, challenge.isActive else { return }
         if !isJoined {
             await joinChallenge()
         }
+        guard isJoined else { return }
 
         let eventID = deterministicEventID(uid: uid, challengeId: challenge.id, eventType: eventType, dedupeKey: dedupeKey)
         guard !processedEventIDs.contains(eventID) else { return }
@@ -393,27 +393,29 @@ final class ChallengeManager: ObservableObject {
             id: eventID,
             uid: uid,
             eventType: eventType,
-            points: eventType.points,
+            points: eventType.points * pointMultiplier,
             challengeId: challenge.id,
             metadata: metadata,
             createdAt: .now
         )
 
         apply(event)
-        lastEarnedEvent = eventType.points > 0 ? event : nil
+        lastEarnedEvent = event.points > 0 ? event : nil
         AIscendHaptics.success()
         AIScendPaywallAnalytics.track(
             "challenge_points_earned",
             params: [
                 "challenge_id": challenge.id,
                 "event_type": eventType.rawValue,
-                "points": event.points
+                "points": event.points,
+                "point_multiplier": pointMultiplier
             ]
         )
         AnalyticsManager.log(.premiumChallengeProgressUpdated, parameters: [
             "challenge_id": challenge.id,
             "event_type": eventType.rawValue,
             "points": event.points,
+            "point_multiplier": pointMultiplier,
             "total_points": participant?.totalPoints ?? 0
         ])
 
@@ -687,14 +689,15 @@ private extension Challenge {
     init?(snapshot: DocumentSnapshot) {
         guard snapshot.exists else { return nil }
         let data = snapshot.data() ?? [:]
+        let defaultChallenge = Challenge.currentMonth()
         self.init(
             id: snapshot.documentID,
-            title: stringValue("title", data: data) ?? "AIscend $100 Challenge",
-            startsAt: dateValue("startsAt", data: data) ?? Challenge.currentMonth().startsAt,
-            endsAt: dateValue("endsAt", data: data) ?? Challenge.currentMonth().endsAt,
+            title: defaultChallenge.title,
+            startsAt: dateValue("startsAt", data: data) ?? defaultChallenge.startsAt,
+            endsAt: defaultChallenge.endsAt,
             rewardAmount: intValue("rewardAmount", data: data) ?? 100,
             isActive: boolValue("isActive", data: data) ?? true,
-            rules: stringArrayValue("rules", data: data).isEmpty ? ChallengeRules.defaultRules : stringArrayValue("rules", data: data),
+            rules: ChallengeRules.defaultRules,
             createdAt: dateValue("createdAt", data: data),
             updatedAt: dateValue("updatedAt", data: data)
         )

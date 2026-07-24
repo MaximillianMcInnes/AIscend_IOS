@@ -91,6 +91,7 @@ struct RoutineCleanSlateView: View {
     @ObservedObject var notificationManager: NotificationManager
     let authenticatedUserID: String?
     let isPremium: Bool
+    @Binding var isProtocolTrackerPresented: Bool
     let onOpenCheckIn: () -> Void
     let onOpenConsistency: () -> Void
     let onOpenHydrationChat: (String) -> Void
@@ -340,9 +341,6 @@ struct RoutineCleanSlateView: View {
         .onAppear {
             gamificationStore.refreshForCurrentDate(streakSnapshot: dailyCheckInStore.snapshot)
             openHydrationTrackerIfRequested(hydrationNavigationRequest)
-            Task {
-                await scanRoutineTaskStore.load(userId: authenticatedUserID)
-            }
         }
         .onChange(of: hydrationNavigationRequest) { _, newValue in
             openHydrationTrackerIfRequested(newValue)
@@ -687,7 +685,7 @@ struct RoutineCleanSlateView: View {
         case .routine:
             "\(model.completedRoutineCount)/\(max(model.totalRoutineCount, 1)) complete"
         case .exercises:
-            "Routine builder coming soon"
+            "Build exercise history"
         case .tracking:
             hydrationHeroTitle
         }
@@ -1602,7 +1600,7 @@ struct RoutineCleanSlateView: View {
                         .foregroundStyle(AIscendTheme.Colors.textPrimary)
                         .multilineTextAlignment(.leading)
 
-                    Text(isPremium ? "Load your saved personalised scan-generated plan, then swipe through haircut, brows, jaw, lips, side profile, skin, and general actions." : "Premium opens the saved scan-generated plan and turns the roadmap into action.")
+                    Text(isPremium ? "Load your saved personalised scan-generated plan, then swipe through haircut, brows, jaw, lips, side profile, skin, and general actions." : "Premium opens the saved scan-generated plan and turns scan insights into action.")
                         .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                         .multilineTextAlignment(.leading)
                 }
@@ -1790,8 +1788,8 @@ struct RoutineCleanSlateView: View {
     private var leaderboardComingSoonTab: some View {
         RoutineComingSoonCard(
             eyebrow: "Leaderboard",
-            title: "Leaderboard coming soon",
-            subtitle: "A low-pressure XP board for consistency, streaks, and routine completion is being prepared.",
+            title: "Build consistency history",
+            subtitle: "Complete routines and check-ins to unlock rank, streak context, and consistency comparisons from real activity.",
             symbol: "trophy.fill",
             accent: .dawn
         )
@@ -1800,8 +1798,8 @@ struct RoutineCleanSlateView: View {
     private var exerciseRoutinePlaceholderTab: some View {
         RoutineComingSoonCard(
             eyebrow: "Exercise tracking",
-            title: "Exercise tracking coming soon",
-            subtitle: "Guided facial exercises are being moved into a cleaner tracking flow before this tab feels live.",
+            title: "Log exercises to unlock tracking",
+            subtitle: "Start recording completed sessions to build adherence, recovery, and progression history.",
             symbol: "figure.mind.and.body",
             accent: .mint
         )
@@ -1882,6 +1880,23 @@ struct RoutineCleanSlateView: View {
 
     private var trackersTab: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+            NavigationLink {
+                ProtocolTrackerRootView(
+                    authenticatedUserID: authenticatedUserID,
+                    userDisplayName: model.profile.displayName,
+                    notificationManager: notificationManager
+                )
+                    .onAppear {
+                        isProtocolTrackerPresented = true
+                    }
+                    .onDisappear {
+                        isProtocolTrackerPresented = false
+                    }
+            } label: {
+                ProtocolTrackerEntryCard()
+            }
+            .buttonStyle(.plain)
+
             RoutineTrackerToggle(selection: $selectedTrackerTab)
 
             ViewThatFits(in: .horizontal) {
@@ -1949,8 +1964,8 @@ struct RoutineCleanSlateView: View {
     private var caloriesComingSoonCard: some View {
         RoutineComingSoonCard(
             eyebrow: "Calories",
-            title: "Calories coming soon",
-            subtitle: "Calories will return as a dedicated nutrition tracker once the food logging flow is ready for this tab.",
+            title: "Log meals to unlock calories",
+            subtitle: "Upload or capture meals to build nutrition history from real food entries.",
             symbol: "fork.knife.circle.fill",
             accent: .dawn
         )
@@ -3919,6 +3934,9 @@ struct MoreHubView: View {
     @ObservedObject var badgeManager: BadgeManager
     @ObservedObject var notificationManager: NotificationManager
     let isPremium: Bool
+    @Binding var isProtocolTrackerPresented: Bool
+    let onStartSkinScan: () -> Void
+    let onStartLookalikeScan: () -> Void
 
     var body: some View {
         ZStack {
@@ -3941,9 +3959,9 @@ struct MoreHubView: View {
                         }
                         .buttonStyle(.plain)
 
-                        ForEach(MoreHubTab.placeholderTabs) { tab in
+                        ForEach(MoreHubTab.availableTabs) { tab in
                             NavigationLink(value: tab.destination) {
-                                MoreHubTabChip(tab: tab, isSelected: false)
+                                MoreHubTabChip(tab: tab, isSelected: tab == .ratings)
                             }
                             .buttonStyle(.plain)
                         }
@@ -3966,11 +3984,25 @@ struct MoreHubView: View {
                     notificationManager: notificationManager
                 )
             case .lookalike:
-                MoreLabDetailView(section: .lookalike)
+                CelebrityLookalikeView(onStartScan: onStartLookalikeScan)
             case .skinLab:
-                MoreLabDetailView(section: .skinLab)
+                AIscendSkinLabsRouteView(onStartSkinScan: onStartSkinScan)
+            case .style:
+                AIscendStyleDashboardView(onStartScan: onStartLookalikeScan)
             case .peptideTracking:
-                MoreLabDetailView(section: .peptideTracking)
+                ProtocolTrackerRootView(
+                    authenticatedUserID: session.user?.id,
+                    userDisplayName: session.user?.displayName ?? model.profile.displayName,
+                    notificationManager: notificationManager
+                )
+                    .onAppear {
+                        isProtocolTrackerPresented = true
+                    }
+                    .onDisappear {
+                        isProtocolTrackerPresented = false
+                    }
+            case .ratings:
+                RatingsRootView()
             case .leaderboard:
                 MoreLabDetailView(section: .leaderboard)
             }
@@ -3982,13 +4014,15 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
     case profile = "Profile"
     case lookalike = "Lookalike"
     case skinLab = "Skin Lab"
+    case style = "Style"
     case peptideTracking = "Peptide Tracking"
+    case ratings = "Ratings"
     case leaderboard = "Leaderboard"
 
     var id: String { rawValue }
 
-    static var placeholderTabs: [MoreHubTab] {
-        [.leaderboard, .lookalike, .skinLab, .peptideTracking]
+    static var availableTabs: [MoreHubTab] {
+        [.ratings, .peptideTracking, .style, .leaderboard, .lookalike, .skinLab]
     }
 
     var symbol: String {
@@ -3999,8 +4033,12 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
             "person.2.fill"
         case .skinLab:
             "sparkles"
+        case .style:
+            "tshirt.fill"
         case .peptideTracking:
-            "testtube.2"
+            "waveform.path.ecg.rectangle.fill"
+        case .ratings:
+            "rectangle.split.2x1.fill"
         case .leaderboard:
             "trophy.fill"
         }
@@ -4011,13 +4049,17 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
         case .profile:
             "Account, privacy, subscription, and routine controls."
         case .lookalike:
-            "Celebrity-reference matching is being prepared."
+            "Rank saved face scans against public style references."
         case .skinLab:
-            "Skin diagnostics and texture tracking are coming soon."
+            "Skin scores, before-and-after previews, and routine actions."
+        case .style:
+            "Palette, grooming, and outfit guidance from face analysis."
         case .peptideTracking:
-            "Peptide schedule, cycle notes, and safety reminders are coming soon."
+            "Peptides, doses, inventory, active levels, bloodwork, documents, and daily notes inside AIScend."
+        case .ratings:
+            "Community comparisons, your private rating, leaderboards, and safety controls."
         case .leaderboard:
-            "XP boards, consistency rank, and streak context are coming soon."
+            "Build streak history to unlock consistency context."
         }
     }
 
@@ -4029,8 +4071,12 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
             .dawn
         case .skinLab:
             .mint
+        case .style:
+            .dawn
         case .peptideTracking:
             .sky
+        case .ratings:
+            .mint
         case .leaderboard:
             .dawn
         }
@@ -4040,8 +4086,12 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
         switch self {
         case .profile:
             "Open"
-        case .leaderboard, .lookalike, .skinLab, .peptideTracking:
+        case .peptideTracking, .style, .ratings:
+            "Open"
+        case .leaderboard:
             "Coming soon"
+        case .lookalike, .skinLab:
+            "Open"
         }
     }
 
@@ -4053,8 +4103,12 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
             .lookalike
         case .skinLab:
             .skinLab
+        case .style:
+            .style
         case .peptideTracking:
             .peptideTracking
+        case .ratings:
+            .ratings
         case .leaderboard:
             .leaderboard
         }
@@ -4065,7 +4119,9 @@ private enum MoreHubDestination: Hashable {
     case profile
     case lookalike
     case skinLab
+    case style
     case peptideTracking
+    case ratings
     case leaderboard
 }
 
@@ -4142,8 +4198,12 @@ private extension MoreHubTab {
             isSelected ? "checkmark.circle.fill" : "person.crop.circle.fill"
         case .leaderboard:
             "clock.fill"
-        case .lookalike, .skinLab, .peptideTracking:
-            "clock.fill"
+        case .skinLab:
+            "checkmark.circle.fill"
+        case .lookalike:
+            "checkmark.circle.fill"
+        case .peptideTracking, .style, .ratings:
+            "checkmark.circle.fill"
         }
     }
 }
@@ -4171,7 +4231,7 @@ private enum MoreHubSection: String, CaseIterable, Identifiable {
         case .skinLab:
             "sparkles"
         case .peptideTracking:
-            "testtube.2"
+            "waveform.path.ecg.rectangle.fill"
         case .threeDLab:
             "cube.fill"
         }
@@ -4205,7 +4265,7 @@ private enum MoreHubSection: String, CaseIterable, Identifiable {
         case .skinLab:
             "Skin diagnostics"
         case .peptideTracking:
-            "Protocol tracker"
+            "Peptide tracker"
         case .threeDLab:
             "Spatial read"
         }
@@ -4222,7 +4282,7 @@ private enum MoreHubSection: String, CaseIterable, Identifiable {
         case .skinLab:
             "Skin Lab"
         case .peptideTracking:
-            "Peptide Tracking"
+            "AIScend Peptide Tracking"
         case .threeDLab:
             "3D Lab"
         }
@@ -4239,7 +4299,7 @@ private enum MoreHubSection: String, CaseIterable, Identifiable {
         case .skinLab:
             "Texture reads, clarity tracking, and routine-response visuals are being built as a calmer diagnostics layer."
         case .peptideTracking:
-            "A structured peptide tracking page for schedules, reminders, personal notes, and progress context is coming soon."
+            "Track peptides, doses, metrics, and progress in one control centre."
         case .threeDLab:
             "Depth-guided face maps, angle replay, and structure overlays are on deck for a more spatial read of progress."
         }
@@ -4273,7 +4333,7 @@ private enum MoreHubSection: String, CaseIterable, Identifiable {
         case .skinLab:
             "Open the upcoming skin diagnostics surface with cleaner tracking and visual feedback."
         case .peptideTracking:
-            "Preview the coming-soon peptide tracking section for schedule notes, reminders, and careful habit context."
+            "Open the Peptide Tracking control centre for doses, metrics, bloodwork, documents, and journal context."
         case .threeDLab:
             "Step into the future 3D structure page for depth, angle, and symmetry experiments."
         }
@@ -4337,7 +4397,7 @@ private enum MoreHubSection: String, CaseIterable, Identifiable {
             ]
         case .peptideTracking:
             return [
-                MoreHubTeaser(title: "Protocol log", detail: "Track schedule, dose notes, and cycle timing in one clean timeline.", symbol: "calendar.badge.clock", accent: .sky),
+                MoreHubTeaser(title: "Dose log", detail: "Track schedule, dose notes, and cycle timing in one clean timeline.", symbol: "calendar.badge.clock", accent: .sky),
                 MoreHubTeaser(title: "Reminder stack", detail: "Plan check-ins, refill dates, and consistency nudges without clutter.", symbol: "bell.badge.fill", accent: .mint),
                 MoreHubTeaser(title: "Progress notes", detail: "Attach subjective notes and routine context beside each entry.", symbol: "note.text", accent: .dawn)
             ]
@@ -5244,6 +5304,7 @@ struct AccountView: View {
                 variant: presentation.variant,
                 offer: presentation.offer,
                 baseplate: presentation.baseplate,
+                isDismissable: presentation.isDismissable,
                 onDismiss: {
                     activePremiumPaywall = nil
                 },
@@ -6020,7 +6081,7 @@ struct AccountView: View {
 
     private func scoreText(_ value: Double?) -> String {
         guard let value, value.isFinite else {
-            return "--"
+            return "Scan needed"
         }
 
         return "\(Int(value.rounded()))"

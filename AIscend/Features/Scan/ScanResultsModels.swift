@@ -236,7 +236,7 @@ struct ScanResultMeta: Codable, Hashable, Sendable {
         sideUrl = Self.string(for: ["sideUrl", "sideURL", "side_url", "sideImageUrl"], in: values)
         email = Self.string(for: ["email", "Email"], in: values)
         type = Self.string(for: ["type", "scanType", "Scantype", "access", "subscription"], in: values)
-        scanId = Self.string(for: ["scanId", "scanID", "id"], in: values)
+        scanId = Self.string(for: ["scanId", "scanID", "scan_id", "id"], in: values)
         source = Self.string(for: ["source", "origin"], in: values)
     }
 
@@ -297,17 +297,46 @@ struct ScanPayload: Codable, Hashable, Sendable {
     var frontProfile: [String: ScanJSONValue]
     var sideProfile: [String: ScanJSONValue]
     var raw: [String: ScanJSONValue]
+    var rootRaw: [String: ScanJSONValue]
+    var result: ScanResult
 
     init(
         scores: ScanScores = ScanScores(),
         frontProfile: [String: ScanJSONValue] = [:],
         sideProfile: [String: ScanJSONValue] = [:],
-        raw: [String: ScanJSONValue] = [:]
+        raw: [String: ScanJSONValue] = [:],
+        rootRaw: [String: ScanJSONValue] = [:]
     ) {
-        self.scores = scores
-        self.frontProfile = frontProfile
-        self.sideProfile = sideProfile
-        self.raw = raw
+        var canonicalData = raw
+        if canonicalData["Scores"] == nil && canonicalData["scores"] == nil {
+            canonicalData["Scores"] = .object(scores.asObject)
+        }
+        if canonicalData["front_profile"] == nil && !frontProfile.isEmpty {
+            canonicalData["front_profile"] = .object(frontProfile)
+        }
+        if canonicalData["side_profile"] == nil && !sideProfile.isEmpty {
+            canonicalData["side_profile"] = .object(sideProfile)
+        }
+
+        let sourceRoot = rootRaw.isEmpty ? canonicalData : rootRaw
+        let normalized = ScanResult(rawObject: sourceRoot)
+        self.result = normalized
+        self.scores = ScanScores(
+            overall: normalized.scores.regularOverall ?? scores.overall,
+            potential: normalized.scores.potential ?? scores.potential,
+            eyes: normalized.scores.eyes ?? scores.eyes,
+            skin: normalized.scores.skin ?? scores.skin,
+            jaw: normalized.scores.jaw ?? scores.jaw,
+            side: normalized.scores.sideProfile ?? scores.side
+        )
+        self.frontProfile = normalized.rawData["front_profile"]?.objectValue
+            ?? normalized.rawData["frontProfile"]?.objectValue
+            ?? frontProfile
+        self.sideProfile = normalized.rawData["side_profile"]?.objectValue
+            ?? normalized.rawData["sideProfile"]?.objectValue
+            ?? sideProfile
+        self.raw = normalized.rawData
+        self.rootRaw = sourceRoot
     }
 
     init(from decoder: Decoder) throws {
@@ -316,7 +345,8 @@ struct ScanPayload: Codable, Hashable, Sendable {
             partialResult[key.stringValue] = (try? container.decode(ScanJSONValue.self, forKey: key)) ?? .null
         }
 
-        let payloadValues = Self.payloadRoot(from: rawValues)
+        let normalized = ScanResult(rawObject: rawValues)
+        let payloadValues = normalized.rawData
         let scoreObject = payloadValues["Scores"]?.objectValue
             ?? payloadValues["scores"]?.objectValue
             ?? [:]
@@ -333,20 +363,22 @@ struct ScanPayload: Codable, Hashable, Sendable {
 
         Self.mergeSkinSignals(from: payloadValues, into: &frontProfile)
 
-        self.init(
-            scores: ScanScores(object: scoreObject),
-            frontProfile: frontProfile,
-            sideProfile: sideProfile,
-            raw: payloadValues
-        )
+        scores = ScanScores(object: scoreObject)
+        self.frontProfile = frontProfile
+        self.sideProfile = sideProfile
+        raw = payloadValues
+        rootRaw = rawValues
+        result = normalized
     }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: DynamicCodingKey.self)
-        var encoded = raw
-        encoded["Scores"] = .object(scores.asObject)
-        encoded["front_profile"] = .object(frontProfile)
-        encoded["side_profile"] = .object(sideProfile)
+        var encoded = rootRaw.isEmpty ? raw : rootRaw
+        if encoded.isEmpty {
+            encoded["Scores"] = .object(scores.asObject)
+            encoded["front_profile"] = .object(frontProfile)
+            encoded["side_profile"] = .object(sideProfile)
+        }
 
         for (key, value) in encoded {
             try container.encode(value, forKey: .required(key))
@@ -357,23 +389,6 @@ struct ScanPayload: Codable, Hashable, Sendable {
         candidates
             .compactMap { $0 }
             .first(where: { !$0.isEmpty }) ?? [:]
-    }
-
-    private static func payloadRoot(from rawValues: [String: ScanJSONValue]) -> [String: ScanJSONValue] {
-        if let dataObject = rawValues["data"]?.objectValue, looksLikeScanPayload(dataObject) {
-            return dataObject
-        }
-
-        return rawValues
-    }
-
-    private static func looksLikeScanPayload(_ object: [String: ScanJSONValue]) -> Bool {
-        object["Scores"] != nil
-        || object["scores"] != nil
-        || object["front_profile"] != nil
-        || object["frontProfile"] != nil
-        || object["side_profile"] != nil
-        || object["sideProfile"] != nil
     }
 
     private static func mergeSkinSignals(
@@ -414,7 +429,7 @@ struct PersistedScanRecord: Codable, Hashable, Sendable {
             return explicitAccessLevel
         }
 
-        if payload.scores.jaw != nil || payload.scores.side != nil {
+        if payload.result.scores.jaw != nil || payload.result.scores.sideProfile != nil {
             return .premium
         }
 
@@ -424,18 +439,28 @@ struct PersistedScanRecord: Codable, Hashable, Sendable {
     var pageSequence: [ScanResultsPageID] {
         switch accessLevel {
         case .free:
-            [.overview, .placement, .harmony, .eyes, .lips, .premiumPush, .done]
+            [.overview, .placement, .facialScoring, .harmony, .eyes, .lips, .jaw, .sideProfile, .colourAnalysis, .premiumPush, .done]
         case .premium:
-            [.overview, .placement, .harmony, .eyes, .lips, .jaw, .sideProfile, .done]
+            [.overview, .placement, .facialScoring, .harmony, .eyes, .lips, .jaw, .sideProfile, .colourAnalysis, .done]
         }
     }
 
+    var overallScoreValue: Double? {
+        payload.result.scores.overall
+        ?? payload.rawNumberValue(for: ["overallScore", "overall_score", "overall"])
+    }
+
     var overallScore: Double {
-        payload.scores.overall ?? payload.scores.potential ?? 72
+        overallScoreValue ?? 0
+    }
+
+    var potentialScoreValue: Double? {
+        payload.result.scores.potential
+        ?? payload.rawNumberValue(for: ["potentialScore", "potential_score", "potential"])
     }
 
     var potentialScore: Double {
-        payload.scores.potential ?? min(overallScore + 6, 96)
+        potentialScoreValue ?? 0
     }
 
     var percentile: Int {
@@ -473,10 +498,11 @@ struct PersistedScanRecord: Codable, Hashable, Sendable {
     }
 
     var isDisplayable: Bool {
-        overallScore > 0
-        || payload.scores.potential != nil
-        || !payload.frontProfile.isEmpty
-        || !payload.sideProfile.isEmpty
+        overallScoreValue != nil
+        || potentialScoreValue != nil
+        || !payload.result.frontProfile.allMetrics.isEmpty
+        || !payload.result.sideProfile.allMetrics.isEmpty
+        || !payload.result.ratioRankings.isEmpty
     }
 
     var isFreshScanCandidate: Bool {
@@ -490,7 +516,7 @@ struct PersistedScanRecord: Codable, Hashable, Sendable {
             meta.sideUrl ?? "",
             meta.email ?? "",
             meta.type ?? "",
-            String(format: "%.1f", overallScore)
+            overallScoreValue.map { String(format: "%.1f", $0) } ?? ""
         ].joined(separator: "|")
     }
 
@@ -500,7 +526,7 @@ struct PersistedScanRecord: Codable, Hashable, Sendable {
             meta.sideUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
             meta.email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "",
             meta.type?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? "",
-            String(format: "%.1f", overallScore)
+            overallScoreValue.map { String(format: "%.1f", $0) } ?? ""
         ].joined(separator: "|")
     }
 
@@ -623,11 +649,13 @@ enum ScanResultsAccess: String, Codable, Hashable, Sendable {
 enum ScanResultsPageID: String, CaseIterable, Identifiable, Hashable, Sendable {
     case overview
     case placement
+    case facialScoring
     case harmony
     case eyes
     case lips
     case jaw
     case sideProfile
+    case colourAnalysis
     case premiumPush
     case done
 
@@ -721,6 +749,18 @@ extension ScanScores {
         }
 
         return object
+    }
+}
+
+extension ScanPayload {
+    func rawNumberValue(for keys: [String]) -> Double? {
+        for key in keys {
+            if let value = raw[key]?.numberValue {
+                return value
+            }
+        }
+
+        return nil
     }
 }
 

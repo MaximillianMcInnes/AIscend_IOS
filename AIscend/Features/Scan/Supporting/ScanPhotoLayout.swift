@@ -14,19 +14,11 @@ enum ScanPhotoLayout {
     static let portraitAspectRatio: CGFloat = 3.0 / 4.0
 
     static func displayAspectRatio(for image: UIImage?) -> CGFloat {
-        guard let image else {
-            return portraitAspectRatio
-        }
-
-        return displayAspectRatio(width: image.size.width, height: image.size.height)
+        portraitAspectRatio
     }
 
     static func displayAspectRatio(width: CGFloat, height: CGFloat) -> CGFloat {
-        guard width > 0, height > 0 else {
-            return portraitAspectRatio
-        }
-
-        return min(max(width / height, 0.58), 1.28)
+        portraitAspectRatio
     }
 }
 
@@ -196,7 +188,8 @@ extension UIImage {
         from data: Data,
         maxPixelDimension: CGFloat = 2_000,
         maxByteCount: Int = 3_500_000,
-        compressionQuality: CGFloat = 0.86
+        compressionQuality: CGFloat = 0.86,
+        cropToPortrait: Bool = true
     ) async -> (image: UIImage, data: Data)? {
         await Task.detached(priority: .userInitiated) {
             guard let image = UIImage(data: data) else {
@@ -206,7 +199,8 @@ extension UIImage {
             return image.aiscendPreparedScanImage(
                 maxPixelDimension: maxPixelDimension,
                 maxByteCount: maxByteCount,
-                compressionQuality: compressionQuality
+                compressionQuality: compressionQuality,
+                cropToPortrait: cropToPortrait
             )
         }.value
     }
@@ -214,12 +208,15 @@ extension UIImage {
     func aiscendPreparedScanImage(
         maxPixelDimension: CGFloat = 2_000,
         maxByteCount: Int = 3_500_000,
-        compressionQuality: CGFloat = 0.86
+        compressionQuality: CGFloat = 0.86,
+        cropToPortrait: Bool = true
     ) -> (image: UIImage, data: Data)? {
-        // Performance: normalize/resize camera photos away from SwiftUI state updates.
-        // Preserve the user's framing so heads and hair are not cropped before analysis.
+        // Performance: normalize/crop/resize camera photos away from SwiftUI state updates.
         var currentMaxDimension = maxPixelDimension
-        var bestImage = aiscendResizedForScanUpload(maxPixelDimension: currentMaxDimension)
+        let sourceImage = cropToPortrait
+            ? aiscendCroppedToScanPortrait()
+            : aiscendNormalizedOrientation()
+        var bestImage = sourceImage.aiscendResizedForScanUpload(maxPixelDimension: currentMaxDimension)
         var bestData: Data?
 
         let qualitySteps: [CGFloat] = [
@@ -232,7 +229,7 @@ extension UIImage {
         ]
 
         for _ in 0..<3 {
-            let candidateImage = aiscendResizedForScanUpload(maxPixelDimension: currentMaxDimension)
+            let candidateImage = sourceImage.aiscendResizedForScanUpload(maxPixelDimension: currentMaxDimension)
             bestImage = candidateImage
 
             for quality in qualitySteps {

@@ -62,9 +62,18 @@ struct ScanResultsPageHost: View {
                 onContinue: viewModel.advance
             )
 
+        case .facialScoring:
+            FacialScoringResultsPage(
+                result: viewModel.result?.payload.result,
+                isPaid: isUserPremium,
+                step: pageIndex + 1,
+                total: viewModel.pageCount,
+                goNext: viewModel.advance
+            )
+
         case .harmony:
             HarmonyResultsPage(
-                face: viewModel.harmonyProfile(),
+                result: viewModel.result?.payload.result,
                 isPaid: isUserPremium,
                 step: pageIndex + 1,
                 total: viewModel.pageCount,
@@ -76,7 +85,7 @@ struct ScanResultsPageHost: View {
 
         case .eyes:
             EyesResultsPage(
-                traits: viewModel.sectionTraits(for: .eyes),
+                result: viewModel.result?.payload.result,
                 isPaid: isUserPremium,
                 step: pageIndex + 1,
                 total: viewModel.pageCount,
@@ -88,8 +97,7 @@ struct ScanResultsPageHost: View {
 
         case .lips:
             LipsResultsPage(
-                lips: viewModel.lipsProfile(),
-                face: viewModel.combinedFrontProfile(),
+                result: viewModel.result?.payload.result,
                 isPaid: canViewPremiumResults,
                 step: pageIndex + 1,
                 total: viewModel.pageCount,
@@ -101,7 +109,7 @@ struct ScanResultsPageHost: View {
 
         case .jaw:
             JawResultsPage(
-                traits: viewModel.sectionTraits(for: .jaw),
+                result: viewModel.result?.payload.result,
                 isPaid: canViewPremiumResults,
                 step: pageIndex + 1,
                 total: viewModel.pageCount,
@@ -113,13 +121,25 @@ struct ScanResultsPageHost: View {
 
         case .sideProfile:
             SideProfileResultsPage(
-                sideProfile: viewModel.combinedSideProfile(),
+                result: viewModel.result?.payload.result,
                 isPaid: canViewPremiumResults,
                 step: pageIndex + 1,
                 total: viewModel.pageCount,
                 goNext: viewModel.advance,
                 onUpgrade: {
                     onPresentPaywall(.deepReport, true, "side-premium", true)
+                }
+            )
+
+        case .colourAnalysis:
+            ColourAnalysisResultsPage(
+                analysis: viewModel.result?.payload.result.colouring,
+                isPaid: canViewPremiumResults,
+                step: pageIndex + 1,
+                total: viewModel.pageCount,
+                goNext: viewModel.advance,
+                onUpgrade: {
+                    onPresentPaywall(.deepReport, true, "colour-analysis-premium", true)
                 }
             )
 
@@ -188,9 +208,9 @@ struct ScanResultsPageHost: View {
 private extension ScanResultsPageID {
     var requiresPremiumAccess: Bool {
         switch self {
-        case .placement, .lips, .jaw, .sideProfile:
+        case .placement, .lips, .jaw, .sideProfile, .colourAnalysis:
             return true
-        case .overview, .harmony, .eyes, .premiumPush, .done:
+        case .overview, .facialScoring, .harmony, .eyes, .premiumPush, .done:
             return false
         }
     }
@@ -203,8 +223,6 @@ private struct LockedPremiumSectionPage: View {
     let total: Int
     let onUpgrade: () -> Void
     let onBackToOverview: () -> Void
-
-    @State private var appeared = false
 
     var body: some View {
         ResultsFullscreenShell(
@@ -227,12 +245,10 @@ private struct LockedPremiumSectionPage: View {
                 ) {
                     LockedSectionPlaceholder(title: title)
                 }
-                .opacity(appeared ? 1 : 0)
-                .offset(y: appeared ? 0 : 14)
+                .resultsCardEntrance(index: 0)
 
                 LockedPremiumValueStack()
-                    .opacity(appeared ? 1 : 0)
-                    .offset(y: appeared ? 0 : 14)
+                    .resultsCardEntrance(index: 1)
 
                 VStack(spacing: AIscendTheme.Spacing.small) {
                     Button(action: onBackToOverview) {
@@ -240,8 +256,7 @@ private struct LockedPremiumSectionPage: View {
                     }
                     .buttonStyle(AIscendButtonStyle(variant: .secondary))
                 }
-                .opacity(appeared ? 1 : 0)
-                .offset(y: appeared ? 0 : 14)
+                .resultsCardEntrance(index: 2)
             }
         )
         .onAppear {
@@ -249,9 +264,6 @@ private struct LockedPremiumSectionPage: View {
                 "scan_results_premium_gate",
                 params: ["section": title]
             )
-            withAnimation(.smooth(duration: 0.32)) {
-                appeared = true
-            }
         }
     }
 }
@@ -283,13 +295,16 @@ private struct HardPaywallResultsPage: View {
                         onUnlock: onUpgrade,
                         onStartTrial: onUpgrade
                     )
+                    .resultsCardEntrance(index: 0)
 
                     ResultsPremiumComparisonPanel()
+                        .resultsCardEntrance(index: 1)
 
                     Button(action: onContinue) {
                         AIscendButtonLabel(title: "Preview locked sections", trailingSymbol: "arrow.right")
                     }
                     .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                    .resultsCardEntrance(index: 2)
                 }
             }
         )

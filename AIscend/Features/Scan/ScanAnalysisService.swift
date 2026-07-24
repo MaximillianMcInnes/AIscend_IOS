@@ -14,7 +14,24 @@ import FirebaseStorage
 #endif
 
 protocol ScanAnalysisServiceProtocol: Sendable {
-    func analyze(frontImageData: Data, sideImageData: Data, email: String?, userID: String?, isPremium: Bool, hasFaceDataConsent: Bool) async throws -> PersistedScanRecord
+    func analyze(
+        frontImageData: Data,
+        sideImageData: Data,
+        email: String?,
+        userID: String?,
+        isPremium: Bool,
+        hasFaceDataConsent: Bool,
+        onPhaseChange: (@Sendable (ScanAnalysisRequestPhase) async -> Void)?
+    ) async throws -> PersistedScanRecord
+}
+
+enum ScanAnalysisRequestPhase: String, Sendable, Equatable {
+    case idle
+    case preparing
+    case uploading
+    case analysing
+    case complete
+    case error
 }
 
 actor ScanAnalysisService: ScanAnalysisServiceProtocol {
@@ -27,27 +44,36 @@ actor ScanAnalysisService: ScanAnalysisServiceProtocol {
         self.apiClient = FaceScanAPIClient(configuration: configuration, session: session)
     }
 
-    func analyze(frontImageData: Data, sideImageData: Data, email: String?, userID: String?, isPremium: Bool, hasFaceDataConsent: Bool) async throws -> PersistedScanRecord {
+    func analyze(
+        frontImageData: Data,
+        sideImageData: Data,
+        email: String?,
+        userID: String?,
+        isPremium: Bool,
+        hasFaceDataConsent: Bool,
+        onPhaseChange: (@Sendable (ScanAnalysisRequestPhase) async -> Void)? = nil
+    ) async throws -> PersistedScanRecord {
         guard hasFaceDataConsent else {
             throw ScanAnalysisError.faceDataConsentRequired
         }
 
         let authContext = try await firebaseAuthContext(fallbackEmail: email)
+        await onPhaseChange?(.uploading)
         let uploadedImages = try await uploadScanImages(
             frontImageData: frontImageData,
             sideImageData: sideImageData,
             userID: userID ?? authContext.userID
         )
+        try Task.checkCancellation()
 
-        // Temporary backend compatibility: all scan submissions are sent as paid
-        // so the face-scan service returns the complete payload. Account gating
-        // remains client-side and uses the real subscription state.
+        await onPhaseChange?(.analysing)
         return try await apiClient.analyze(
+            frontImagePath: uploadedImages.frontPath,
+            sideImagePath: uploadedImages.sidePath,
             frontImageURL: uploadedImages.frontURL,
             sideImageURL: uploadedImages.sideURL,
             email: authContext.email,
-            idToken: authContext.idToken,
-            subscription: FaceScanAPIClient.automaticSubscription
+            idToken: authContext.idToken
         )
     }
 }
@@ -62,8 +88,15 @@ private extension ScanAnalysisService {
     }
 
     struct UploadedScanImages {
+        let frontPath: String
+        let sidePath: String
         let frontURL: String
         let sideURL: String
+    }
+
+    struct UploadedScanImage {
+        let path: String
+        let url: String
     }
 
     func uploadScanImages(frontImageData: Data, sideImageData: Data, userID: String?) async throws -> UploadedScanImages {
@@ -76,24 +109,32 @@ private extension ScanAnalysisService {
         }
 
         let root = Storage.storage().reference().child("users/\(safeUserID)/uploads")
-        async let frontURL = uploadImage(frontImageData, to: root.child("front_\(UUID().uuidString).jpg"), userID: safeUserID, kind: "front")
-        async let sideURL = uploadImage(sideImageData, to: root.child("side_\(UUID().uuidString).jpg"), userID: safeUserID, kind: "side")
+        async let frontImage = uploadImage(frontImageData, to: root.child("front_\(UUID().uuidString).jpg"), userID: safeUserID, kind: "front")
+        async let sideImage = uploadImage(sideImageData, to: root.child("side_\(UUID().uuidString).jpg"), userID: safeUserID, kind: "side")
 
-        return try await UploadedScanImages(frontURL: frontURL, sideURL: sideURL)
+        let uploadedFrontImage = try await frontImage
+        let uploadedSideImage = try await sideImage
+
+        return UploadedScanImages(
+            frontPath: uploadedFrontImage.path,
+            sidePath: uploadedSideImage.path,
+            frontURL: uploadedFrontImage.url,
+            sideURL: uploadedSideImage.url
+        )
         #else
         throw ScanAnalysisError.upload("Scan photo upload is not configured in this build. Add Firebase Storage before running backend face scans.")
         #endif
     }
 
     #if canImport(FirebaseStorage)
-    func uploadImage(_ data: Data, to reference: StorageReference, userID: String, kind: String) async throws -> String {
+    func uploadImage(_ data: Data, to reference: StorageReference, userID: String, kind: String) async throws -> UploadedScanImage {
         #if DEBUG
         print("AIScend scan upload started:", kind, data.count, "bytes")
         #endif
 
         let metadata = StorageMetadata()
         metadata.contentType = "image/jpeg"
-        metadata.cacheControl = "public, max-age=31536000, immutable"
+        metadata.cacheControl = "private, max-age=0, no-store"
         metadata.customMetadata = [
             "uid": userID,
             "kind": kind,
@@ -101,39 +142,54 @@ private extension ScanAnalysisService {
         ]
 
         do {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                reference.putData(data, metadata: metadata) { _, error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                    } else {
-                        continuation.resume()
+            try Task.checkCancellation()
+            let uploadTaskBox = ScanStorageUploadTaskBox()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                    let uploadTask = reference.putData(data, metadata: metadata) { _, error in
+                        if let error {
+                            continuation.resume(throwing: error)
+                        } else {
+                            continuation.resume()
+                        }
                     }
+                    uploadTaskBox.set(uploadTask)
                 }
+            } onCancel: {
+                uploadTaskBox.cancel()
             }
 
-            let url = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
-                reference.downloadURL { url, error in
-                    if let error {
-                        continuation.resume(throwing: error)
-                    } else if let url {
-                        continuation.resume(returning: url)
-                    } else {
-                        continuation.resume(throwing: ScanAnalysisError.upload("AIScend could not create a download URL for your scan photos. Please try again."))
-                    }
-                }
-            }
+            let downloadURL = try await downloadURL(for: reference)
 
             #if DEBUG
-            print("AIScend scan upload completed:", kind, url.absoluteString)
+            print("AIScend scan upload completed:", kind, reference.fullPath, downloadURL.host ?? "no-url-host")
             #endif
-            return url.absoluteString
+            return UploadedScanImage(path: reference.fullPath, url: downloadURL.absoluteString)
         } catch {
             #if DEBUG
             print("AIScend scan upload failed:", kind, error.localizedDescription)
             #endif
+            if Task.isCancelled {
+                throw CancellationError()
+            }
             throw ScanAnalysisError.upload("AIScend could not upload your scan photos. Check your connection and try again.")
         }
     }
+
+    func downloadURL(for reference: StorageReference) async throws -> URL {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
+            reference.downloadURL { url, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let url {
+                    continuation.resume(returning: url)
+                } else {
+                    continuation.resume(throwing: ScanAnalysisError.uploadURLNotResolved("scan"))
+                }
+            }
+        }
+    }
+
     #endif
 
     func validatePreparedImage(_ data: Data, label: String) throws {
@@ -182,6 +238,26 @@ private extension ScanAnalysisService {
     }
 }
 
+#if canImport(FirebaseStorage)
+private final class ScanStorageUploadTaskBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var task: StorageUploadTask?
+
+    func set(_ task: StorageUploadTask) {
+        lock.lock()
+        self.task = task
+        lock.unlock()
+    }
+
+    func cancel() {
+        lock.lock()
+        let task = task
+        lock.unlock()
+        task?.cancel()
+    }
+}
+#endif
+
 enum ScanAnalysisError: LocalizedError, Equatable {
     case missingBaseURL
     case invalidEndpointURL(String)
@@ -193,6 +269,7 @@ enum ScanAnalysisError: LocalizedError, Equatable {
     case emptyResponse
     case decodingFailed(String)
     case invalidResponse
+    case localFaceValidation(String)
     case upload(String)
     case transport(String)
     case backend(statusCode: Int, message: String)
@@ -210,9 +287,9 @@ enum ScanAnalysisError: LocalizedError, Equatable {
         case .faceDataConsentRequired:
             "Review and accept the face data consent before uploading scan photos."
         case .missingImageURL(let label):
-            "AIScend could not find the \(label) image URL before starting the scan."
+            "AIScend could not find the \(label) image upload path before starting the scan."
         case .uploadURLNotResolved(let label):
-            "AIScend could not resolve the \(label) upload into a downloadable HTTPS URL."
+            "AIScend could not resolve the \(label) upload into a private Storage path."
         case .emptyResponse:
             "AIScend returned an empty scan response."
         case .decodingFailed(let raw):
@@ -225,6 +302,8 @@ enum ScanAnalysisError: LocalizedError, Equatable {
             #endif
         case .invalidResponse:
             "AIScend returned an unreadable scan result. Please try again."
+        case .localFaceValidation(let message):
+            message
         case .upload(let message), .transport(let message):
             message
         case .backend(_, let message):
@@ -241,9 +320,11 @@ enum ScanAnalysisError: LocalizedError, Equatable {
         case .faceDataConsentRequired:
             return "Return to the scan flow, review how AIScend processes front and side facial photos, and tap I Consent."
         case .missingImageURL, .uploadURLNotResolved:
-            return "Try uploading the front and side photos again so AIScend can generate fresh download URLs."
+            return "Try uploading the front and side photos again so AIScend can generate fresh private upload paths."
         case .emptyResponse, .decodingFailed, .invalidResponse:
             return "Try again. If this keeps happening, the backend response format may need checking."
+        case .localFaceValidation:
+            return "Choose or retake the photo, then run the scan again."
         case .upload:
             return "Use a stable connection and make sure photo upload permissions are available."
         case .transport:
@@ -251,7 +332,7 @@ enum ScanAnalysisError: LocalizedError, Equatable {
         case .backend(let statusCode, _):
             switch statusCode {
             case 400:
-                return "Use a clear front selfie and a clean side-profile photo. Make sure only one face is visible."
+                return "Use clear, well-lit front and side photos, then try again."
             case 401:
                 return "Sign in again so AIScend can refresh your secure token."
             case 403:
@@ -271,9 +352,11 @@ enum ScanAnalysisError: LocalizedError, Equatable {
         case .faceDataConsentRequired:
             return "Consent required"
         case .missingImageURL, .uploadURLNotResolved:
-            return "Photo URL missing"
+            return "Photo upload path missing"
         case .emptyResponse, .decodingFailed, .invalidResponse:
             return "Result unreadable"
+        case .localFaceValidation:
+            return "Choose another photo"
         case .upload:
             return "Photo upload failed"
         case .transport:

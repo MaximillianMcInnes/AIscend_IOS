@@ -10,6 +10,8 @@ actor FaceScanAPIClient {
     static let automaticAccessLevel = "Paid"
 
     private static let faceScanPath = "api/face_scan"
+    private static let scanStatusPath = "api/scan"
+    private static let maximumPollingDuration: TimeInterval = 180
 
     private let configuration: AIscendChatConfiguration
     private let session: URLSession
@@ -23,25 +25,29 @@ actor FaceScanAPIClient {
     }
 
     func analyze(
+        frontImagePath rawFrontImagePath: String,
+        sideImagePath rawSideImagePath: String,
         frontImageURL rawFrontImageURL: String,
         sideImageURL rawSideImageURL: String,
         email: String,
-        idToken: String,
-        subscription: String = FaceScanAPIClient.automaticSubscription
+        idToken: String
     ) async throws -> PersistedScanRecord {
         guard let baseURL = configuration.apiBaseURL else {
             throw ScanAnalysisError.missingBaseURL
         }
 
+        let frontImagePath = try Self.validatedStoragePath(rawFrontImagePath, label: "front")
+        let sideImagePath = try Self.validatedStoragePath(rawSideImagePath, label: "side")
         let frontImageURL = try Self.validatedDownloadURL(rawFrontImageURL, label: "front")
         let sideImageURL = try Self.validatedDownloadURL(rawSideImageURL, label: "side")
         let url = try Self.endpointURL(baseURL: baseURL)
         let requestBody = FaceScanAPIRequest(
+            frontImagePath: frontImagePath,
+            sideImagePath: sideImagePath,
             frontImageURL: frontImageURL,
             sideImageURL: sideImageURL,
             email: email,
-            subscription: Self.automaticSubscription,
-            accessLevel: Self.automaticAccessLevel
+            subscription: Self.automaticSubscription
         )
 
         var request = URLRequest(url: url)
@@ -60,8 +66,14 @@ actor FaceScanAPIClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch let urlError as URLError {
+            if urlError.code == .cancelled || Task.isCancelled {
+                throw CancellationError()
+            }
             throw ScanAnalysisError.transport(Self.transportMessage(for: urlError))
         } catch {
+            if Task.isCancelled {
+                throw CancellationError()
+            }
             throw ScanAnalysisError.transport("The scan could not reach AIScend right now. Check your connection and try again.")
         }
 
@@ -78,11 +90,23 @@ actor FaceScanAPIClient {
             )
         }
 
+        if let job = Self.scanJob(from: data), job.needsPolling {
+            return try await pollScan(
+                scanID: job.scanID,
+                baseURL: baseURL,
+                idToken: idToken,
+                fallbackEmail: email,
+                frontReference: frontImageURL,
+                sideReference: sideImageURL,
+                initialRetryAfter: job.retryAfterSeconds
+            )
+        }
+
         return try Self.decodeRecord(
             from: data,
             fallbackEmail: email,
-            frontURL: frontImageURL,
-            sideURL: sideImageURL,
+            frontReference: frontImageURL,
+            sideReference: sideImageURL,
             subscription: Self.automaticSubscription
         )
     }
@@ -90,18 +114,45 @@ actor FaceScanAPIClient {
 
 private extension FaceScanAPIClient {
     struct FaceScanAPIRequest: Encodable {
+        let frontImagePath: String
+        let sideImagePath: String
         let frontImageURL: String
         let sideImageURL: String
         let email: String
         let subscription: String
-        let accessLevel: String
 
         enum CodingKeys: String, CodingKey {
-            case frontImageURL = "FrontimageUrl"
-            case sideImageURL = "SideimageUrl"
+            case frontImagePath
+            case sideImagePath
+            case legacyFrontImagePath = "FrontimagePath"
+            case legacySideImagePath = "SideimagePath"
+            case legacyFrontImageURL = "FrontimageUrl"
+            case legacySideImageURL = "SideimageUrl"
             case email
             case subscription
-            case accessLevel
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(frontImagePath, forKey: .frontImagePath)
+            try container.encode(sideImagePath, forKey: .sideImagePath)
+            try container.encode(frontImagePath, forKey: .legacyFrontImagePath)
+            try container.encode(sideImagePath, forKey: .legacySideImagePath)
+            try container.encode(frontImageURL, forKey: .legacyFrontImageURL)
+            try container.encode(sideImageURL, forKey: .legacySideImageURL)
+            try container.encode(email, forKey: .email)
+            try container.encode(subscription, forKey: .subscription)
+        }
+    }
+
+    struct ScanJob {
+        let status: String
+        let scanID: String
+        let retryAfterSeconds: Int?
+        let errorMessage: String?
+
+        var needsPolling: Bool {
+            ["uploaded", "queued", "processing"].contains(status.lowercased())
         }
     }
 
@@ -111,6 +162,21 @@ private extension FaceScanAPIClient {
         let email: String?
         let subscription: String?
         let data: ScanPayload
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: DynamicCodingKey.self)
+
+            status = try container.decodeIfPresent(String.self, forKey: .required("status"))
+            uid = try container.decodeIfPresent(String.self, forKey: .required("uid"))
+                ?? container.decodeIfPresent(String.self, forKey: .required("user_id"))
+            email = try container.decodeIfPresent(String.self, forKey: .required("email"))
+            subscription = try container.decodeIfPresent(String.self, forKey: .required("subscription"))
+
+            // Normalize from the complete response. Some direct responses put
+            // combined_rating and fallback branches beside `data`, while queued
+            // responses put the analyzer response inside `data`.
+            data = try ScanPayload(from: decoder)
+        }
     }
 
     static func makeLongRunningSession() -> URLSession {
@@ -148,6 +214,50 @@ private extension FaceScanAPIClient {
         return url
     }
 
+    static func statusURL(baseURL: URL, scanID: String) throws -> URL {
+        var base = baseURL.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines)
+        while base.hasSuffix("/") {
+            base.removeLast()
+        }
+
+        let endpoint: String
+        if base.hasSuffix("/api/face_scan") {
+            endpoint = String(base.dropLast("/face_scan".count)) + "/scan/\(scanID)"
+        } else if base.hasSuffix("/api") {
+            endpoint = "\(base)/scan/\(scanID)"
+        } else {
+            endpoint = "\(base)/\(scanStatusPath)/\(scanID)"
+        }
+
+        guard let url = URL(string: endpoint),
+              let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme),
+              url.host?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty != nil,
+              url.path.hasPrefix("/api/scan/")
+        else {
+            throw ScanAnalysisError.invalidEndpointURL(endpoint)
+        }
+
+        return url
+    }
+
+    static func validatedStoragePath(_ rawPath: String, label: String) throws -> String {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw ScanAnalysisError.missingImageURL(label)
+        }
+
+        guard URL(string: trimmed)?.scheme == nil,
+              trimmed.hasPrefix("users/"),
+              trimmed.contains("/uploads/"),
+              trimmed.hasSuffix(".jpg") || trimmed.hasSuffix(".jpeg") || trimmed.hasSuffix(".png") || trimmed.hasSuffix(".webp")
+        else {
+            throw ScanAnalysisError.uploadURLNotResolved(label)
+        }
+
+        return trimmed
+    }
+
     static func validatedDownloadURL(_ rawURL: String, label: String) throws -> String {
         let trimmed = rawURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -155,8 +265,7 @@ private extension FaceScanAPIClient {
         }
 
         guard let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(),
-              ["http", "https"].contains(scheme),
+              url.scheme?.lowercased() == "https",
               url.host?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty != nil
         else {
             throw ScanAnalysisError.uploadURLNotResolved(label)
@@ -165,11 +274,84 @@ private extension FaceScanAPIClient {
         return trimmed
     }
 
+    func pollScan(
+        scanID: String,
+        baseURL: URL,
+        idToken: String,
+        fallbackEmail: String,
+        frontReference: String,
+        sideReference: String,
+        initialRetryAfter: Int?
+    ) async throws -> PersistedScanRecord {
+        let url = try Self.statusURL(baseURL: baseURL, scanID: scanID)
+        let deadline = Date().addingTimeInterval(Self.maximumPollingDuration)
+        var retryAfter = initialRetryAfter
+
+        while Date() < deadline {
+            try Task.checkCancellation()
+            let delay = max(1, min(retryAfter ?? 2, 8))
+            try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000_000)
+
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("Bearer \(idToken)", forHTTPHeaderField: "Authorization")
+            request.timeoutInterval = 30
+
+            let data: Data
+            let response: URLResponse
+            do {
+                (data, response) = try await session.data(for: request)
+            } catch let urlError as URLError {
+                if urlError.code == .cancelled || Task.isCancelled {
+                    throw CancellationError()
+                }
+                throw ScanAnalysisError.transport(Self.transportMessage(for: urlError))
+            }
+
+            guard let httpResponse = response as? HTTPURLResponse else {
+                throw ScanAnalysisError.invalidResponse
+            }
+
+            Self.logReturnedJSON(data, stage: "poll_response", statusCode: httpResponse.statusCode)
+
+            guard (200..<300).contains(httpResponse.statusCode) else {
+                throw ScanAnalysisError.backend(
+                    statusCode: httpResponse.statusCode,
+                    message: Self.backendMessage(from: data, statusCode: httpResponse.statusCode)
+                )
+            }
+
+            if let job = Self.scanJob(from: data) {
+                retryAfter = job.retryAfterSeconds
+                switch job.status.lowercased() {
+                case "completed":
+                    return try Self.decodeRecord(
+                        from: data,
+                        fallbackEmail: fallbackEmail,
+                        frontReference: frontReference,
+                        sideReference: sideReference,
+                        subscription: Self.automaticSubscription
+                    )
+                case "failed", "expired":
+                    throw ScanAnalysisError.backend(
+                        statusCode: 500,
+                        message: job.errorMessage ?? "AIScend could not finish this scan."
+                    )
+                default:
+                    continue
+                }
+            }
+        }
+
+        throw ScanAnalysisError.transport("The scan is still processing. Try again in a moment.")
+    }
+
     static func decodeRecord(
         from data: Data,
         fallbackEmail: String?,
-        frontURL: String,
-        sideURL: String,
+        frontReference: String,
+        sideReference: String,
         subscription: String
     ) throws -> PersistedScanRecord {
         guard !data.isEmpty else {
@@ -183,11 +365,11 @@ private extension FaceScanAPIClient {
             let record = PersistedScanRecord(
                 payload: response.data,
                 meta: ScanResultMeta(
-                    frontUrl: frontURL,
-                    sideUrl: sideURL,
+                    frontUrl: frontReference,
+                    sideUrl: sideReference,
                     email: response.email ?? fallbackEmail,
                     type: response.subscription ?? subscription,
-                    scanId: nil,
+                    scanId: Self.scanID(from: data),
                     source: "scan-flow"
                 ),
                 savedAt: .now
@@ -197,11 +379,11 @@ private extension FaceScanAPIClient {
                 throw ScanAnalysisError.invalidResponse
             }
 
-            return record.withFallbackMeta(email: fallbackEmail, frontURL: frontURL, sideURL: sideURL, type: subscription)
+            return record.withFallbackMeta(email: fallbackEmail, frontReference: frontReference, sideReference: sideReference, type: subscription)
         }
 
         if let record = try? decoder.decode(PersistedScanRecord.self, from: data), record.isDisplayable {
-            return record.withFallbackMeta(email: fallbackEmail, frontURL: frontURL, sideURL: sideURL, type: subscription)
+            return record.withFallbackMeta(email: fallbackEmail, frontReference: frontReference, sideReference: sideReference, type: subscription)
         }
 
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -213,7 +395,7 @@ private extension FaceScanAPIClient {
                let nestedData = try? JSONSerialization.data(withJSONObject: nested),
                let record = try? decoder.decode(PersistedScanRecord.self, from: nestedData),
                record.isDisplayable {
-                return record.withFallbackMeta(email: fallbackEmail, frontURL: frontURL, sideURL: sideURL, type: subscription)
+                return record.withFallbackMeta(email: fallbackEmail, frontReference: frontReference, sideReference: sideReference, type: subscription)
             }
         }
 
@@ -232,7 +414,7 @@ private extension FaceScanAPIClient {
         let meta = metaData.flatMap { try? decoder.decode(ScanResultMeta.self, from: $0) }
         let record = PersistedScanRecord(
             payload: payload,
-            meta: meta ?? ScanResultMeta(frontUrl: frontURL, sideUrl: sideURL, email: fallbackEmail, type: subscription, source: "scan-flow"),
+            meta: meta ?? ScanResultMeta(frontUrl: frontReference, sideUrl: sideReference, email: fallbackEmail, type: subscription, scanId: Self.scanID(from: data), source: "scan-flow"),
             savedAt: .now
         )
 
@@ -240,14 +422,49 @@ private extension FaceScanAPIClient {
             throw ScanAnalysisError.invalidResponse
         }
 
-        return record.withFallbackMeta(email: fallbackEmail, frontURL: frontURL, sideURL: sideURL, type: subscription)
+        return record.withFallbackMeta(email: fallbackEmail, frontReference: frontReference, sideReference: sideReference, type: subscription)
+    }
+
+    static func scanJob(from data: Data) -> ScanJob? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let status = object["status"] as? String,
+              let scanID = (object["scan_id"] as? String)
+                ?? (object["scanId"] as? String)
+                ?? (object["id"] as? String)
+        else {
+            return nil
+        }
+
+        let retryAfter = object["retry_after_seconds"] as? Int
+            ?? object["retryAfterSeconds"] as? Int
+        let error = object["error"] as? String
+            ?? object["detail"] as? String
+            ?? object["message"] as? String
+
+        return ScanJob(status: status, scanID: scanID, retryAfterSeconds: retryAfter, errorMessage: error)
+    }
+
+    static func scanID(from data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+
+        if let scanID = object["scan_id"] as? String
+            ?? object["scanId"] as? String
+            ?? object["id"] as? String {
+            return scanID
+        }
+
+        if let meta = object["meta"] as? [String: Any] {
+            return meta["scanId"] as? String
+                ?? meta["scan_id"] as? String
+                ?? meta["id"] as? String
+        }
+
+        return nil
     }
 
     static func scanPayloadObject(from object: [String: Any]) -> Any {
-        if let dataObject = object["data"] as? [String: Any], looksLikeScanPayload(dataObject) {
-            return dataObject
-        }
-
         return object
     }
 
@@ -265,7 +482,7 @@ private extension FaceScanAPIClient {
         print(
             """
             [FaceScanAPIClient] Starting face scan request to \(url.absoluteString)
-            [FaceScanAPIClient] Request body fields: FrontimageUrl length=\(body.frontImageURL.count), SideimageUrl length=\(body.sideImageURL.count), email set=\(!body.email.isEmpty), subscription=\(body.subscription), token exists=\(tokenExists)
+            [FaceScanAPIClient] Request body fields: frontImagePath/FrontimagePath path length=\(body.frontImagePath.count), sideImagePath/SideimagePath path length=\(body.sideImagePath.count), FrontimageUrl length=\(body.frontImageURL.count), SideimageUrl length=\(body.sideImageURL.count), email set=\(!body.email.isEmpty), subscription set=\(!body.subscription.isEmpty), token exists=\(tokenExists)
             """
         )
         #endif
@@ -273,23 +490,68 @@ private extension FaceScanAPIClient {
 
     static func logResponseFinish(_ data: Data, response: HTTPURLResponse, elapsed: TimeInterval) {
         #if DEBUG
+        print(
+            """
+            [FaceScanAPIClient] Face scan completed with status \(response.statusCode) in \(String(format: "%.1f", elapsed))s
+            [FaceScanAPIClient] Backend response \(response.statusCode) \(response.url?.absoluteString ?? "")
+            """
+        )
+        #endif
+        logReturnedJSON(data, stage: "initial_response", statusCode: response.statusCode)
+    }
+
+    static func logReturnedJSON(_ data: Data, stage: String, statusCode: Int) {
+        #if DEBUG
         let body: String
         if let jsonObject = try? JSONSerialization.jsonObject(with: data),
-           let prettyData = try? JSONSerialization.data(withJSONObject: jsonObject, options: [.prettyPrinted, .sortedKeys]),
+           JSONSerialization.isValidJSONObject(jsonObject),
+           let prettyData = try? JSONSerialization.data(
+               withJSONObject: sanitizedJSONValue(jsonObject),
+               options: [.prettyPrinted, .sortedKeys]
+           ),
            let prettyBody = String(data: prettyData, encoding: .utf8) {
             body = prettyBody
         } else {
             body = String(data: data, encoding: .utf8) ?? "<\(data.count) bytes; not utf8>"
         }
 
-        print(
-            """
-            [FaceScanAPIClient] Face scan completed with status \(response.statusCode) in \(String(format: "%.1f", elapsed))s
-            [FaceScanAPIClient] Backend response \(response.statusCode) \(response.url?.absoluteString ?? "")
-            \(body)
-            """
-        )
+        print("[FaceScan][RESULT] stage=\(stage) status=\(statusCode) return_json=\n\(body)")
         #endif
+    }
+
+    static func sanitizedJSONValue(_ value: Any) -> Any {
+        if let dictionary = value as? [String: Any] {
+            return dictionary.reduce(into: [String: Any]()) { result, entry in
+                let key = entry.key.lowercased()
+                if key.contains("token")
+                    || key.contains("authorization")
+                    || key.contains("api_key")
+                    || key.contains("apikey") {
+                    result[entry.key] = "<redacted>"
+                } else {
+                    result[entry.key] = sanitizedJSONValue(entry.value)
+                }
+            }
+        }
+
+        if let array = value as? [Any] {
+            return array.map(sanitizedJSONValue)
+        }
+
+        if let string = value as? String,
+           let url = URL(string: string),
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https",
+           var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            components.queryItems = components.queryItems?.map { item in
+                let key = item.name.lowercased()
+                let sensitive = key.contains("token") || key.contains("key")
+                return URLQueryItem(name: item.name, value: sensitive ? "<redacted>" : item.value)
+            }
+            return components.string ?? string
+        }
+
+        return value
     }
 
     static func logDecodeFailure(_ error: Error, data: Data) {
@@ -353,7 +615,7 @@ private extension FaceScanAPIClient {
 
         switch statusCode {
         case 400:
-            return "AIScend could not read these photos. Use clear, well-lit front and side images with exactly one face visible."
+            return "AIScend could not read these photos. Use clear, well-lit front and side images and try again."
         case 401:
             return "Your session expired. Sign in again, then rerun the scan."
         case 403:
@@ -384,16 +646,16 @@ private extension FaceScanAPIClient {
 }
 
 private extension PersistedScanRecord {
-    func withFallbackMeta(email: String?, frontURL: String, sideURL: String, type: String) -> PersistedScanRecord {
+    func withFallbackMeta(email: String?, frontReference: String, sideReference: String, type: String) -> PersistedScanRecord {
         var copy = self
         if copy.meta.email?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
             copy.meta.email = email
         }
         if copy.meta.frontUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
-            copy.meta.frontUrl = frontURL
+            copy.meta.frontUrl = frontReference
         }
         if copy.meta.sideUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
-            copy.meta.sideUrl = sideURL
+            copy.meta.sideUrl = sideReference
         }
         if copy.meta.type?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true {
             copy.meta.type = type

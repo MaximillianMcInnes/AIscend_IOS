@@ -217,6 +217,413 @@ enum RoutineAccent: String, Codable, Hashable, Sendable {
     case mint
 }
 
+enum RoutineWeekday: Int, CaseIterable, Codable, Identifiable, Hashable {
+    case monday = 1
+    case tuesday
+    case wednesday
+    case thursday
+    case friday
+    case saturday
+    case sunday
+
+    var id: Int { rawValue }
+
+    var shortTitle: String {
+        switch self {
+        case .monday:
+            "M"
+        case .tuesday:
+            "T"
+        case .wednesday:
+            "W"
+        case .thursday:
+            "T"
+        case .friday:
+            "F"
+        case .saturday:
+            "S"
+        case .sunday:
+            "S"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .monday:
+            "Mon"
+        case .tuesday:
+            "Tue"
+        case .wednesday:
+            "Wed"
+        case .thursday:
+            "Thu"
+        case .friday:
+            "Fri"
+        case .saturday:
+            "Sat"
+        case .sunday:
+            "Sun"
+        }
+    }
+}
+
+enum RoutineDayActivity: String, CaseIterable, Codable, Identifiable, Hashable {
+    case active
+    case mixed
+    case sitting
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .active:
+            "Mostly active"
+        case .mixed:
+            "Mixed"
+        case .sitting:
+            "Sitting down"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .active:
+            "Your day already includes movement."
+        case .mixed:
+            "Some walking, some seated blocks."
+        case .sitting:
+            "Most work happens at a desk."
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .active:
+            "figure.walk"
+        case .mixed:
+            "arrow.triangle.2.circlepath"
+        case .sitting:
+            "chair.fill"
+        }
+    }
+}
+
+enum RoutineWorkoutPreference: String, CaseIterable, Codable, Identifiable, Hashable {
+    case flexible
+    case morning
+    case midday
+    case evening
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .flexible:
+            "Flexible"
+        case .morning:
+            "Morning"
+        case .midday:
+            "Midday"
+        case .evening:
+            "Evening"
+        }
+    }
+}
+
+enum RoutineMealTimingPreference: String, CaseIterable, Codable, Identifiable, Hashable {
+    case balanced
+    case earlier
+    case later
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .balanced:
+            "Balanced"
+        case .earlier:
+            "Earlier"
+        case .later:
+            "Later"
+        }
+    }
+}
+
+struct RoutineStarterRecommendation: Identifiable, Hashable {
+    let id: String
+    let timeLabel: String
+    let title: String
+    let detail: String
+    let symbol: String
+    let accent: RoutineAccent
+}
+
+struct RoutineLifestyleProfile: Codable, Equatable {
+    var workSchoolStartHour: Int?
+    var workSchoolStartMinute: Int?
+    var workSchoolEndHour: Int?
+    var workSchoolEndMinute: Int?
+    var activeDays: Set<RoutineWeekday> = [.monday, .tuesday, .wednesday, .thursday, .friday]
+    var dayActivity: RoutineDayActivity = .mixed
+    var wakeUpHour: Int?
+    var wakeUpMinute: Int?
+    var bedTimeHour: Int?
+    var bedTimeMinute: Int?
+    var workoutPreference: RoutineWorkoutPreference = .flexible
+    var mealTimingPreference: RoutineMealTimingPreference = .balanced
+
+    var hasRequiredSchedule: Bool {
+        wakeMinutes != nil
+            && bedMinutes != nil
+            && workSchoolStartMinutes != nil
+            && workSchoolEndMinutes != nil
+            && !activeDays.isEmpty
+    }
+
+    var wakeLabel: String {
+        label(hour: wakeUpHour, minute: wakeUpMinute, fallback: "Wake")
+    }
+
+    var bedLabel: String {
+        label(hour: bedTimeHour, minute: bedTimeMinute, fallback: "Bed")
+    }
+
+    var workSchoolStartLabel: String {
+        label(hour: workSchoolStartHour, minute: workSchoolStartMinute, fallback: "Start")
+    }
+
+    var workSchoolEndLabel: String {
+        label(hour: workSchoolEndHour, minute: workSchoolEndMinute, fallback: "End")
+    }
+
+    var activeDaysLabel: String {
+        let days = activeDays.sorted { $0.rawValue < $1.rawValue }
+        guard !days.isEmpty else {
+            return "No active days selected"
+        }
+
+        if days == [.monday, .tuesday, .wednesday, .thursday, .friday] {
+            return "Weekdays"
+        }
+
+        if days.count == RoutineWeekday.allCases.count {
+            return "Every day"
+        }
+
+        return days.map(\.title).joined(separator: ", ")
+    }
+
+    var starterRecommendations: [RoutineStarterRecommendation] {
+        guard
+            let wakeMinutes,
+            let bedMinutes,
+            let startMinutes = workSchoolStartMinutes,
+            let endMinutes = workSchoolEndMinutes
+        else {
+            return []
+        }
+
+        let lunchMinutes = startMinutes + max(180, (endMinutes - startMinutes) / 2)
+        let dinnerBase = mealTimingPreference == .later ? endMinutes + 120 : endMinutes + 60
+        let dinnerMinutes = min(dinnerBase, bedMinutes - 150)
+        let workoutMinutes = suggestedWorkoutMinutes(
+            wakeMinutes: wakeMinutes,
+            startMinutes: startMinutes,
+            endMinutes: endMinutes,
+            bedMinutes: bedMinutes
+        )
+
+        var items: [RoutineStarterRecommendation] = [
+            RoutineStarterRecommendation(
+                id: "morning-hydration",
+                timeLabel: label(forMinutes: wakeMinutes),
+                title: "Wake + hydrate",
+                detail: "Start at \(label(forMinutes: wakeMinutes)) with water, light, and two calm minutes before the day accelerates.",
+                symbol: "sun.horizon.fill",
+                accent: .dawn
+            ),
+            RoutineStarterRecommendation(
+                id: "morning-prime",
+                timeLabel: label(forMinutes: wakeMinutes + 20),
+                title: "Morning prime",
+                detail: "Use a short grooming, mobility, or planning block before your \(workSchoolStartLabel) start.",
+                symbol: "sparkles",
+                accent: .dawn
+            ),
+            RoutineStarterRecommendation(
+                id: "work-school-block",
+                timeLabel: "\(workSchoolStartLabel)-\(workSchoolEndLabel)",
+                title: "Work / school block",
+                detail: "\(activeDaysLabel) are your main active days. Keep the routine quiet and repeatable during this window.",
+                symbol: "briefcase.fill",
+                accent: .sky
+            ),
+            RoutineStarterRecommendation(
+                id: "midday-meal",
+                timeLabel: label(forMinutes: lunchMinutes),
+                title: "Meal anchor",
+                detail: "Aim for a real meal around \(label(forMinutes: lunchMinutes)) so energy does not cliff late in the day.",
+                symbol: "fork.knife",
+                accent: .mint
+            ),
+            RoutineStarterRecommendation(
+                id: "hydration-check",
+                timeLabel: label(forMinutes: startMinutes + 90),
+                title: "Hydration check",
+                detail: "Refill once during the first half of your work/school block.",
+                symbol: "drop.fill",
+                accent: .mint
+            )
+        ]
+
+        switch dayActivity {
+        case .sitting:
+            items.append(
+                RoutineStarterRecommendation(
+                    id: "movement-breaks",
+                    timeLabel: "Every 60-90m",
+                    title: "Movement breaks",
+                    detail: "Since the day is mostly seated, stand up, walk, or reset posture for 3 minutes between focus blocks.",
+                    symbol: "figure.walk",
+                    accent: .sky
+                )
+            )
+        case .active:
+            items.append(
+                RoutineStarterRecommendation(
+                    id: "active-recovery",
+                    timeLabel: label(forMinutes: endMinutes + 20),
+                    title: "Recovery reset",
+                    detail: "Your day already has movement. Prioritize downshifting, food, and tissue recovery after \(workSchoolEndLabel).",
+                    symbol: "figure.cooldown",
+                    accent: .mint
+                )
+            )
+        case .mixed:
+            items.append(
+                RoutineStarterRecommendation(
+                    id: "posture-reset",
+                    timeLabel: label(forMinutes: startMinutes + 150),
+                    title: "Posture reset",
+                    detail: "Use one short walk or mobility reset to keep energy from getting stale.",
+                    symbol: "figure.flexibility",
+                    accent: .sky
+                )
+            )
+        }
+
+        items.append(
+            RoutineStarterRecommendation(
+                id: "workout-window",
+                timeLabel: label(forMinutes: workoutMinutes),
+                title: "Suggested workout window",
+                detail: "Best starter slot: around \(label(forMinutes: workoutMinutes)), based on your schedule and preference.",
+                symbol: "dumbbell.fill",
+                accent: .dawn
+            )
+        )
+
+        if dinnerMinutes > wakeMinutes {
+            items.append(
+                RoutineStarterRecommendation(
+                    id: "evening-meal",
+                    timeLabel: label(forMinutes: dinnerMinutes),
+                    title: "Evening meal",
+                    detail: "Keep dinner roughly here so wind-down is not competing with digestion.",
+                    symbol: "moon.stars.fill",
+                    accent: .mint
+                )
+            )
+        }
+
+        items.append(
+            RoutineStarterRecommendation(
+                id: "wind-down",
+                timeLabel: label(forMinutes: bedMinutes - 45),
+                title: "Wind-down routine",
+                detail: "Begin recovery before \(bedLabel): dim screens, prepare tomorrow, and let the nervous system land.",
+                symbol: "bed.double.fill",
+                accent: .sky
+            )
+        )
+
+        return items
+    }
+
+    private var wakeMinutes: Int? {
+        minutes(hour: wakeUpHour, minute: wakeUpMinute)
+    }
+
+    private var bedMinutes: Int? {
+        minutes(hour: bedTimeHour, minute: bedTimeMinute)
+    }
+
+    private var workSchoolStartMinutes: Int? {
+        minutes(hour: workSchoolStartHour, minute: workSchoolStartMinute)
+    }
+
+    private var workSchoolEndMinutes: Int? {
+        minutes(hour: workSchoolEndHour, minute: workSchoolEndMinute)
+    }
+
+    private func suggestedWorkoutMinutes(
+        wakeMinutes: Int,
+        startMinutes: Int,
+        endMinutes: Int,
+        bedMinutes: Int
+    ) -> Int {
+        switch workoutPreference {
+        case .morning:
+            return min(wakeMinutes + 60, max(wakeMinutes + 25, startMinutes - 45))
+        case .midday:
+            return startMinutes + max(180, (endMinutes - startMinutes) / 2)
+        case .evening:
+            return min(endMinutes + 75, bedMinutes - 150)
+        case .flexible:
+            if startMinutes - wakeMinutes >= 105 {
+                return wakeMinutes + 50
+            }
+
+            return min(endMinutes + 60, bedMinutes - 150)
+        }
+    }
+
+    private func minutes(hour: Int?, minute: Int?) -> Int? {
+        guard let hour, let minute else {
+            return nil
+        }
+
+        return hour * 60 + minute
+    }
+
+    private func label(hour: Int?, minute: Int?, fallback: String) -> String {
+        guard let minutes = minutes(hour: hour, minute: minute) else {
+            return fallback
+        }
+
+        return label(forMinutes: minutes)
+    }
+
+    private func label(forMinutes minutes: Int) -> String {
+        let normalized = ((minutes % 1440) + 1440) % 1440
+        let date = Calendar.current.date(
+            from: DateComponents(
+                calendar: .current,
+                hour: normalized / 60,
+                minute: normalized % 60
+            )
+        ) ?? .now
+
+        return Self.timeFormatter.string(from: date)
+    }
+
+    private static let timeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "h:mm a"
+        return formatter
+    }()
+}
+
 struct RoutineProfile: Codable, Equatable {
     var name: String = ""
     var intention: String = "Move with clarity and make today's climb count."
@@ -225,6 +632,32 @@ struct RoutineProfile: Codable, Equatable {
     var focusTrack: FocusTrack = .momentum
     var anchors: [HabitAnchor] = [.movement, .reflection]
     var avatarRelativePath: String?
+    var lifestyle = RoutineLifestyleProfile()
+
+    private enum CodingKeys: String, CodingKey {
+        case name
+        case intention
+        case wakeUpHour
+        case wakeUpMinute
+        case focusTrack
+        case anchors
+        case avatarRelativePath
+        case lifestyle
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decodeIfPresent(String.self, forKey: .name) ?? ""
+        intention = try container.decodeIfPresent(String.self, forKey: .intention) ?? "Move with clarity and make today's climb count."
+        wakeUpHour = try container.decodeIfPresent(Int.self, forKey: .wakeUpHour) ?? 7
+        wakeUpMinute = try container.decodeIfPresent(Int.self, forKey: .wakeUpMinute) ?? 0
+        focusTrack = try container.decodeIfPresent(FocusTrack.self, forKey: .focusTrack) ?? .momentum
+        anchors = try container.decodeIfPresent([HabitAnchor].self, forKey: .anchors) ?? [.movement, .reflection]
+        avatarRelativePath = try container.decodeIfPresent(String.self, forKey: .avatarRelativePath)
+        lifestyle = try container.decodeIfPresent(RoutineLifestyleProfile.self, forKey: .lifestyle) ?? RoutineLifestyleProfile()
+    }
 
     private static let wakeFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -646,6 +1079,11 @@ final class AppModel {
     }
 
     var routineSections: [RoutineSection] {
+        let starterRecommendations = profile.lifestyle.starterRecommendations
+        if !starterRecommendations.isEmpty {
+            return personalizedRoutineSections(from: starterRecommendations)
+        }
+
         let primaryAnchor = profile.anchors.first ?? .movement
         let secondaryAnchor = profile.anchors.dropFirst().first ?? .reflection
 
@@ -717,6 +1155,61 @@ final class AppModel {
                 ]
             )
         ]
+    }
+
+    private func personalizedRoutineSections(from recommendations: [RoutineStarterRecommendation]) -> [RoutineSection] {
+        let morningIDs = ["morning-hydration", "morning-prime"]
+        let dayIDs = ["work-school-block", "midday-meal", "hydration-check", "movement-breaks", "posture-reset", "active-recovery"]
+        let eveningIDs = ["workout-window", "evening-meal", "wind-down"]
+
+        return [
+            routineSection(
+                id: "personalized-morning",
+                title: "Morning launch",
+                subtitle: "Built around your \(profile.lifestyle.wakeLabel) wake-up.",
+                accent: .dawn,
+                recommendations: recommendations.filter { morningIDs.contains($0.id) }
+            ),
+            routineSection(
+                id: "personalized-day",
+                title: "Work / school rhythm",
+                subtitle: "\(profile.lifestyle.workSchoolStartLabel) to \(profile.lifestyle.workSchoolEndLabel), tuned for a \(profile.lifestyle.dayActivity.title.lowercased()) day.",
+                accent: .sky,
+                recommendations: recommendations.filter { dayIDs.contains($0.id) }
+            ),
+            routineSection(
+                id: "personalized-evening",
+                title: "Training and recovery",
+                subtitle: "Close the loop before your \(profile.lifestyle.bedLabel) bedtime.",
+                accent: .mint,
+                recommendations: recommendations.filter { eveningIDs.contains($0.id) }
+            )
+        ]
+        .filter { !$0.steps.isEmpty }
+    }
+
+    private func routineSection(
+        id: String,
+        title: String,
+        subtitle: String,
+        accent: RoutineAccent,
+        recommendations: [RoutineStarterRecommendation]
+    ) -> RoutineSection {
+        RoutineSection(
+            id: id,
+            title: title,
+            subtitle: subtitle,
+            accent: accent,
+            steps: recommendations.map { recommendation in
+                step(
+                    id: recommendation.id,
+                    title: "\(recommendation.timeLabel) - \(recommendation.title)",
+                    detail: recommendation.detail,
+                    symbol: recommendation.symbol,
+                    accent: recommendation.accent
+                )
+            }
+        )
     }
 
     func toggleAnchor(_ anchor: HabitAnchor) {

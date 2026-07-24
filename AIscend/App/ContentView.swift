@@ -9,7 +9,7 @@ import Foundation
 import SwiftUI
 
 struct ContentView: View {
-    private static let minimumLaunchDisplayDuration: TimeInterval = 1.15
+    private static let minimumLaunchDisplayDuration: TimeInterval = 0.65
 
     @State private var model: AppModel = AppModel()
     @State private var session: AuthSessionStore = AuthSessionStore()
@@ -32,6 +32,7 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task(id: session.user?.id) {
             model.applyAuthenticatedUserID(session.user?.id)
+            await PremiumAccessManager.shared.start(userID: session.user?.id, email: session.user?.email)
         }
         .task(id: session.phase) {
             await synchronizeDisplayedPhase(with: session.phase)
@@ -45,12 +46,12 @@ struct ContentView: View {
     private var rootContent: some View {
         switch displayedPhase {
         case .checking:
-            AIscendLaunchLoadingView()
+            InitialAppLoader()
         case .signedOut:
             if model.hasCompletedEntryOnboarding {
                 AuthView(model: model, session: session)
             } else if model.hasCompletedEntryIntro {
-                EntryOnboardingFlowView(model: model)
+                EntryOnboardingFlowView(model: model, session: session)
             } else {
                 EntrySlideshowOnboardingView(model: model)
             }
@@ -58,13 +59,14 @@ struct ContentView: View {
             if !model.hasCompletedEntryIntro {
                 EntrySlideshowOnboardingView(model: model)
             } else if !model.hasCompletedEntryOnboarding {
-                EntryOnboardingFlowView(model: model)
+                EntryOnboardingFlowView(model: model, session: session)
             } else {
                 AppShellView(model: model, session: session)
             }
         }
     }
 
+    @MainActor
     private func synchronizeDisplayedPhase(with phase: AuthSessionStore.Phase) async {
         guard phase != .checking else {
             if displayedPhase == .checking {

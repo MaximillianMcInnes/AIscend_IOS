@@ -18,7 +18,7 @@ struct ChallengeLockedView: View {
                     DashboardGlassCard(tone: .hero) {
                         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
                             HStack {
-                                Image(systemName: "lock.fill")
+                                Image(systemName: "bolt.fill")
                                     .font(.system(size: 18, weight: .bold))
                                     .foregroundStyle(AIscendTheme.Colors.accentGlow)
                                     .frame(width: 42, height: 42)
@@ -26,7 +26,7 @@ struct ChallengeLockedView: View {
 
                                 Spacer()
 
-                                Text("Premium")
+                                Text("3x points")
                                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
                                     .padding(.horizontal, AIscendTheme.Spacing.small)
                                     .padding(.vertical, AIscendTheme.Spacing.xxSmall)
@@ -34,10 +34,10 @@ struct ChallengeLockedView: View {
                             }
 
                             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                                Text("Premium Challenge")
+                                Text("Premium Challenge Boost")
                                     .aiscendTextStyle(.screenTitle, color: AIscendTheme.Colors.textPrimary)
 
-                                Text("Upgrade to Premium to enter the AIscend $100 Challenge, earn XP, unlock badges, and compete on the leaderboard.")
+                                Text("The challenge is open to everyone. Premium gives you 3x challenge points, badges, and a faster climb on the leaderboard.")
                                     .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
@@ -47,7 +47,7 @@ struct ChallengeLockedView: View {
                                 AIscendHaptics.mediumImpact()
                                 onUnlockChallenge()
                             } label: {
-                                AIscendButtonLabel(title: "Unlock Challenge", leadingSymbol: "crown.fill", trailingSymbol: "arrow.right")
+                                AIscendButtonLabel(title: "Unlock 3x Points", leadingSymbol: "crown.fill", trailingSymbol: "arrow.right")
                             }
                             .buttonStyle(AIscendButtonStyle(variant: .primary))
                         }
@@ -55,10 +55,10 @@ struct ChallengeLockedView: View {
 
                     DashboardGlassCard {
                         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                            Text("What Premium unlocks")
+                            Text("What Premium boosts")
                                 .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
 
-                            ChallengeBenefitRow(symbol: "sparkles", title: "Earn up to $100", detail: "Compete through verified XP, streaks, referrals, scans, and routine consistency.")
+                            ChallengeBenefitRow(symbol: "sparkles", title: "3x challenge points", detail: "Triple points from verified XP, streaks, referrals, scans, and routine consistency.")
                             ChallengeBenefitRow(symbol: "chart.line.uptrend.xyaxis", title: "Climb the leaderboard", detail: "See your rank and point split without exposing private email addresses.")
                             ChallengeBenefitRow(symbol: "number", title: "Social visibility bonus", detail: "Public #aiscend glow-up posts can be reviewed as a weighting signal based on views and engagement.")
                             ChallengeBenefitRow(symbol: "checkmark.seal.fill", title: "Verified rewards", detail: ChallengeRules.eligibilityDisclaimer)

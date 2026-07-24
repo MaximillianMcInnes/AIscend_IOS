@@ -1,0 +1,115 @@
+{
+  "appPolicies" : {
+    "eula" : "",
+    "policies" : [
+      {
+        "locale" : "en_US",
+        "policyText" : "",
+        "policyURL" : ""
+      }
+    ]
+  },
+  "identifier" : "2B18D587",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+
+  ],
+  "settings" : {
+    "_applicationInternalID" : "6761954851",
+    "_askToBuyEnabled" : false,
+    "_billingGracePeriodEnabled" : false,
+    "_billingIssuesEnabled" : false,
+    "_developerTeamID" : "XG4ZNJKHN3",
+    "_disableDialogs" : false,
+    "_failTransactionsEnabled" : false,
+    "_lastSynchronizedDate" : 801578430.81055403,
+    "_locale" : "en_US",
+    "_renewalBillingIssuesEnabled" : false,
+    "_storefront" : "USA",
+    "_storeKitErrors" : [
+
+    ],
+    "_timeRate" : 0
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "22042581",
+      "localizations" : [
+        {
+          "description" : "",
+          "displayName" : "AIscend Pro",
+          "locale" : "en_US"
+        }
+      ],
+      "name" : "AIscend subs",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "5.99",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "6770675412",
+          "introductoryOffers" : [
+
+          ],
+          "localizations" : [
+            {
+              "description" : "..d",
+              "displayName" : "AIscend Pro Monthly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "AIscend_Pro_Monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "AIscend Monthly Premuim",
+          "subscriptionGroupID" : "22042581",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "49.99",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6766963315",
+          "introductoryOffers" : [
+
+          ],
+          "localizations" : [
+            {
+              "description" : "..d",
+              "displayName" : "AIscend Premuim Yearly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "AIscend_Pro_Yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "AIscend Yearly Premuim",
+          "subscriptionGroupID" : "22042581",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 5,
+    "minor" : 0
+  }
+}

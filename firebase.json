@@ -1,0 +1,9 @@
+{
+  "firestore": {
+    "rules": "database_rules.md",
+    "indexes": "firestore.indexes.json"
+  },
+  "storage": {
+    "rules": "Imagestore_rules.md"
+  }
+}

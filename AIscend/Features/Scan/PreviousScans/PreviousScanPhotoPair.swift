@@ -58,7 +58,6 @@ private struct PreviousScanPhotoTile: View {
         .frame(maxWidth: .infinity)
         .aspectRatio(ScanPhotoLayout.portraitAspectRatio, contentMode: .fit)
         .clipShape(tileShape)
-        .overlay(tileShape.stroke(Color.white.opacity(0.10), lineWidth: 1))
     }
 
     @ViewBuilder
@@ -69,7 +68,7 @@ private struct PreviousScanPhotoTile: View {
                 localURL: source.localURL,
                 remoteURL: source.remoteURL,
                 maxPixelDimension: 700,
-                contentMode: .fit
+                contentMode: .fill
             ) {
                 placeholder
             }
@@ -91,7 +90,7 @@ private struct PreviousScanPhotoTile: View {
             case .success(let image):
                 image
                     .resizable()
-                    .scaledToFit()
+                    .scaledToFill()
             case .empty:
                 placeholder
                     .overlay(PreviousScanShimmerBlock(cornerRadius: 24))

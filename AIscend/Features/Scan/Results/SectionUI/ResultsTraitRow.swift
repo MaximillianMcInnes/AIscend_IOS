@@ -36,6 +36,7 @@ enum ResultsTraitStatus: String, CaseIterable, Identifiable {
 }
 
 struct ResultsTraitRow<ExpandedContent: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let label: String
     let value: String
     let explanation: String?
@@ -63,7 +64,7 @@ struct ResultsTraitRow<ExpandedContent: View>: View {
     var body: some View {
         Button {
             AIscendHaptics.selection()
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+            withAnimation(ResultsMotion.animation(ResultsMotion.standardSpring, reduceMotion: reduceMotion)) {
                 isExpanded.toggle()
             }
         } label: {
@@ -95,7 +96,7 @@ struct ResultsTraitRow<ExpandedContent: View>: View {
 
                 if isExpanded {
                     expandedBody
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
                 }
             }
             .padding(AIscendTheme.Spacing.medium)

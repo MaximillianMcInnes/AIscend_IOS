@@ -1,0 +1,22 @@
+{
+  "success": true,
+  "breakdown": {
+    "image_1": {
+      "data": {
+        "ratio_rankings": {
+          "mouth_to_nose_width": {
+            "value": 1.47,
+            "unit": "ratio",
+            "points": null,
+            "rank": null,
+            "supported": true,
+            "details": { "mouth_width": 0.31, "nose_width": 0.21 }
+          }
+        }
+      }
+    },
+    "image_2": {
+      "Scores": { "overall": 47.5 }
+    }
+  }
+}

@@ -137,38 +137,63 @@ struct ScanFaceDataConsentView: View {
     private let termsURL = URL(string: "https://aiscend.co.uk/privacy/terms")
 
     var body: some View {
-        ZStack {
-            AIscendBackdrop()
+        GeometryReader { proxy in
+            ZStack {
+                AIscendBackdrop()
 
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                header
-                consentCopy
-                actionButtons
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                    header
+                    consentCopy(maxHeight: consentCopyHeight(for: proxy.size.height))
+                    actionButtons
+                }
+                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                .padding(.top, AIscendTheme.Spacing.mediumLarge)
+                .padding(.bottom, AIscendTheme.Spacing.medium)
+                .frame(maxWidth: 540, maxHeight: .infinity, alignment: .top)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-            .padding(.top, AIscendTheme.Spacing.mediumLarge)
-            .padding(.bottom, AIscendTheme.Spacing.medium)
-            .frame(maxWidth: 540, maxHeight: .infinity, alignment: .top)
         }
         .preferredColorScheme(.dark)
     }
 
     private var header: some View {
         HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
-            AIscendIconOrb(symbol: "faceid", accent: .mint, size: 36)
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+                AIscendIconOrb(symbol: "faceid", accent: .mint, size: 36)
 
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                Text("Face scan consent")
-                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                    Text("Face scan consent")
+                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
 
-                Text("Required before upload.")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    Text("Required before upload.")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button(action: onCancel) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        Circle()
+                            .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.82))
+                    )
+                    .overlay(
+                        Circle()
+                            .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: AIscendTheme.Stroke.thin)
+                    )
+            }
+            .buttonStyle(PressableScaleButtonStyle())
+            .disabled(isWorking)
+            .accessibilityLabel("Close face scan consent")
+            .accessibilityIdentifier("scan-face-data-consent-close")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var consentCopy: some View {
+    private func consentCopy(maxHeight: CGFloat) -> some View {
         ScrollView(showsIndicators: true) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                 Text(ScanFaceDataConsentCopy.requiredDisclosure)
@@ -185,7 +210,7 @@ struct ScanFaceDataConsentView: View {
             }
             .padding(AIscendTheme.Spacing.medium)
         }
-        .frame(maxHeight: 238)
+        .frame(maxHeight: maxHeight)
         .aiscendPanel(.standard)
     }
 
@@ -196,6 +221,7 @@ struct ScanFaceDataConsentView: View {
             }
             .buttonStyle(AIscendButtonStyle(variant: .secondary))
             .disabled(isWorking)
+            .accessibilityIdentifier("scan-face-data-consent-cancel")
 
             Button(action: onAgree) {
                 AIscendButtonLabel(
@@ -221,6 +247,11 @@ struct ScanFaceDataConsentView: View {
         }
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(AIscendTheme.Colors.accentGlow)
+    }
+
+    private func consentCopyHeight(for availableHeight: CGFloat) -> CGFloat {
+        let reservedHeight: CGFloat = 204
+        return min(220, max(112, availableHeight - reservedHeight))
     }
 }
 

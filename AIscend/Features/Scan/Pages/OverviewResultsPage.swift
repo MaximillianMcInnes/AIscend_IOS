@@ -20,7 +20,7 @@ struct OverviewResultsPage: View {
             result: viewModel.result,
             scoreCards: viewModel.scoreCards,
             showsOnlyOverallScore: false,
-            continueTitle: viewModel.isPremium ? "Continue to Placement" : "Continue to Harmony",
+            continueTitle: "Continue to Placement",
             onShare: onShare,
             onContinue: onContinue
         )

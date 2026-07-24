@@ -1,0 +1,154 @@
+{
+  "success": true,
+  "winner": "image_2",
+  "confidence": 0.53,
+  "breakdown": {
+    "image_1": {
+      "gender_profile": "male",
+      "metric_groups": {
+        "eyes": {
+          "canthal_tilt": {
+            "points": 3.71,
+            "supported": true,
+            "tier": 4,
+            "unit": "degrees",
+            "value": 0.4165,
+            "details": { "left_angle": 0.41, "right_angle": 0.42 }
+          },
+          "unsupported_eye_metric": {
+            "points": 100,
+            "supported": false,
+            "tier": 1,
+            "unit": "%",
+            "value": 99
+          },
+          "broken_metric": ["unexpected"]
+        },
+        "face": {
+          "fwhr": {
+            "points": -2.25,
+            "supported": true,
+            "tier": 5,
+            "unit": "",
+            "value": 1.82
+          }
+        },
+        "jaw_area": {
+          "deviation_iaa_to_jfa": {
+            "points": 1,
+            "supported": true,
+            "tier": 3,
+            "unit": "degrees",
+            "value": 2.15
+          }
+        },
+        "lips": {
+          "mouth_width_ratio": {
+            "points": 2,
+            "supported": true,
+            "tier": 3,
+            "unit": "%",
+            "value": 48.27
+          }
+        },
+        "experimental_group": {
+          "new_signal": {
+            "points": 0.5,
+            "supported": true,
+            "value": 0.0064
+          }
+        }
+      },
+      "scores": {
+        "angularity": 52,
+        "dimorphism": 58,
+        "harmony": 0,
+        "max_points": 330,
+        "overall": 34.99,
+        "symmetry": 67.3,
+        "total_points": -35.87
+      },
+      "symmetry_breakdown": {
+        "eye_symmetry": {
+          "score": 86.5,
+          "details": { "left_width": 0.031, "right_width": 0.032 }
+        },
+        "global_bilateral_symmetry": {
+          "score": 55.68,
+          "mean_error": 0.0418,
+          "pair_errors": { "eye_outer": 0.0091 }
+        },
+        "midline_deviation": {
+          "score": 80.49,
+          "mean_deviation": 0.00986,
+          "deviations": [0.004, 0.011]
+        },
+        "score": 67.3
+      }
+    },
+    "image_2": {
+      "gender_profile": "female",
+      "metric_groups": {
+        "eyes": {
+          "canthal_tilt": {
+            "points": 2.5,
+            "supported": true,
+            "tier": 4,
+            "unit": "degrees",
+            "value": 1.2
+          }
+        },
+        "face": {
+          "fwhr": {
+            "points": -1.5,
+            "supported": true,
+            "tier": 4,
+            "unit": "",
+            "value": 1.76
+          }
+        },
+        "jaw_area": {
+          "deviation_iaa_to_jfa": {
+            "points": 1.2,
+            "supported": true,
+            "tier": 3,
+            "unit": "degrees",
+            "value": 1.8
+          }
+        },
+        "lips": {
+          "mouth_width_ratio": {
+            "points": 2,
+            "supported": true,
+            "tier": 3,
+            "unit": "%",
+            "value": 49
+          }
+        }
+      },
+      "scores": {
+        "angularity": 49,
+        "dimorphism": 61,
+        "harmony": 0,
+        "overall": 32.39,
+        "symmetry": 70.1,
+        "total_points": -30.2
+      },
+      "symmetry_breakdown": {
+        "eye_symmetry": { "score": 82.1 },
+        "global_bilateral_symmetry": { "score": 61, "mean_error": 0.035 },
+        "midline_deviation": { "score": 79.2, "mean_deviation": 0.011 }
+      }
+    }
+  },
+  "comparison_breakdown": {
+    "image_1": { "scores": { "overall": 99 } },
+    "image_2": { "scores": { "overall": 1 } }
+  },
+  "data": {
+    "breakdown": {
+      "image_1": { "scores": { "overall": 88 } },
+      "image_2": { "scores": { "overall": 12 } }
+    }
+  }
+}

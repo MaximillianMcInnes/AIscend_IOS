@@ -28,9 +28,50 @@ struct EntryOnboardingDraft: Equatable {
     var celebrityPreferences: Set<EntryCelebrityPreference> = []
     var skippedCelebrityPreferences = false
     var dailyDedicationMinutes: Double = 15
+    var lifestyle = RoutineLifestyleProfile()
     var notificationChoice: EntryNotificationChoice?
     var rating: Int = 0
     var hasShownRatingPrompt = false
+}
+
+enum EntryOnboardingNameValidator {
+    private static let maxLength = 32
+    private static let allowedPunctuation = CharacterSet(charactersIn: "-' ")
+    private static let boundaryCharacters = CharacterSet(charactersIn: " -'")
+
+    static func filtered(_ value: String) -> String {
+        var result = ""
+        var previousWasSeparator = false
+
+        for scalar in value.unicodeScalars {
+            guard CharacterSet.letters.contains(scalar) || allowedPunctuation.contains(scalar) else {
+                continue
+            }
+
+            let isSeparator = scalar == " " || scalar == "-" || scalar == "'"
+            if isSeparator && (result.isEmpty || previousWasSeparator) {
+                continue
+            }
+
+            result.append(String(scalar))
+            previousWasSeparator = isSeparator
+
+            if result.count >= maxLength {
+                break
+            }
+        }
+
+        return result
+    }
+
+    static func normalized(_ value: String) -> String {
+        filtered(value).trimmingCharacters(in: boundaryCharacters)
+    }
+
+    static func isValid(_ value: String) -> Bool {
+        let cleanName = normalized(value)
+        return cleanName.count >= 2
+    }
 }
 
 enum EntryOnboardingPage: Int, CaseIterable, Identifiable {
@@ -50,6 +91,8 @@ enum EntryOnboardingPage: Int, CaseIterable, Identifiable {
     case rating
     case referral
     case faceScan
+    case bestVersionScan
+    case lifestyle
     case routineBuild
 
     var id: Int { rawValue }
@@ -61,6 +104,7 @@ enum EntryOnboardingPage: Int, CaseIterable, Identifiable {
 
 struct EntryOnboardingFlowView: View {
     @Bindable var model: AppModel
+    let session: AuthSessionStore
 
     @State private var pageIndex = 0
     @State private var pageDirection: EntryOnboardingPageDirection = .forward
@@ -68,6 +112,8 @@ struct EntryOnboardingFlowView: View {
     @State private var showsRatingPrompt = false
     @State private var chromeAppeared = false
     @State private var routineBuildIsComplete = false
+    @State private var faceScanCapture: EntryFaceScanCapture?
+    @State private var bestVersionScanResponse: BestVersionScanResponse?
 
     private let pages = EntryOnboardingPage.allCases
 
@@ -84,13 +130,15 @@ struct EntryOnboardingFlowView: View {
         case .gender:
             draft.gender != nil
         case .name:
-            true
+            EntryOnboardingNameValidator.isValid(draft.name)
         case .goals:
             !draft.goals.isEmpty
         case .celebrities:
             true
         case .notifications:
             true
+        case .lifestyle:
+            draft.lifestyle.hasRequiredSchedule
         case .routineBuild:
             routineBuildIsComplete
         default:
@@ -175,7 +223,7 @@ struct EntryOnboardingFlowView: View {
     }
 
     private var showsFooter: Bool {
-        currentPage != .gender && currentPage != .faceScan
+        currentPage != .gender && currentPage != .faceScan && currentPage != .bestVersionScan
     }
 
     private var topBar: some View {
@@ -267,18 +315,64 @@ struct EntryOnboardingFlowView: View {
             EntryReferralOnboardingPage(draft: $draft)
         case .faceScan:
             EntryFaceScanOnboardingPage(
-                onComplete: {
+                initialCapture: faceScanCapture,
+                onComplete: { capture in
+                    faceScanCapture = capture
                     EntryOnboardingHaptics.success()
                     moveForward()
                 }
             )
+        case .bestVersionScan:
+            EntryBestVersionScanOnboardingPage(
+                capture: faceScanCapture,
+                userImprovements: bestVersionImprovements,
+                userGoals: bestVersionGoals,
+                userLookmodels: bestVersionLookmodels,
+                session: session,
+                onComplete: { response in
+                    bestVersionScanResponse = response
+                    EntryOnboardingHaptics.success()
+                    moveForward()
+                },
+                onSkip: {
+                    EntryOnboardingHaptics.warning()
+                    moveForward()
+                },
+                onRetakePhoto: {
+                    moveBackToFaceScan()
+                },
+                onUploadDifferentImage: {
+                    moveBackToFaceScan()
+                }
+            )
+        case .lifestyle:
+            EntryLifestyleOnboardingPage(lifestyle: $draft.lifestyle)
         case .routineBuild:
             EntryRoutineBuildOnboardingPage(
                 dedicationMinutes: draft.dailyDedicationMinutes,
                 goals: draft.goals,
+                lifestyle: draft.lifestyle,
                 isComplete: $routineBuildIsComplete
             )
         }
+    }
+
+    private var bestVersionImprovements: [String] {
+        draft.goals.map(\.bestVersionImprovement)
+    }
+
+    private var bestVersionGoals: [String] {
+        draft.goals.map(\.bestVersionGoal)
+    }
+
+    private var bestVersionLookmodels: [String] {
+        draft.celebrityPreferences
+            .sorted { lhs, rhs in
+                let lhsIndex = EntryCelebrityPreference.allCases.firstIndex(of: lhs) ?? 0
+                let rhsIndex = EntryCelebrityPreference.allCases.firstIndex(of: rhs) ?? 0
+                return lhsIndex < rhsIndex
+            }
+            .map(\.title)
     }
 
     private var footer: some View {
@@ -331,11 +425,13 @@ struct EntryOnboardingFlowView: View {
     private var primaryButtonTitle: String {
         switch currentPage {
         case .name:
-            draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Skip for now" : "Next"
+            "Next"
         case .celebrities:
             draft.celebrityPreferences.isEmpty && !draft.skippedCelebrityPreferences ? "Skip references" : "Next"
         case .notifications:
             draft.notificationChoice == nil ? "Set later" : "Next"
+        case .lifestyle:
+            "Build routine"
         case .faceScan:
             "Submit head scan"
         case .routineBuild:
@@ -350,13 +446,15 @@ struct EntryOnboardingFlowView: View {
         case .gender:
             "Used only to tune the scan and recommendations."
         case .name:
-            "Optional. You can personalize this later."
+            "Enter your name to continue."
         case .goals:
             "Pick at least one priority so the plan has a direction."
         case .celebrities:
             "Optional taste signal. AIScend will never try to copy anyone."
         case .notifications:
             "Optional. Smart reminders can be enabled later."
+        case .lifestyle:
+            canAdvance ? "Your routine will use these exact times." : "Set wake, bed, start, and end times to continue."
         case .analysisAdvantage:
             "A stronger model stack makes every future scan more useful."
         case .faceScan:
@@ -404,6 +502,21 @@ struct EntryOnboardingFlowView: View {
         showRatingPromptIfNeeded()
     }
 
+    private func moveBackToFaceScan() {
+        guard let faceScanIndex = pages.firstIndex(of: .faceScan) else {
+            moveBack()
+            return
+        }
+
+        withAnimation(.smooth(duration: 0.25)) {
+            pageDirection = .backward
+            pageIndex = faceScanIndex
+            showsRatingPrompt = false
+        }
+
+        EntryOnboardingHaptics.stage()
+    }
+
     private func showRatingPromptIfNeeded() {
         guard currentPage == .rating, !draft.hasShownRatingPrompt else {
             return
@@ -423,13 +536,19 @@ struct EntryOnboardingFlowView: View {
     }
 
     private func applyDraft() {
-        let trimmedName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedName = EntryOnboardingNameValidator.normalized(draft.name)
         if !trimmedName.isEmpty {
             model.profile.name = trimmedName
         }
 
         if !draft.goals.isEmpty {
             model.analysisGoals = draft.goals
+        }
+
+        model.profile.lifestyle = draft.lifestyle
+        if let wakeHour = draft.lifestyle.wakeUpHour, let wakeMinute = draft.lifestyle.wakeUpMinute {
+            model.profile.wakeUpHour = wakeHour
+            model.profile.wakeUpMinute = wakeMinute
         }
     }
 
@@ -454,22 +573,59 @@ private enum EntryOnboardingPageDirection {
     case backward
 }
 
+private extension AnalysisGoal {
+    var bestVersionImprovement: String {
+        switch self {
+        case .jawline:
+            "jawline"
+        case .skin:
+            "skin clarity"
+        case .eyes:
+            "eye area"
+        case .hair:
+            "hair texture"
+        case .symmetry:
+            "facial harmony"
+        case .overallAttractiveness:
+            "facial harmony"
+        }
+    }
+
+    var bestVersionGoal: String {
+        switch self {
+        case .jawline:
+            "define lower-face structure while preserving my identity"
+        case .skin:
+            "look healthier with clearer skin"
+        case .eyes:
+            "look more rested and photogenic"
+        case .hair:
+            "improve grooming, hair shape, and facial framing"
+        case .symmetry:
+            "improve facial harmony"
+        case .overallAttractiveness:
+            "look like a high-fashion editorial version of myself"
+        }
+    }
+}
+
 private struct EntryOnboardingStagePill: View {
     let step: Int
     let total: Int
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             Image(systemName: "sparkles")
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                .frame(width: 13)
 
             Text("\(step)/\(max(total, 1))")
                 .font(.system(size: 16, weight: .heavy, design: .rounded))
                 .foregroundStyle(.white)
                 .monospacedDigit()
         }
-        .frame(width: 84, height: 54)
+        .frame(width: 90, height: 54)
         .background(Capsule(style: .continuous).fill(Color.white.opacity(0.08)))
         .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
         .accessibilityLabel("Onboarding step \(step) of \(max(total, 1))")
@@ -477,5 +633,5 @@ private struct EntryOnboardingStagePill: View {
 }
 
 #Preview {
-    EntryOnboardingFlowView(model: AppModel())
+    EntryOnboardingFlowView(model: AppModel(), session: AuthSessionStore())
 }

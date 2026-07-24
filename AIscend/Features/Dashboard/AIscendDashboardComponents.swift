@@ -968,14 +968,25 @@ struct DashboardPremiumUpsellSheet: View {
 
 struct DashboardTrendChart: View {
     let points: [DashboardTrendPoint]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reveal: CGFloat = 0
 
+    private var plottedPoints: [DashboardTrendPoint] {
+        points.filter { $0.score.isFinite }
+    }
+
+    private var dataSignature: String {
+        plottedPoints
+            .map { "\($0.label):\(String(format: "%.3f", $0.score))" }
+            .joined(separator: "|")
+    }
+
     private var minimumValue: Double {
-        (points.map(\.score).min() ?? 0) - 4
+        max((plottedPoints.map(\.score).min() ?? 0) - 4, 0)
     }
 
     private var maximumValue: Double {
-        (points.map(\.score).max() ?? 100) + 4
+        max((plottedPoints.map(\.score).max() ?? 100) + 4, minimumValue + 1)
     }
 
     var body: some View {
@@ -987,7 +998,6 @@ struct DashboardTrendChart: View {
                     .stroke(AIscendTheme.Colors.divider, lineWidth: 1)
 
                 areaPath(points: coordinates, in: proxy.size)
-                    .trim(from: 0, to: reveal)
                     .fill(
                         LinearGradient(
                             colors: [
@@ -999,6 +1009,7 @@ struct DashboardTrendChart: View {
                             endPoint: .bottom
                         )
                     )
+                    .opacity(reveal)
 
                 linePath(points: coordinates)
                     .trim(from: 0, to: reveal)
@@ -1008,34 +1019,41 @@ struct DashboardTrendChart: View {
                     )
                     .shadow(color: RoutineAccent.sky.glow, radius: 12, x: 0, y: 0)
 
-                ForEach(Array(points.indices), id: \.self) { index in
+                ForEach(Array(plottedPoints.indices), id: \.self) { index in
                     let point = coordinates[index]
 
                     Circle()
-                        .fill(index == points.indices.last ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.accentGlow)
-                        .frame(width: index == points.indices.last ? 10 : 7, height: index == points.indices.last ? 10 : 7)
+                        .fill(index == plottedPoints.indices.last ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.accentGlow)
+                        .frame(width: index == plottedPoints.indices.last ? 10 : 7, height: index == plottedPoints.indices.last ? 10 : 7)
                         .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.34), radius: 10, x: 0, y: 0)
                         .position(point)
+                        .opacity(reveal)
                 }
             }
         }
         .onAppear {
-            withAnimation(.easeOut(duration: 1.1)) {
-                reveal = 1
-            }
+            animateReveal()
+        }
+        .onChange(of: dataSignature) { _, _ in
+            animateReveal()
         }
     }
 
     private func chartPoints(in size: CGSize) -> [CGPoint] {
-        guard points.count > 1 else {
+        guard size.width.isFinite, size.height.isFinite, size.width > 1, size.height > 1 else {
+            return []
+        }
+
+        guard plottedPoints.count > 1 else {
             return [CGPoint(x: size.width / 2, y: size.height / 2)]
         }
 
         let span = max(maximumValue - minimumValue, 1)
 
-        return points.enumerated().map { index, point in
-            let x = size.width * CGFloat(index) / CGFloat(points.count - 1)
-            let normalized = (point.score - minimumValue) / span
+        return plottedPoints.enumerated().map { index, point in
+            let x = size.width * CGFloat(index) / CGFloat(plottedPoints.count - 1)
+            let rawNormalized = (point.score - minimumValue) / span
+            let normalized = min(max(rawNormalized, 0), 1)
             let y = size.height - (CGFloat(normalized) * (size.height - 12)) - 6
             return CGPoint(x: x, y: y)
         }
@@ -1082,6 +1100,18 @@ struct DashboardTrendChart: View {
         }
 
         return path
+    }
+
+    private func animateReveal() {
+        reveal = reduceMotion ? 1 : 0
+
+        guard !reduceMotion else {
+            return
+        }
+
+        withAnimation(.easeOut(duration: 0.8)) {
+            reveal = 1
+        }
     }
 }
 

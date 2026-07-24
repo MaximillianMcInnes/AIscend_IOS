@@ -1,0 +1,13 @@
+{
+  "indexes": [
+    {"collectionGroup":"ratingSubmissions","queryScope":"COLLECTION","fields":[{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"moderation.decision","order":"ASCENDING"},{"fieldPath":"currentRating","order":"ASCENDING"}]},
+    {"collectionGroup":"ratingSubmissions","queryScope":"COLLECTION","fields":[{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"rawUploadHash","order":"ASCENDING"}]},
+    {"collectionGroup":"ratingSubmissions","queryScope":"COLLECTION","fields":[{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"perceptualHash","order":"ASCENDING"}]},
+    {"collectionGroup":"ratingSubmissions","queryScope":"COLLECTION","fields":[{"fieldPath":"ownerUserId","order":"ASCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"}]},
+    {"collectionGroup":"ratingComparisons","queryScope":"COLLECTION","fields":[{"fieldPath":"voterUserId","order":"ASCENDING"},{"fieldPath":"issuedAt","order":"DESCENDING"}]},
+    {"collectionGroup":"ratingLeaderboardEntries","queryScope":"COLLECTION","fields":[{"fieldPath":"poolId","order":"ASCENDING"},{"fieldPath":"position","order":"ASCENDING"}]},
+    {"collectionGroup":"ratingVotes","queryScope":"COLLECTION","fields":[{"fieldPath":"voterUserId","order":"ASCENDING"},{"fieldPath":"serverReceivedAt","order":"DESCENDING"}]},
+    {"collectionGroup":"ratingReports","queryScope":"COLLECTION","fields":[{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"createdAt","order":"ASCENDING"}]}
+  ],
+  "fieldOverrides": []
+}

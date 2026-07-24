@@ -97,6 +97,8 @@ enum ChallengePointBucket: String, Codable, Sendable {
 }
 
 struct Challenge: Identifiable, Codable, Hashable, Sendable {
+    static let currentChallengeID = "current_month"
+
     let id: String
     var title: String
     var startsAt: Date
@@ -108,12 +110,18 @@ struct Challenge: Identifiable, Codable, Hashable, Sendable {
     var updatedAt: Date?
 
     static func currentMonth(now: Date = .now, calendar: Calendar = .current) -> Challenge {
-        let start = calendar.date(from: calendar.dateComponents([.year, .month], from: now)) ?? now
-        let end = calendar.date(byAdding: DateComponents(month: 1, day: -1), to: start) ?? now
+        currentSummer(now: now, calendar: calendar)
+    }
+
+    static func currentSummer(now: Date = .now, calendar: Calendar = .current) -> Challenge {
+        let year = calendar.component(.year, from: now)
+        let start = calendar.date(from: DateComponents(year: year, month: 6, day: 1)) ?? now
+        let septemberStart = calendar.date(from: DateComponents(year: year, month: 9, day: 1)) ?? now
+        let end = calendar.date(byAdding: .second, value: -1, to: septemberStart) ?? septemberStart
 
         return Challenge(
-            id: "current_month",
-            title: "AIscend $100 Challenge",
+            id: currentChallengeID,
+            title: "AIscend £100 Summer Challenge",
             startsAt: start,
             endsAt: end,
             rewardAmount: 100,
@@ -126,6 +134,10 @@ struct Challenge: Identifiable, Codable, Hashable, Sendable {
 
     var daysLeft: Int {
         max(Calendar.current.dateComponents([.day], from: .now, to: endsAt).day ?? 0, 0)
+    }
+
+    var rewardDisplayAmount: String {
+        "£\(rewardAmount)"
     }
 }
 
@@ -211,8 +223,7 @@ struct PremiumChallengeEligibility: Codable, Hashable, Sendable {
     var hasSuspiciousActivityFlag: Bool
 
     var isEligible: Bool {
-        hasPremium
-            && referralCount >= Self.minimumReferralCount
+        referralCount >= Self.minimumReferralCount
             && totalXP >= Self.minimumTotalXP
             && streakCount >= Self.minimumStreakCount
             && activeDays >= Self.minimumActiveDays
@@ -245,7 +256,7 @@ struct ChallengeRewardTier: Identifiable, Hashable, Sendable {
     static let top1 = ChallengeRewardTier(
         id: "top-1",
         title: "Top 1 verified user",
-        detail: "Eligible for up to $100 after review.",
+        detail: "Eligible for up to £100 after review.",
         rankThreshold: 1,
         accentSymbol: "crown.fill"
     )
@@ -287,13 +298,15 @@ struct ChallengeRewardTier: Identifiable, Hashable, Sendable {
 
 enum ChallengeRules {
     static let eligibilityDisclaimer = "Rewards are subject to eligibility, verification, and challenge rules."
-    static let rewardDisclaimer = "Rewards are not guaranteed. Eligibility depends on premium status, verified activity, referral quality, and compliance with challenge rules."
+    static let rewardDisclaimer = "Rewards are not guaranteed. Eligibility depends on verified activity, referral quality, account standing, and compliance with challenge rules."
 
     static let defaultRules: [String] = [
-        "Premium is required to enter the AIscend $100 Challenge.",
+        "The AIscend £100 Summer Challenge is open to free and premium users.",
+        "The summer challenge runs from 1 June to 31 August.",
+        "Premium users earn 3x challenge points.",
         "Use real referrals only. Fake referrals, duplicate accounts, self-referrals, or incentivised abuse may be disqualified.",
         "Rewards are subject to eligibility, verification, and challenge rules.",
-        "Rewards are not guaranteed. Eligibility depends on premium status, verified activity, referral quality, and compliance with challenge rules.",
+        "Rewards are not guaranteed. Eligibility depends on verified activity, referral quality, account standing, and compliance with challenge rules.",
         "AIscend may review activity before any reward is issued.",
         "Social posts using #aiscend may be reviewed as a visibility bonus. Public view and engagement signals from TikTok, Instagram, YouTube, and similar platforms can improve reward weighting, but never guarantee a reward.",
         "Streak freezes preserve streak continuity but do not grant bonus challenge points."

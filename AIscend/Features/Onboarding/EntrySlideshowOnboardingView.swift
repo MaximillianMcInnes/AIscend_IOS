@@ -124,55 +124,70 @@ struct EntrySlideshowOnboardingView: View {
 
     private func phoneStage(page: EntrySlideshowPage, metrics: EntrySlideshowMetrics) -> some View {
         ZStack {
-            introScreenshot(page: page, metrics: metrics)
-                .frame(width: metrics.previewWidth, height: metrics.previewHeight)
-                .offset(y: metrics.phoneYOffset)
+            VStack(spacing: metrics.stageDotTopSpacing) {
+                introScreenshot(page: page, metrics: metrics)
+                    .frame(width: metrics.previewWidth, height: metrics.previewHeight)
+                    .overlay(alignment: .topLeading) {
+                        slideBadge(page: page, metrics: metrics)
+                            .padding(metrics.slideBadgeInset)
+                            .frame(
+                                width: metrics.previewWidth,
+                                height: metrics.previewHeight,
+                                alignment: .topLeading
+                            )
+                    }
+                    .accessibilityLabel("\(page.badge). \(page.title)")
 
-            Text(page.badge)
-                .font(.system(size: metrics.calloutFontSize, weight: .heavy, design: .rounded))
-                .foregroundStyle(.black)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .padding(.horizontal, metrics.calloutHorizontalPadding)
-                .frame(height: metrics.calloutHeight)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(.white)
-                        .shadow(color: .black.opacity(0.18), radius: 8, x: 0, y: 4)
-                )
-                .overlay(Capsule(style: .continuous).stroke(Color.black.opacity(0.12), lineWidth: metrics.calloutStrokeWidth))
-                .offset(x: -metrics.previewWidth * 0.34, y: metrics.previewHeight * 0.33)
+                pageDots(metrics: metrics)
+                    .accessibilityLabel("Intro slide \(page.id + 1) of \(pages.count)")
+            }
+            .offset(y: metrics.phoneYOffset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func introScreenshot(page: EntrySlideshowPage, metrics: EntrySlideshowMetrics) -> some View {
         ZStack {
-            RoundedRectangle(cornerRadius: metrics.phoneCornerRadius, style: .continuous)
-                .fill(Color.black.opacity(0.92))
-                .overlay(
-                    RoundedRectangle(cornerRadius: metrics.phoneCornerRadius, style: .continuous)
-                        .stroke(Color.white.opacity(0.36), lineWidth: metrics.phoneBorderWidth)
-                )
-
             EntryOpenImage(name: page.imageName)
-                .padding(metrics.phoneInset)
-                .clipShape(RoundedRectangle(cornerRadius: metrics.phoneCornerRadius - 6, style: .continuous))
+                .scaleEffect(metrics.previewImageScale)
+                .offset(y: metrics.previewImageYOffset)
+                .clipShape(RoundedRectangle(cornerRadius: metrics.previewCornerRadius, style: .continuous))
 
             LinearGradient(
                 colors: [
-                    Color.white.opacity(0.18),
+                    Color.white.opacity(0.10),
                     .clear,
-                    Color.black.opacity(0.18)
+                    Color.black.opacity(0.20)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            .clipShape(RoundedRectangle(cornerRadius: metrics.phoneCornerRadius, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: metrics.previewCornerRadius, style: .continuous))
             .allowsHitTesting(false)
         }
-        .shadow(color: Color.black.opacity(0.30), radius: 30, x: 0, y: 20)
-        .shadow(color: Color(red: 0.60, green: 0.27, blue: 0.96).opacity(0.24), radius: 34, x: 0, y: 0)
+        .shadow(color: Color.black.opacity(0.24), radius: 24, x: 0, y: 16)
+        .shadow(color: Color(red: 0.60, green: 0.27, blue: 0.96).opacity(0.18), radius: 26, x: 0, y: 0)
+    }
+
+    private func slideBadge(page: EntrySlideshowPage, metrics: EntrySlideshowMetrics) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(Color(red: 0.58, green: 0.27, blue: 0.96))
+                .frame(width: metrics.badgeDotSize, height: metrics.badgeDotSize)
+
+            Text(page.badge)
+                .font(.system(size: metrics.calloutFontSize, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(.horizontal, metrics.calloutHorizontalPadding)
+        .frame(height: metrics.calloutHeight)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color.black.opacity(0.58))
+        )
+        .accessibilityLabel(page.badge)
     }
 
     private func phoneMock(page: EntrySlideshowPage, metrics: EntrySlideshowMetrics) -> some View {
@@ -413,6 +428,8 @@ struct EntrySlideshowOnboardingView: View {
                     .fill(index == selection ? Color(red: 0.58, green: 0.27, blue: 0.96) : Color.white.opacity(0.18))
                     .frame(width: index == selection ? metrics.activeDotWidth : metrics.dotSize, height: metrics.dotSize)
                     .animation(.smooth(duration: 0.22), value: selection)
+                    .accessibilityLabel("\(pages[index].badge) slide")
+                    .accessibilityValue(index == selection ? "Current" : "Not selected")
             }
         }
     }
@@ -508,12 +525,15 @@ private struct EntrySlideshowMetrics {
         min(size.width * 0.74, phoneAvailableHeight * 0.58, isCompactHeight ? 260 : 292)
     }
     var previewHeight: CGFloat {
-        min(phoneAvailableHeight * 0.86, previewWidth * 1.92)
+        min(phoneAvailableHeight * 0.78, previewWidth * 1.82)
     }
     var phoneYOffset: CGFloat { safeAreaInsets.top + (isCompactHeight ? 18 : 32) }
     var phoneCornerRadius: CGFloat { phoneWidth * 0.13 }
     var phoneBorderWidth: CGFloat { max(phoneWidth * 0.012, 2.5) }
     var phoneInset: CGFloat { max(phoneWidth * 0.018, 5) }
+    var previewCornerRadius: CGFloat { isCompactHeight ? 28 : 34 }
+    var previewImageScale: CGFloat { 1.16 }
+    var previewImageYOffset: CGFloat { isCompactHeight ? -8 : -10 }
     var notchWidth: CGFloat { phoneWidth * 0.29 }
     var notchHeight: CGFloat { phoneWidth * 0.07 }
     var phoneHorizontalPadding: CGFloat { phoneWidth * 0.068 }
@@ -542,6 +562,9 @@ private struct EntrySlideshowMetrics {
     var calloutMaxWidth: CGFloat { size.width * 0.43 }
     var calloutHorizontalPadding: CGFloat { isCompactHeight ? 14 : 18 }
     var calloutStrokeWidth: CGFloat { 2 }
+    var slideBadgeInset: CGFloat { isCompactHeight ? 12 : 14 }
+    var badgeDotSize: CGFloat { isCompactHeight ? 8 : 10 }
+    var stageDotTopSpacing: CGFloat { isCompactHeight ? 14 : 18 }
 
     var panelCornerRadius: CGFloat { size.width < 390 ? 42 : 52 }
     var panelTopPadding: CGFloat { isCompactHeight ? 54 : 66 }

@@ -8,6 +8,8 @@ import UIKit
 
 private enum ScanStudioTab: String, CaseIterable, Hashable, Identifiable {
     case newScan
+    case skinLabs
+    case mogBattle
     case previousScans
 
     var id: String { rawValue }
@@ -16,6 +18,10 @@ private enum ScanStudioTab: String, CaseIterable, Hashable, Identifiable {
         switch self {
         case .newScan:
             "New Scan"
+        case .skinLabs:
+            "Skin Labs"
+        case .mogBattle:
+            "Mog Battle"
         case .previousScans:
             "Previous Scans"
         }
@@ -25,6 +31,10 @@ private enum ScanStudioTab: String, CaseIterable, Hashable, Identifiable {
         switch self {
         case .newScan:
             "camera.aperture"
+        case .skinLabs:
+            "face.smiling.inverse"
+        case .mogBattle:
+            "person.2.fill"
         case .previousScans:
             "clock.arrow.trianglehead.counterclockwise.rotate.90"
         }
@@ -58,8 +68,10 @@ struct AIscendScanStudioView: View {
     @State private var selectedTab: ScanStudioTab = .newScan
     @State private var showScanFlow = false
     @State private var selectedArchivedScan: ArchivedScanPresentation?
+    @State private var skinLabsSnapshot: SkinLabsSnapshot = .placeholder
     @StateObject private var premiumAccessManager = PremiumAccessManager.shared
     @StateObject private var scanTrendStore = DashboardScanTrendStore()
+    private let skinLabsRepository: ScanResultsRepositoryProtocol = ScanResultsRepository()
 
     private var snapshot: DashboardSnapshot {
         .live(from: model)
@@ -76,14 +88,13 @@ struct AIscendScanStudioView: View {
         case .empty:
             return ScanStudioStats(
                 savedScansCount: 0,
-                latestScoreLabel: "--",
+                latestScoreLabel: "Scan needed",
                 isLoadedFromSavedScans: true
             )
         case .idle, .loading, .failed:
-            let fallback = DashboardScanTrendModel.fallback(from: snapshot)
             return ScanStudioStats(
-                savedScansCount: fallback.scanCount,
-                latestScoreLabel: String(format: "%.1f", fallback.highlightedScore),
+                savedScansCount: 0,
+                latestScoreLabel: "Scan needed",
                 isLoadedFromSavedScans: false
             )
         }
@@ -137,6 +148,17 @@ struct AIscendScanStudioView: View {
         }
         .task(id: session.user?.id) {
             await scanTrendStore.loadScans(for: session.user)
+            await loadSkinLabsSnapshot()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiscendScanCompleted)) { notification in
+            if let record = notification.object as? PersistedScanRecord {
+                skinLabsSnapshot = SkinLabsScanMapper.snapshot(from: record)
+                return
+            }
+
+            Task {
+                await loadSkinLabsSnapshot()
+            }
         }
     }
 
@@ -167,6 +189,33 @@ struct AIscendScanStudioView: View {
                     showScanFlow = true
                 }
             )
+        case .skinLabs:
+            AIscendSkinLabsStudioPage(
+                selection: $selectedTab,
+                stats: scanStudioStats,
+                snapshot: skinLabsSnapshot,
+                onStartSkinScan: {
+                    guard premiumAccessManager.canStartScan() else {
+                        AIscendHaptics.warning()
+                        AIScendPaywallAnalytics.track(
+                            "skin_labs_scan_limit_reached",
+                            params: ["access_plan": "free"]
+                        )
+                        onRequestPremiumFeature(.scanTransformation, "skin_labs_scan_limit_reached")
+                        return
+                    }
+
+                    AIscendHaptics.softImpact()
+                    showScanFlow = true
+                }
+            )
+        case .mogBattle:
+            MogBattleView(session: session, showsBackdrop: false) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                    ScanStudioHeader(stats: scanStudioStats)
+                    ScanStudioModeToggle(selection: $selectedTab)
+                }
+            }
         case .previousScans:
             AIscendPreviousScansStudioPage(
                 selection: $selectedTab,
@@ -193,6 +242,11 @@ struct AIscendScanStudioView: View {
                 }
             )
         }
+    }
+
+    private func loadSkinLabsSnapshot() async {
+        let latestRecord = await skinLabsRepository.loadLatestPersistedResult()
+        skinLabsSnapshot = SkinLabsScanMapper.snapshot(from: latestRecord)
     }
 }
 
@@ -284,12 +338,17 @@ private struct ScanStudioBadge: View {
 private struct ScanStudioModeToggle: View {
     @Binding var selection: ScanStudioTab
 
+    private let columns = [
+        GridItem(.flexible(), spacing: 6),
+        GridItem(.flexible(), spacing: 6)
+    ]
+
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
             Text("Scan mode")
                 .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
 
-            HStack(spacing: 6) {
+            LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(ScanStudioTab.allCases) { tab in
                     Button {
                         guard selection != tab else {
@@ -312,10 +371,11 @@ private struct ScanStudioModeToggle: View {
                         }
                         .foregroundStyle(selection == tab ? Color.black : AIscendTheme.Colors.textSecondary)
                         .frame(maxWidth: .infinity)
+                        .frame(minHeight: 46)
                         .padding(.vertical, 12)
                         .padding(.horizontal, AIscendTheme.Spacing.small)
                         .background(
-                            Capsule(style: .continuous)
+                            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
                                 .fill(
                                     selection == tab
                                     ? AnyShapeStyle(
@@ -332,7 +392,7 @@ private struct ScanStudioModeToggle: View {
                                 )
                         )
                         .overlay(
-                            Capsule(style: .continuous)
+                            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
                                 .stroke(
                                     selection == tab ? AIscendTheme.Colors.accentGlow.opacity(0.24) : Color.clear,
                                     lineWidth: 1
@@ -353,7 +413,7 @@ private struct ScanStudioModeToggle: View {
             }
             .padding(6)
             .background(
-                Capsule(style: .continuous)
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
                     .fill(
                         LinearGradient(
                             colors: [
@@ -366,7 +426,7 @@ private struct ScanStudioModeToggle: View {
                     )
             )
             .overlay(
-                Capsule(style: .continuous)
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
                     .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
             )
         }
@@ -400,6 +460,32 @@ private struct AIscendNewScanStudioPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("scan-studio-new-scan-page")
+    }
+}
+
+private struct AIscendSkinLabsStudioPage: View {
+    @Binding var selection: ScanStudioTab
+    let stats: ScanStudioStats
+    let snapshot: SkinLabsSnapshot
+    let onStartSkinScan: () -> Void
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                ScanStudioHeader(stats: stats)
+                ScanStudioModeToggle(selection: $selection)
+                AIscendSkinLabsDashboardPage(
+                    snapshot: snapshot,
+                    onStartSkinScan: onStartSkinScan
+                )
+            }
+            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+            .padding(.top, AIscendTheme.Spacing.large)
+            .padding(.bottom, AIscendTheme.Layout.floatingTabBarClearance)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("skin-labs-page")
     }
 }
 

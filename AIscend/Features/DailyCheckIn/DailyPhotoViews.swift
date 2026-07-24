@@ -206,13 +206,6 @@ private struct DashboardDailyPhotoPreviewTile: View {
         .frame(maxWidth: .infinity)
         .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(
-                    emphasizesToday ? AIscendTheme.Colors.accentGlow.opacity(0.44) : AIscendTheme.Colors.borderSubtle,
-                    lineWidth: 1
-                )
-        )
     }
 }
 
@@ -394,17 +387,21 @@ struct DailyPhotoCaptureSheet: View {
                 return Alert(
                     title: Text(alert.title),
                     message: Text(alert.message),
-                    dismissButton: .default(Text("OK"))
+                    dismissButton: .default(Text("Choose Photo")) {
+                        openPhotoLibrary()
+                    }
                 )
 
             case .denied:
                 return Alert(
                     title: Text(alert.title),
                     message: Text(alert.message),
-                    primaryButton: .default(Text("Settings")) {
-                        openAppSettings()
+                    primaryButton: .default(Text("Choose Photo")) {
+                        openPhotoLibrary()
                     },
-                    secondaryButton: .cancel()
+                    secondaryButton: .default(Text("Settings")) {
+                        openAppSettings()
+                    }
                 )
             }
         }
@@ -829,9 +826,9 @@ private enum DailyPhotoCameraAlert: Int, Identifiable {
     var message: String {
         switch self {
         case .unavailable:
-            "This device does not have a camera available for in-app capture."
+            "We can't access your camera right now. Let's try image upload."
         case .denied:
-            "Allow camera access in Settings to capture today's photo without leaving the app."
+            "We can't access your camera right now. Let's try image upload."
         }
     }
 }
@@ -995,6 +992,9 @@ private final class ScanCameraGuideOverlayView: UIView {
 
         drawCornerBrackets(in: focusRect)
         drawInstruction(in: rect)
+        if guide == .front {
+            drawFaceHelperChecklist(in: rect)
+        }
     }
 
     private func drawOverlayArtwork(_ image: UIImage, in rect: CGRect) {
@@ -1311,6 +1311,34 @@ private final class ScanCameraGuideOverlayView: UIView {
         backgroundPath.lineWidth = 1
         backgroundPath.stroke()
         text.draw(in: textRect, withAttributes: attributes)
+    }
+
+    private func drawFaceHelperChecklist(in rect: CGRect) {
+        let items = ["✓ One face visible", "✓ Good lighting", "✓ Looking forward"]
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .left
+
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 13, weight: .bold),
+            .foregroundColor: UIColor.white,
+            .paragraphStyle: paragraph
+        ]
+
+        let text = items.joined(separator: "\n") as NSString
+        let checklistRect = CGRect(
+            x: rect.minX + 28,
+            y: rect.minY + 74,
+            width: min(210, rect.width - 56),
+            height: 76
+        )
+
+        let backgroundPath = UIBezierPath(roundedRect: checklistRect.insetBy(dx: -12, dy: -10), cornerRadius: 18)
+        UIColor.black.withAlphaComponent(0.42).setFill()
+        backgroundPath.fill()
+        mint.withAlphaComponent(0.34).setStroke()
+        backgroundPath.lineWidth = 1
+        backgroundPath.stroke()
+        text.draw(in: checklistRect, withAttributes: attributes)
     }
 }
 
@@ -2015,10 +2043,6 @@ private struct DailyPhotoArchiveHero: View {
         .frame(maxWidth: 420)
         .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderStrong, lineWidth: 1)
-        )
         .frame(maxWidth: .infinity)
     }
 }
@@ -2078,13 +2102,12 @@ private struct DailyPhotoArchiveGridTile: View {
             }
             .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(
-                        isSelected ? AIscendTheme.Colors.accentGlow.opacity(0.52) : AIscendTheme.Colors.borderSubtle,
-                        lineWidth: isSelected ? 1.4 : 1
-                    )
-            )
+            .overlay {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(AIscendTheme.Colors.accentGlow.opacity(0.52), lineWidth: 1.4)
+                }
+            }
 
             HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.xSmall) {
                 Text(dayLabel)
@@ -2406,10 +2429,6 @@ private struct DailyPhotoComparisonStage: View {
         .frame(maxWidth: 620)
         .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderStrong, lineWidth: 1)
-        )
         .frame(maxWidth: .infinity)
     }
 
@@ -2711,10 +2730,6 @@ private struct DailyPhotoEntryDetailView: View {
         .frame(maxWidth: 460)
         .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderStrong, lineWidth: 1)
-        )
         .frame(maxWidth: .infinity)
     }
 

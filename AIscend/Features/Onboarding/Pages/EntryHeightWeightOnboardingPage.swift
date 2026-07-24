@@ -23,61 +23,17 @@ struct EntryHeightWeightOnboardingPage: View {
         ) {
             VStack(spacing: 24) {
                 HStack(alignment: .top, spacing: 14) {
-                    VStack(spacing: 12) {
-                        Text("Height")
-                            .font(.system(size: 22, weight: .heavy, design: .rounded))
-                            .foregroundStyle(.white)
-
+                    measurementCard(title: "Height", value: heightSummary) {
                         heightPickers
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.top, 14)
-                    .padding(.bottom, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(EntryOnboardingStyle.panelStrong)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                    )
                     .frame(maxWidth: .infinity)
+                    .accessibilityElement(children: .contain)
 
-                    VStack(spacing: 12) {
-                        Text("Weight")
-                            .font(.system(size: 22, weight: .heavy, design: .rounded))
-                            .foregroundStyle(.white)
-
+                    measurementCard(title: "Weight", value: weightSummary) {
                         weightPicker
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.top, 14)
-                    .padding(.bottom, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .fill(EntryOnboardingStyle.panelStrong)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                    )
                     .frame(maxWidth: .infinity)
-                }
-                .frame(height: 286)
-                .overlay(alignment: .center) {
-                    HStack(spacing: 14) {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(Color.white.opacity(0.10))
-                            .frame(maxWidth: .infinity)
-
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .fill(Color.white.opacity(0.10))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .padding(.horizontal, 8)
-                    .frame(height: 58)
-                    .offset(y: 23)
-                    .allowsHitTesting(false)
+                    .accessibilityElement(children: .contain)
                 }
 
                 measurementToggle
@@ -93,6 +49,71 @@ struct EntryHeightWeightOnboardingPage: View {
                 }
             }
         }
+    }
+
+    private var heightSummary: String {
+        if draft.usesMetricMeasurements {
+            "\(draft.heightCentimeters) cm"
+        } else {
+            "\(draft.heightFeet) ft \(draft.heightInches) in"
+        }
+    }
+
+    private var weightSummary: String {
+        if draft.usesMetricMeasurements {
+            "\(draft.weightKilograms) kg"
+        } else {
+            "\(draft.weightPounds) lb"
+        }
+    }
+
+    private func measurementCard<Content: View>(
+        title: String,
+        value: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(spacing: 10) {
+            VStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 16, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                    .textCase(.uppercase)
+
+                Text(value)
+                    .font(.system(size: 21, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel("\(title), \(value)")
+
+            ZStack {
+                content()
+                    .frame(maxWidth: .infinity)
+
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.white.opacity(0.09))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                    )
+                    .frame(height: 54)
+                    .allowsHitTesting(false)
+            }
+            .frame(height: 206)
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color.white.opacity(0.075))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 1)
+        )
     }
 
     @ViewBuilder

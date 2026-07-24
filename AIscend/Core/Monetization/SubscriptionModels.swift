@@ -7,8 +7,8 @@ import Foundation
 import StoreKit
 
 enum StoreProductID: String, CaseIterable, Codable, Hashable, Sendable {
-    case monthly = "aiscend_premium_monthly"
-    case yearly = "aiscend_premium_yearly"
+    case monthly = "AIscend_Pro_Monthly"
+    case yearly = "AIscend_Pro_Yearly"
     case singleReport = "aiscend_single_ai_report"
 
     var plan: SubscriptionPlan {

@@ -12,4 +12,9 @@ DerivedData/
 
 *.xcuserstate
 AIscend.xcodeproj/xcuserdata/
+
+# Python build and test caches
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
 AIscend.xcodeproj/project.xcworkspace/xcuserdata/

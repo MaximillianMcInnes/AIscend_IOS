@@ -6,9 +6,6 @@
 import SwiftUI
 
 struct EntryLongTermResultsPage: View {
-    @StateObject private var paywallRouter = PaywallRouter.shared
-    @State private var didPresentResultPaywall = false
-
     var body: some View {
         EntryOnboardingPageContainer(
             title: "Your looks progress should be visible",
@@ -17,28 +14,11 @@ struct EntryLongTermResultsPage: View {
             ResultsChartCard()
                 .padding(.top, 26)
         }
-        .fullScreenCover(item: $paywallRouter.activePaywall) { route in
-            PaywallView(placement: route.placement) {
-                paywallRouter.activePaywall = nil
-            }
-        }
         .onAppear {
             AnalyticsManager.noteResultPreviewSeen()
             AnalyticsManager.log(.resultPreviewSeen, parameters: [
                 "preview_type": "onboarding_progress_curve"
             ])
-
-            guard !didPresentResultPaywall else {
-                return
-            }
-
-            didPresentResultPaywall = true
-            Task {
-                try? await Task.sleep(nanoseconds: 650_000_000)
-                await MainActor.run {
-                    paywallRouter.requirePremium(placement: .onboardingResultReveal) {}
-                }
-            }
         }
     }
 }
@@ -47,11 +27,52 @@ private struct ResultsChartCard: View {
     @State private var drawProgress = false
     @State private var pointPulse = false
 
+    private let untracked = ProgressCurve(
+        title: "Untracked",
+        color: Color(hex: "FF553E"),
+        lineWidth: 4,
+        glowRadius: 10,
+        glowOpacity: 0.30,
+        endProgress: 0.94,
+        startY: 0.76,
+        endY: 0.60,
+        control1Y: 0.70,
+        control2Y: 0.64
+    )
+
+    private let free = ProgressCurve(
+        title: "AIScend Free",
+        color: EntryOnboardingStyle.purpleSoft,
+        lineWidth: 5,
+        glowRadius: 12,
+        glowOpacity: 0.34,
+        endProgress: 0.98,
+        startY: 0.76,
+        endY: 0.36,
+        control1Y: 0.62,
+        control2Y: 0.46
+    )
+
+    private let premium = ProgressCurve(
+        title: "AIScend Premium",
+        color: EntryOnboardingStyle.mint,
+        lineWidth: 6,
+        glowRadius: 18,
+        glowOpacity: 0.56,
+        endProgress: 1,
+        startY: 0.76,
+        endY: 0.10,
+        control1Y: 0.52,
+        control2Y: 0.21
+    )
+
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 18) {
             Text("Progress curve")
                 .font(.system(size: 22, weight: .heavy, design: .rounded))
                 .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
 
             GeometryReader { geometry in
                 ZStack {
@@ -65,40 +86,24 @@ private struct ResultsChartCard: View {
                     }
                     .padding(.horizontal, 8)
 
-                    CurvePath(yOffset: 34, endLift: 0.42)
-                        .trim(from: 0, to: drawProgress ? 1 : 0)
-                        .stroke(Color(hex: "FF553E"), style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
-                        .shadow(color: Color(hex: "FF553E").opacity(0.28), radius: 10, x: 0, y: 0)
+                    chartLine(untracked)
 
-                    CurvePath(yOffset: -8, endLift: 0.86)
-                        .trim(from: 0, to: drawProgress ? 1 : 0)
-                        .stroke(EntryOnboardingStyle.mint, style: StrokeStyle(lineWidth: 6, lineCap: .round, lineJoin: .round))
-                        .shadow(color: EntryOnboardingStyle.mint.opacity(0.56), radius: 18, x: 0, y: 0)
+                    chartLine(free)
+                        .animation(.easeInOut(duration: 1.05).delay(0.08), value: drawProgress)
+
+                    chartLine(premium)
                         .animation(.easeInOut(duration: 1.05).delay(0.18), value: drawProgress)
 
-                    chartPoint(
-                        color: EntryOnboardingStyle.mint,
-                        position: CGPoint(x: 26, y: geometry.size.height * 0.76)
-                    )
-
-                    chartPoint(
-                        color: EntryOnboardingStyle.mint,
-                        position: CGPoint(x: geometry.size.width - 26, y: geometry.size.height * 0.08)
-                    )
-                    .opacity(drawProgress ? 1 : 0)
-                    .scaleEffect(drawProgress ? 1 : 0.72)
-                    .animation(.spring(response: 0.42, dampingFraction: 0.72).delay(0.9), value: drawProgress)
+                    chartEndpointDots(for: untracked, in: geometry.size)
+                    chartEndpointDots(for: free, in: geometry.size)
+                    chartEndpointDots(for: premium, in: geometry.size)
                 }
             }
             .frame(height: 218)
 
-            HStack(spacing: 18) {
-                legend(color: Color(hex: "FF553E"), title: "Untracked")
-                legend(color: EntryOnboardingStyle.mint, title: "AIscend Premium")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            chartLegend
         }
-        .padding(24)
+        .padding(22)
         .background(
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .fill(Color.white.opacity(0.045))
@@ -121,6 +126,13 @@ private struct ResultsChartCard: View {
         }
     }
 
+    private func chartLine(_ curve: ProgressCurve) -> some View {
+        ProgressCurvePath(curve: curve)
+            .trim(from: 0, to: drawProgress ? curve.endProgress : 0)
+            .stroke(curve.color, style: StrokeStyle(lineWidth: curve.lineWidth, lineCap: .round, lineJoin: .round))
+            .shadow(color: curve.color.opacity(curve.glowOpacity), radius: curve.glowRadius, x: 0, y: 0)
+    }
+
     private func chartPoint(color: Color, position: CGPoint) -> some View {
         Circle()
             .fill(color)
@@ -131,35 +143,79 @@ private struct ResultsChartCard: View {
             .position(position)
     }
 
-    private func legend(color: Color, title: String) -> some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(color)
-                .frame(width: 14, height: 14)
+    private func chartEndpointDots(for curve: ProgressCurve, in size: CGSize) -> some View {
+        ZStack {
+            chartPoint(
+                color: curve.color,
+                position: CGPoint(x: 26, y: size.height * curve.startY)
+            )
 
-            Text(title)
-                .font(.system(size: 15, weight: .heavy, design: .rounded))
+            chartPoint(
+                color: curve.color,
+                position: CGPoint(x: size.width - 26, y: size.height * curve.endY)
+            )
+            .opacity(drawProgress ? 1 : 0)
+            .scaleEffect(drawProgress ? 1 : 0.72)
+            .animation(.spring(response: 0.42, dampingFraction: 0.72).delay(0.9), value: drawProgress)
+        }
+    }
+
+    private var chartLegend: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            legend(untracked)
+            legend(free)
+            legend(premium)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func legend(_ curve: ProgressCurve) -> some View {
+        HStack(spacing: 10) {
+            Capsule(style: .continuous)
+                .fill(curve.color)
+                .frame(width: 24, height: 5)
+
+            Text(curve.title)
+                .font(.system(size: 13, weight: .heavy, design: .rounded))
                 .foregroundStyle(.white)
                 .lineLimit(1)
-                .minimumScaleFactor(0.74)
+                .minimumScaleFactor(0.72)
+
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 32)
+        .background(Color.white.opacity(0.06), in: Capsule(style: .continuous))
     }
 }
 
-private struct CurvePath: Shape {
-    let yOffset: CGFloat
-    let endLift: CGFloat
+private struct ProgressCurve {
+    let title: String
+    let color: Color
+    let lineWidth: CGFloat
+    let glowRadius: CGFloat
+    let glowOpacity: Double
+    let endProgress: CGFloat
+    let startY: CGFloat
+    let endY: CGFloat
+    let control1Y: CGFloat
+    let control2Y: CGFloat
+}
+
+private struct ProgressCurvePath: Shape {
+    let curve: ProgressCurve
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
-        let start = CGPoint(x: rect.minX + 20, y: rect.height * 0.76)
-        let end = CGPoint(x: rect.maxX - 20, y: rect.height * (0.92 - endLift) + yOffset)
+        let start = CGPoint(x: rect.minX + 20, y: rect.height * curve.startY)
+        let end = CGPoint(x: rect.maxX - 20, y: rect.height * curve.endY)
 
         path.move(to: start)
         path.addCurve(
             to: end,
-            control1: CGPoint(x: rect.width * 0.32, y: rect.height * 0.55),
-            control2: CGPoint(x: rect.width * 0.60, y: rect.height * (0.28 + yOffset / 260))
+            control1: CGPoint(x: rect.width * 0.32, y: rect.height * curve.control1Y),
+            control2: CGPoint(x: rect.width * 0.62, y: rect.height * curve.control2Y)
         )
 
         return path

@@ -142,7 +142,6 @@ struct DashboardSnapshot {
         let delta = derivedDelta(score: score, progress: model.progress, goalCount: selectedGoals.count)
         let percentile = derivedPercentile(for: score)
         let streak = max(4, 5 + model.profile.anchors.count + Int(model.progress * 6))
-        let points = derivedTrendPoints(score: score, focus: model.profile.focusTrack, now: now)
 
         return DashboardSnapshot(
             score: score,
@@ -151,7 +150,7 @@ struct DashboardSnapshot {
             delta: delta,
             headerSubtitle: headerLine(from: model, primaryGoal: primaryGoal),
             heroStatement: heroLine(from: model, primaryGoal: primaryGoal),
-            trendPoints: points,
+            trendPoints: [],
             metrics: [
                 DashboardMetricModel(
                     title: "Routine adherence",
@@ -187,7 +186,7 @@ struct DashboardSnapshot {
                 routineInsight(for: model),
                 secondaryInsight(for: secondaryGoal, focus: model.profile.focusTrack)
             ],
-            scans: derivedScans(from: points, score: score, delta: delta, now: now),
+            scans: [],
             streakDays: streak
         )
     }

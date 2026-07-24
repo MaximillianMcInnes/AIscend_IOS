@@ -1,0 +1,224 @@
+{
+  "success": true,
+  "confidence": 0.82,
+  "breakdown": {
+    "image_1": {
+      "gender_profile": "profile_a",
+      "data": {
+        "ratio_rankings": {
+          "canthal_tilt": {
+            "value": 5.4,
+            "unit": "degrees",
+            "points": 8,
+            "rank": 2,
+            "supported": true,
+            "confidence": 0.94
+          },
+          "FWHR": {
+            "value": 1.82,
+            "unit": "ratio",
+            "points": 1,
+            "rank": 5,
+            "supported": true
+          },
+          "eye_aspect_ratio": {
+            "value": 2.9,
+            "unit": "ratio",
+            "points": 4,
+            "rank": 3,
+            "supported": true
+          },
+          "eyebrow_tilt": {
+            "value": 6.1,
+            "unit": "degrees",
+            "points": 3.004,
+            "rank": 3,
+            "supported": true
+          },
+          "neck_width": {
+            "value": null,
+            "unit": "%",
+            "points": null,
+            "rank": null,
+            "supported": false,
+            "reason": "Neck landmarks were outside the crop."
+          },
+          "unsupported_both_signal": {
+            "value": null,
+            "points": null,
+            "rank": null,
+            "supported": false,
+            "unsupported_reason": "Required landmarks were unavailable."
+          },
+          "nose_tip_position": {
+            "value": 0.56,
+            "unit": "ratio",
+            "points": null,
+            "rank": null,
+            "supported": true,
+            "ideal_target": 0.55,
+            "ideal_source": "Backend geometry specification"
+          },
+          "cheekbone_setness": {
+            "value": 48,
+            "unit": "%",
+            "points": null,
+            "rank": null,
+            "supported": true
+          },
+          "jaw_slope": {
+            "value": 11,
+            "unit": "degrees",
+            "points": null,
+            "rank": null,
+            "supported": true,
+            "comparison_strategy": "lower_value_wins"
+          },
+          "facial_thirds": {
+            "value": 0.98,
+            "unit": "ratio",
+            "points": 9,
+            "rank": 1,
+            "supported": true,
+            "details": {
+              "upper": 0.31,
+              "middle": 0.34,
+              "lower": 0.35,
+              "segments": [0.31, 0.34, 0.35]
+            }
+          },
+          "bitemporal_width": {
+            "value": 95,
+            "unit": "%",
+            "points": null,
+            "rank": null,
+            "supported": true,
+            "ideal_range": { "min": 90, "max": 100 },
+            "ideal_source": "Backend geometry specification"
+          },
+          "face_length": {
+            "value": 95,
+            "unit": "%",
+            "points": null,
+            "rank": null,
+            "supported": true,
+            "ideal_range": [90, 100]
+          },
+          "mouth_corner_position": {
+            "value": 0.03,
+            "unit": "normalized",
+            "points": null,
+            "rank": null,
+            "supported": true
+          }
+        },
+        "ratios": {
+          "canthal_tilt": 999,
+          "raw_only_should_not_merge": 1.1
+        }
+      },
+      "landmark_ratings": {
+        "ratio_rankings": {
+          "canthal_tilt": { "value": 999, "points": 999, "supported": true }
+        }
+      },
+      "ratios": { "canthal_tilt": 999 },
+      "metric_groups": {
+        "eyes": {
+          "canthal_tilt": { "value": 999, "points": 999, "supported": true }
+        }
+      }
+    },
+    "image_2": {
+      "gender_profile": "profile_b",
+      "data": {
+        "ratioRankings": {
+          "canthalTilt": {
+            "metricValue": "4.8",
+            "units": "deg",
+            "scorePoints": "5",
+            "ranking": 4,
+            "isSupported": true,
+            "confidence": 0.91
+          },
+          "fwhr": {
+            "value": 1.75,
+            "unit": "unitless",
+            "points": 7,
+            "rank": 2,
+            "supported": true
+          },
+          "eye_aspect_ratio": {
+            "value": 2.8,
+            "unit": "decimal",
+            "points": 4,
+            "rank": 3,
+            "supported": true
+          },
+          "eyebrow_tilt": {
+            "value": 5.8,
+            "unit": "degree",
+            "points": 3,
+            "rank": 3,
+            "supported": true
+          },
+          "neck_width": {
+            "value": 61,
+            "unit": "percent",
+            "points": 2,
+            "rank": 4,
+            "supported": true
+          },
+          "unsupported_both_signal": {
+            "supported": false,
+            "reason": "The lower frame was occluded."
+          },
+          "nose_tip_position": {
+            "value": 0.8,
+            "unit": "unitless",
+            "supported": true,
+            "idealTarget": 0.55,
+            "idealSource": "Backend geometry specification"
+          },
+          "cheekbone_setness": {
+            "value": 52,
+            "unit": "percent",
+            "supported": true
+          },
+          "jaw_slope": {
+            "value": 12,
+            "unit": "%",
+            "supported": true,
+            "comparisonStrategy": "lowerValueWins"
+          },
+          "facial_thirds": {
+            "value": 1.02,
+            "unit": "ratio",
+            "points": 8,
+            "rank": 2,
+            "supported": true,
+            "details": {
+              "upper": 0.32,
+              "middle": 0.33,
+              "lower": 0.35,
+              "valid": true
+            }
+          },
+          "bitemporal_width": {
+            "value": 98,
+            "unit": "percentage",
+            "supported": true,
+            "idealRange": { "minimum": 90, "maximum": 100 },
+            "idealSource": "Backend geometry specification"
+          },
+          "face_length": {
+            "value": 110,
+            "unit": "%",
+            "supported": true,
+            "targetRange": [90, 100]
+          }
+        }
+      }
+    }
+  }
+}

@@ -6,9 +6,12 @@
 import SwiftUI
 
 struct ResultsProgressBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let step: Int
     let total: Int
     var showLabel: Bool = true
+    @State private var displayedProgress = 0.0
 
     private var progress: Double {
         guard total > 0 else {
@@ -33,28 +36,34 @@ struct ResultsProgressBar: View {
                 }
             }
 
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule(style: .continuous)
-                        .fill(Color.white.opacity(0.08))
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(Color.white.opacity(0.08))
 
-                    Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    AIscendTheme.Colors.accentGlow,
-                                    AIscendTheme.Colors.accentPrimary,
-                                    Color(hex: "E858FF")
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
+                Capsule(style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                AIscendTheme.Colors.accentGlow,
+                                AIscendTheme.Colors.accentPrimary,
+                                Color(hex: "E858FF")
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
                         )
-                        .frame(width: max(geometry.size.width * progress, progress > 0 ? 8 : 0))
-                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.35), radius: 12, x: 0, y: 0)
-                }
+                    )
+                    .scaleEffect(x: max(displayedProgress, 0.001), y: 1, anchor: .leading)
+                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.35), radius: 12, x: 0, y: 0)
             }
             .frame(height: 8)
+        }
+        .onAppear(perform: updateProgress)
+        .onChange(of: progress) { _, _ in updateProgress() }
+    }
+
+    private func updateProgress() {
+        withAnimation(ResultsMotion.animation(ResultsMotion.standardSpring, reduceMotion: reduceMotion)) {
+            displayedProgress = progress
         }
     }
 }

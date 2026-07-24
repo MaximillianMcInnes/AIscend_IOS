@@ -96,6 +96,7 @@ struct ScanResultsFlowView: View {
                 variant: presentation.variant.aiscendPremiumVariant,
                 offer: .threeDayTrial,
                 baseplate: presentation.baseplate,
+                isDismissable: presentation.isDismissable,
                 onDismiss: {
                     paywallCoordinator.dismiss()
                 },
@@ -247,6 +248,10 @@ struct ScanResultsFlowView: View {
                     onReturnHome: onReturnHome,
                     showsBackToOverviewAction: showsArchiveChrome
                 )
+                    .resultsPageMotion(
+                        pageIndex: index,
+                        currentPage: viewModel.currentPageIndex
+                    )
                     .tag(index)
             }
         }
@@ -429,5 +434,60 @@ private extension PaywallVariant {
         badgeManager: BadgeManager(),
         dailyCheckInStore: DailyCheckInStore(),
         notificationManager: NotificationManager()
+    )
+}
+
+#Preview("Full backend response") {
+    ScanResultsFlowView(
+        session: AuthSessionStore(),
+        initialResult: ScanResultsPreviewFixtures.fullResponse,
+        badgeManager: BadgeManager(),
+        dailyCheckInStore: DailyCheckInStore(),
+        notificationManager: NotificationManager(),
+        isUserPremium: true
+    )
+}
+
+#Preview("Partial backend response") {
+    ScanResultsFlowView(
+        session: AuthSessionStore(),
+        initialResult: ScanResultsPreviewFixtures.partialResponse,
+        badgeManager: BadgeManager(),
+        dailyCheckInStore: DailyCheckInStore(),
+        notificationManager: NotificationManager(),
+        isUserPremium: true
+    )
+}
+
+#Preview("Unsupported ratios") {
+    ScanResultsFlowView(
+        session: AuthSessionStore(),
+        initialResult: ScanResultsPreviewFixtures.unsupportedRatios,
+        badgeManager: BadgeManager(),
+        dailyCheckInStore: DailyCheckInStore(),
+        notificationManager: NotificationManager(),
+        isUserPremium: true
+    )
+}
+
+#Preview("Empty skin response") {
+    ScanResultsFlowView(
+        session: AuthSessionStore(),
+        initialResult: ScanResultsPreviewFixtures.emptySkinResponse,
+        badgeManager: BadgeManager(),
+        dailyCheckInStore: DailyCheckInStore(),
+        notificationManager: NotificationManager(),
+        isUserPremium: true
+    )
+}
+
+#Preview("Missing side profile") {
+    ScanResultsFlowView(
+        session: AuthSessionStore(),
+        initialResult: ScanResultsPreviewFixtures.missingSideProfileResponse,
+        badgeManager: BadgeManager(),
+        dailyCheckInStore: DailyCheckInStore(),
+        notificationManager: NotificationManager(),
+        isUserPremium: true
     )
 }

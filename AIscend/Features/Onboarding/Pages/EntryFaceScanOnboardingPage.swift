@@ -4,24 +4,36 @@
 //
 
 import AVFoundation
+import CoreImage
+import ImageIO
+import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import Vision
 
 struct EntryFaceScanOnboardingPage: View {
-    let onComplete: () -> Void
+    @Environment(\.openURL) private var openURL
+
+    let initialCapture: EntryFaceScanCapture?
+    let onComplete: (EntryFaceScanCapture) -> Void
 
     @StateObject private var scanner = EntryHeadScanCameraModel()
     @State private var hasStartedScan = false
     @State private var scanSweep = false
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var uploadedPreview: UIImage?
+    @State private var uploadedImageData: Data?
     @State private var isProcessingUploadedPhoto = false
     @State private var isImportingPhoto = false
     @State private var uploadedPhotoIsReady = false
     @State private var importErrorMessage: String?
     @State private var uploadedProcessingTask: Task<Void, Never>?
+    @State private var showingCameraCapture = false
+    @State private var showingPhotoLibrary = false
+    @State private var cameraAlert: EntryHeadScanCameraAlert?
+    @State private var isValidatingSubmission = false
 
     var body: some View {
         Group {
@@ -51,6 +63,51 @@ struct EntryFaceScanOnboardingPage: View {
                 await importUploadedPhoto(from: item)
             }
         }
+        .fullScreenCover(isPresented: $showingCameraCapture) {
+            AIscendEditedCameraPicker(
+                preferredCameraDevice: .front,
+                guide: .front,
+                onImagePicked: { image in
+                    showingCameraCapture = false
+                    importCapturedPhoto(image)
+                },
+                onCancel: {
+                    showingCameraCapture = false
+                }
+            )
+            .ignoresSafeArea()
+        }
+        .photosPicker(
+            isPresented: $showingPhotoLibrary,
+            selection: $selectedPhotoItem,
+            matching: .images
+        )
+        .alert(item: $cameraAlert) { alert in
+            switch alert {
+            case .unavailable:
+                return Alert(
+                    title: Text(alert.title),
+                    message: Text(alert.message),
+                    dismissButton: .default(Text("Upload Photo")) {
+                        openPhotoLibrary()
+                    }
+                )
+            case .denied:
+                return Alert(
+                    title: Text(alert.title),
+                    message: Text(alert.message),
+                    primaryButton: .default(Text("Upload Photo")) {
+                        openPhotoLibrary()
+                    },
+                    secondaryButton: .default(Text("Settings")) {
+                        openAppSettings()
+                    }
+                )
+            }
+        }
+        .onAppear {
+            restoreInitialCaptureIfNeeded()
+        }
         .onDisappear {
             uploadedProcessingTask?.cancel()
             uploadedProcessingTask = nil
@@ -62,8 +119,8 @@ struct EntryFaceScanOnboardingPage: View {
 
     private var preflightPage: some View {
         EntryOnboardingPageContainer(
-            title: "Start your head scan",
-            subtitle: "Use the guided camera scan first. If you already have a clear front-facing photo, upload it underneath."
+            title: "Capture your face photo",
+            subtitle: "Use a clear, front-facing image so AIScend can generate your Best Version preview."
         ) {
             VStack(spacing: 20) {
                 preflightChoice
@@ -117,16 +174,13 @@ struct EntryFaceScanOnboardingPage: View {
             )
 
             VStack(spacing: 12) {
+                EntryFaceScanGuidancePanel()
+
                 Button {
-                    EntryOnboardingHaptics.advance()
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
-                        hasStartedScan = true
-                    }
-                    scanner.start()
-                    startSweep()
+                    startCameraCapture()
                 } label: {
                     EntryOnboardingPrimaryButtonLabel(
-                        title: "Start head scan",
+                        title: "Capture with camera",
                         isActive: true,
                         progress: 0.92
                     )
@@ -163,38 +217,41 @@ struct EntryFaceScanOnboardingPage: View {
 
     private var uploadedPhotoProcessingExperience: some View {
         GeometryReader { geometry in
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Processing photo")
-                        .font(.system(size: 32, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .minimumScaleFactor(0.82)
+            let imageHeight = min(geometry.size.height * 0.48, 380)
+            let imageWidth = min(geometry.size.width - 44, imageHeight * 0.75)
 
-                    Text("AIScend is matching the uploaded frame to the head-scan format.")
-                        .font(.system(size: 17, weight: .semibold, design: .rounded))
-                        .foregroundStyle(EntryOnboardingStyle.mutedText)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Processing photo")
+                            .font(.system(size: 30, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.78)
+
+                        Text("AIScend is matching the uploaded frame to the head-scan format.")
+                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                            .foregroundStyle(EntryOnboardingStyle.mutedText)
+                            .lineSpacing(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    uploadedPhotoProcessingFrame
+                        .frame(width: imageWidth, height: imageHeight)
+                        .frame(maxWidth: .infinity, alignment: .center)
+
+                    EntryScanCueRow(
+                        symbol: "sparkles",
+                        title: "Reading face position, lighting, and routine baseline..."
+                    )
                 }
-
-                Spacer(minLength: 0)
-
-                uploadedPhotoProcessingFrame
-                    .frame(maxWidth: .infinity)
-                    .aspectRatio(3.0 / 4.0, contentMode: .fit)
-
-                EntryScanCueRow(
-                    symbol: "sparkles",
-                    title: "Reading face position, lighting, and routine baseline..."
-                )
-
-                Spacer(minLength: 0)
+                .padding(.horizontal, 22)
+                .padding(.top, 14)
+                .padding(.bottom, max(geometry.safeAreaInsets.bottom, 14))
+                .frame(maxWidth: 560, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .frame(minHeight: geometry.size.height, alignment: .center)
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 14)
-            .padding(.bottom, max(geometry.safeAreaInsets.bottom, 14))
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
         }
     }
 
@@ -220,7 +277,7 @@ struct EntryFaceScanOnboardingPage: View {
 
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
                     .stroke(EntryOnboardingStyle.purpleSoft.opacity(0.86), lineWidth: 3)
-                    .frame(width: 214, height: 282)
+                    .frame(width: 184, height: 244)
                     .shadow(color: EntryOnboardingStyle.purple.opacity(0.34), radius: 18)
 
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -235,8 +292,8 @@ struct EntryFaceScanOnboardingPage: View {
                             endPoint: .trailing
                         )
                     )
-                    .frame(width: 248, height: 5)
-                    .offset(y: scanSweep ? 132 : -132)
+                    .frame(width: 220, height: 5)
+                    .offset(y: scanSweep ? 114 : -114)
 
                 VStack {
                     HStack {
@@ -302,11 +359,12 @@ struct EntryFaceScanOnboardingPage: View {
                     } label: {
                         EntryOnboardingPrimaryButtonLabel(
                             title: "Submit head scan",
-                            isActive: true,
+                            isActive: !isValidatingSubmission,
                             progress: 0.96
                         )
                     }
                     .buttonStyle(EntryOnboardingTactileButtonStyle())
+                    .disabled(isValidatingSubmission)
 
                     uploadPhotoButton(
                         title: "Choose another photo",
@@ -444,9 +502,17 @@ struct EntryFaceScanOnboardingPage: View {
                 title: scanner.guidanceText
             )
 
+            if let importErrorMessage {
+                Text(importErrorMessage)
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             HStack(spacing: 10) {
                 scanMarker(title: "Left", isActive: scanner.leftSideCaptured)
-                scanMarker(title: "Face", isActive: scanner.faceIsVisible)
+                scanMarker(title: "Photo", isActive: scanner.centerFaceCaptured)
                 scanMarker(title: "Right", isActive: scanner.rightSideCaptured)
             }
         }
@@ -460,11 +526,12 @@ struct EntryFaceScanOnboardingPage: View {
             } label: {
                 EntryOnboardingPrimaryButtonLabel(
                     title: "Submit head scan",
-                    isActive: true,
+                    isActive: !isValidatingSubmission,
                     progress: 0.96
                 )
             }
             .buttonStyle(EntryOnboardingTactileButtonStyle())
+            .disabled(isValidatingSubmission)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         } else if scanner.status == .denied || scanner.status == .unavailable {
             uploadPhotoButton(
@@ -491,6 +558,12 @@ struct EntryFaceScanOnboardingPage: View {
                 .frame(width: 214, height: 282)
                 .shadow(color: EntryOnboardingStyle.purple.opacity(scanner.faceIsVisible ? 0.34 : 0), radius: 18)
 
+            EntryHeadScanLargestFaceOverlay(boundingBox: scanner.primaryFaceBoundingBox)
+
+            EntryHeadScanDepthReticle(isLocked: scanner.centerFaceCaptured)
+                .frame(width: 246, height: 306)
+                .opacity(scanner.status == .complete ? 0.74 : 1)
+
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(
                     LinearGradient(
@@ -514,6 +587,14 @@ struct EntryFaceScanOnboardingPage: View {
                     Text(scanner.progressLabel)
                         .font(.system(size: 16, weight: .black, design: .rounded))
                     Spacer()
+                    if scanner.centerFaceCaptured {
+                        Text("Snapped")
+                            .font(.system(size: 12, weight: .black, design: .rounded))
+                            .foregroundStyle(.black)
+                            .padding(.horizontal, 10)
+                            .frame(height: 26)
+                            .background(Capsule(style: .continuous).fill(EntryOnboardingStyle.purpleSoft))
+                    }
                 }
                 .foregroundStyle(.white)
                 .padding(14)
@@ -610,6 +691,18 @@ struct EntryFaceScanOnboardingPage: View {
         }
     }
 
+    private func restoreInitialCaptureIfNeeded() {
+        guard let initialCapture, uploadedPreview == nil, uploadedImageData == nil else {
+            return
+        }
+
+        uploadedPreview = initialCapture.image
+        uploadedImageData = initialCapture.imageData
+        uploadedPhotoIsReady = true
+        isProcessingUploadedPhoto = false
+        hasStartedScan = false
+    }
+
     private func importUploadedPhoto(from item: PhotosPickerItem) async {
         await MainActor.run {
             isImportingPhoto = true
@@ -618,30 +711,167 @@ struct EntryFaceScanOnboardingPage: View {
         }
 
         do {
-            guard
-                let data = try await item.loadTransferable(type: Data.self),
-                let image = UIImage(data: data)
-            else {
+            try EntryHeadScanImageValidator.validateSupportedContentTypes(item.supportedContentTypes)
+
+            let data = try await EntryHeadScanPhotoImportLoader.bestAvailableImageData(from: item)
+
+            try EntryHeadScanImageValidator.validateRawImageData(data)
+
+            guard let prepared = await UIImage.aiscendPreparedScanImage(from: data) else {
                 throw EntryHeadScanPhotoImportError.unavailable
             }
 
+            try EntryHeadScanImageValidator.validateImageDimensions(prepared.image.size)
+            try EntryHeadScanImageValidator.validatePreparedJPEGData(prepared.data)
+            try await validateFaceForImportedPhoto(prepared.image)
+
             await MainActor.run {
-                uploadedPreview = image
+                uploadedPreview = prepared.image
+                uploadedImageData = prepared.data
                 selectedPhotoItem = nil
                 isImportingPhoto = false
                 uploadedPhotoIsReady = false
                 scanner.stop()
                 EntryOnboardingHaptics.success()
+                AnalyticsManager.logRaw("image_reuploaded", parameters: ["source": "entry_onboarding_best_version"])
                 beginUploadedPhotoProcessing()
             }
         } catch {
             await MainActor.run {
                 selectedPhotoItem = nil
                 isImportingPhoto = false
-                importErrorMessage = "That image could not be imported. Try a different photo."
+                importErrorMessage = userFacingHeadScanImportMessage(for: error)
                 EntryOnboardingHaptics.warning()
             }
         }
+    }
+
+    private func importCapturedPhoto(_ image: UIImage) {
+        isImportingPhoto = true
+        importErrorMessage = nil
+
+        Task {
+            guard let prepared = await Task.detached(priority: .userInitiated, operation: {
+                image.aiscendPreparedScanImage()
+            }).value else {
+                await MainActor.run {
+                    isImportingPhoto = false
+                    importErrorMessage = "That image could not be prepared. Try another photo."
+                    EntryOnboardingHaptics.warning()
+                }
+                return
+            }
+
+            do {
+                try EntryHeadScanImageValidator.validateImageDimensions(prepared.image.size)
+                try EntryHeadScanImageValidator.validatePreparedJPEGData(prepared.data)
+                try await validateFaceForImportedPhoto(prepared.image)
+            } catch {
+                await MainActor.run {
+                    isImportingPhoto = false
+                    importErrorMessage = userFacingHeadScanImportMessage(for: error)
+                    EntryOnboardingHaptics.warning()
+                }
+                return
+            }
+
+            await MainActor.run {
+                uploadedPreview = prepared.image
+                uploadedImageData = prepared.data
+                isImportingPhoto = false
+                uploadedPhotoIsReady = false
+                scanner.stop()
+                EntryOnboardingHaptics.success()
+                AnalyticsManager.logRaw("image_recaptured", parameters: ["source": "entry_onboarding_best_version"])
+                beginUploadedPhotoProcessing()
+            }
+        }
+    }
+
+    private func validateFaceForImportedPhoto(_ image: UIImage) async throws {
+        let result = try await FaceVerificationService.validateExactlyOneFace(in: image)
+        guard result.isValid else {
+            throw EntryHeadScanPhotoValidationError.faceValidation(result.errorMessage ?? FaceVerificationUserMessage.unreadableImage)
+        }
+    }
+
+    private func userFacingHeadScanImportMessage(for error: Error) -> String {
+        if let validationError = error as? EntryHeadScanPhotoValidationError {
+            return validationError.localizedDescription
+        }
+
+        if let importError = error as? EntryHeadScanPhotoImportError {
+            return importError.localizedDescription
+        }
+
+        if let faceError = error as? FaceVerificationError {
+            return faceError.localizedDescription
+        }
+
+        let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowercased = message.lowercased()
+
+        if lowercased.contains("inference context")
+            || lowercased.contains("vision")
+            || lowercased.contains("vn")
+            || lowercased.contains("coreimage") {
+            return FaceVerificationUserMessage.unreadableImage
+        }
+
+        return message.isEmpty ? "That image could not be imported. Try a different photo." : message
+    }
+
+    private func startCameraCapture() {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            EntryOnboardingHaptics.warning()
+            cameraAlert = .unavailable
+            return
+        }
+
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            beginLiveHeadScan()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                DispatchQueue.main.async {
+                    if granted {
+                        beginLiveHeadScan()
+                    } else {
+                        EntryOnboardingHaptics.warning()
+                        cameraAlert = .denied
+                    }
+                }
+            }
+        case .denied, .restricted:
+            EntryOnboardingHaptics.warning()
+            cameraAlert = .denied
+        @unknown default:
+            EntryOnboardingHaptics.warning()
+            cameraAlert = .unavailable
+        }
+    }
+
+    private func openPhotoLibrary() {
+        selectedPhotoItem = nil
+        showingPhotoLibrary = true
+    }
+
+    private func beginLiveHeadScan() {
+        uploadedProcessingTask?.cancel()
+        uploadedProcessingTask = nil
+        selectedPhotoItem = nil
+        uploadedPreview = nil
+        uploadedImageData = nil
+        uploadedPhotoIsReady = false
+        isProcessingUploadedPhoto = false
+        importErrorMessage = nil
+
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+            hasStartedScan = true
+        }
+
+        startSweep()
+        scanner.start()
     }
 
     private func beginUploadedPhotoProcessing() {
@@ -677,16 +907,304 @@ struct EntryFaceScanOnboardingPage: View {
     }
 
     private func submitHeadScan() {
-        uploadedProcessingTask?.cancel()
-        uploadedProcessingTask = nil
-        scanner.stop()
-        EntryOnboardingHaptics.success()
-        onComplete()
+        guard !isValidatingSubmission else {
+            return
+        }
+
+        let preview = uploadedPreview ?? scanner.capturedPreview
+        let imageData = uploadedImageData ?? scanner.capturedImageData
+
+        guard let preview, let imageData else {
+            EntryOnboardingHaptics.warning()
+            importErrorMessage = "Keep your face in frame until AIScend snaps the scan photo."
+            return
+        }
+
+        isValidatingSubmission = true
+        importErrorMessage = nil
+
+        Task { @MainActor in
+            do {
+                let validation = try await FaceVerificationService.validateExactlyOneFace(in: preview)
+                guard validation.isValid else {
+                    throw EntryHeadScanPhotoValidationError.faceValidation(
+                        validation.errorMessage ?? FaceVerificationUserMessage.unreadableImage
+                    )
+                }
+
+                uploadedProcessingTask?.cancel()
+                uploadedProcessingTask = nil
+                scanner.stop()
+                isValidatingSubmission = false
+                EntryOnboardingHaptics.success()
+                onComplete(EntryFaceScanCapture(image: preview, imageData: imageData))
+            } catch {
+                isValidatingSubmission = false
+                importErrorMessage = userFacingHeadScanImportMessage(for: error)
+                EntryOnboardingHaptics.warning()
+            }
+        }
+    }
+
+    private func openAppSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else {
+            return
+        }
+
+        openURL(url)
     }
 }
 
-private enum EntryHeadScanPhotoImportError: Error {
+struct EntryFaceScanCapture {
+    let image: UIImage
+    let imageData: Data
+}
+
+private struct EntryFaceScanGuidancePanel: View {
+    private let items = [
+        ("1 person", "person.fill.checkmark"),
+        ("Face centred", "viewfinder"),
+        ("Good lighting", "sun.max.fill"),
+        ("No sunglasses", "eyeglasses"),
+        ("Look forward", "eye.fill")
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Photo checklist")
+                .font(.system(size: 15, weight: .black, design: .rounded))
+                .foregroundStyle(.white)
+
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                ForEach(items, id: \.0) { item in
+                    HStack(spacing: 8) {
+                        Image(systemName: item.1)
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                            .frame(width: 24, height: 24)
+                            .background(Circle().fill(EntryOnboardingStyle.purple.opacity(0.14)))
+
+                        Text(item.0)
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.white.opacity(0.78))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.78)
+
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(EntryOnboardingStyle.panelStrong)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+}
+
+private enum EntryHeadScanPhotoImportError: LocalizedError {
     case unavailable
+    case loadingFailed(Error)
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable:
+            return "That image could not be imported. Try a different photo."
+        case .loadingFailed(let error):
+            let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+            return message.isEmpty ? "That image could not be imported. Try a different photo." : message
+        }
+    }
+}
+
+private enum EntryHeadScanPhotoImportLoader {
+    static func bestAvailableImageData(from item: PhotosPickerItem) async throws -> Data {
+        var capturedError: Error?
+
+        if let localIdentifier = item.itemIdentifier {
+            do {
+                if let data = try await photoLibraryData(for: localIdentifier) {
+                    return data
+                }
+            } catch {
+                capturedError = error
+            }
+        }
+
+        do {
+            if let data = try await item.loadTransferable(type: Data.self) {
+                return data
+            }
+        } catch {
+            capturedError = capturedError ?? error
+        }
+
+        if let capturedError {
+            throw EntryHeadScanPhotoImportError.loadingFailed(capturedError)
+        }
+
+        throw EntryHeadScanPhotoImportError.unavailable
+    }
+
+    private static func photoLibraryData(for localIdentifier: String) async throws -> Data? {
+        let fetchResult = PHAsset.fetchAssets(withLocalIdentifiers: [localIdentifier], options: nil)
+
+        guard let asset = fetchResult.firstObject else {
+            return nil
+        }
+
+        let options = PHImageRequestOptions()
+        options.isNetworkAccessAllowed = true
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .none
+        options.version = .current
+
+        return try await withCheckedThrowingContinuation { continuation in
+            var didResume = false
+
+            func resume(_ result: Result<Data?, Error>) {
+                guard !didResume else { return }
+                didResume = true
+
+                switch result {
+                case .success(let data):
+                    continuation.resume(returning: data)
+                case .failure(let error):
+                    continuation.resume(throwing: error)
+                }
+            }
+
+            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: options) { data, _, _, info in
+                if let isCancelled = info?[PHImageCancelledKey] as? Bool, isCancelled {
+                    resume(.failure(EntryHeadScanPhotoImportError.unavailable))
+                    return
+                }
+
+                if let error = info?[PHImageErrorKey] as? Error {
+                    resume(.failure(error))
+                    return
+                }
+
+                if let isDegraded = info?[PHImageResultIsDegradedKey] as? Bool, isDegraded, data == nil {
+                    return
+                }
+
+                resume(.success(data))
+            }
+        }
+    }
+}
+
+private enum EntryHeadScanImageValidator {
+    private static let maximumRawImageByteCount = 25_000_000
+    private static let maximumPreparedJPEGByteCount = 5_000_000
+    private static let minimumPreparedJPEGByteCount = 18_000
+    private static let minimumPixelDimension: CGFloat = 420
+    private static let acceptedTypeIdentifiers = [
+        "public.jpeg",
+        "public.png",
+        "public.heic",
+        "public.heif"
+    ]
+
+    private static var acceptedTypes: [UTType] {
+        acceptedTypeIdentifiers.compactMap(UTType.init)
+    }
+
+    static func validateSupportedContentTypes(_ contentTypes: [UTType]) throws {
+        guard !contentTypes.isEmpty else {
+            return
+        }
+
+        let isAccepted = contentTypes.contains { contentType in
+            acceptedTypes.contains { acceptedType in
+                contentType.conforms(to: acceptedType) || acceptedType.conforms(to: contentType)
+            }
+        }
+
+        guard isAccepted else {
+            throw EntryHeadScanPhotoValidationError.unsupportedType
+        }
+    }
+
+    static func validateRawImageData(_ data: Data) throws {
+        guard data.count <= maximumRawImageByteCount else {
+            throw EntryHeadScanPhotoValidationError.fileTooLarge
+        }
+    }
+
+    static func validateImageDimensions(_ size: CGSize) throws {
+        guard min(size.width, size.height) >= minimumPixelDimension else {
+            throw EntryHeadScanPhotoValidationError.imageTooSmall
+        }
+    }
+
+    static func validatePreparedJPEGData(_ data: Data) throws {
+        guard data.count >= minimumPreparedJPEGByteCount else {
+            throw EntryHeadScanPhotoValidationError.fileTooSmall
+        }
+
+        guard data.count <= maximumPreparedJPEGByteCount else {
+            throw EntryHeadScanPhotoValidationError.fileTooLarge
+        }
+
+        guard data.starts(with: [0xFF, 0xD8]) else {
+            throw EntryHeadScanPhotoValidationError.unsupportedType
+        }
+    }
+}
+
+private enum EntryHeadScanPhotoValidationError: LocalizedError {
+    case unsupportedType
+    case fileTooLarge
+    case fileTooSmall
+    case imageTooSmall
+    case faceValidation(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unsupportedType:
+            "Use a JPEG, PNG, HEIC, or HEIF face photo."
+        case .fileTooLarge:
+            "That photo is too large. Choose a smaller image or retake it in AIScend."
+        case .fileTooSmall:
+            "That photo is too compressed to scan clearly. Retake it in better lighting or upload a higher-quality image."
+        case .imageTooSmall:
+            "That photo is too small for a reliable face preview. Retake it closer to the camera or upload a higher-resolution image."
+        case .faceValidation(let message):
+            message
+        }
+    }
+}
+
+private enum EntryHeadScanCameraAlert: Int, Identifiable {
+    case unavailable
+    case denied
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .unavailable:
+            "Camera Unavailable"
+        case .denied:
+            "Camera Access Needed"
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .unavailable:
+            "We can't access your camera right now. Let's try image upload."
+        case .denied:
+            "We can't access your camera right now. Let's try image upload."
+        }
+    }
 }
 
 private enum EntryHeadScanStatus: Equatable {
@@ -703,13 +1221,20 @@ private final class EntryHeadScanCameraModel: NSObject, ObservableObject {
 
     @Published var status: EntryHeadScanStatus = .idle
     @Published var faceIsVisible = false
+    @Published var centerFaceCaptured = false
     @Published var leftSideCaptured = false
     @Published var rightSideCaptured = false
+    @Published var capturedPreview: UIImage?
+    @Published var capturedImageData: Data?
+    @Published var faceCount = 0
+    @Published var primaryFaceBoundingBox: CGRect?
 
     private let sessionQueue = DispatchQueue(label: "uk.co.aiscend.onboarding.head-scan.session")
     private let visionQueue = DispatchQueue(label: "uk.co.aiscend.onboarding.head-scan.vision")
+    private static let stillImageContext = CIContext()
     private var didConfigureSession = false
     private var lastObservationTime = Date.distantPast
+    private var hasCapturedFacePhoto = false
 
     var guidanceText: String {
         switch status {
@@ -724,8 +1249,16 @@ private final class EntryHeadScanCameraModel: NSObject, ObservableObject {
         case .complete:
             return "Head scan complete."
         case .scanning:
-            if !faceIsVisible {
-                return "Place your face inside the frame."
+            if faceCount == 0 {
+                return "Move your face into frame."
+            }
+
+            if faceCount > 1 {
+                return "Only one face should be in frame."
+            }
+
+            if !centerFaceCaptured {
+                return "Hold still. AIScend will snap the scan photo."
             }
 
             if !leftSideCaptured {
@@ -741,7 +1274,7 @@ private final class EntryHeadScanCameraModel: NSObject, ObservableObject {
     }
 
     var progressLabel: String {
-        let completed = [faceIsVisible, leftSideCaptured, rightSideCaptured].filter { $0 }.count
+        let completed = [centerFaceCaptured, leftSideCaptured, rightSideCaptured].filter { $0 }.count
         return "\(completed)/3"
     }
 
@@ -778,6 +1311,7 @@ private final class EntryHeadScanCameraModel: NSObject, ObservableObject {
     }
 
     private func startSession() {
+        resetScanState()
         status = .scanning
 
         sessionQueue.async { [weak self] in
@@ -846,13 +1380,29 @@ private final class EntryHeadScanCameraModel: NSObject, ObservableObject {
         status = .denied
     }
 
-    private func handle(observation: VNFaceObservation?) {
+    private func resetScanState() {
+        faceIsVisible = false
+        centerFaceCaptured = false
+        leftSideCaptured = false
+        rightSideCaptured = false
+        capturedPreview = nil
+        capturedImageData = nil
+        faceCount = 0
+        primaryFaceBoundingBox = nil
+        hasCapturedFacePhoto = false
+        lastObservationTime = Date.distantPast
+    }
+
+    private func handle(observations: [VNFaceObservation], capturedPhoto: (image: UIImage, data: Data)?) {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.status == .scanning else {
                 return
             }
 
-            guard let observation else {
+            self.faceCount = observations.count
+            self.primaryFaceBoundingBox = FaceVerificationService.getLargestFace(observations)?.boundingBox
+
+            guard observations.count == 1, let observation = observations.first else {
                 self.faceIsVisible = false
                 return
             }
@@ -862,6 +1412,13 @@ private final class EntryHeadScanCameraModel: NSObject, ObservableObject {
             }
 
             self.faceIsVisible = true
+            if !self.centerFaceCaptured, let capturedPhoto {
+                self.centerFaceCaptured = true
+                self.capturedPreview = capturedPhoto.image
+                self.capturedImageData = capturedPhoto.data
+                EntryOnboardingHaptics.advance()
+            }
+
             let yaw = observation.yaw?.doubleValue ?? 0
 
             if yaw < -0.18, !self.leftSideCaptured {
@@ -894,12 +1451,20 @@ extension EntryHeadScanCameraModel: AVCaptureVideoDataOutputSampleBufferDelegate
 
         lastObservationTime = Date()
         let request = VNDetectFaceRectanglesRequest { [weak self] request, _ in
-            let face = (request.results as? [VNFaceObservation])?.first
-            self?.handle(observation: face)
+            guard let self else {
+                return
+            }
+
+            let observations = (request.results ?? []).compactMap { $0 as? VNFaceObservation }
+            let capturedPhoto = self.captureStillImageIfNeeded(
+                from: sampleBuffer,
+                faceCount: observations.count
+            )
+            self.handle(observations: observations, capturedPhoto: capturedPhoto)
         }
 
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-            handle(observation: nil)
+            handle(observations: [], capturedPhoto: nil)
             return
         }
 
@@ -910,6 +1475,118 @@ extension EntryHeadScanCameraModel: AVCaptureVideoDataOutputSampleBufferDelegate
         )
 
         try? handler.perform([request])
+    }
+
+    private func captureStillImageIfNeeded(
+        from sampleBuffer: CMSampleBuffer,
+        faceCount: Int
+    ) -> (image: UIImage, data: Data)? {
+        guard faceCount == 1, !hasCapturedFacePhoto else {
+            return nil
+        }
+
+        hasCapturedFacePhoto = true
+
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+            hasCapturedFacePhoto = false
+            return nil
+        }
+
+        let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
+            .oriented(.leftMirrored)
+
+        guard let cgImage = Self.stillImageContext.createCGImage(ciImage, from: ciImage.extent) else {
+            hasCapturedFacePhoto = false
+            return nil
+        }
+
+        let image = UIImage(cgImage: cgImage, scale: 1, orientation: .up)
+        guard let prepared = image.aiscendPreparedScanImage() else {
+            hasCapturedFacePhoto = false
+            return nil
+        }
+
+        return (prepared.image, prepared.data)
+    }
+}
+
+private struct EntryHeadScanLargestFaceOverlay: View {
+    let boundingBox: CGRect?
+
+    var body: some View {
+        GeometryReader { proxy in
+            if let rect = screenRect(in: proxy.size) {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(EntryOnboardingStyle.purpleSoft.opacity(0.88), lineWidth: 2)
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
+                    .shadow(color: EntryOnboardingStyle.purple.opacity(0.28), radius: 12)
+                    .animation(.smooth(duration: 0.16), value: rect)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func screenRect(in size: CGSize) -> CGRect? {
+        guard let boundingBox, size.width > 0, size.height > 0 else {
+            return nil
+        }
+
+        return CGRect(
+            x: boundingBox.minX * size.width,
+            y: (1.0 - boundingBox.maxY) * size.height,
+            width: boundingBox.width * size.width,
+            height: boundingBox.height * size.height
+        )
+    }
+}
+
+private struct EntryHeadScanDepthReticle: View {
+    let isLocked: Bool
+
+    private var activeColor: Color {
+        isLocked ? EntryOnboardingStyle.purpleSoft : .white.opacity(0.72)
+    }
+
+    var body: some View {
+        ZStack {
+            Ellipse()
+                .stroke(activeColor.opacity(0.72), lineWidth: 1.4)
+
+            Ellipse()
+                .stroke(activeColor.opacity(0.42), lineWidth: 1)
+                .scaleEffect(x: 0.68, y: 1.0)
+
+            Ellipse()
+                .stroke(activeColor.opacity(0.26), style: StrokeStyle(lineWidth: 1, dash: [6, 9]))
+                .scaleEffect(x: 1.08, y: 0.76)
+
+            Rectangle()
+                .fill(activeColor.opacity(0.22))
+                .frame(width: 1, height: 276)
+
+            Rectangle()
+                .fill(activeColor.opacity(0.18))
+                .frame(width: 220, height: 1)
+
+            ForEach(0..<8, id: \.self) { index in
+                Circle()
+                    .fill(activeColor.opacity(isLocked ? 0.92 : 0.55))
+                    .frame(width: isLocked ? 5 : 4, height: isLocked ? 5 : 4)
+                    .offset(dotOffset(for: index))
+            }
+        }
+        .shadow(color: EntryOnboardingStyle.purple.opacity(isLocked ? 0.36 : 0.12), radius: isLocked ? 16 : 8)
+        .animation(.smooth(duration: 0.24), value: isLocked)
+        .allowsHitTesting(false)
+    }
+
+    private func dotOffset(for index: Int) -> CGSize {
+        let angle = (Double(index) / 8.0) * .pi * 2.0
+        return CGSize(
+            width: cos(angle) * 94,
+            height: sin(angle) * 128
+        )
     }
 }
 
@@ -938,7 +1615,7 @@ private struct EntryHeadScanCameraPreview: UIViewRepresentable {
     }
 }
 
-private struct EntryScanCueRow: View {
+struct EntryScanCueRow: View {
     let symbol: String
     let title: String
 
@@ -971,6 +1648,6 @@ private struct EntryScanCueRow: View {
 }
 
 #Preview {
-    EntryFaceScanOnboardingPage(onComplete: {})
+    EntryFaceScanOnboardingPage(initialCapture: nil, onComplete: { _ in })
         .background(Color.black)
 }

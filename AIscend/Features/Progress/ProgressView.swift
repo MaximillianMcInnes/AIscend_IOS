@@ -27,6 +27,8 @@ struct ProgressView: View {
     @State private var appeared = false
     @State private var didFireOpenHaptic = false
     @State private var lastComparisonKind: ProgressComparisonKind?
+    @State private var calendarMode: ProgressCalendarMode = .dailyPhotos
+    @State private var visibleCalendarMonth = Calendar.current.progressStartOfMonth(for: .now)
 
     private let scanRepository: any ScanResultsRepositoryProtocol
 
@@ -78,12 +80,31 @@ struct ProgressView: View {
                         ProgressStatsChips(stats: stats)
                             .progressEntrance(appeared, index: 1)
 
+                        ProgressCalendarSection(
+                            mode: $calendarMode,
+                            visibleMonth: $visibleCalendarMonth,
+                            dailyPhotoEntries: dailyPhotoEntries,
+                            scanEntries: scanEntries,
+                            selectedDailyPhotoIDs: Set(selectedDailyPhotos.map(\.id)),
+                            selectedScanIDs: Set(selectedScans.map(\.id)),
+                            onSelectDailyPhoto: { entry in
+                                guard isPremium else {
+                                    onRequestPremiumFeature(.dailyPhotoProgress, "progress-calendar-daily-photo")
+                                    return
+                                }
+
+                                handleDailyPhotoSelection(entry)
+                            },
+                            onSelectScan: handleScanSelection
+                        )
+                        .progressEntrance(appeared, index: 2)
+
                         if isPremium {
                             ProgressTimeComparisonSection(
                                 slots: timeComparisonSlots,
                                 onSelect: presentComparison
                             )
-                            .progressEntrance(appeared, index: 2)
+                            .progressEntrance(appeared, index: 3)
                         } else {
                             ProgressPremiumLockedSection(
                                 title: "Unlock time comparisons",
@@ -94,7 +115,7 @@ struct ProgressView: View {
                                     onRequestPremiumFeature(.dailyPhotoProgress, "progress-time-comparisons")
                                 }
                             )
-                            .progressEntrance(appeared, index: 2)
+                            .progressEntrance(appeared, index: 3)
                         }
 
                         ScanProgressCarousel(
@@ -109,7 +130,7 @@ struct ProgressView: View {
                                 }
                             }
                         )
-                        .progressEntrance(appeared, index: 3)
+                        .progressEntrance(appeared, index: 4)
 
                         if isPremium {
                             DailyPhotoProgressGrid(
@@ -118,7 +139,7 @@ struct ProgressView: View {
                                 onSelect: handleDailyPhotoSelection,
                                 onCompareLatest: compareLatestDailyPhotos
                             )
-                            .progressEntrance(appeared, index: 4)
+                            .progressEntrance(appeared, index: 5)
                         } else {
                             ProgressPremiumLockedSection(
                                 title: "Unlock daily photo progress",
@@ -129,7 +150,7 @@ struct ProgressView: View {
                                     onRequestPremiumFeature(.dailyPhotoProgress, "progress-daily-photo-grid")
                                 }
                             )
-                            .progressEntrance(appeared, index: 4)
+                            .progressEntrance(appeared, index: 5)
                         }
                     }
                     .frame(maxWidth: min(760, geometry.size.width - 40), alignment: .leading)
@@ -384,6 +405,413 @@ struct ProgressStatsChips: View {
                 reveal = true
             }
         }
+    }
+}
+
+enum ProgressCalendarMode: String, CaseIterable, Identifiable {
+    case dailyPhotos
+    case scans
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .dailyPhotos:
+            "Photos"
+        case .scans:
+            "Scans"
+        }
+    }
+
+    var toggleTitle: String {
+        switch self {
+        case .dailyPhotos:
+            "All scans"
+        case .scans:
+            "Daily photos"
+        }
+    }
+}
+
+struct ProgressCalendarSection: View {
+    @Binding var mode: ProgressCalendarMode
+    @Binding var visibleMonth: Date
+    let dailyPhotoEntries: [ProgressDailyPhotoEntry]
+    let scanEntries: [ProgressScanEntry]
+    let selectedDailyPhotoIDs: Set<String>
+    let selectedScanIDs: Set<String>
+    let onSelectDailyPhoto: (ProgressDailyPhotoEntry) -> Void
+    let onSelectScan: (ProgressScanEntry) -> Void
+
+    private let columns = Array(
+        repeating: GridItem(.flexible(), spacing: 8),
+        count: 7
+    )
+
+    private var calendar: Calendar {
+        Calendar.current
+    }
+
+    private var monthTitle: String {
+        ProgressDateFormatter.monthTitle.string(from: visibleMonth)
+    }
+
+    private var weekdaySymbols: [String] {
+        ["M", "T", "W", "T", "F", "S", "S"]
+    }
+
+    private var daySlots: [ProgressCalendarDaySlot] {
+        let monthStart = calendar.progressStartOfMonth(for: visibleMonth)
+        guard
+            let dayRange = calendar.range(of: .day, in: .month, for: monthStart),
+            let dayCount = dayRange.last
+        else {
+            return []
+        }
+
+        let leadingBlanks = calendar.progressLeadingBlankCount(for: monthStart)
+        var slots = Array(repeating: ProgressCalendarDaySlot.empty, count: leadingBlanks)
+
+        for day in 1...dayCount {
+            guard let date = calendar.date(byAdding: .day, value: day - 1, to: monthStart) else {
+                continue
+            }
+
+            slots.append(.day(date))
+        }
+
+        let remainder = slots.count % 7
+        if remainder != 0 {
+            slots.append(contentsOf: Array(repeating: .empty, count: 7 - remainder))
+        }
+
+        return slots
+    }
+
+    private var dailyPhotoEntriesByDay: [String: ProgressDailyPhotoEntry] {
+        Dictionary(uniqueKeysWithValues: dailyPhotoEntries.map { (calendar.progressDayKey(for: $0.date), $0) })
+    }
+
+    private var scanEntriesByDay: [String: ProgressScanEntry] {
+        Dictionary(
+            grouping: scanEntries,
+            by: { calendar.progressDayKey(for: $0.date) }
+        )
+        .compactMapValues { entries in
+            entries.max { lhs, rhs in
+                lhs.date < rhs.date
+            }
+        }
+    }
+
+    private var activeCount: Int {
+        switch mode {
+        case .dailyPhotos:
+            dailyPhotoEntries.filter { calendar.isDate($0.date, equalTo: visibleMonth, toGranularity: .month) }.count
+        case .scans:
+            scanEntries.filter { calendar.isDate($0.date, equalTo: visibleMonth, toGranularity: .month) }.count
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            header
+
+            modeSwitch
+
+            VStack(spacing: 12) {
+                monthControls
+
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(weekdaySymbols.indices, id: \.self) { index in
+                        Text(weekdaySymbols[index])
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textMuted)
+                            .frame(maxWidth: .infinity)
+                    }
+
+                    ForEach(Array(daySlots.enumerated()), id: \.offset) { _, slot in
+                        switch slot {
+                        case .empty:
+                            Color.clear
+                                .aspectRatio(1, contentMode: .fit)
+                        case .day(let date):
+                            calendarCell(for: date)
+                        }
+                    }
+                }
+            }
+            .padding(AIscendTheme.Spacing.medium)
+            .background(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(Color.white.opacity(0.96))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(Color.black.opacity(0.05), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.18), radius: 24, x: 0, y: 14)
+        }
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.medium) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Progress Calendar")
+                    .aiscendTextStyle(.sectionTitle)
+
+                Text(activeCount == 1 ? "1 entry this month" : "\(activeCount) entries this month")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+            }
+
+            Spacer(minLength: 0)
+
+            Button {
+                withAnimation(AIscendTheme.Motion.reveal) {
+                    mode = mode == .dailyPhotos ? .scans : .dailyPhotos
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Text(mode.toggleTitle)
+                    Image(systemName: "arrow.right")
+                }
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var modeSwitch: some View {
+        HStack(spacing: 6) {
+            ForEach(ProgressCalendarMode.allCases) { option in
+                Button {
+                    withAnimation(AIscendTheme.Motion.reveal) {
+                        mode = option
+                    }
+                } label: {
+                    Text(option.title)
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(mode == option ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textMuted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(mode == option ? AIscendTheme.Colors.surfaceInteractive : AIscendTheme.Colors.surfaceHighlight.opacity(0.54))
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(5)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color.black.opacity(0.20))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+        )
+    }
+
+    private var monthControls: some View {
+        HStack(spacing: AIscendTheme.Spacing.small) {
+            Button {
+                changeMonth(by: -1)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Color.black.opacity(0.86))
+                    .frame(width: 34, height: 34)
+            }
+            .buttonStyle(PressableScaleButtonStyle())
+            .accessibilityLabel("Previous month")
+
+            Spacer(minLength: 0)
+
+            Text(monthTitle)
+                .font(.system(size: 18, weight: .black, design: .rounded))
+                .foregroundStyle(Color.black.opacity(0.90))
+                .monospacedDigit()
+
+            Spacer(minLength: 0)
+
+            Button {
+                changeMonth(by: 1)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(Color.black.opacity(0.16))
+                    .frame(width: 34, height: 34)
+            }
+            .buttonStyle(PressableScaleButtonStyle())
+            .accessibilityLabel("Next month")
+        }
+    }
+
+    @ViewBuilder
+    private func calendarCell(for date: Date) -> some View {
+        let dayKey = calendar.progressDayKey(for: date)
+        let dayNumber = calendar.component(.day, from: date)
+
+        switch mode {
+        case .dailyPhotos:
+            if let entry = dailyPhotoEntriesByDay[dayKey] {
+                Button {
+                    onSelectDailyPhoto(entry)
+                } label: {
+                    ProgressCalendarPhotoDay(
+                        dayNumber: dayNumber,
+                        asset: entry.imageAsset,
+                        isSelected: selectedDailyPhotoIDs.contains(entry.id),
+                        isToday: calendar.isDateInToday(date)
+                    )
+                }
+                .buttonStyle(PressableScaleButtonStyle())
+                .accessibilityLabel("Daily photo for \(entry.dateLabel)")
+            } else {
+                ProgressCalendarPlainDay(
+                    dayNumber: dayNumber,
+                    isToday: calendar.isDateInToday(date)
+                )
+            }
+        case .scans:
+            if let entry = scanEntriesByDay[dayKey] {
+                Button {
+                    onSelectScan(entry)
+                } label: {
+                    ProgressCalendarScanDay(
+                        dayNumber: dayNumber,
+                        scoreLabel: entry.score.map { String(Int($0.rounded())) },
+                        isSelected: selectedScanIDs.contains(entry.id),
+                        isToday: calendar.isDateInToday(date)
+                    )
+                }
+                .buttonStyle(PressableScaleButtonStyle())
+                .accessibilityLabel("Scan from \(entry.dateLabel), score \(entry.scoreLabel)")
+            } else {
+                ProgressCalendarPlainDay(
+                    dayNumber: dayNumber,
+                    isToday: calendar.isDateInToday(date)
+                )
+            }
+        }
+    }
+
+    private func changeMonth(by value: Int) {
+        withAnimation(AIscendTheme.Motion.reveal) {
+            visibleMonth = calendar.date(byAdding: .month, value: value, to: visibleMonth) ?? visibleMonth
+        }
+    }
+}
+
+private enum ProgressCalendarDaySlot: Hashable {
+    case empty
+    case day(Date)
+}
+
+private struct ProgressCalendarPlainDay: View {
+    let dayNumber: Int
+    let isToday: Bool
+
+    var body: some View {
+        Text("\(dayNumber)")
+            .font(.system(size: 15, weight: isToday ? .black : .bold, design: .rounded))
+            .foregroundStyle(isToday ? Color.black : Color.black.opacity(0.68))
+            .frame(maxWidth: .infinity)
+            .aspectRatio(1, contentMode: .fit)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isToday ? Color.black.opacity(0.06) : Color.clear)
+            )
+    }
+}
+
+private struct ProgressCalendarPhotoDay: View {
+    let dayNumber: Int
+    let asset: ProgressImageAsset
+    let isSelected: Bool
+    let isToday: Bool
+
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.black.opacity(0.88))
+
+            if asset.hasImage {
+                AIscendCachedImage(localURL: asset.localURL, remoteURL: asset.remoteURL, maxPixelDimension: 240) {
+                    Color.black.opacity(0.88)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+            }
+
+            LinearGradient(
+                colors: [
+                    Color.clear,
+                    Color.black.opacity(0.58)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            Text("\(dayNumber)")
+                .font(.system(size: 10, weight: .black, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .background(Capsule(style: .continuous).fill(Color.black.opacity(0.54)))
+                .padding(4)
+        }
+        .frame(maxWidth: .infinity)
+        .aspectRatio(1, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(
+                    isSelected ? AIscendTheme.Colors.accentMint : isToday ? Color.black.opacity(0.36) : Color.clear,
+                    lineWidth: isSelected ? 2 : 1
+                )
+        )
+        .shadow(color: Color.black.opacity(isSelected ? 0.26 : 0.10), radius: isSelected ? 12 : 6, x: 0, y: 5)
+    }
+}
+
+private struct ProgressCalendarScanDay: View {
+    let dayNumber: Int
+    let scoreLabel: String?
+    let isSelected: Bool
+    let isToday: Bool
+
+    var body: some View {
+        VStack(spacing: 1) {
+            Text("\(dayNumber)")
+                .font(.system(size: 15, weight: .black, design: .rounded))
+                .foregroundStyle(.white)
+                .monospacedDigit()
+
+            if let scoreLabel {
+                Text(scoreLabel)
+                    .font(.system(size: 9, weight: .black, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .aspectRatio(1, contentMode: .fit)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.black.opacity(0.92))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .stroke(
+                    isSelected ? AIscendTheme.Colors.accentMint : isToday ? Color.black.opacity(0.32) : Color.black.opacity(0.08),
+                    lineWidth: isSelected ? 2 : 1
+                )
+        )
+        .shadow(color: Color.black.opacity(isSelected ? 0.30 : 0.14), radius: isSelected ? 12 : 7, x: 0, y: 5)
     }
 }
 
@@ -1210,17 +1638,15 @@ struct ProgressImageCard: View {
         }
         .aspectRatio(ScanPhotoLayout.portraitAspectRatio, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .stroke(
-                    isSelected
-                    ? AIscendTheme.Colors.accentMint.opacity(0.82)
-                    : isHighlighted
-                    ? AIscendTheme.Colors.accentGlow.opacity(0.42)
-                    : AIscendTheme.Colors.borderSubtle,
-                    lineWidth: isSelected ? 1.5 : 1
-                )
-        )
+        .overlay {
+            if isSelected || isHighlighted {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(
+                        isSelected ? AIscendTheme.Colors.accentMint.opacity(0.82) : AIscendTheme.Colors.accentGlow.opacity(0.42),
+                        lineWidth: isSelected ? 1.5 : 1
+                    )
+            }
+        }
         .background(
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(Color.clear)
@@ -2030,6 +2456,12 @@ private struct ProgressSkeletonTile: View {
 }
 
 private enum ProgressDateFormatter {
+    static let monthTitle: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMMM yyyy"
+        return formatter
+    }()
+
     static let shortDate: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "MMM d, yyyy"
@@ -2062,6 +2494,26 @@ private enum ProgressDateFormatter {
 
         let yearCount = max(1, calendar.dateComponents([.year], from: start, to: end).year ?? 1)
         return yearCount == 1 ? "1 year ago" : "\(yearCount) years ago"
+    }
+}
+
+private extension Calendar {
+    func progressStartOfMonth(for date: Date) -> Date {
+        let components = dateComponents([.year, .month], from: date)
+        return self.date(from: components) ?? startOfDay(for: date)
+    }
+
+    func progressLeadingBlankCount(for monthStart: Date) -> Int {
+        let weekday = component(.weekday, from: monthStart)
+        return (weekday + 5) % 7
+    }
+
+    func progressDayKey(for date: Date) -> String {
+        let components = dateComponents([.year, .month, .day], from: date)
+        let year = components.year ?? 0
+        let month = components.month ?? 0
+        let day = components.day ?? 0
+        return String(format: "%04d-%02d-%02d", year, month, day)
     }
 }
 

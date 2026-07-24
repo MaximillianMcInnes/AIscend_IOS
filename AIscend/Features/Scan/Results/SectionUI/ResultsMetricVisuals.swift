@@ -297,18 +297,11 @@ struct RatioPlacementCard: View {
                         targetLabel: "Ideal \(formatted(idealRange.lowerBound, decimals: 3))-\(formatted(idealRange.upperBound, decimals: 3))"
                     )
 
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                        HStack {
-                            miniMetric(title: "Mean", value: formatted(mean, decimals: 3))
-                            miniMetric(title: "SD", value: formatted(sd, decimals: 3))
-                        }
-
-                        BellCurveMini(
-                            percentile: percentile,
-                            typicalRange: typicalRange,
-                            label: "Placement P\(Int(clampedPercentile.rounded()))"
-                        )
-                    }
+                    BellCurveMini(
+                        percentile: percentile,
+                        typicalRange: typicalRange,
+                        label: "Placement P\(Int(clampedPercentile.rounded()))"
+                    )
                 }
             }
         }
@@ -345,20 +338,6 @@ struct RatioPlacementCard: View {
         .padding(.vertical, 6)
         .background(Capsule(style: .continuous).fill(status.tint.opacity(0.15)))
         .overlay(Capsule(style: .continuous).stroke(status.tint.opacity(0.30), lineWidth: 1))
-    }
-
-    private func miniMetric(title: String, value: String) -> some View {
-        HStack(spacing: 5) {
-            Text(title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
-            Text(value)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                .monospacedDigit()
-        }
-        .padding(.horizontal, AIscendTheme.Spacing.small)
-        .padding(.vertical, 7)
-        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.06)))
     }
 
     private func formatted(_ value: Double, decimals: Int) -> String {

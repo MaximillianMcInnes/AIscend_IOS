@@ -265,9 +265,5 @@ private struct GlowUpTimelineRow: View {
         }
         .frame(width: 54, height: 72)
         .clipShape(RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
     }
 }

@@ -16,6 +16,8 @@ import FirebaseAuth
 import FirebaseFirestore
 #endif
 
+
+
 @MainActor
 final class PremiumAccessManager: ObservableObject {
     static let shared = PremiumAccessManager()
@@ -32,6 +34,7 @@ final class PremiumAccessManager: ObservableObject {
     @Published private(set) var products: [Product] = []
     @Published private(set) var lastErrorMessage: String?
     @Published private(set) var isSyncing = false
+    @Published private(set) var isPurchasing = false
 
     private let productIDs: [String]
     private var entitlementListenerTask: Task<Void, Never>?
@@ -41,6 +44,7 @@ final class PremiumAccessManager: ObservableObject {
 
     private init() {
         productIDs = Self.configuredProductIDs
+        print("AIScend Premium product IDs configured:", productIDs.joined(separator: ", "))
     }
 
     deinit {
@@ -62,23 +66,44 @@ final class PremiumAccessManager: ObservableObject {
     }
 
     func purchase(productID: String) async -> Bool {
-        logPurchaseStage("purchase_started", productID: productID)
-
         let normalizedProductID = productID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedProductID.isEmpty else {
+
+        guard productIDs.contains(normalizedProductID) else {
+            lastErrorMessage = "Invalid Premium product ID: \(normalizedProductID)"
+            logPurchaseStage("purchase_failed_invalid_product_id", productID: normalizedProductID)
             return false
         }
+
+        guard !isPurchasing else {
+            lastErrorMessage = "A Premium purchase is already in progress."
+            logPurchaseStage("purchase_ignored_already_in_progress", productID: normalizedProductID)
+            return false
+        }
+
+        isPurchasing = true
+        lastErrorMessage = nil
+        defer { isPurchasing = false }
+
+        logPurchaseStage("purchase_started", productID: normalizedProductID)
 
         if products.isEmpty {
             await loadProducts()
         }
 
         guard let product = products.first(where: { $0.id == normalizedProductID }) else {
-            lastErrorMessage = "This Premium product is not available yet."
+            let loadedIDs = products.map(\.id).joined(separator: ", ")
+            lastErrorMessage = """
+            Apple did not return the Premium product "\(normalizedProductID)".
+            Loaded products: \(loadedIDs.isEmpty ? "none" : loadedIDs).
+            Expected: \(productIDs.joined(separator: ", ")).
+            Check App Store Connect, bundle ID, sandbox account, agreements/tax/banking, and StoreKit config.
+            """
+            logPurchaseStage("purchase_product_unavailable", productID: normalizedProductID)
             return false
         }
 
         do {
+            logPurchaseStage("apple_checkout_requested", productID: normalizedProductID)
             let result = try await product.purchase()
 
             switch result {
@@ -92,118 +117,117 @@ final class PremiumAccessManager: ObservableObject {
                     lastErrorMessage = "Purchase could not be verified by Apple. Please try again."
                     return false
                 }
+
             case .userCancelled:
                 logPurchaseStage("purchase_cancelled", productID: normalizedProductID)
                 lastErrorMessage = nil
                 return false
+
             case .pending:
                 logPurchaseStage("purchase_pending", productID: normalizedProductID)
                 lastErrorMessage = "Purchase pending approval. Premium will unlock once Apple approves it."
                 return false
+
             @unknown default:
+                logPurchaseStage("purchase_unknown_result", productID: normalizedProductID)
+                lastErrorMessage = "Apple returned an unknown purchase result. Please try again."
                 return false
             }
         } catch {
             lastErrorMessage = error.localizedDescription
-            logPurchaseStage("backend_verify_failed", productID: normalizedProductID, error: error)
+            logPurchaseStage("purchase_failed", productID: normalizedProductID, error: error)
             return false
         }
     }
 
     func restorePurchases() async -> Bool {
         do {
+            lastErrorMessage = nil
+            logPurchaseStage("restore_started")
             try await AppStore.sync()
+
             var backendPremium = false
             var backendPremiumTransaction: StoreKit.Transaction?
+            var sawActivePremiumEntitlement = false
 
             for await result in StoreKit.Transaction.currentEntitlements {
                 switch result {
                 case .verified(let transaction):
-                    guard isActivePremiumTransaction(transaction) else {
-                        continue
-                    }
+                    guard isActivePremiumTransaction(transaction) else { continue }
+
+                    sawActivePremiumEntitlement = true
 
                     do {
                         let verifiedPremium = try await verifyAppleTransactionWithBackend(
                             transaction: transaction,
                             signedTransactionInfo: result.jwsRepresentation
                         )
+
                         if verifiedPremium {
                             backendPremium = true
                             backendPremiumTransaction = backendPremiumTransaction ?? transaction
                         }
                     } catch {
+                        if Self.canDeferBackendVerification(for: error) {
+                            apply(entitlementSnapshot(from: transaction))
+                            AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: true)
+                            backendPremium = true
+                            backendPremiumTransaction = backendPremiumTransaction ?? transaction
+                            await transaction.finish()
+                            logPurchaseStage("backend_verify_deferred_until_sign_in", transaction: transaction)
+                            continue
+                        }
+
                         logPurchaseStage("backend_verify_failed", transaction: transaction, error: error)
                         lastErrorMessage = "Purchase received but premium could not be verified. Please try Restore Purchases or contact support."
                     }
+
                 case .unverified(_, let error):
                     logPurchaseStage("purchase_unverified", error: error)
                 }
             }
 
             if backendPremium {
-                logPurchaseStage("premium_state_refresh_started")
                 await refreshPremiumStateFromFirestore(backendPremiumTransaction: backendPremiumTransaction)
             } else {
                 await refreshPremiumStateFromFirestore()
             }
 
+            if sawActivePremiumEntitlement && !isPremium {
+                await refreshPremiumStateFromFirestore()
+            }
+
+            if !isPremium, !sawActivePremiumEntitlement {
+                lastErrorMessage = "No active Premium subscription was found for this Apple ID."
+                logPurchaseStage("restore_no_active_entitlement")
+            }
+
             return isPremium
         } catch {
             lastErrorMessage = error.localizedDescription
+            logPurchaseStage("restore_failed", error: error)
             return false
         }
     }
 
     func canStartScan() -> Bool {
-        if isPremium {
-            return true
-        }
-
-        guard let scansLeft else {
-            return true
-        }
-
-        return scansLeft > 0
+        isPremium
     }
 
     func recordFreeScanUsedIfNeeded() async {
-        guard !isPremium else {
-            return
-        }
-
-        guard let userID = syncedUserID, !userID.isEmpty else {
-            return
-        }
-
-        #if canImport(FirebaseFirestore)
-        do {
-            try await updateData(
-                [
-                    "scansLeft": FieldValue.increment(Int64(-1)),
-                    "premiumLastSyncedAt": FieldValue.serverTimestamp()
-                ],
-                on: Firestore.firestore().collection("Users").document(userID)
-            )
-            if let scansLeft {
-                self.scansLeft = max(scansLeft - 1, 0)
-            }
-        } catch {
-            lastErrorMessage = error.localizedDescription
-        }
-        #endif
+        guard !isPremium else { return }
+        scansLeft = 0
     }
 
     func openManageSubscriptions() {
-        guard let url = URL(string: "https://apps.apple.com/account/subscriptions") else {
-            return
-        }
-
+        guard let url = URL(string: "https://apps.apple.com/account/subscriptions") else { return }
         UIApplication.shared.open(url)
     }
 
     private func loadProducts() async {
         guard !productIDs.isEmpty else {
+            lastErrorMessage = "No Premium product IDs are configured in the app."
+            logPurchaseStage("products_load_skipped_no_product_ids")
             return
         }
 
@@ -214,16 +238,20 @@ final class PremiumAccessManager: ObservableObject {
                     let rhsIndex = productIDs.firstIndex(of: $1.id) ?? Int.max
                     return lhsIndex < rhsIndex
                 }
+
+            let loadedIDs = products.map(\.id).joined(separator: ", ")
+            print("AIScend loaded StoreKit products:", loadedIDs.isEmpty ? "none" : loadedIDs)
+
             lastErrorMessage = nil
+            logPurchaseStage("products_loaded", productID: loadedIDs)
         } catch {
             lastErrorMessage = error.localizedDescription
+            logPurchaseStage("products_load_failed", error: error)
         }
     }
 
     func processVerifiedTransactionUpdate(_ transaction: StoreKit.Transaction, signedTransactionInfo: String) async {
-        guard isActivePremiumTransaction(transaction) else {
-            return
-        }
+        guard isActivePremiumTransaction(transaction) else { return }
 
         logPurchaseStage("purchase_success_verified", transaction: transaction)
         _ = await verifyDeliverAndFinish(transaction, signedTransactionInfo: signedTransactionInfo)
@@ -283,7 +311,7 @@ final class PremiumAccessManager: ObservableObject {
         defer { isSyncing = false }
 
         if await loadFirestorePremiumState() {
-            if isPremium || backendPremiumTransaction == nil {
+            if isPremium {
                 AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: isPremium)
                 return
             }
@@ -298,6 +326,9 @@ final class PremiumAccessManager: ObservableObject {
         }
 
         let entitlement = await currentStoreKitEntitlement()
+        if entitlement.isPremium {
+            await verifyActiveStoreKitEntitlementWithBackendIfPossible()
+        }
         apply(entitlement)
         AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: entitlement.isPremium)
         await loadFirestoreCompatibilityFields()
@@ -308,17 +339,9 @@ final class PremiumAccessManager: ObservableObject {
         let now = Date()
 
         for await result in StoreKit.Transaction.currentEntitlements {
-            guard let transaction = try? checkVerified(result) else {
-                continue
-            }
-
-            guard productIDs.contains(transaction.productID) else {
-                continue
-            }
-
-            guard transaction.revocationDate == nil else {
-                continue
-            }
+            guard let transaction = try? checkVerified(result) else { continue }
+            guard productIDs.contains(transaction.productID) else { continue }
+            guard transaction.revocationDate == nil else { continue }
 
             if let expirationDate = transaction.expirationDate, expirationDate <= now {
                 continue
@@ -369,7 +392,6 @@ final class PremiumAccessManager: ObservableObject {
         }
 
         if backendVerifiedTransactionIDs.contains(transactionKey(transaction)) {
-            logPurchaseStage("premium_state_refresh_started", transaction: transaction)
             await refreshPremiumStateFromFirestore(backendPremiumTransaction: transaction)
             await transaction.finish()
             logPurchaseStage("transaction_finished", transaction: transaction)
@@ -381,27 +403,62 @@ final class PremiumAccessManager: ObservableObject {
                 transaction: transaction,
                 signedTransactionInfo: signedTransactionInfo
             )
+
             backendVerifiedTransactionIDs.insert(transactionKey(transaction))
-            logPurchaseStage("premium_state_refresh_started", transaction: transaction)
             await refreshPremiumStateFromFirestore(backendPremiumTransaction: transaction)
             await transaction.finish()
             logPurchaseStage("transaction_finished", transaction: transaction)
             return isPremium
         } catch {
+            if Self.canDeferBackendVerification(for: error) {
+                apply(entitlementSnapshot(from: transaction))
+                AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: true)
+                await transaction.finish()
+                logPurchaseStage("backend_verify_deferred_until_sign_in", transaction: transaction)
+                lastErrorMessage = nil
+                return true
+            }
+
             logPurchaseStage("backend_verify_failed", transaction: transaction, error: error)
             lastErrorMessage = "Purchase received but premium could not be verified. Please try Restore Purchases or contact support."
             return false
         }
     }
 
-    private func isActivePremiumTransaction(_ transaction: StoreKit.Transaction) -> Bool {
-        guard productIDs.contains(transaction.productID) else {
-            return false
-        }
+    private func verifyActiveStoreKitEntitlementWithBackendIfPossible() async {
+        guard syncedUserID != nil else { return }
 
-        guard transaction.revocationDate == nil else {
-            return false
+        for await result in StoreKit.Transaction.currentEntitlements {
+            guard case .verified(let transaction) = result,
+                  isActivePremiumTransaction(transaction),
+                  !backendVerifiedTransactionIDs.contains(transactionKey(transaction))
+            else {
+                continue
+            }
+
+            do {
+                _ = try await verifyAppleTransactionWithBackend(
+                    transaction: transaction,
+                    signedTransactionInfo: result.jwsRepresentation
+                )
+                backendVerifiedTransactionIDs.insert(transactionKey(transaction))
+                logPurchaseStage("backend_verify_success_after_sign_in", transaction: transaction)
+            } catch {
+                if Self.canDeferBackendVerification(for: error) {
+                    logPurchaseStage("backend_verify_still_deferred", transaction: transaction)
+                } else {
+                    logPurchaseStage("backend_verify_failed", transaction: transaction, error: error)
+                    lastErrorMessage = "Premium is active on this device, but account sync could not complete yet. Try Restore Purchases after signing in."
+                }
+            }
+
+            return
         }
+    }
+
+    private func isActivePremiumTransaction(_ transaction: StoreKit.Transaction) -> Bool {
+        guard productIDs.contains(transaction.productID) else { return false }
+        guard transaction.revocationDate == nil else { return false }
 
         if let expirationDate = transaction.expirationDate, expirationDate <= Date() {
             return false
@@ -424,6 +481,19 @@ final class PremiumAccessManager: ObservableObject {
 
     private func transactionKey(_ transaction: StoreKit.Transaction) -> String {
         String(transaction.id)
+    }
+
+    private static func canDeferBackendVerification(for error: Error) -> Bool {
+        guard let accessError = error as? PremiumAccessError else {
+            return false
+        }
+
+        switch accessError {
+        case .missingAuthenticatedUser:
+            return true
+        default:
+            return false
+        }
     }
 
     private func logPurchaseStage(_ stage: String, productID: String? = nil, transaction: StoreKit.Transaction? = nil, error: Error? = nil) {
@@ -466,15 +536,11 @@ final class PremiumAccessManager: ObservableObject {
     }
 
     private func startListeningForTransactionsIfNeeded() {
-        guard entitlementListenerTask == nil else {
-            return
-        }
+        guard entitlementListenerTask == nil else { return }
 
         entitlementListenerTask = Task.detached { [weak self] in
             for await result in StoreKit.Transaction.updates {
-                guard let self else {
-                    return
-                }
+                guard let self else { return }
 
                 switch result {
                 case .verified(let transaction):
@@ -509,31 +575,29 @@ final class PremiumAccessManager: ObservableObject {
     }
 
     private static var configuredProductIDs: [String] {
+        let defaults = [
+            StoreProductID.monthly.rawValue,
+            StoreProductID.yearly.rawValue
+        ]
+
         let configured = stringValue(for: "AISCEND_PREMIUM_PRODUCT_IDS")?
             .split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
 
         if let configured, !configured.isEmpty {
-            return Array(Set(configured + defaultProductIDs))
+            return Array(Set(configured + defaults)).sorted()
         }
 
         let monthly = stringValue(for: "AISCEND_PREMIUM_MONTHLY_PRODUCT_ID") ?? StoreProductID.monthly.rawValue
         let yearly = stringValue(for: "AISCEND_PREMIUM_YEARLY_PRODUCT_ID") ?? StoreProductID.yearly.rawValue
-        return Array(Set([monthly, yearly] + defaultProductIDs))
-    }
 
-    private static var defaultProductIDs: [String] {
-        [
-            StoreProductID.monthly.rawValue,
-            StoreProductID.yearly.rawValue
-        ]
+        return Array(Set([monthly, yearly] + defaults)).sorted()
     }
 
     private static func stringValue(for key: String) -> String? {
         if let environmentValue = ProcessInfo.processInfo.environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !environmentValue.isEmpty
-        {
+           !environmentValue.isEmpty {
             return environmentValue
         }
 
@@ -546,7 +610,8 @@ final class PremiumAccessManager: ObservableObject {
     }
 
     private static var verifyAppleSubscriptionURL: URL? {
-        guard let value = stringValue(for: "AISCEND_VERIFY_APPLE_SUBSCRIPTION_URL") ?? stringValue(for: "VERIFY_APPLE_SUBSCRIPTION_URL") else {
+        guard let value = stringValue(for: "AISCEND_VERIFY_APPLE_SUBSCRIPTION_URL")
+            ?? stringValue(for: "VERIFY_APPLE_SUBSCRIPTION_URL") else {
             return nil
         }
 
@@ -586,19 +651,19 @@ private enum PremiumAccessError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .missingVerifyAppleSubscriptionURL:
-            "Missing AISCEND_VERIFY_APPLE_SUBSCRIPTION_URL."
+            return "Missing AISCEND_VERIFY_APPLE_SUBSCRIPTION_URL."
         case .missingAuthenticatedUser:
-            "No authenticated Firebase user is available."
+            return "No authenticated Firebase user is available."
         case .missingFirebaseIDToken:
-            "Firebase did not return an ID token."
+            return "Firebase did not return an ID token."
         case .firebaseAuthUnavailable:
-            "FirebaseAuth is not available in this build."
+            return "FirebaseAuth is not available in this build."
         case .invalidBackendResponse:
-            "The subscription backend returned an invalid response."
+            return "The subscription backend returned an invalid response."
         case .backendRejected(let statusCode):
-            "The subscription backend rejected the transaction with HTTP \(statusCode)."
+            return "The subscription backend rejected the transaction with HTTP \(statusCode)."
         case .backendDidNotGrantPremium:
-            "The subscription backend did not grant premium."
+            return "The subscription backend did not grant premium."
         }
     }
 }
@@ -637,6 +702,7 @@ private extension PremiumAccessManager {
                 Firestore.firestore().collection("Users").document(userID),
                 source: .server
             )
+
             let data = snapshot.data() ?? [:]
 
             scansLeft = Self.intValue(for: ["scansLeft", "ScansLeft"], in: data)
@@ -646,14 +712,17 @@ private extension PremiumAccessManager {
             let normalizedPlan = plan?.lowercased()
             let premiumUntil = Self.dateValue(for: ["premiumUntil", "premiumExpiresAt", "subscriptionExpiresAt", "expiresAt", "expirationDate"], in: data)
             let lifetimePremium = Self.boolValue(for: ["lifetimePremium"], in: data) ?? false
+
             let resolvedPremium = PremiumAccessResolver.hasPremium(
                 subscription: plan,
                 premiumUntil: premiumUntil,
                 lifetimePremium: lifetimePremium
             )
+
             let serverPremium = resolvedPremium
                 || (Self.boolValue(for: ["isPremium", "premium", "paid", "hasPremium"], in: data)
                     ?? ["paid", "premium", "pro", "active", "trialing"].contains(normalizedPlan ?? ""))
+
             let status: AIScendSubscriptionStatus
 
             if serverPremium {

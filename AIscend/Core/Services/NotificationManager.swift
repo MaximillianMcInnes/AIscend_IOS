@@ -71,6 +71,7 @@ enum AIScendNotificationCategory: String, CaseIterable, Identifiable, Codable, S
     case dailyPhoto
     case scanProgress
     case comebackReminder
+    case protocolTracking
 
     var id: String { rawValue }
 
@@ -88,6 +89,8 @@ enum AIScendNotificationCategory: String, CaseIterable, Identifiable, Codable, S
             "Scan progress reminders"
         case .comebackReminder:
             "Comeback reminders"
+        case .protocolTracking:
+            "Protocol tracking"
         }
     }
 
@@ -131,6 +134,46 @@ struct AIScendNotificationContext: Hashable, Sendable {
     var missedYesterday: Bool
     var inactiveDayCount: Int
     var oftenCompletesAtNight: Bool
+    var openProtocolActionCount: Int
+    var primaryProtocolActionTitle: String?
+    var followedStackTitles: [String]
+    var hasCompletedProtocolChecklistToday: Bool
+
+    init(
+        currentStreak: Int,
+        hasCompletedTodayRoutine: Bool,
+        hasLoggedWaterToday: Bool,
+        hasTakenDailyPhoto: Bool,
+        daysSinceLastScan: Int?,
+        bestOverallScore: Int?,
+        latestOverallScore: Int?,
+        routineCompletionRate: Double,
+        userGoal: String?,
+        missedYesterday: Bool,
+        inactiveDayCount: Int,
+        oftenCompletesAtNight: Bool,
+        openProtocolActionCount: Int = 0,
+        primaryProtocolActionTitle: String? = nil,
+        followedStackTitles: [String] = [],
+        hasCompletedProtocolChecklistToday: Bool = false
+    ) {
+        self.currentStreak = currentStreak
+        self.hasCompletedTodayRoutine = hasCompletedTodayRoutine
+        self.hasLoggedWaterToday = hasLoggedWaterToday
+        self.hasTakenDailyPhoto = hasTakenDailyPhoto
+        self.daysSinceLastScan = daysSinceLastScan
+        self.bestOverallScore = bestOverallScore
+        self.latestOverallScore = latestOverallScore
+        self.routineCompletionRate = routineCompletionRate
+        self.userGoal = userGoal
+        self.missedYesterday = missedYesterday
+        self.inactiveDayCount = inactiveDayCount
+        self.oftenCompletesAtNight = oftenCompletesAtNight
+        self.openProtocolActionCount = openProtocolActionCount
+        self.primaryProtocolActionTitle = primaryProtocolActionTitle
+        self.followedStackTitles = followedStackTitles
+        self.hasCompletedProtocolChecklistToday = hasCompletedProtocolChecklistToday
+    }
 
     static let empty = AIScendNotificationContext(
         currentStreak: 0,
@@ -161,6 +204,7 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
     var dailyPhotoRemindersEnabled: Bool
     var scanProgressRemindersEnabled: Bool
     var comebackRemindersEnabled: Bool
+    var protocolTrackingRemindersEnabled: Bool
     var preferredReminderHour: Int
     var preferredReminderMinute: Int
     var maxNotificationsPerDay: Int
@@ -178,6 +222,7 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
         case dailyPhotoRemindersEnabled
         case scanProgressRemindersEnabled
         case comebackRemindersEnabled
+        case protocolTrackingRemindersEnabled
         case preferredReminderHour
         case preferredReminderMinute
         case maxNotificationsPerDay
@@ -203,6 +248,7 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
         dailyPhotoRemindersEnabled: Bool = true,
         scanProgressRemindersEnabled: Bool = true,
         comebackRemindersEnabled: Bool = true,
+        protocolTrackingRemindersEnabled: Bool = true,
         preferredReminderHour: Int = 20,
         preferredReminderMinute: Int = 30,
         maxNotificationsPerDay: Int = 2,
@@ -219,6 +265,7 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
         self.dailyPhotoRemindersEnabled = dailyPhotoRemindersEnabled
         self.scanProgressRemindersEnabled = scanProgressRemindersEnabled
         self.comebackRemindersEnabled = comebackRemindersEnabled
+        self.protocolTrackingRemindersEnabled = protocolTrackingRemindersEnabled
         self.preferredReminderHour = min(max(preferredReminderHour, 0), 23)
         self.preferredReminderMinute = min(max(preferredReminderMinute, 0), 59)
         self.maxNotificationsPerDay = min(max(maxNotificationsPerDay, 1), 4)
@@ -244,6 +291,7 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
         dailyPhotoRemindersEnabled = try container.decodeIfPresent(Bool.self, forKey: .dailyPhotoRemindersEnabled) ?? true
         scanProgressRemindersEnabled = try container.decodeIfPresent(Bool.self, forKey: .scanProgressRemindersEnabled) ?? true
         comebackRemindersEnabled = try container.decodeIfPresent(Bool.self, forKey: .comebackRemindersEnabled) ?? true
+        protocolTrackingRemindersEnabled = try container.decodeIfPresent(Bool.self, forKey: .protocolTrackingRemindersEnabled) ?? true
         preferredReminderHour = try container.decodeIfPresent(Int.self, forKey: .preferredReminderHour)
             ?? container.decodeIfPresent(Int.self, forKey: .routineReminderHour)
             ?? 20
@@ -271,6 +319,7 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
         try container.encode(dailyPhotoRemindersEnabled, forKey: .dailyPhotoRemindersEnabled)
         try container.encode(scanProgressRemindersEnabled, forKey: .scanProgressRemindersEnabled)
         try container.encode(comebackRemindersEnabled, forKey: .comebackRemindersEnabled)
+        try container.encode(protocolTrackingRemindersEnabled, forKey: .protocolTrackingRemindersEnabled)
         try container.encode(preferredReminderHour, forKey: .preferredReminderHour)
         try container.encode(preferredReminderMinute, forKey: .preferredReminderMinute)
         try container.encode(maxNotificationsPerDay, forKey: .maxNotificationsPerDay)
@@ -310,6 +359,8 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
             return scanProgressRemindersEnabled
         case .comebackReminder:
             return comebackRemindersEnabled
+        case .protocolTracking:
+            return protocolTrackingRemindersEnabled
         }
     }
 
@@ -338,6 +389,8 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
             scanProgressRemindersEnabled = enabled
         case .comebackReminder:
             comebackRemindersEnabled = enabled
+        case .protocolTracking:
+            protocolTrackingRemindersEnabled = enabled
         }
     }
 
@@ -348,7 +401,8 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
             hydrationRemindersEnabled,
             dailyPhotoRemindersEnabled,
             scanProgressRemindersEnabled,
-            comebackRemindersEnabled
+            comebackRemindersEnabled,
+            protocolTrackingRemindersEnabled
         ]
         .filter { $0 }
         .count
@@ -445,6 +499,16 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         configureNotificationCategories()
     }
 
+    static var allAIScendNotificationIdentifiers: [String] {
+        AIScendNotificationCategory.allCases.map(\.identifier)
+            + AIScendReminderKind.allCases.map(\.legacyIdentifier)
+            + (1...7).map { "aiscend.voice.training.\($0)" }
+    }
+
+    func candidateCategoriesForTesting(context: AIScendNotificationContext) -> [AIScendNotificationCategory] {
+        smartCandidates(for: context).map(\.category)
+    }
+
     func refreshAuthorizationStatus() async {
         let settings = await currentSettings()
         authorizationState = map(settings.authorizationStatus)
@@ -497,6 +561,28 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
 
     func requestAuthorizationIfNeeded() async -> Bool {
         await requestPermission()
+    }
+
+    func configureVoiceTrainingReminders(_ schedule: VoiceReminderSchedule?) async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: (1...7).map { "aiscend.voice.training.\($0)" })
+        guard let schedule else { return true }
+        guard await requestPermission() else { return false }
+        for weekday in Set(schedule.weekdays).filter({ (1...7).contains($0) }) {
+            let content = UNMutableNotificationContent()
+            content.title = "Comfortable voice practice"
+            content.body = "A short, relaxed session is ready. Skip today if your voice feels sore or hoarse."
+            content.sound = .default
+            var components = DateComponents()
+            components.weekday = weekday
+            components.hour = min(max(schedule.hour, 0), 23)
+            components.minute = min(max(schedule.minute, 0), 59)
+            let request = UNNotificationRequest(identifier: "aiscend.voice.training.\(weekday)",
+                content: content, trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: true))
+            do { try await center.add(request) }
+            catch { return false }
+        }
+        return true
     }
 
     func scheduleDailyRoutineReminder(context: AIScendNotificationContext = .empty) async {
@@ -556,8 +642,7 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
     }
 
     func cancelAllAIscendNotifications() {
-        let identifiers = AIScendNotificationCategory.allCases.map(\.identifier) + AIScendReminderKind.allCases.map(\.legacyIdentifier)
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: identifiers)
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: Self.allAIScendNotificationIdentifiers)
         trackNotificationEvent("notification_cancelled")
     }
 
@@ -802,6 +887,20 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             )
         }
 
+        if context.openProtocolActionCount > 0 && !context.hasCompletedProtocolChecklistToday {
+            candidates.append(
+                AIScendSmartNotificationCandidate(
+                    category: .protocolTracking,
+                    priority: 70,
+                    hour: min(max(preferences.preferredReminderHour, 12), 20),
+                    minute: preferences.preferredReminderMinute,
+                    repeats: true,
+                    delayDays: 0,
+                    context: context
+                )
+            )
+        }
+
         if !context.hasLoggedWaterToday {
             candidates.append(
                 AIScendSmartNotificationCandidate(
@@ -876,6 +975,8 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             "streak_count": context.currentStreak,
             "days_since_last_scan": context.daysSinceLastScan ?? -1,
             "completion_status": context.hasCompletedTodayRoutine ? "completed" : "open",
+            "protocol_action_count": context.openProtocolActionCount,
+            "protocol_checklist_status": context.hasCompletedProtocolChecklistToday ? "completed" : "open",
             "scheduled_hour": hour
         ]
 
@@ -973,6 +1074,21 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
                 body: "Ready to see what changed?"
             )
 
+        case .protocolTracking:
+            let openCount = max(context.openProtocolActionCount, 1)
+            let title = context.followedStackTitles.first.map { "\($0) check-in." } ?? "Protocol tracker check-in."
+            if let primaryAction = context.primaryProtocolActionTitle {
+                return AIScendNotificationCopy(
+                    title: title,
+                    body: "\(primaryAction) is still open."
+                )
+            }
+
+            return AIScendNotificationCopy(
+                title: title,
+                body: "\(openCount) \(openCount == 1 ? "tracking action" : "tracking actions") still open today."
+            )
+
         case .comebackReminder:
             if tone == .playful {
                 return AIScendNotificationCopy(
@@ -1002,6 +1118,8 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             "scan_progress_notification_sent"
         case .comebackReminder:
             "comeback_notification_sent"
+        case .protocolTracking:
+            "protocol_tracking_notification_sent"
         }
     }
 
@@ -1072,6 +1190,12 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
 
         if let daysSinceLastScan = context.daysSinceLastScan {
             params["days_since_last_scan"] = daysSinceLastScan
+        }
+
+        if context.openProtocolActionCount > 0 {
+            params["protocol_action_count"] = context.openProtocolActionCount
+            params["protocol_primary_action"] = context.primaryProtocolActionTitle ?? ""
+            params["protocol_stack_count"] = context.followedStackTitles.count
         }
 
         AIScendPaywallAnalytics.track(name, params: params)

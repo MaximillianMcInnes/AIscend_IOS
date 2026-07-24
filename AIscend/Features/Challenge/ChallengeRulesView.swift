@@ -20,7 +20,7 @@ struct ChallengeRulesView: View {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
                 HStack {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                        Text("Challenge Rules")
+                        Text("Summer Challenge Rules")
                             .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
                         Text("\(Self.dateFormatter.string(from: challenge.startsAt)) - \(Self.dateFormatter.string(from: challenge.endsAt))")
                             .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)

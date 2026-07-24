@@ -24,6 +24,10 @@ import FirebaseCore
 import FirebaseFirestore
 #endif
 
+#if canImport(FirebaseAppCheck)
+import FirebaseAppCheck
+#endif
+
 #if canImport(GoogleSignIn)
 import GoogleSignIn
 #endif
@@ -289,6 +293,7 @@ final class AuthSessionStore {
         defer { isPerformingAuthAction = false }
 
         do {
+            try await deleteRatingsBackendData(firebaseUser: firebaseUser)
             await deleteKnownFirestoreData(userID: userID, email: email)
             try await delete(firebaseUser: firebaseUser)
             #if canImport(GoogleSignIn)
@@ -381,14 +386,22 @@ final class AuthSessionStore {
             }
 
             Task { @MainActor in
-                self.user = firebaseUser.map(SessionUser.init(firebaseUser:))
+                let sessionUser = firebaseUser.map(SessionUser.init(firebaseUser:))
+                self.user = sessionUser
                 self.phase = firebaseUser == nil ? .signedOut : .signedIn
                 AIScendPaywallAnalytics.setUserID(firebaseUser?.uid)
-                AnalyticsManager.setUserID(firebaseUser?.uid)
+                if let firebaseUID = firebaseUser?.uid {
+                    AnalyticsManager.identifyUser(firebaseUID: firebaseUID)
+                } else {
+                    AnalyticsManager.resetUser()
+                }
                 AIScendPaywallAnalytics.track(
                     "auth_state_changed",
                     params: ["signed_in": firebaseUser != nil]
                 )
+                if let sessionUser {
+                    await self.syncAuthenticatedUserDocument(sessionUser)
+                }
                 await EntitlementManager.shared.refreshEntitlementFromFirestore(userID: firebaseUser?.uid)
                 await RetentionAnalyticsManager.shared.mirrorSummaryToFirestore(userID: firebaseUser?.uid)
             }
@@ -514,9 +527,152 @@ final class AuthSessionStore {
             }
         }
     }
+
+    private func deleteRatingsBackendData(firebaseUser: User) async throws {
+        guard let baseURL = AIscendChatConfiguration.live.apiBaseURL else {
+            return
+        }
+        var base = baseURL.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines)
+        while base.hasSuffix("/") { base.removeLast() }
+        if base.hasSuffix("/api/face_scan") { base = String(base.dropLast("/face_scan".count)) }
+        if !base.hasSuffix("/api") { base += "/api" }
+        guard let url = URL(string: base + "/ratings/me") else {
+            throw NSError(domain: "AIscendRatingsDeletion", code: -1, userInfo: [NSLocalizedDescriptionKey: "The ratings deletion endpoint is invalid."])
+        }
+
+        let idToken = try await firebaseUser.getIDToken(forcingRefresh: true)
+        var request = URLRequest(url: url)
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(idToken)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        #if canImport(FirebaseAppCheck)
+        let appCheckToken = try await ratingsAppCheckToken()
+        request.setValue(appCheckToken, forHTTPHeaderField: "X-Firebase-AppCheck")
+        #endif
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard let httpResponse = response as? HTTPURLResponse, (200..<300).contains(httpResponse.statusCode) else {
+            throw NSError(domain: "AIscendRatingsDeletion", code: (response as? HTTPURLResponse)?.statusCode ?? -1, userInfo: [NSLocalizedDescriptionKey: "Ratings data could not be deleted from the backend."])
+        }
+    }
+
+    #if canImport(FirebaseAppCheck)
+    private func ratingsAppCheckToken() async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            AppCheck.appCheck().token(forcingRefresh: false) { token, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let token {
+                    continuation.resume(returning: token.token)
+                } else {
+                    continuation.resume(throwing: NSError(domain: "AIscendAppCheck", code: -1))
+                }
+            }
+        }
+    }
+    #endif
     #endif
 
     #if canImport(FirebaseFirestore)
+    private func syncAuthenticatedUserDocument(_ sessionUser: SessionUser) async {
+        guard sessionUser.id != "ui-test-user" else {
+            return
+        }
+
+        let firestore = Firestore.firestore()
+        let userReference = firestore.collection("Users").document(sessionUser.id)
+        let snapshot: DocumentSnapshot?
+
+        do {
+            snapshot = try await getDocument(userReference)
+        } catch {
+            #if DEBUG
+            print("AIScend user document lookup failed:", error.localizedDescription)
+            #endif
+            return
+        }
+
+        let preview = await bestVersionPreviewForCurrentDevice()
+
+        do {
+            if snapshot?.exists == true {
+                if let preview {
+                    try await updateData(
+                        [
+                            "bestVersionPreview": preview.userDocumentPayload,
+                            "bestVersionPreviewUpdatedAt": FieldValue.serverTimestamp(),
+                            "updatedAt": FieldValue.serverTimestamp()
+                        ],
+                        on: userReference
+                    )
+                    try? await PreauthImageUploadStore.markMigrated(
+                        deviceID: preview.deviceID,
+                        userID: sessionUser.id
+                    )
+                }
+                return
+            }
+
+            guard let email = sessionUser.email?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty else {
+                return
+            }
+
+            var createData: [String: Any] = [
+                "uid": sessionUser.id,
+                "ownerUid": sessionUser.id,
+                "email": email,
+                "email_lower": email.lowercased(),
+                "subscription": "Free",
+                "plan": "free",
+                "tier": "free",
+                "createdAt": FieldValue.serverTimestamp(),
+                "updatedAt": FieldValue.serverTimestamp()
+            ]
+
+            if let displayName = sessionUser.displayName.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
+                createData["displayName"] = displayName
+            }
+
+            if let photoURL = sessionUser.photoURL?.absoluteString.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty {
+                createData["photoURL"] = photoURL
+            }
+
+            if let preview {
+                createData["bestVersionPreview"] = preview.userDocumentPayload
+                createData["bestVersionPreviewUpdatedAt"] = FieldValue.serverTimestamp()
+            }
+
+            try await setData(createData, on: userReference, merge: false)
+
+            if let preview {
+                try? await PreauthImageUploadStore.markMigrated(
+                    deviceID: preview.deviceID,
+                    userID: sessionUser.id
+                )
+            }
+        } catch {
+            #if DEBUG
+            print("AIScend user document sync failed:", error.localizedDescription)
+            #endif
+        }
+    }
+
+    private func bestVersionPreviewForCurrentDevice() async -> PreauthBestVersionPreview? {
+        let deviceID = PreauthImageUploadStore.currentDeviceID()
+
+        if let cachedPreview = PreauthImageUploadStore.cachedPreview(deviceID: deviceID) {
+            return cachedPreview
+        }
+
+        do {
+            return try await PreauthImageUploadStore.remotePreview(deviceID: deviceID)
+        } catch {
+            #if DEBUG
+            print("AIScend preauth preview lookup failed:", error.localizedDescription)
+            #endif
+            return nil
+        }
+    }
+
     private func deleteKnownFirestoreData(userID: String, email: String?) async {
         let firestore = Firestore.firestore()
         let normalizedEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -569,6 +725,44 @@ final class AuthSessionStore {
 
         for reference in referencesByPath.values {
             try? await delete(reference)
+        }
+    }
+
+    private func getDocument(_ reference: DocumentReference) async throws -> DocumentSnapshot {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<DocumentSnapshot, Error>) in
+            reference.getDocument { snapshot, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let snapshot {
+                    continuation.resume(returning: snapshot)
+                } else {
+                    continuation.resume(throwing: NSError(domain: "AIscendFirestore", code: -1))
+                }
+            }
+        }
+    }
+
+    private func setData(_ data: [String: Any], on reference: DocumentReference, merge: Bool) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            reference.setData(data, merge: merge) { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: ())
+                }
+            }
+        }
+    }
+
+    private func updateData(_ data: [String: Any], on reference: DocumentReference) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            reference.updateData(data) { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: ())
+                }
+            }
         }
     }
 
@@ -740,5 +934,11 @@ private extension UIViewController {
         }
 
         return self
+    }
+}
+
+private extension String {
+    var nilIfEmpty: String? {
+        isEmpty ? nil : self
     }
 }

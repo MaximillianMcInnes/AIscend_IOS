@@ -17,12 +17,14 @@ struct PremiumResultTrait: Identifiable, Hashable {
 enum ScanResultsPremiumPageSupport {
     static func rows(from traits: [ScanTraitRowModel]) -> [PremiumResultTrait] {
         traits
-            .map { trait in
-                PremiumResultTrait(
+            .compactMap { trait in
+                let value = renderValue(trait.value)
+                guard !value.isEmpty else { return nil }
+                return PremiumResultTrait(
                     id: trait.id,
                     key: trait.id,
                     label: trait.label,
-                    value: renderValue(trait.value),
+                    value: value,
                     explanation: trait.explanation,
                     locked: trait.locked
                 )
@@ -45,6 +47,8 @@ enum ScanResultsPremiumPageSupport {
                 return normalizedKeywords.contains { searchable.contains($0) }
             }
             .compactMap { entry in
+                let value = renderValue(entry.value.displayString)
+                guard !value.isEmpty else { return nil }
                 let label = prettifyKey(entry.key)
                 let explanation = entry.value.objectValue?["description"]?.stringValue
                     ?? entry.value.objectValue?["why"]?.stringValue
@@ -55,7 +59,7 @@ enum ScanResultsPremiumPageSupport {
                     id: entry.key,
                     key: entry.key,
                     label: label,
-                    value: renderValue(entry.value.displayString),
+                    value: value,
                     explanation: explanation,
                     locked: false
                 )
@@ -72,7 +76,7 @@ enum ScanResultsPremiumPageSupport {
     static func renderValue(_ value: String?) -> String {
         let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let trimmed = trimmed, !trimmed.isEmpty else {
-            return "N/A"
+            return ""
         }
 
         return trimmed
@@ -230,6 +234,8 @@ struct ScanResultsFeatureIntroPanel: View {
 }
 
 struct ScanResultsTraitRowsPanel: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let title: String?
     let rows: [PremiumResultTrait]
     let isPaid: Bool
@@ -307,7 +313,7 @@ struct ScanResultsTraitRowsPanel: View {
     private var disclosureButton: some View {
         Button {
             AIscendHaptics.selection()
-            withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+            withAnimation(ResultsMotion.animation(ResultsMotion.standardSpring, reduceMotion: reduceMotion)) {
                 showsAllRows.toggle()
             }
         } label: {
