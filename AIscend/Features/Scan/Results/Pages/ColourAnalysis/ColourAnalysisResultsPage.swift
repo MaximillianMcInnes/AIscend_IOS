@@ -101,7 +101,8 @@ struct ColourAnalysisResultsPage: View {
                 measurementExplanation: "The backend samples relevant pixels from the scan image and classifies the resulting colour under the captured lighting.",
                 supported: true,
                 unsupportedReason: nil,
-                details: []
+                details: [],
+                technicalNumber: nil
             )
         }
     }

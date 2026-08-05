@@ -96,6 +96,21 @@ service firebase.storage {
       allow read, write: if false;
     }
 
+    // Ratings photo-manager assets use immutable metadata-stripped JPEGs.
+    // Other voters receive tokenized download URLs and cannot list this prefix.
+    match /ratings/{uid}/{filename} {
+      allow create: if isOwner(uid)
+                    && request.resource.contentType == 'image/jpeg'
+                    && request.resource.size > 0
+                    && request.resource.size <= 4 * 1024 * 1024
+                    && filename.matches('^[A-Za-z0-9-]+\\.jpg$')
+                    && request.resource.metadata.uid == uid
+                    && request.resource.metadata.photoId + '.jpg' == filename
+                    && request.resource.metadata.metadataStripped == 'true';
+      allow get, delete: if isOwner(uid);
+      allow update, list: if false;
+    }
+
     // Optional: avatar path
     match /users/{uid}/avatars/{filename} {
       allow create: if isOwner(uid)

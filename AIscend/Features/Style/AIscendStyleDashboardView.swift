@@ -8,19 +8,29 @@ import SwiftUI
 @MainActor
 struct AIscendStyleDashboardView: View {
     @StateObject private var viewModel: StyleRecommendationsViewModel
+    @StateObject private var favorites: StyleFavoritesStore
+    @State private var selectedColor: StyleColorSwatch?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let onStartScan: () -> Void
+    private let loadsOnAppear: Bool
 
     init(onStartScan: @escaping () -> Void = {}) {
         _viewModel = StateObject(wrappedValue: StyleRecommendationsViewModel())
+        _favorites = StateObject(wrappedValue: StyleFavoritesStore())
         self.onStartScan = onStartScan
+        self.loadsOnAppear = true
     }
 
     init(
         viewModel: StyleRecommendationsViewModel,
-        onStartScan: @escaping () -> Void = {}
+        favorites: StyleFavoritesStore? = nil,
+        onStartScan: @escaping () -> Void = {},
+        loadsOnAppear: Bool = true
     ) {
         _viewModel = StateObject(wrappedValue: viewModel)
+        _favorites = StateObject(wrappedValue: favorites ?? StyleFavoritesStore())
         self.onStartScan = onStartScan
+        self.loadsOnAppear = loadsOnAppear
     }
 
     var body: some View {
@@ -31,201 +41,152 @@ struct AIscendStyleDashboardView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                     AIscendLabCloseButton(label: "Close Style Profile")
-                    heroCard
-                    statusContent
+                    header
+                    stateContent
 
-                    if let phenotype = viewModel.phenotype,
-                       let recommendations = viewModel.recommendations {
-                        phenotypeCard(phenotype)
-                        paletteCard(recommendations)
-                        recommendationSection(
-                            eyebrow: "Colour strategy",
-                            title: "Best colours",
-                            subtitle: "High-confidence shades to repeat near the face.",
-                            symbol: "paintpalette.fill",
-                            recommendations: recommendations.bestColors
-                        )
-                        recommendationSection(
-                            eyebrow: "Use carefully",
-                            title: "Colours to avoid",
-                            subtitle: "These can still work, but usually need more deliberate balancing.",
-                            symbol: "circle.slash.fill",
-                            recommendations: recommendations.avoidColors
-                        )
-                        recommendationSection(
-                            eyebrow: "Wardrobe",
-                            title: "Clothing",
-                            subtitle: "Silhouette, contrast, and fabric choices informed by the scan.",
-                            symbol: "tshirt.fill",
-                            recommendations: recommendations.clothing
-                        )
-                        recommendationSection(
-                            eyebrow: "Grooming",
-                            title: "Hairstyles",
-                            subtitle: "Shape and texture guidance built around facial geometry.",
-                            symbol: "comb.fill",
-                            recommendations: recommendations.hairstyles
-                        )
-                        recommendationSection(
-                            eyebrow: "Grooming",
-                            title: "Facial hair",
-                            subtitle: "Optional ways to support the lower third without hiding it.",
-                            symbol: "mustache.fill",
-                            recommendations: recommendations.facialHair
-                        )
-                        recommendationSection(
-                            eyebrow: "Finishing",
-                            title: "Accessories",
-                            subtitle: "Frames, metals, and details that reinforce the palette.",
-                            symbol: "eyeglasses",
-                            recommendations: recommendations.accessories
-                        )
-                        recommendationSection(
-                            eyebrow: "Presentation",
-                            title: "Photography",
-                            subtitle: "Lighting and background choices for a cleaner visual read.",
-                            symbol: "camera.fill",
-                            recommendations: recommendations.photography
-                        )
+                    if let recommendations = viewModel.recommendations {
+                        recommendationContent(recommendations)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
                     }
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
                 .padding(.top, AIscendTheme.Spacing.large)
                 .padding(.bottom, AIscendTheme.Layout.floatingTabBarClearance)
             }
-            .refreshable {
-                viewModel.refreshManually()
-            }
+            .refreshable { recalculate() }
         }
         .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(for: StyleDashboardDestination.self) { destination in
+            if let recommendations = viewModel.recommendations {
+                StyleDashboardDestinationView(
+                    destination: destination,
+                    recommendations: recommendations,
+                    favorites: favorites,
+                    mappingDiagnostics: viewModel.mappingDiagnostics,
+                    latestScanDate: latestScanDate
+                )
+            }
+        }
+        .sheet(item: $selectedColor) { color in
+            StyleColourDetailSheet(
+                color: color,
+                isSaved: favorites.contains(color: color),
+                suitableNearFace: isSuitableNearFace(color),
+                onToggleSaved: { favorites.toggle(color: color) }
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
         .task {
-            await viewModel.load()
+            await favorites.load()
+            if loadsOnAppear {
+                await viewModel.load()
+            }
+            AnalyticsManager.logRaw(
+                "style_screen_opened",
+                parameters: ["state": analyticsState, "source_screen": "style"]
+            )
         }
         .onReceive(NotificationCenter.default.publisher(for: .aiscendScanCompleted)) { _ in
+            guard loadsOnAppear else { return }
             Task { await viewModel.load() }
         }
-        .onDisappear {
-            viewModel.cancel()
-        }
+        .onDisappear { viewModel.cancel() }
+        .animation(reduceMotion ? nil : AIscendTheme.Motion.soft, value: viewModel.state)
     }
 
-    private var heroCard: some View {
+    private var header: some View {
         DashboardGlassCard(tone: .hero) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
                 HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                         AIscendBadge(
-                            title: "Based on your latest scan",
-                            symbol: "checkmark.seal.fill",
+                            title: viewModel.recommendations == nil ? "Style analysis" : "Based on your completed scan",
+                            symbol: "paintpalette.fill",
                             style: .accent
                         )
-
-                        Text("Your Style")
+                        Text("Your Colour Profile")
                             .font(.system(size: 34, weight: .bold))
                             .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
-                        Text(viewModel.recommendations?.summary ?? "A personal palette, wardrobe, grooming, and presentation profile generated from your latest completed scan.")
-                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                        if let recommendations = viewModel.recommendations {
+                            Text(recommendations.season.primary)
+                                .font(.system(size: 25, weight: .bold))
+                                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                            HStack(spacing: 6) {
+                                Image(systemName: "checkmark.seal.fill")
+                                Text("\(Int((recommendations.season.confidence * 100).rounded()))% match")
+                            }
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(AIscendTheme.Colors.accentMint)
+                        } else {
+                            Text("A simpler home for your palette, outfits and personal style guidance.")
+                                .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                        }
                     }
-
                     Spacer(minLength: 0)
-                    AIscendIconOrb(symbol: "sparkles.rectangle.stack.fill", accent: .dawn, size: 62)
+                    AIscendIconOrb(symbol: "swatchpalette.fill", accent: .dawn, size: 58)
                 }
 
                 HStack(spacing: AIscendTheme.Spacing.small) {
-                    AIscendBadge(
-                        title: latestScanDate,
-                        symbol: "calendar",
-                        style: .neutral
-                    )
-
-                    Spacer(minLength: 0)
-
-                    Button(action: viewModel.refreshManually) {
-                        Label("Refresh", systemImage: "arrow.clockwise")
+                    AIscendBadge(title: latestScanDate, symbol: "calendar", style: .neutral)
+                    Spacer(minLength: 4)
+                    Button(action: recalculate) {
+                        Label("Recalculate", systemImage: "arrow.clockwise")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                            .padding(.horizontal, 13)
-                            .frame(height: 38)
+                            .padding(.horizontal, 12)
+                            .frame(height: 40)
                             .background(Capsule().fill(AIscendTheme.Colors.surfaceHighlight))
-                            .overlay(Capsule().stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .disabled(viewModel.isRefreshing || viewModel.latestScan == nil)
                     .opacity(viewModel.isRefreshing ? 0.55 : 1)
-                    .accessibilityLabel("Refresh style recommendations")
+                    .accessibilityLabel("Refresh or recalculate colour profile")
                 }
             }
         }
     }
 
     @ViewBuilder
-    private var statusContent: some View {
-        if viewModel.state == .loading && viewModel.recommendations == nil {
+    private var stateContent: some View {
+        switch viewModel.state {
+        case .idle where viewModel.recommendations == nil,
+             .loading where viewModel.recommendations == nil:
             AIscendLabStatusCard(
-                title: "Loading your style profile",
-                detail: "Checking the local cache, latest completed scan, and cloud profile.",
+                title: "Loading your colour profile",
+                detail: "Checking your latest completed face scan and saved recommendation.",
                 symbol: "arrow.triangle.2.circlepath",
                 accent: .sky,
                 isLoading: true
             )
-        } else if viewModel.state == .generating && viewModel.recommendations == nil {
+        case .generating where viewModel.recommendations == nil:
             AIscendLabStatusCard(
-                title: "Generating recommendations",
-                detail: "Translating colouring and facial geometry into structured guidance.",
+                title: "Calculating your palette",
+                detail: "Matching your undertone, depth, saturation and contrast with the clothing-colour catalogue.",
                 symbol: "sparkles",
                 accent: .dawn,
                 isLoading: true
             )
-        } else if viewModel.state == .empty {
-            DashboardGlassCard(tone: .premium) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                    AIscendIconOrb(symbol: "viewfinder", accent: .mint, size: 50)
-                    Text("Complete a facial scan to generate your personalised style profile.")
-                        .aiscendTextStyle(.sectionTitle)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("Only a successfully completed scan updates this page. Failed or cancelled scans leave your previous profile untouched.")
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Button(action: onStartScan) {
-                        Label("Start face scan", systemImage: "camera.viewfinder")
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(Color.white)
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 50)
-                            .background(
-                                RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                                    .fill(AIscendTheme.Colors.accentPrimary)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Opens the existing facial scan flow")
-                }
-            }
-        } else if viewModel.state == .error {
-            AIscendLabStatusCard(
-                title: "Style profile unavailable",
-                detail: viewModel.errorMessage ?? "The latest scan data could not be translated into recommendations.",
-                symbol: "exclamationmark.triangle.fill",
-                accent: .dawn
-            )
-        } else {
+        case .empty:
+            emptyState
+        case .error:
+            failureState
+        case .outdated:
+            outdatedState
+        default:
             if viewModel.isShowingCachedData {
                 AIscendLabStatusCard(
-                    title: "Showing saved recommendations",
-                    detail: "Your cached profile is ready while AIScend refreshes the cloud copy.",
+                    title: "Showing your saved profile",
+                    detail: "Your profile is ready while cloud sync completes.",
                     symbol: "internaldrive.fill",
                     accent: .mint,
                     isLoading: true
                 )
             }
-
-            if let errorMessage = viewModel.errorMessage {
+            if let message = viewModel.errorMessage {
                 AIscendLabStatusCard(
-                    title: "Cloud refresh paused",
-                    detail: errorMessage,
+                    title: "Cloud sync paused",
+                    detail: message,
                     symbol: "icloud.slash.fill",
                     accent: .dawn
                 )
@@ -233,206 +194,149 @@ struct AIscendStyleDashboardView: View {
         }
     }
 
-    private func phenotypeCard(_ phenotype: UserPhenotype) -> some View {
-        DashboardGlassCard(tone: .standard) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                AIscendSectionHeader(
-                    eyebrow: "Phenotype summary",
-                    title: phenotype.hasStyleSignals ? "Your scan signals" : "Partial scan signals",
-                    subtitle: phenotype.hasStyleSignals
-                        ? "Only attributes present in the latest backend result are shown."
-                        : "Available signals are used; missing fields do not block recommendations."
-                )
-
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 142), spacing: AIscendTheme.Spacing.small)],
-                    spacing: AIscendTheme.Spacing.small
-                ) {
-                    ForEach(phenotypeSignals(phenotype), id: \.label) { signal in
-                        StyleSignalTile(label: signal.label, value: signal.value, symbol: signal.symbol)
-                    }
-                }
-            }
-        }
-    }
-
-    private func paletteCard(_ recommendations: StyleRecommendations) -> some View {
+    private var emptyState: some View {
         DashboardGlassCard(tone: .premium) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                AIscendSectionHeader(
-                    eyebrow: "Colour palette",
-                    title: "Wear these near the face",
-                    subtitle: "A compact palette generated from the colouring signals in the latest scan."
-                )
+                AIscendIconOrb(symbol: "viewfinder", accent: .mint, size: 52)
+                Text("Complete or select a face scan")
+                    .aiscendTextStyle(.sectionTitle)
+                Text("Your colour profile is created only from a completed scan. Open the existing scan flow to capture one or choose a completed result.")
+                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                Button(action: onStartScan) {
+                    Label("Complete or select a scan", systemImage: "camera.viewfinder")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .primary))
+                .accessibilityHint("Opens the existing AIscend face scan flow")
+            }
+        }
+    }
 
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 92), spacing: AIscendTheme.Spacing.small)],
-                    spacing: AIscendTheme.Spacing.medium
-                ) {
-                    ForEach(recommendations.paletteSwatches) { swatch in
-                        StyleSwatchView(swatch: swatch)
+    private var failureState: some View {
+        DashboardGlassCard(tone: .standard) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                AIscendIconOrb(symbol: "exclamationmark.triangle.fill", accent: .dawn, size: 50)
+                Text("Recommendation generation failed").aiscendTextStyle(.sectionTitle)
+                Text(viewModel.errorMessage ?? "We could not generate a colour profile from the completed scan.")
+                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                Button(action: recalculate) {
+                    Label("Try again", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .primary))
+                Button(action: onStartScan) {
+                    Label("Choose another scan", systemImage: "photo.on.rectangle")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .secondary))
+            }
+        }
+    }
+
+    private var outdatedState: some View {
+        AIscendLabStatusCard(
+            title: "A newer scan is available",
+            detail: "The profile below belongs to an earlier scan. Recalculate to update every colour and outfit formula from your newest result.",
+            symbol: "clock.badge.exclamationmark.fill",
+            accent: .dawn
+        )
+    }
+
+    @ViewBuilder
+    private func recommendationContent(_ recommendations: StyleRecommendations) -> some View {
+        StylePaletteSnapshot(
+            recommendations: recommendations,
+            onSelect: select
+        )
+
+        if !recommendations.explanation.warnings.isEmpty {
+            NavigationLink(value: StyleDashboardDestination.profile) {
+                StyleDashboardNotice(
+                    title: "Profile note",
+                    detail: "Some scan signals need context. Review the details in your profile.",
+                    symbol: "exclamationmark.triangle.fill"
+                )
+            }
+            .buttonStyle(.plain)
+        }
+
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            AIscendSectionHeader(
+                eyebrow: "Your style",
+                title: "Explore",
+                subtitle: "Open one area at a time."
+            )
+
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: AIscendTheme.Spacing.small),
+                    GridItem(.flexible(), spacing: AIscendTheme.Spacing.small)
+                ],
+                spacing: AIscendTheme.Spacing.small
+            ) {
+                ForEach(StyleDashboardDestination.allCases) { destination in
+                    NavigationLink(value: destination) {
+                        StyleDashboardSectionCard(
+                            destination: destination,
+                            count: destination.itemCount(
+                                recommendations: recommendations,
+                                savedColors: favorites.colors.count,
+                                savedFormulas: favorites.formulas.count
+                            )
+                        )
                     }
+                    .buttonStyle(.plain)
                 }
             }
         }
     }
 
-    private func recommendationSection(
-        eyebrow: String,
-        title: String,
-        subtitle: String,
-        symbol: String,
-        recommendations: [StyleRecommendationItem]
-    ) -> some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                AIscendIconOrb(symbol: symbol, accent: .sky, size: 42)
-                AIscendSectionHeader(eyebrow: eyebrow, title: title, subtitle: subtitle)
-            }
+    private func select(_ color: StyleColorSwatch) {
+        selectedColor = color
+        AnalyticsManager.logRaw(
+            "colour_selected",
+            parameters: ["colour_id": color.id, "role": color.roles.first ?? "palette"]
+        )
+    }
 
-            LazyVStack(spacing: AIscendTheme.Spacing.small) {
-                ForEach(recommendations) { recommendation in
-                    StyleRecommendationCard(recommendation: recommendation)
-                }
-            }
-        }
+    private func recalculate() {
+        guard viewModel.latestScan != nil else { return }
+        AnalyticsManager.logRaw(
+            "style_recalculated",
+            parameters: ["was_outdated": viewModel.isOutdated]
+        )
+        viewModel.refreshManually()
+    }
+
+    private func isSuitableNearFace(_ color: StyleColorSwatch) -> Bool {
+        viewModel.recommendations?.palette.bestColors.contains { $0.id == color.id } == true
+            && viewModel.recommendations?.palette.colorsToLimit.contains { $0.id == color.id } != true
     }
 
     private var latestScanDate: String {
-        guard let date = viewModel.latestScan?.savedAt ?? viewModel.phenotype?.createdAt else {
-            return "Awaiting scan"
+        guard let date = viewModel.latestScan?.savedAt
+            ?? viewModel.recommendations?.metadata.generatedAt
+            ?? viewModel.phenotype?.createdAt
+        else {
+            return "No completed scan"
         }
-        return Self.scanDateFormatter.string(from: date)
+        return "Latest scan \(Self.dateFormatter.string(from: date))"
     }
 
-    private func phenotypeSignals(_ phenotype: UserPhenotype) -> [(label: String, value: String, symbol: String)] {
-        [
-            ("Season", phenotype.seasonalPalette, "leaf.fill"),
-            ("Undertone", phenotype.undertone, "paintpalette.fill"),
-            ("Contrast", phenotype.contrastLevel, "circle.lefthalf.filled"),
-            ("Saturation", phenotype.saturationLevel, "slider.horizontal.3"),
-            ("Face shape", phenotype.faceShape, "hexagon.fill"),
-            ("Skin tone", phenotype.skinTone, "circle.fill"),
-            ("Eyes", phenotype.eyeColor, "eye.fill"),
-            ("Hair", phenotype.hairColor, "comb.fill"),
-            ("Jaw", phenotype.jawDefinition, "triangle.bottomhalf.filled"),
-            ("Cheekbones", phenotype.cheekboneProminence, "diamond.fill")
-        ].compactMap { label, value, symbol in
-            guard let value, !value.isEmpty else { return nil }
-            return (label, value, symbol)
+    private var analyticsState: String {
+        switch viewModel.state {
+        case .idle: "idle"
+        case .loading: "loading"
+        case .showingCache: "cached"
+        case .generating: "generating"
+        case .outdated: "outdated"
+        case .ready: "available"
+        case .empty: "no_scan"
+        case .error: "failed"
         }
     }
 
-    private static let scanDateFormatter: DateFormatter = {
+    private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .none
         return formatter
     }()
-}
-
-private struct StyleSignalTile: View {
-    let label: String
-    let value: String
-    let symbol: String
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.small) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                .frame(width: 28, height: 28)
-                .background(Circle().fill(AIscendTheme.Colors.surfaceHighlight))
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                Text(value)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                    .lineLimit(2)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-        .padding(AIscendTheme.Spacing.small)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.56))
-        )
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct StyleSwatchView: View {
-    let swatch: StyleColorSwatch
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .fill(Color(hex: swatch.hex))
-                .frame(height: 74)
-                .overlay(
-                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                        .stroke(Color.white.opacity(0.20), lineWidth: 1)
-                )
-
-            Text(swatch.name)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                .lineLimit(2)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Colour swatch, \(swatch.name)")
-    }
-}
-
-private struct StyleRecommendationCard: View {
-    let recommendation: StyleRecommendationItem
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.small) {
-                Text(recommendation.title)
-                    .aiscendTextStyle(.cardTitle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                Text(recommendation.priority.label)
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(priorityColor)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(priorityColor.opacity(0.12)))
-                    .overlay(Capsule().stroke(priorityColor.opacity(0.24), lineWidth: 1))
-            }
-
-            Text(recommendation.explanation)
-                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let attribute = recommendation.relevantAttribute,
-               !attribute.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Label(attribute, systemImage: "scope")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-                    .lineLimit(2)
-            }
-        }
-        .padding(AIscendTheme.Spacing.mediumLarge)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceMuted.opacity(0.76))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                .stroke(priorityColor.opacity(0.18), lineWidth: 1)
-        )
-        .accessibilityElement(children: .combine)
-    }
-
-    private var priorityColor: Color {
-        switch recommendation.priority {
-        case .high: AIscendTheme.Colors.accentMint
-        case .medium: AIscendTheme.Colors.accentGlow
-        case .low: AIscendTheme.Colors.textMuted
-        }
-    }
 }

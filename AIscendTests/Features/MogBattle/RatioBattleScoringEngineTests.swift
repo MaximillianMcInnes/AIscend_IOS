@@ -215,6 +215,19 @@ struct RatioBattleScoringEngineTests {
         #expect(mismatch.winner == .inconclusive)
     }
 
+    @Test func emptyBackendUnitIsADimensionlessRatio() {
+        let result = score(
+            a: measurement(value: 1.82, unit: "", points: 8),
+            b: measurement(value: 1.74, unit: " ", points: 5)
+        )
+
+        #expect(RatioScoringUnit.normalize("") == .ratio)
+        #expect(RatioScoringUnit.normalize(" ") == .ratio)
+        #expect(result.winner == .personA)
+        #expect(result.methodUsed == .backendPoints)
+        #expect(result.countsTowardTotal)
+    }
+
     @Test func perUnitTieTolerancesAreCentralizedAndApplied() {
         let tolerances = RatioComparisonTolerances(
             points: 0.1,

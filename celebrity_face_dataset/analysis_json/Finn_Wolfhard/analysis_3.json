@@ -1,0 +1,36 @@
+{
+    "ratios": {
+        "canthal_tilt": -0.04384120207070594,
+        "cheekbone_prominence": 1.4735435605213925,
+        "chin_length": 1.8633536825415171,
+        "chin_width": 0.5353531729669907,
+        "eye_spacing": 0.5201901028243161,
+        "eyebrow_setness": 0.13979792620471848,
+        "eyebrow_tilt_deg": -91.44881737441688,
+        "FWHR_": 2.1137621936222417,
+        "jaw_slope": 24.805320739746094,
+        "jaw_width": "ideal",
+        "lip_ratio": 1.3327,
+        "nose_length_ratio": 0.6336,
+        "nose_width": 0.5985078802511127,
+        "philtrum_chin_ratio": 2.267321222023573
+    },
+    "features": {},
+    "scores": {},
+    "classifications": {},
+    "errors": {
+        "cheekbone_setness": {
+            "type": "TypeError",
+            "message": "'numpy.ndarray' object is not callable"
+        },
+        "facial_thirds": {
+            "type": "KeyError",
+            "message": "'ratios'"
+        }
+    },
+    "front_profile": {
+        "eyes": {},
+        "face": {},
+        "lips": {}
+    }
+}

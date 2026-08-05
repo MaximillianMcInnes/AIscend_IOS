@@ -3,8 +3,25 @@ import Foundation
 enum VoiceProgressAnalytics {
     static func filtered(_ sessions: [VoiceSession], by filter: VoiceProgressTimeFilter, now: Date = .now) -> [VoiceSession] {
         let ordered = sessions.sorted { $0.createdAt < $1.createdAt }
-        guard let days = filter.days, let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: now) else { return ordered }
-        return ordered.filter { $0.createdAt >= cutoff }
+        guard let dateRange = dateRange(for: filter, now: now) else {
+            return ordered
+        }
+        return ordered.filter { dateRange.contains($0.createdAt) }
+    }
+
+    static func dateRange(
+        for filter: VoiceProgressTimeFilter,
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> ClosedRange<Date>? {
+        guard let days = filter.days,
+              days > 0,
+              let firstDate = calendar.date(byAdding: .day, value: -(days - 1), to: now)
+        else {
+            return nil
+        }
+
+        return calendar.startOfDay(for: firstDate)...now
     }
 
     static func points(_ sessions: [VoiceSession], metric: VoiceProgressMetric, rollingWindow: VoiceRollingWindow) -> [VoiceProgressPoint] {

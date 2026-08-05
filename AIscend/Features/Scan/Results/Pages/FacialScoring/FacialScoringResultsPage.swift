@@ -38,7 +38,7 @@ struct FacialScoringResultsPage: View {
     var body: some View {
         ZStack {
             ResultsFullscreenShell(
-                title: "Facial Scoring",
+                title: "The 4 Pillars",
                 subtitle: "Calculated from landmark geometry and measured facial proportions.",
                 step: step,
                 total: total,
@@ -48,29 +48,27 @@ struct FacialScoringResultsPage: View {
                 },
                 content: {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xLarge) {
-                        ScoringHero(score: presentation.overallScore, animate: appeared)
+                        ScoringHero(
+                            score: presentation.overallScore,
+                            confidence: presentation.overallConfidence,
+                            valid: presentation.overallValid,
+                            animate: appeared
+                        )
                             .resultsCardEntrance(index: 0)
 
-                        if !presentation.coreScores.isEmpty {
-                            CoreScoringGrid(
-                                metrics: presentation.coreScores,
-                                animate: appeared,
-                                namespace: scoreNamespace,
-                                selectedScore: selectedScore,
-                                onSelect: openScore
-                            )
-                            .resultsCardEntrance(index: 1)
+                        if !presentation.qualityWarnings.isEmpty {
+                            ScanQualitySummary(warnings: presentation.qualityWarnings)
+                                .resultsCardEntrance(index: 1)
                         }
 
-                        if !presentation.dimorphismMetrics.isEmpty {
-                            DimorphismBreakdown(metrics: presentation.dimorphismMetrics, animate: appeared)
-                                .resultsCardEntrance(index: 2)
-                        }
-
-                        if !presentation.harmonySummary.isEmpty {
-                            HarmonySummary(items: presentation.harmonySummary)
-                                .resultsCardEntrance(index: 3)
-                        }
+                        CoreScoringGrid(
+                            metrics: presentation.coreScores,
+                            animate: appeared,
+                            namespace: scoreNamespace,
+                            selectedScore: selectedScore,
+                            onSelect: openScore
+                        )
+                        .resultsCardEntrance(index: 2)
 
                         if !presentation.ratioRankings.isEmpty {
                             RatioContributionPreview(
@@ -84,7 +82,7 @@ struct FacialScoringResultsPage: View {
                                     showsRatioAnalysis = true
                                 }
                             )
-                            .resultsCardEntrance(index: 4)
+                            .resultsCardEntrance(index: 3)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -223,49 +221,124 @@ struct FacialScoringResultsPage: View {
                     .onTapGesture(perform: closeScore)
                     .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                    HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(metric.title)
-                                .font(.system(size: 28, weight: .black, design: .rounded))
-                                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                            Text("Computational landmark score")
-                                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(metric.title)
+                                    .font(.system(size: 28, weight: .black, design: .rounded))
+                                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                                Text("Landmark category")
+                                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                            }
+
+                            Spacer()
+
+                            Button(action: closeScore) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 14, weight: .bold))
+                                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                                    .frame(width: 44, height: 44)
+                                    .background(Color.white.opacity(0.10), in: Circle())
+                            }
+                            .accessibilityLabel("Close score details")
                         }
 
-                        Spacer()
+                        if metric.isAvailable {
+                            AnimatedMetricRing(
+                                score: metric.score,
+                                diameter: 148,
+                                lineWidth: 12,
+                                tint: metric.band?.tint ?? AIscendTheme.Colors.accentPrimary,
+                                animate: true
+                            )
+                            .frame(maxWidth: .infinity)
 
-                        Button(action: closeScore) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                                .frame(width: 38, height: 38)
-                                .background(Color.white.opacity(0.10), in: Circle())
+                            HStack(spacing: AIscendTheme.Spacing.small) {
+                                if let band = metric.band {
+                                    ScoringBandBadge(band: band)
+                                }
+                                ConfidenceBadge(confidence: metric.confidence)
+                            }
+                            .frame(maxWidth: .infinity)
+                        } else {
+                            VStack(spacing: AIscendTheme.Spacing.small) {
+                                let isInvalid = metric.hasResult && !metric.valid
+                                Image(systemName: isInvalid ? "exclamationmark.triangle.fill" : "minus.circle.fill")
+                                    .font(.system(size: 34, weight: .semibold))
+                                    .foregroundStyle(isInvalid ? AIscendTheme.Colors.accentAmber : AIscendTheme.Colors.textMuted)
+                                Text(isInvalid ? "Unable to calculate" : "Not available")
+                                    .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
+                                Text(isInvalid
+                                     ? "Retake the scan facing directly forward in even lighting."
+                                     : "This saved scan does not include a category score.")
+                                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .accessibilityElement(children: .combine)
                         }
-                        .accessibilityLabel("Close score details")
+
+                        Text(metric.explanation)
+                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        if let profile = metric.formattedProfile, metric.id == "dimorphism" {
+                            Label("Profile: \(profile)", systemImage: "person.crop.circle")
+                                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .background(Color.white.opacity(0.07), in: Capsule(style: .continuous))
+                                .accessibilityLabel("Dimorphism comparison profile \(profile)")
+                        }
+
+                        ForEach(metric.warnings, id: \.self) { warning in
+                            AnalysisWarningBanner(message: warning)
+                        }
+
+                        if !metric.metrics.isEmpty {
+                            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                                SectionHeading(
+                                    title: metric.id == "symmetry" ? "Symmetry breakdown" : "Measurement breakdown",
+                                    subtitle: "Scores indicate how each supported measurement contributed to this category."
+                                )
+
+                                ForEach(metric.metrics) { item in
+                                    LandmarkMetricScoreRow(metric: item, animate: appeared)
+                                    if item.id != metric.metrics.last?.id {
+                                        Divider().overlay(Color.white.opacity(0.08))
+                                    }
+                                }
+                            }
+                            .padding(AIscendTheme.Spacing.medium)
+                            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        } else if metric.isLegacy {
+                            AnalysisWarningBanner(
+                                message: "Detailed measurements are available on newer scans.",
+                                level: .info
+                            )
+                        }
+
+                        if metric.isProvisional {
+                            AnalysisWarningBanner(
+                                message: "This category uses an early calibration model and may be refined as more data becomes available.",
+                                level: .info
+                            )
+                        }
+
+                        if metric.confidenceLabel == ConfidenceBand.low.rawValue {
+                            Text("For a more reliable result, retake the photo facing directly forward in even lighting.")
+                                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        Text("The analysis suggests how landmark geometry and proportions align with this scoring system. It is not a diagnosis or an absolute judgment.")
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-
-                    AnimatedMetricRing(
-                        score: metric.score,
-                        diameter: 158,
-                        lineWidth: 13,
-                        tint: metric.band.tint,
-                        animate: true
-                    )
-                    .frame(maxWidth: .infinity)
-
-                    ScoringBandBadge(band: metric.band)
-
-                    Text(metric.explanation)
-                        .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text("This score is calculated from landmark geometry and proportions. It is separate from descriptive feature observations.")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .padding(AIscendTheme.Spacing.large)
                 }
-                .padding(AIscendTheme.Spacing.large)
-                .frame(maxWidth: min(geometry.size.width - 32, 430))
+                .frame(maxWidth: min(geometry.size.width - 32, 460), maxHeight: min(geometry.size.height - 48, 720))
                 .background(
                     RoundedRectangle(cornerRadius: 30, style: .continuous)
                         .fill(AIscendTheme.Colors.appBackground)
@@ -273,7 +346,7 @@ struct FacialScoringResultsPage: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 30, style: .continuous)
-                        .stroke(metric.band.tint.opacity(0.46), lineWidth: 1)
+                        .stroke((metric.band?.tint ?? AIscendTheme.Colors.textMuted).opacity(0.46), lineWidth: 1)
                 )
                 .matchedGeometryEffect(id: "landmark-score-\(metric.id)", in: scoreNamespace, isSource: true)
                 .accessibilityElement(children: .contain)
@@ -284,6 +357,8 @@ struct FacialScoringResultsPage: View {
 
 private struct ScoringHero: View {
     let score: Double?
+    let confidence: Double?
+    let valid: Bool
     let animate: Bool
 
     var body: some View {
@@ -307,15 +382,38 @@ private struct ScoringHero: View {
                 .frame(maxWidth: .infinity)
 
                 if let score {
-                    ScoringBandBadge(band: .band(for: score))
-                        .frame(maxWidth: .infinity)
+                    HStack(spacing: AIscendTheme.Spacing.small) {
+                        ScoringBandBadge(band: .band(for: score))
+                        ConfidenceBadge(confidence: confidence)
+                    }
+                    .frame(maxWidth: .infinity)
                 } else {
-                    Text("The backend did not return an overall landmark score for this scan.")
+                    Text(valid
+                         ? "An overall score is not available for this scan."
+                         : "The overall landmark score could not be calculated.")
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
+    }
+}
+
+private struct ScanQualitySummary: View {
+    let warnings: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            SectionHeading(
+                title: "Scan quality",
+                subtitle: "Capture conditions that may have affected this result."
+            )
+
+            ForEach(warnings, id: \.self) { warning in
+                AnalysisWarningBanner(message: warning)
+            }
+        }
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -366,40 +464,6 @@ private struct DimorphismBreakdown: View {
                 VStack(spacing: AIscendTheme.Spacing.medium) {
                     ForEach(Array(metrics.enumerated()), id: \.element.id) { index, metric in
                         DimorphismMetricBar(metric: metric, animate: animate, delay: Double(index) * 0.045)
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct HarmonySummary: View {
-    let items: [HarmonySummaryItem]
-    private let columns = [GridItem(.adaptive(minimum: 132), spacing: AIscendTheme.Spacing.small)]
-
-    var body: some View {
-        ResultsAuroraPanel(intensity: .standard, cornerRadius: 30) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                SectionHeading(
-                    title: "Harmony calculation summary",
-                    subtitle: "How the ratio-ranking calculation was configured for this scan."
-                )
-
-                LazyVGrid(columns: columns, spacing: AIscendTheme.Spacing.small) {
-                    ForEach(items) { item in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(item.title)
-                                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text(item.value)
-                                .aiscendTextStyle(.metricCompact, color: AIscendTheme.Colors.textPrimary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 74, alignment: .topLeading)
-                        .padding(AIscendTheme.Spacing.small)
-                        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel("\(item.accessibilityExplanation), \(item.value)")
                     }
                 }
             }

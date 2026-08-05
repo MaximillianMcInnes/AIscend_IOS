@@ -25,7 +25,7 @@ struct SideProfileResultsPage: View {
     var body: some View {
         ResultsFullscreenShell(
             title: "Side Profile",
-            subtitle: "Profile line, jaw relationship, nose, and brow ridge",
+            subtitle: "Profile harmony and nose structure",
             step: step,
             total: total,
             topRight: { ScanResultsAccessPill(isPaid: isPaid, onUpgrade: onUpgrade) },
@@ -34,7 +34,7 @@ struct SideProfileResultsPage: View {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                 ResultsAnimatedPageHero(
                     title: "Profile analysis",
-                    copy: "Profile values depend on capture angle, posture, and lens distance. Bite balance is a visual estimate, not a dental diagnosis.",
+                    copy: "Harmony measurements are paired with their profile interpretations. Results still depend on capture angle, posture, and lens distance.",
                     systemImage: "person.crop.square",
                     score: result?.scores.sideProfile
                 )

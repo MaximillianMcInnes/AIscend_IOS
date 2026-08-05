@@ -10,15 +10,21 @@ struct RatingsPreparedImage: Equatable, @unchecked Sendable {
 enum RatingsImagePipeline {
     static let minimumDimension: CGFloat = 480
     static let maximumDimension: CGFloat = 6_000
-    static let maximumUploadBytes = 8_000_000
+    static let maximumSourceBytes = 25_000_000
+    static let maximumUploadBytes = 3_500_000
+    static let uploadPixelDimension: CGFloat = 2_400
 
     static func prepare(data: Data) throws -> RatingsPreparedImage {
-        guard !data.isEmpty, data.count <= maximumUploadBytes else {
-            throw RatingsError.invalidImage("Choose an image smaller than 8 MB.")
+        guard !data.isEmpty, data.count <= maximumSourceBytes else {
+            throw RatingsError.invalidImage("Choose an image smaller than 25 MB.")
         }
         guard let source = UIImage(data: data), source.size.width > 0, source.size.height > 0 else {
             throw RatingsError.invalidImage("This image could not be read. Choose a JPEG, HEIC or PNG photograph.")
         }
+        return try prepare(image: source)
+    }
+
+    static func prepare(image source: UIImage) throws -> RatingsPreparedImage {
         let scale = source.scale
         let pixelSize = CGSize(width: source.size.width * scale, height: source.size.height * scale)
         guard min(pixelSize.width, pixelSize.height) >= minimumDimension else {
@@ -28,10 +34,15 @@ enum RatingsImagePipeline {
             throw RatingsError.invalidImage("This image is too large. Choose a photo no larger than 6,000 pixels per side.")
         }
         let normalised = normaliseOrientation(source)
-        guard let jpeg = normalised.jpegData(compressionQuality: 0.92), jpeg.count <= maximumUploadBytes else {
-            throw RatingsError.invalidImage("This image could not be prepared below the 8 MB upload limit.")
+        let resized = resizedForUpload(normalised)
+        guard let jpeg = compressedJPEG(from: resized) else {
+            throw RatingsError.invalidImage("This image could not be prepared below the upload limit.")
         }
-        return RatingsPreparedImage(image: normalised, jpegData: jpeg, pixelSize: pixelSize)
+        let finalSize = CGSize(
+            width: CGFloat(resized.cgImage?.width ?? Int(resized.size.width)),
+            height: CGFloat(resized.cgImage?.height ?? Int(resized.size.height))
+        )
+        return RatingsPreparedImage(image: resized, jpegData: jpeg, pixelSize: finalSize)
     }
 
     static func portraitCrop(image: UIImage, zoom: CGFloat, offset: CGSize) throws -> RatingsPreparedImage {
@@ -55,16 +66,39 @@ enum RatingsImagePipeline {
         ).integral
         guard let cropped = cgImage.cropping(to: rect) else { throw RatingsError.invalidImage("This image could not be cropped.") }
         let result = UIImage(cgImage: cropped, scale: 1, orientation: .up)
-        guard let jpeg = result.jpegData(compressionQuality: 0.9) else { throw RatingsError.invalidImage("This image could not be prepared.") }
+        guard let jpeg = compressedJPEG(from: result) else { throw RatingsError.invalidImage("This image could not be prepared.") }
         return RatingsPreparedImage(image: result, jpegData: jpeg, pixelSize: result.size)
     }
 
+    // Rendering into a fresh bitmap normalises orientation and intentionally drops EXIF/GPS metadata.
     private static func normaliseOrientation(_ image: UIImage) -> UIImage {
-        guard image.imageOrientation != .up else { return image }
         let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = true
-        return UIGraphicsImageRenderer(size: image.size, format: format).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: image.size))
+        let pixelSize = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale)
+        return UIGraphicsImageRenderer(size: pixelSize, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: pixelSize))
         }
+    }
+
+    private static func resizedForUpload(_ image: UIImage) -> UIImage {
+        let longest = max(image.size.width, image.size.height)
+        guard longest > uploadPixelDimension else { return image }
+        let ratio = uploadPixelDimension / longest
+        let size = CGSize(width: floor(image.size.width * ratio), height: floor(image.size.height * ratio))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+
+    private static func compressedJPEG(from image: UIImage) -> Data? {
+        for quality in stride(from: 0.88, through: 0.68, by: -0.05) {
+            if let data = image.jpegData(compressionQuality: quality), data.count <= maximumUploadBytes {
+                return data
+            }
+        }
+        return nil
     }
 }
 

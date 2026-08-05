@@ -38,6 +38,45 @@ struct RatioBattleIntegrationTests {
         #expect(otherUser.isEmpty)
     }
 
+    @Test func mogBattlesUseASeparateForwardCompatibleFirestoreShape() throws {
+        let battle = try fixtureBattle()
+        let createdAt = Date(timeIntervalSince1970: 1_780_572_082)
+        let record = archive(
+            id: "battle/backend-id",
+            result: battle,
+            date: createdAt,
+            personAName: "Alex",
+            personBName: "Blake"
+        )
+
+        var document = try MogBattlePersistenceSchema.documentData(
+            for: record,
+            ownerUID: "owner-123",
+            updatedAt: createdAt.addingTimeInterval(1)
+        )
+        document["futureField"] = ["newValue": 42]
+        document["ratio_battle_result"] = document.removeValue(forKey: "result")
+
+        let decoded = try #require(
+            MogBattlePersistenceSchema.record(
+                from: document,
+                documentID: "firestore-document-id"
+            )
+        )
+
+        #expect(MogBattlePersistenceSchema.collectionName == "MogBattles")
+        #expect(MogBattlePersistenceSchema.collectionName != ScanPersistenceSchema.collectionName)
+        #expect(document["ownerUid"] as? String == "owner-123")
+        #expect(document["recordType"] as? String == "mog-battle")
+        #expect(document["personAPhotoData"] == nil)
+        #expect(document["personBPhotoData"] == nil)
+        #expect(decoded.id == record.id)
+        #expect(decoded.createdAt == createdAt)
+        #expect(decoded.personAName == "Alex")
+        #expect(decoded.personBName == "Blake")
+        #expect(decoded.result == battle)
+    }
+
     @Test @MainActor func resultStoreCachesForNavigationAndUpsertsSameBattleID() async throws {
         let repository = InMemoryRatioBattleRepository()
         let store = RatioBattleResultStore(repository: repository)

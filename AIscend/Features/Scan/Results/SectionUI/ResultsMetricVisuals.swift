@@ -6,50 +6,394 @@
 import Foundation
 import SwiftUI
 
-struct BellCurveMini: View {
-    let percentile: Double
-    var typicalRange: ClosedRange<Double> = 35...65
-    var label: String? = nil
+enum MetricScale {
+    static func normalizedPosition(value: Double, domain: ClosedRange<Double>) -> Double {
+        guard value.isFinite,
+              domain.lowerBound.isFinite,
+              domain.upperBound.isFinite,
+              domain.upperBound > domain.lowerBound else {
+            return 0.5
+        }
 
-    private var clampedPercentile: Double {
-        min(max(percentile.isFinite ? percentile : 50, 0), 100)
+        let clamped = min(max(value, domain.lowerBound), domain.upperBound)
+        return (clamped - domain.lowerBound) / (domain.upperBound - domain.lowerBound)
+    }
+}
+
+enum MetricValueFormatter {
+    static func number(_ value: Double, decimals: Int = 2) -> String {
+        guard value.isFinite else { return "—" }
+        return String(format: "%.\(decimals)f", value)
     }
 
-    private var clampedTypicalRange: ClosedRange<Double> {
-        let lower = min(max(typicalRange.lowerBound, 0), 100)
-        let upper = min(max(typicalRange.upperBound, lower), 100)
+    static func range(_ range: ClosedRange<Double>, decimals: Int = 2) -> String {
+        "\(number(range.lowerBound, decimals: decimals))–\(number(range.upperBound, decimals: decimals))"
+    }
+
+    static func ordinal(_ value: Int) -> String {
+        let remainder100 = value % 100
+        let suffix: String
+        if 11...13 ~= remainder100 {
+            suffix = "th"
+        } else {
+            switch value % 10 {
+            case 1: suffix = "st"
+            case 2: suffix = "nd"
+            case 3: suffix = "rd"
+            default: suffix = "th"
+            }
+        }
+        return "\(value)\(suffix)"
+    }
+}
+
+struct MetricDetailCard<Content: View>: View {
+    let title: String?
+    let systemImage: String?
+    private let content: Content
+
+    init(
+        title: String? = nil,
+        systemImage: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            if let title {
+                HStack(spacing: AIscendTheme.Spacing.xSmall) {
+                    if let systemImage {
+                        Image(systemName: systemImage)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    }
+
+                    Text(title)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                }
+            }
+
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(AIscendTheme.Spacing.mediumLarge)
+        .background(cardBackground)
+        .clipShape(cardShape)
+        .overlay(cardShape.stroke(Color.white.opacity(0.10), lineWidth: 1))
+        .shadow(color: Color.black.opacity(0.16), radius: 14, x: 0, y: 8)
+    }
+
+    private var cardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 24, style: .continuous)
+    }
+
+    private var cardBackground: some View {
+        LinearGradient(
+            colors: [
+                Color.white.opacity(0.055),
+                Color(hex: "11101B").opacity(0.96)
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+}
+
+struct MetricStatusBadge: View {
+    let title: String
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(tint)
+                .frame(width: 7, height: 7)
+
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 7)
+        .background(Capsule(style: .continuous).fill(tint.opacity(0.14)))
+        .overlay(Capsule(style: .continuous).stroke(tint.opacity(0.30), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct MetricSummaryCard: View {
+    let metricTitle: String
+    let userValue: Double
+    let reference: MetricRatioReference
+
+    private var status: (title: String, tint: Color, supportingText: String) {
+        let idealRange = MetricValueFormatter.range(reference.placement.idealRange)
+
+        if reference.placement.idealRange.contains(userValue) {
+            return (
+                "Ideal",
+                AIscendTheme.Colors.success,
+                "Within the ideal range of \(idealRange)"
+            )
+        }
+
+        if reference.placement.warningRanges.contains(where: { $0.contains(userValue) }) {
+            return (
+                "Near ideal",
+                AIscendTheme.Colors.warning,
+                "Near the ideal range of \(idealRange)"
+            )
+        }
+
+        return (
+            "Outside range",
+            Color(hex: "FF6B7A"),
+            "Outside the ideal range of \(idealRange)"
+        )
+    }
+
+    private var percentile: Int {
+        Int(reference.percentile(for: userValue).rounded())
+    }
+
+    var body: some View {
+        MetricDetailCard {
+            Text(metricTitle.uppercased())
+                .font(.system(size: 12, weight: .semibold))
+                .tracking(0.7)
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.medium) {
+                    valueText
+                    Spacer(minLength: AIscendTheme.Spacing.small)
+                    MetricStatusBadge(title: status.title, tint: status.tint)
+                }
+
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                    valueText
+                    MetricStatusBadge(title: status.title, tint: status.tint)
+                }
+            }
+
+            Text(status.supportingText)
+                .font(.system(size: 15))
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text("\(MetricValueFormatter.ordinal(percentile)) percentile")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            "\(metricTitle), \(MetricValueFormatter.number(userValue)), \(status.title), "
+                + "\(status.supportingText), percentile \(percentile)"
+        )
+    }
+
+    private var valueText: some View {
+        Text(MetricValueFormatter.number(userValue))
+            .font(.system(size: 38, weight: .bold, design: .rounded))
+            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            .monospacedDigit()
+    }
+}
+
+struct MetricPlacementBar: View {
+    let value: Double
+    let domain: ClosedRange<Double>
+    let idealRange: ClosedRange<Double>
+    var warningRanges: [ClosedRange<Double>] = []
+
+    private var safeDomain: ClosedRange<Double> {
+        domain.upperBound > domain.lowerBound ? domain : 0...1
+    }
+
+    private var clampedValue: Double {
+        min(max(value.isFinite ? value : safeDomain.lowerBound, safeDomain.lowerBound), safeDomain.upperBound)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            GeometryReader { geometry in
+                let width = max(geometry.size.width, 1)
+                let markerLabelHalfWidth: CGFloat = 31
+                let rawMarkerX = width * CGFloat(MetricScale.normalizedPosition(value: clampedValue, domain: safeDomain))
+                let markerX = min(max(rawMarkerX, markerLabelHalfWidth), max(width - markerLabelHalfWidth, markerLabelHalfWidth))
+
+                ZStack(alignment: .topLeading) {
+                    ZStack(alignment: .leading) {
+                        Capsule(style: .continuous)
+                            .fill(Color(hex: "5E253B").opacity(0.82))
+
+                        ForEach(warningRanges.indices, id: \.self) { index in
+                            zone(
+                                range: warningRanges[index],
+                                width: width,
+                                color: AIscendTheme.Colors.warning.opacity(0.82)
+                            )
+                        }
+
+                        zone(
+                            range: idealRange,
+                            width: width,
+                            color: AIscendTheme.Colors.success.opacity(0.88)
+                        )
+                    }
+                    .frame(height: 14)
+                    .clipShape(Capsule(style: .continuous))
+                    .position(x: width / 2, y: 52)
+
+                    Text(MetricValueFormatter.number(clampedValue))
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .monospacedDigit()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color(hex: "21172E").opacity(0.98))
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.40), lineWidth: 1)
+                        )
+                        .position(x: markerX, y: 14)
+
+                    RoundedRectangle(cornerRadius: 999, style: .continuous)
+                        .fill(AIscendTheme.Colors.textPrimary)
+                        .frame(width: 2, height: 24)
+                        .position(x: markerX, y: 43)
+                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.40), radius: 5)
+                }
+            }
+            .frame(height: 62)
+
+            HStack {
+                Text("Low")
+                Spacer()
+                Text("Ideal")
+                    .foregroundStyle(AIscendTheme.Colors.success)
+                Spacer()
+                Text("High")
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(AIscendTheme.Colors.textMuted)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.small) {
+                    valueLabel
+                    Spacer(minLength: AIscendTheme.Spacing.small)
+                    idealLabel
+                }
+
+                VStack(alignment: .leading, spacing: 5) {
+                    valueLabel
+                    idealLabel
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Placement range")
+        .accessibilityValue(
+            "Your value \(MetricValueFormatter.number(clampedValue)). "
+                + "Ideal range \(MetricValueFormatter.range(idealRange))."
+        )
+    }
+
+    private var valueLabel: some View {
+        Text("Your value: \(MetricValueFormatter.number(clampedValue))")
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(AIscendTheme.Colors.textSecondary)
+            .monospacedDigit()
+    }
+
+    private var idealLabel: some View {
+        Text("Ideal range: \(MetricValueFormatter.range(idealRange))")
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(AIscendTheme.Colors.textSecondary)
+            .monospacedDigit()
+    }
+
+    private func zone(range: ClosedRange<Double>, width: CGFloat, color: Color) -> some View {
+        let lower = min(max(range.lowerBound, safeDomain.lowerBound), safeDomain.upperBound)
+        let upper = min(max(range.upperBound, lower), safeDomain.upperBound)
+        let start = width * CGFloat(MetricScale.normalizedPosition(value: lower, domain: safeDomain))
+        let end = width * CGFloat(MetricScale.normalizedPosition(value: upper, domain: safeDomain))
+
+        return Capsule(style: .continuous)
+            .fill(color)
+            .frame(width: max(end - start, 3), height: 14)
+            .offset(x: start)
+    }
+}
+
+struct MetricPlacementCard: View {
+    let userValue: Double
+    let reference: MetricRatioReference
+
+    var body: some View {
+        MetricDetailCard(title: "Placement", systemImage: "scope") {
+            MetricPlacementBar(
+                value: userValue,
+                domain: reference.placement.domain,
+                idealRange: reference.placement.idealRange,
+                warningRanges: reference.placement.warningRanges
+            )
+        }
+    }
+}
+
+struct MetricDistributionChart: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let userValue: Double
+    let reference: MetricRatioReference
+
+    private var percentile: Double {
+        min(max(reference.percentile(for: userValue), 0), 100)
+    }
+
+    private var idealPercentileRange: ClosedRange<Double> {
+        let source = reference.idealPercentileRange
+        let lower = min(max(source.lowerBound, 0), 100)
+        let upper = min(max(source.upperBound, lower), 100)
         return lower...upper
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             GeometryReader { geometry in
-                let size = geometry.size
-                let chartRect = CGRect(
-                    x: 12,
-                    y: 8,
-                    width: max(size.width - 24, 1),
-                    height: max(size.height - 16, 1)
+                let rect = CGRect(
+                    x: 10,
+                    y: 10,
+                    width: max(geometry.size.width - 20, 1),
+                    height: max(geometry.size.height - 20, 1)
                 )
-                let markerX = xPosition(for: clampedPercentile, in: chartRect)
-                let range = clampedTypicalRange
-                let rangeStart = xPosition(for: range.lowerBound, in: chartRect)
-                let rangeEnd = xPosition(for: range.upperBound, in: chartRect)
+                let markerX = xPosition(for: percentile, in: rect)
+                let rangeStart = xPosition(for: idealPercentileRange.lowerBound, in: rect)
+                let rangeEnd = xPosition(for: idealPercentileRange.upperBound, in: rect)
 
                 ZStack(alignment: .bottomLeading) {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.white.opacity(0.035))
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.black.opacity(0.16))
 
-                    RoundedRectangle(cornerRadius: 999, style: .continuous)
-                        .fill(AIscendTheme.Colors.accentCyan.opacity(0.12))
-                        .frame(width: max(rangeEnd - rangeStart, 4), height: chartRect.height * 0.54)
-                        .position(x: rangeStart + max(rangeEnd - rangeStart, 4) / 2, y: chartRect.midY + chartRect.height * 0.08)
+                    Rectangle()
+                        .fill(AIscendTheme.Colors.success.opacity(0.09))
+                        .frame(width: max(rangeEnd - rangeStart, 3), height: rect.height)
+                        .position(x: rangeStart + max(rangeEnd - rangeStart, 3) / 2, y: rect.midY)
 
-                    bellFill(in: chartRect)
+                    bellFill(in: rect)
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    AIscendTheme.Colors.accentGlow.opacity(0.16),
+                                    AIscendTheme.Colors.accentGlow.opacity(0.20),
                                     .clear
                                 ],
                                 startPoint: .top,
@@ -57,7 +401,7 @@ struct BellCurveMini: View {
                             )
                         )
 
-                    bellLine(in: chartRect)
+                    bellLine(in: rect)
                         .stroke(
                             LinearGradient(
                                 colors: [
@@ -68,29 +412,76 @@ struct BellCurveMini: View {
                                 startPoint: .leading,
                                 endPoint: .trailing
                             ),
-                            style: StrokeStyle(lineWidth: 2.4, lineCap: .round, lineJoin: .round)
+                            style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round)
                         )
-                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.42), radius: 8, x: 0, y: 0)
 
                     Rectangle()
                         .fill(AIscendTheme.Colors.textPrimary)
-                        .frame(width: 2, height: chartRect.height * 0.74)
-                        .position(x: markerX, y: chartRect.midY + chartRect.height * 0.04)
-                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.65), radius: 8, x: 0, y: 0)
+                        .frame(width: 2, height: rect.height * 0.78)
+                        .position(x: markerX, y: rect.midY + rect.height * 0.06)
+                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.48), radius: 6)
+
+                    Text("YOU")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .position(
+                            x: min(max(markerX, rect.minX + 18), rect.maxX - 18),
+                            y: rect.minY + 10
+                        )
                 }
             }
-            .frame(height: 92)
+            .frame(height: 142)
 
-            HStack {
-                Text(label ?? "Percentile \(Int(clampedPercentile.rounded()))")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                    statLabel("Mean", MetricValueFormatter.number(reference.curve.mean))
+                    statLabel("Standard deviation", MetricValueFormatter.number(reference.curve.standardDeviation))
+                    statLabel("Percentile", "\(Int(percentile.rounded()))")
+                    statLabel(
+                        "Ideal percentile range",
+                        "\(Int(idealPercentileRange.lowerBound.rounded()))–\(Int(idealPercentileRange.upperBound.rounded()))"
+                    )
+                }
+            } else {
+                Grid(alignment: .leading, horizontalSpacing: AIscendTheme.Spacing.large, verticalSpacing: AIscendTheme.Spacing.small) {
+                    GridRow {
+                        statLabel("Mean", MetricValueFormatter.number(reference.curve.mean))
+                        statLabel("Standard deviation", MetricValueFormatter.number(reference.curve.standardDeviation))
+                    }
 
-                Spacer()
-
-                Text("Typical \(Int(clampedTypicalRange.lowerBound))-\(Int(clampedTypicalRange.upperBound))")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    GridRow {
+                        statLabel("Percentile", "\(Int(percentile.rounded()))")
+                        statLabel(
+                            "Ideal percentile range",
+                            "\(Int(idealPercentileRange.lowerBound.rounded()))–\(Int(idealPercentileRange.upperBound.rounded()))"
+                        )
+                    }
+                }
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Reference distribution")
+        .accessibilityValue(
+            "Mean \(MetricValueFormatter.number(reference.curve.mean)). "
+                + "Standard deviation \(MetricValueFormatter.number(reference.curve.standardDeviation)). "
+                + "Percentile \(Int(percentile.rounded())). "
+                + "Ideal percentile range \(Int(idealPercentileRange.lowerBound.rounded())) "
+                + "to \(Int(idealPercentileRange.upperBound.rounded()))."
+        )
+    }
+
+    private func statLabel(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+
+            Text(value)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                .monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func xPosition(for percentile: Double, in rect: CGRect) -> CGFloat {
@@ -104,7 +495,7 @@ struct BellCurveMini: View {
                 let x = rect.minX + t * rect.width
                 let normalized = Double((t - 0.5) * 6)
                 let gaussian = CGFloat(exp(-0.5 * normalized * normalized))
-                let y = rect.minY + rect.height * (0.88 - 0.68 * gaussian)
+                let y = rect.minY + rect.height * (0.90 - 0.72 * gaussian)
 
                 if index == 0 {
                     path.move(to: CGPoint(x: x, y: y))
@@ -124,227 +515,13 @@ struct BellCurveMini: View {
     }
 }
 
-struct RangeZoneBar: View {
-    let value: Double
-    let domain: ClosedRange<Double>
-    let idealRange: ClosedRange<Double>
-    var warningRanges: [ClosedRange<Double>] = []
-    var valueLabel: String? = nil
-    var targetLabel: String? = nil
-
-    private var safeDomain: ClosedRange<Double> {
-        if domain.upperBound > domain.lowerBound {
-            return domain
-        }
-
-        return 0...1
-    }
-
-    private var clampedValue: Double {
-        min(max(value.isFinite ? value : safeDomain.lowerBound, safeDomain.lowerBound), safeDomain.upperBound)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-            GeometryReader { geometry in
-                let width = geometry.size.width
-                let pointerX = xOffset(for: clampedValue, width: width)
-                let markerX = min(max(pointerX, 8), max(width - 8, 8))
-                let barHeight: CGFloat = 16
-
-                ZStack(alignment: .topLeading) {
-                    ZStack(alignment: .leading) {
-                        Capsule(style: .continuous)
-                            .fill(Color(hex: "7A1F3A").opacity(0.66))
-
-                        ForEach(warningRanges.indices, id: \.self) { index in
-                            zone(
-                                range: warningRanges[index],
-                                width: width,
-                                height: barHeight,
-                                color: AIscendTheme.Colors.warning.opacity(0.72)
-                            )
-                        }
-
-                        zone(
-                            range: idealRange,
-                            width: width,
-                            height: barHeight,
-                            color: AIscendTheme.Colors.success.opacity(0.78)
-                        )
-                    }
-                    .frame(height: barHeight)
-                    .clipShape(Capsule(style: .continuous))
-                    .position(x: width / 2, y: 24)
-
-                    VStack(spacing: 4) {
-                        Circle()
-                            .fill(AIscendTheme.Colors.textPrimary)
-                            .frame(width: 12, height: 12)
-                            .overlay(
-                                Circle()
-                                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.72), lineWidth: 2)
-                            )
-
-                        RoundedRectangle(cornerRadius: 999, style: .continuous)
-                            .fill(AIscendTheme.Colors.textPrimary)
-                            .frame(width: 2, height: 24)
-                    }
-                    .position(x: markerX, y: 15)
-                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.55), radius: 8, x: 0, y: 0)
-                }
-            }
-            .frame(height: 46)
-
-            HStack(alignment: .firstTextBaseline) {
-                Text(valueLabel ?? "You: \(formatted(clampedValue))")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-
-                Spacer()
-
-                Text(targetLabel ?? "Target \(formatted(idealRange.lowerBound))-\(formatted(idealRange.upperBound))")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.76)
-            }
-        }
-    }
-
-    private func zone(range: ClosedRange<Double>, width: CGFloat, height: CGFloat, color: Color) -> some View {
-        let lower = min(max(range.lowerBound, safeDomain.lowerBound), safeDomain.upperBound)
-        let upper = min(max(range.upperBound, lower), safeDomain.upperBound)
-        let start = xOffset(for: lower, width: width)
-        let end = xOffset(for: upper, width: width)
-
-        return Capsule(style: .continuous)
-            .fill(color)
-            .frame(height: height)
-            .frame(width: max(end - start, 4))
-            .offset(x: start)
-    }
-
-    private func xOffset(for rawValue: Double, width: CGFloat) -> CGFloat {
-        let domain = safeDomain
-        let clamped = min(max(rawValue, domain.lowerBound), domain.upperBound)
-        let ratio = (clamped - domain.lowerBound) / (domain.upperBound - domain.lowerBound)
-        return width * CGFloat(ratio)
-    }
-
-    private func formatted(_ value: Double) -> String {
-        if abs(value.rounded() - value) < 0.05 {
-            return "\(Int(value.rounded()))"
-        }
-
-        return String(format: "%.1f", value)
-    }
-}
-
-struct RatioPlacementCard: View {
-    let title: String
+struct MetricDistributionCard: View {
     let userValue: Double
-    let percentile: Double
-    let typicalRange: ClosedRange<Double>
-    let domain: ClosedRange<Double>
-    let idealRange: ClosedRange<Double>
-    var warningRanges: [ClosedRange<Double>] = []
-    let mean: Double
-    let sd: Double
+    let reference: MetricRatioReference
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(title)
-                        .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
-
-                    HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                        statusChip
-
-                        Text("You \(formatted(userValue, decimals: 3))")
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                            .monospacedDigit()
-                    }
-                }
-
-                Spacer(minLength: AIscendTheme.Spacing.small)
-
-                Image(systemName: "chart.xyaxis.line")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(AIscendTheme.Colors.accentGlow.opacity(0.15)))
-                    .overlay(Circle().stroke(AIscendTheme.Colors.accentGlow.opacity(0.28), lineWidth: 1))
-            }
-            .padding(AIscendTheme.Spacing.small)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color.white.opacity(0.055))
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
-            )
-
-            ResultsAuroraPanel(intensity: .quiet, cornerRadius: 26) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                    RangeZoneBar(
-                        value: userValue,
-                        domain: domain,
-                        idealRange: idealRange,
-                        warningRanges: warningRanges,
-                        valueLabel: "You: \(formatted(userValue, decimals: 3))",
-                        targetLabel: "Ideal \(formatted(idealRange.lowerBound, decimals: 3))-\(formatted(idealRange.upperBound, decimals: 3))"
-                    )
-
-                    BellCurveMini(
-                        percentile: percentile,
-                        typicalRange: typicalRange,
-                        label: "Placement P\(Int(clampedPercentile.rounded()))"
-                    )
-                }
-            }
+        MetricDetailCard(title: "Reference distribution", systemImage: "chart.xyaxis.line") {
+            MetricDistributionChart(userValue: userValue, reference: reference)
         }
-    }
-
-    private var clampedPercentile: Double {
-        min(max(percentile.isFinite ? percentile : 50, 0), 100)
-    }
-
-    private var zoneStatus: (title: String, tint: Color) {
-        if idealRange.contains(userValue) {
-            return ("Ideal", AIscendTheme.Colors.success)
-        }
-
-        if warningRanges.contains(where: { $0.contains(userValue) }) {
-            return ("Borderline", AIscendTheme.Colors.warning)
-        }
-
-        return ("Outside", Color(hex: "FF6B7A"))
-    }
-
-    private var statusChip: some View {
-        let status = zoneStatus
-        return HStack(spacing: 6) {
-            Circle()
-                .fill(status.tint)
-                .frame(width: 6, height: 6)
-                .shadow(color: status.tint.opacity(0.64), radius: 8, x: 0, y: 0)
-
-            Text(status.title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-        }
-        .padding(.horizontal, AIscendTheme.Spacing.small)
-        .padding(.vertical, 6)
-        .background(Capsule(style: .continuous).fill(status.tint.opacity(0.15)))
-        .overlay(Capsule(style: .continuous).stroke(status.tint.opacity(0.30), lineWidth: 1))
-    }
-
-    private func formatted(_ value: Double, decimals: Int) -> String {
-        if abs(value.rounded() - value) < 0.0005 {
-            return "\(Int(value.rounded()))"
-        }
-
-        return String(format: "%.\(decimals)f", value)
     }
 }

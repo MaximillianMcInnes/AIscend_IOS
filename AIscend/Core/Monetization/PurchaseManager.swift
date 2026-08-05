@@ -19,6 +19,7 @@ final class PurchaseManager: ObservableObject {
 
     private init() {}
 
+    var weeklyProduct: Product? { product(for: .weekly) }
     var yearlyProduct: Product? { product(for: .yearly) }
     var monthlyProduct: Product? { product(for: .monthly) }
     var singleReportProduct: Product? { product(for: .singleReport) }

@@ -98,38 +98,27 @@ struct ScanPayloadDecodingTests {
     @Test func skinLabsMapperReadsJsonDataSkinObject() throws {
         let payload = try JSONDecoder().decode(ScanPayload.self, from: Data(Self.skinLabsJsonDataPayload.utf8))
         let record = PersistedScanRecord(payload: payload, meta: ScanResultMeta(type: "paid"), savedAt: nil)
-        let snapshot = SkinLabsScanMapper.snapshot(from: record)
+        let response = try #require(SkinAnalysisResponseMapper.response(from: record))
 
-        #expect(snapshot.overallScore == 91)
-        #expect(snapshot.scanStatus == "Latest scan analysis")
-        #expect(snapshot.metrics.first { $0.title == "Acne" }?.score == 88)
-        #expect(snapshot.metrics.first { $0.title == "Acne" }?.state == "excellent")
-        #expect(snapshot.metrics.first { $0.title == "Hydration" }?.state == "moderate")
+        #expect(response.metrics.first { $0.type == .acne }?.percentageDisplayScore == 88)
+        let acneRawScore = try #require(response.metrics.first { $0.type == .acne }?.rawSeverityScore)
+        #expect(abs(acneRawScore - 1.2) < 0.0001)
+        #expect(response.metrics.first { $0.type == .dryness }?.percentageDisplayScore == 69)
     }
 
     @Test func skinLabsMapperReadsSkinAttributesObject() throws {
         let payload = try JSONDecoder().decode(ScanPayload.self, from: Data(Self.skinLabsSkinAttributesPayload.utf8))
         let record = PersistedScanRecord(payload: payload, meta: ScanResultMeta(type: "paid"), savedAt: nil)
-        let snapshot = SkinLabsScanMapper.snapshot(from: record)
+        let response = try #require(SkinAnalysisResponseMapper.response(from: record))
 
-        #expect(snapshot.overallScore == 76)
-        #expect(snapshot.metrics.first { $0.title == "Redness" }?.state == "needs improvement")
-        #expect(snapshot.metrics.first { $0.title == "Texture" }?.score == 81)
-        #expect(snapshot.recommendationGroups.first { $0.title == "Skincare" }?.items.isEmpty == false)
+        #expect(response.metrics.first { $0.type == .redness }?.percentageDisplayScore == 48)
+        #expect(response.metrics.first { $0.type == .texture }?.percentageDisplayScore == 81)
     }
 
-    @Test func skinLabsMapperFallsBackForIncompleteScanData() throws {
+    @Test func skinLabsMapperDoesNotFabricateIncompleteScanData() throws {
         let payload = try JSONDecoder().decode(ScanPayload.self, from: Data(Self.incompleteSkinLabsPayload.utf8))
         let record = PersistedScanRecord(payload: payload, meta: ScanResultMeta(type: "free"), savedAt: nil)
-        let snapshot = SkinLabsScanMapper.snapshot(from: record)
-
-        #expect(snapshot.metrics.count == 9)
-        #expect(snapshot.scanStatus == "Latest scan, partial skin data")
-        #expect(snapshot.metrics.allSatisfy { (0...100).contains($0.score) })
-        #expect(SkinLabsScanMapper.severityLabel(for: 90) == "excellent")
-        #expect(SkinLabsScanMapper.severityLabel(for: 76) == "good")
-        #expect(SkinLabsScanMapper.severityLabel(for: 60) == "moderate")
-        #expect(SkinLabsScanMapper.severityLabel(for: 40) == "needs improvement")
+        #expect(SkinAnalysisResponseMapper.response(from: record) == nil)
     }
 
     @Test func celebrityLookalikeMapperReadsJsonDataMatches() throws {
@@ -182,46 +171,34 @@ struct ScanPayloadDecodingTests {
         #expect(topMatch?.styleNotes.contains("identity") == false)
     }
 
-    @Test func styleMapperUsesFaceAnalysisForRecommendations() throws {
+    @Test func phenotypeMapperUsesFaceAnalysisSignals() throws {
         let payload = try JSONDecoder().decode(ScanPayload.self, from: Data(Self.stylePayload.utf8))
         let record = PersistedScanRecord(payload: payload, meta: ScanResultMeta(type: "paid"), savedAt: nil)
-        let snapshot = AIscendStyleMapper.snapshot(from: record)
+        let phenotype = PhenotypeMapper.derive(from: record)
 
-        #expect(snapshot.isPlaceholder == false)
-        #expect(snapshot.sourceLabel == "Latest scan style")
-        #expect(snapshot.signals.first { $0.title == "Undertone" }?.value == "warm olive")
-        #expect(snapshot.palette.contains { $0.name == "Olive" })
-        #expect(snapshot.clothing.contains { $0.title == "Structured top layers" })
-        #expect(snapshot.materials.isEmpty == false)
-        #expect(snapshot.outfitRules.dos.isEmpty == false)
-        #expect(snapshot.outfitRules.donts.isEmpty == false)
+        #expect(phenotype.hasStyleSignals)
+        #expect(phenotype.undertone == "warm olive")
+        #expect(phenotype.hairColor == "Dark Brown")
+        #expect(phenotype.faceShape == "Square")
     }
 
-    @Test func styleMapperReadsColouringAndFaceAttributesFromJsonData() throws {
+    @Test func phenotypeMapperReadsColouringAndFaceAttributesFromJsonData() throws {
         let payload = try JSONDecoder().decode(ScanPayload.self, from: Data(Self.styleColouringPayload.utf8))
         let record = PersistedScanRecord(payload: payload, meta: ScanResultMeta(type: "paid"), savedAt: nil)
-        let snapshot = AIscendStyleMapper.snapshot(from: record)
+        let phenotype = PhenotypeMapper.derive(from: record)
 
-        #expect(snapshot.isPlaceholder == false)
-        #expect(snapshot.signals.first { $0.title == "Undertone" }?.value == "cool pink")
-        #expect(snapshot.signals.first { $0.title == "Season" }?.value == "deep winter")
-        #expect(snapshot.signals.first { $0.title == "Face shape" }?.value == "oblong")
-        #expect(snapshot.palette.contains { $0.name == "Ink navy" })
-        #expect(snapshot.materials.contains { $0.title == "Clean compact texture" })
-        #expect(snapshot.hairstyles.contains { $0.title == "Controlled side volume" })
+        #expect(phenotype.hasStyleSignals)
+        #expect(phenotype.undertone == "cool pink")
+        #expect(phenotype.seasonalPalette == "deep winter")
+        #expect(phenotype.faceShape == "oblong")
     }
 
-    @Test func styleMapperFallsBackWithoutStyleSignals() throws {
+    @Test func phenotypeMapperDoesNotInventMissingStyleSignals() throws {
         let payload = try JSONDecoder().decode(ScanPayload.self, from: Data(Self.incompleteSkinLabsPayload.utf8))
         let record = PersistedScanRecord(payload: payload, meta: ScanResultMeta(type: "free"), savedAt: nil)
-        let snapshot = AIscendStyleMapper.snapshot(from: record)
+        let phenotype = PhenotypeMapper.derive(from: record)
 
-        #expect(snapshot.isPlaceholder)
-        #expect(snapshot.palette.count == 5)
-        #expect(snapshot.clothing.count >= 3)
-        #expect(snapshot.hairstyles.isEmpty == false)
-        #expect(snapshot.facialHair.isEmpty == false)
-        #expect(snapshot.accessories.isEmpty == false)
+        #expect(!phenotype.hasStyleSignals)
     }
 
     private static let backendEnvelopePayload = """

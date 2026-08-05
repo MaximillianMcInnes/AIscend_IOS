@@ -102,6 +102,11 @@ actor FaceScanAPIClient {
             )
         }
 
+        Self.logReturnedJSON(
+            data,
+            stage: "final_scan_response",
+            statusCode: httpResponse.statusCode
+        )
         return try Self.decodeRecord(
             from: data,
             fallbackEmail: email,
@@ -326,6 +331,11 @@ private extension FaceScanAPIClient {
                 retryAfter = job.retryAfterSeconds
                 switch job.status.lowercased() {
                 case "completed":
+                    Self.logReturnedJSON(
+                        data,
+                        stage: "final_scan_response",
+                        statusCode: httpResponse.statusCode
+                    )
                     return try Self.decodeRecord(
                         from: data,
                         fallbackEmail: fallbackEmail,
@@ -515,7 +525,7 @@ private extension FaceScanAPIClient {
             body = String(data: data, encoding: .utf8) ?? "<\(data.count) bytes; not utf8>"
         }
 
-        print("[FaceScan][RESULT] stage=\(stage) status=\(statusCode) return_json=\n\(body)")
+        print("[FaceScan][RETURN_JSON] stage=\(stage) status=\(statusCode)\n\(body)")
         #endif
     }
 

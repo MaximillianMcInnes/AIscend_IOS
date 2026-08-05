@@ -47,10 +47,10 @@ struct RatingsRootView: View {
     @ViewBuilder
     private func destination(_ route: RatingsRoute) -> some View {
         switch route {
-        case .vote: RatingsVotingView(model: RatingsVotingViewModel(service: service))
-        case .leaderboard: RatingsLeaderboardView(model: RatingsLeaderboardViewModel(service: service))
+        case .vote: RatingsBattleView(model: RatingsBattleViewModel())
+        case .leaderboard: RatingsLeaderboardView(model: RatingsFirestoreLeaderboardViewModel())
         case .myRating: MyRatingView(model: MyRatingViewModel(service: service)) { path.append(.submissionSettings) }
-        case .upload: RatingsUploadFlowView(model: RatingsUploadViewModel(service: service))
+        case .upload: RatingsPhotoManagerView(model: RatingsPhotoManagerViewModel())
         case .safety: RatingsSafetyView()
         case .submissionSettings:
             if let profile = homeModel.profile, let submission = homeModel.submission {

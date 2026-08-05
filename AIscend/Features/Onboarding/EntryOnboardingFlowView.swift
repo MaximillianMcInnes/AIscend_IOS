@@ -113,7 +113,6 @@ struct EntryOnboardingFlowView: View {
     @State private var chromeAppeared = false
     @State private var routineBuildIsComplete = false
     @State private var faceScanCapture: EntryFaceScanCapture?
-    @State private var bestVersionScanResponse: BestVersionScanResponse?
 
     private let pages = EntryOnboardingPage.allCases
 
@@ -329,13 +328,10 @@ struct EntryOnboardingFlowView: View {
                 userGoals: bestVersionGoals,
                 userLookmodels: bestVersionLookmodels,
                 session: session,
-                onComplete: { response in
-                    bestVersionScanResponse = response
-                    EntryOnboardingHaptics.success()
+                onComplete: { _ in
                     moveForward()
                 },
                 onSkip: {
-                    EntryOnboardingHaptics.warning()
                     moveForward()
                 },
                 onRetakePhoto: {
@@ -584,9 +580,7 @@ private extension AnalysisGoal {
             "eye area"
         case .hair:
             "hair texture"
-        case .symmetry:
-            "facial harmony"
-        case .overallAttractiveness:
+        case .symmetry, .overallAttractiveness:
             "facial harmony"
         }
     }

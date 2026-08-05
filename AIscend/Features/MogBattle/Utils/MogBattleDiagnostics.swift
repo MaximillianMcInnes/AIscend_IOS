@@ -7,6 +7,8 @@ import Foundation
 import OSLog
 
 enum MogBattleDiagnostics {
+    private static let maximumJSONLogChunkLength = 2_000
+
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "uk.co.aiscend.app",
         category: "MogBattle"
@@ -31,9 +33,16 @@ enum MogBattleDiagnostics {
 
     static func responseBody(stage: String, data: Data) {
         let body = sanitizedBody(from: data)
-        let message = "stage=\(stage) return_json=\(body)"
-        logger.info("\(message, privacy: .public)")
-        debugPrint(level: "RESULT", message: message)
+        let chunks = chunked(body, maximumLength: maximumJSONLogChunkLength)
+        let summary = "stage=\(stage) return_json_bytes=\(body.utf8.count) chunks=\(chunks.count)"
+        logger.info("\(summary, privacy: .public)")
+        debugPrint(level: "RESULT", message: summary)
+
+        for (offset, chunk) in chunks.enumerated() {
+            let message = "stage=\(stage) return_json_chunk=\(offset + 1)/\(chunks.count) json=\(chunk)"
+            logger.info("\(message, privacy: .public)")
+            debugPrint(level: "RESULT_JSON", message: message)
+        }
     }
 
     private static func debugPrint(level: String, message: String) {
@@ -96,5 +105,22 @@ enum MogBattleDiagnostics {
         value
             .replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "\r", with: " ")
+    }
+
+    private static func chunked(_ value: String, maximumLength: Int) -> [String] {
+        guard !value.isEmpty else { return [""] }
+
+        var result: [String] = []
+        var start = value.startIndex
+        while start < value.endIndex {
+            let end = value.index(
+                start,
+                offsetBy: maximumLength,
+                limitedBy: value.endIndex
+            ) ?? value.endIndex
+            result.append(String(value[start..<end]))
+            start = end
+        }
+        return result
     }
 }

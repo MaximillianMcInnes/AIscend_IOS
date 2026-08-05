@@ -259,10 +259,10 @@ struct ScanResultsFlowView: View {
     }
 
     private var bottomChrome: some View {
-        VStack(spacing: AIscendTheme.Spacing.small) {
-            if let syncStatusLine = viewModel.syncStatusLine {
+        VStack(spacing: 6) {
+            if let syncWarningLine {
                 ResultsSyncCapsule(
-                    text: syncStatusLine,
+                    text: syncWarningLine,
                     state: viewModel.autoSaveState
                 )
             }
@@ -273,9 +273,22 @@ struct ScanResultsFlowView: View {
                 onTap: viewModel.goToPage
             )
         }
+        .frame(maxWidth: 390)
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-        .padding(.top, AIscendTheme.Spacing.small)
-        .padding(.bottom, AIscendTheme.Spacing.small)
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+        .background(
+            AIscendTheme.Colors.appBackground.opacity(0.92)
+                .background(.ultraThinMaterial)
+        )
+    }
+
+    private var syncWarningLine: String? {
+        guard case .failed(let message) = viewModel.autoSaveState else {
+            return nil
+        }
+        return message
     }
 
     private func presentPaywall(
@@ -446,6 +459,62 @@ private extension PaywallVariant {
         notificationManager: NotificationManager(),
         isUserPremium: true
     )
+}
+
+#Preview("Structured landmark result") {
+    ScanResultsFlowView(
+        session: AuthSessionStore(),
+        initialResult: ScanResultsPreviewFixtures.structuredLandmarkResponse,
+        badgeManager: BadgeManager(),
+        dailyCheckInStore: DailyCheckInStore(),
+        notificationManager: NotificationManager(),
+        isUserPremium: true
+    )
+}
+
+#Preview("Low-confidence landmark result") {
+    ScanResultsFlowView(
+        session: AuthSessionStore(),
+        initialResult: ScanResultsPreviewFixtures.lowConfidenceLandmarkResponse,
+        badgeManager: BadgeManager(),
+        dailyCheckInStore: DailyCheckInStore(),
+        notificationManager: NotificationManager(),
+        isUserPremium: true
+    )
+}
+
+#Preview("High landmark result") {
+    ScanResultsFlowView(
+        session: AuthSessionStore(),
+        initialResult: ScanResultsPreviewFixtures.highScoreLandmarkResponse,
+        badgeManager: BadgeManager(),
+        dailyCheckInStore: DailyCheckInStore(),
+        notificationManager: NotificationManager(),
+        isUserPremium: true
+    )
+}
+
+#Preview("Invalid symmetry result") {
+    ScanResultsFlowView(
+        session: AuthSessionStore(),
+        initialResult: ScanResultsPreviewFixtures.invalidSymmetryResponse,
+        badgeManager: BadgeManager(),
+        dailyCheckInStore: DailyCheckInStore(),
+        notificationManager: NotificationManager(),
+        isUserPremium: true
+    )
+}
+
+#Preview("Structured result · small phone") {
+    ScanResultsFlowView(
+        session: AuthSessionStore(),
+        initialResult: ScanResultsPreviewFixtures.structuredLandmarkResponse,
+        badgeManager: BadgeManager(),
+        dailyCheckInStore: DailyCheckInStore(),
+        notificationManager: NotificationManager(),
+        isUserPremium: true
+    )
+    .previewDevice("iPhone SE (3rd generation)")
 }
 
 #Preview("Partial backend response") {

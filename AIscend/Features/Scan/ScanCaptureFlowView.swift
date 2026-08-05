@@ -40,6 +40,8 @@ struct ScanCaptureFlowView: View {
     @StateObject private var premiumAccessManager = PremiumAccessManager.shared
 
     private let scanAnalysisService: ScanAnalysisServiceProtocol
+    private let scanResultsRepository: ScanResultsRepositoryProtocol
+    private let skinScanRepository: SkinScanRepositoryProtocol
     private let styleProfileUpdater: StyleProfileUpdating
 
     init(
@@ -49,6 +51,8 @@ struct ScanCaptureFlowView: View {
         notificationManager: NotificationManager,
         isPremium: Bool = false,
         scanAnalysisService: ScanAnalysisServiceProtocol = ScanAnalysisService(),
+        scanResultsRepository: ScanResultsRepositoryProtocol = ScanResultsRepository(),
+        skinScanRepository: SkinScanRepositoryProtocol = FirestoreSkinScanRepository(),
         styleProfileUpdater: StyleProfileUpdating = StyleProfileUpdateService(),
         onOpenRoutine: @escaping () -> Void = {},
         onOpenGlowUpPlan: @escaping (PersistedScanRecord) -> Void = { _ in },
@@ -64,6 +68,8 @@ struct ScanCaptureFlowView: View {
         self.onReturnHome = onReturnHome
         self.onDismiss = onDismiss
         self.scanAnalysisService = scanAnalysisService
+        self.scanResultsRepository = scanResultsRepository
+        self.skinScanRepository = skinScanRepository
         self.styleProfileUpdater = styleProfileUpdater
         self._badgeManager = ObservedObject(wrappedValue: badgeManager)
         self._dailyCheckInStore = ObservedObject(wrappedValue: dailyCheckInStore)
@@ -84,11 +90,22 @@ struct ScanCaptureFlowView: View {
         .animation(reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.24), value: scanPhase.isLoading)
         .preferredColorScheme(ColorScheme.dark)
         .alert(item: $scanErrorAlert) { alert in
-            Alert(
-                title: Text(alert.title),
-                message: Text(alert.message),
-                dismissButton: .default(Text("Got it"))
-            )
+            if alert.canRetry {
+                Alert(
+                    title: Text(alert.title),
+                    message: Text(alert.message),
+                    primaryButton: .default(Text("Try Again")) {
+                        requestConsentOrAnalyze()
+                    },
+                    secondaryButton: .cancel(Text("Review Photos"))
+                )
+            } else {
+                Alert(
+                    title: Text(alert.title),
+                    message: Text(alert.message),
+                    dismissButton: .default(Text("Got it"))
+                )
+            }
         }
         .sheet(isPresented: $showingFaceDataConsent) {
             ScanFaceDataConsentView(
@@ -392,10 +409,34 @@ struct ScanCaptureFlowView: View {
 
             guard !Task.isCancelled else { return }
 
+            // Persist the scan before any derived profile work so Style can always
+            // resolve its source record after interruption or app restart.
+            await scanResultsRepository.storeLatestPersistedResult(archivedResult)
             scanResult = archivedResult
+
+            if let userID = session.user?.id,
+               let skinScan = SkinAnalysisResponseMapper.savedScan(
+                   from: archivedResult,
+                   authenticatedUserUID: userID
+               ) {
+                // Skin Labs persistence is idempotent and deliberately does not
+                // delay presentation of the completed result.
+                Task {
+                    try? await skinScanRepository.saveScan(skinScan)
+                }
+            }
+
             AIscendHaptics.success()
             await PremiumAccessManager.shared.recordFreeScanUsedIfNeeded()
-            try? await styleProfileUpdater.handle(archivedResult, completion: .succeeded)
+            do {
+                try await styleProfileUpdater.handle(archivedResult, completion: .succeeded)
+            } catch {
+                StyleProfileLogger.event(
+                    "post_scan_style_update_deferred",
+                    scanID: archivedResult.meta.scanId,
+                    error: error
+                )
+            }
             guard !Task.isCancelled else { return }
             NotificationCenter.default.post(name: .aiscendScanCompleted, object: archivedResult)
             await presentResultsAfterAnalysis()
@@ -470,27 +511,26 @@ struct ScanCaptureFlowView: View {
         let message: String
 
         if let scanError = error as? ScanAnalysisError {
-            title = scanError.alertTitle
-            message = [scanError.errorDescription, scanError.recoverySuggestion]
+            title = "Analysis could not be completed"
+            message = [scanError.alertTitle, scanError.errorDescription, scanError.recoverySuggestion]
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
                 .joined(separator: "\n\n")
         } else {
-            title = "Scan failed"
-            message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-                ?? "AIScend could not finish the scan. Please try again."
+            title = "Analysis could not be completed"
+            message = "AIScend could not finish the analysis. Check your connection and try again."
         }
 
-        presentScanError(title: title, message: message)
+        presentScanError(title: title, message: message, canRetry: true)
     }
 
-    private func presentScanError(title: String, message: String) {
-        if title.localizedCaseInsensitiveContains("failed") {
+    private func presentScanError(title: String, message: String, canRetry: Bool = false) {
+        if canRetry || title.localizedCaseInsensitiveContains("failed") {
             AIscendHaptics.error()
         } else {
             AIscendHaptics.warning()
         }
         scanErrorMessage = message
-        scanErrorAlert = ScanFlowErrorAlert(title: title, message: message)
+        scanErrorAlert = ScanFlowErrorAlert(title: title, message: message, canRetry: canRetry)
     }
 }
 
@@ -500,7 +540,7 @@ private extension ScanCaptureFlowView {
     }
 }
 
-private extension ScanAnalysisRequestPhase {
+extension ScanAnalysisRequestPhase {
     var isLoading: Bool {
         switch self {
         case .preparing, .uploading, .analysing, .complete:
@@ -528,15 +568,15 @@ private extension ScanAnalysisRequestPhase {
     var loadingDetail: String {
         switch self {
         case .preparing:
-            return "AIScend is getting your front and side uploads ready before the model starts."
+            return "AIScend is preparing your front and side photos for a secure analysis."
         case .uploading:
             return "Your prepared images are being sent securely while the interface stays responsive."
         case .analysing:
-            return "We are aligning your uploads, mapping facial landmarks, and running the structure model before the reveal opens."
+            return "AIScend is measuring facial balance, symmetry, and lower-face structure."
         case .complete:
             return "The analysis is ready. AIScend is preparing your result pages now."
         case .idle, .error:
-            return "We are aligning your uploads, mapping facial landmarks, and running the structure model before the reveal opens."
+            return "AIScend is measuring facial balance, symmetry, and lower-face structure."
         }
     }
 }
@@ -629,6 +669,7 @@ private struct ScanFlowErrorAlert: Identifiable {
     let id = UUID()
     let title: String
     let message: String
+    let canRetry: Bool
 }
 
 private struct ScanAnalysisLoadingView: View {
@@ -637,11 +678,9 @@ private struct ScanAnalysisLoadingView: View {
     let phase: ScanAnalysisRequestPhase
     let onCancel: () -> Void
 
-    private let estimatedDuration: TimeInterval = 180
     private let steps = ScanAnalysisStep.defaultSteps
 
-    @State private var progressSnapshot = ScanAnalysisProgressSnapshot(progress: 0, remainingSeconds: 180)
-    @State private var progressUpdateTask: Task<Void, Never>?
+    @State private var scanPosition = 0.12
     @State private var pulse = false
     @State private var orbit = false
 
@@ -660,15 +699,15 @@ private struct ScanAnalysisLoadingView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: AIscendTheme.Spacing.large) {
-                        ScanAnalysisCoreGraphic(progress: progressSnapshot.progress, pulse: pulse, orbit: orbit)
+                        ScanAnalysisCoreGraphic(progress: scanPosition, pulse: pulse, orbit: orbit)
                             .equatable()
                             .frame(width: graphicWidth)
 
                         VStack(spacing: AIscendTheme.Spacing.small) {
                             HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                                Image(systemName: "cpu.fill")
+                                Image(systemName: "sparkles")
                                     .font(.system(size: 14, weight: .bold))
-                                Text("Scan engine")
+                                Text("AIscend analysis")
                                     .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
                             }
 
@@ -684,8 +723,6 @@ private struct ScanAnalysisLoadingView: View {
                         }
 
                         ScanAnalysisProgressPanel(
-                            progress: progressSnapshot.progress,
-                            remainingSeconds: progressSnapshot.remainingSeconds,
                             steps: steps
                         )
                         .equatable()
@@ -717,8 +754,8 @@ private struct ScanAnalysisLoadingView: View {
             }
         }
         .onAppear {
-            startProgressUpdates()
             guard !reduceMotion else {
+                scanPosition = 0.55
                 pulse = false
                 orbit = false
                 return
@@ -731,47 +768,14 @@ private struct ScanAnalysisLoadingView: View {
             withAnimation(.linear(duration: 3.2).repeatForever(autoreverses: false)) {
                 orbit = true
             }
-        }
-        .onDisappear {
-            progressUpdateTask?.cancel()
-            progressUpdateTask = nil
+
+            withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) {
+                scanPosition = 0.88
+            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(phase.loadingTitle)
     }
-
-    private func startProgressUpdates() {
-        progressUpdateTask?.cancel()
-        let startedAt = Date()
-        progressSnapshot = Self.snapshot(startedAt: startedAt, estimatedDuration: estimatedDuration)
-
-        progressUpdateTask = Task { @MainActor in
-            let interval: UInt64 = reduceMotion ? 3_000_000_000 : 2_000_000_000
-
-            while !Task.isCancelled {
-                do {
-                    try await Task.sleep(nanoseconds: interval)
-                } catch {
-                    return
-                }
-
-                guard !Task.isCancelled else { return }
-                progressSnapshot = Self.snapshot(startedAt: startedAt, estimatedDuration: estimatedDuration)
-            }
-        }
-    }
-
-    private static func snapshot(startedAt: Date, estimatedDuration: TimeInterval) -> ScanAnalysisProgressSnapshot {
-        let elapsed = max(0, Date().timeIntervalSince(startedAt))
-        let progress = min(elapsed / estimatedDuration, 0.98)
-        let remaining = max(0, Int(ceil(estimatedDuration - elapsed)))
-        return ScanAnalysisProgressSnapshot(progress: progress, remainingSeconds: remaining)
-    }
-}
-
-private struct ScanAnalysisProgressSnapshot: Equatable {
-    let progress: Double
-    let remainingSeconds: Int
 }
 
 private struct ScanAnalysisLoadingBackdrop: View, Equatable {
@@ -856,7 +860,7 @@ private struct ScanAnalysisCoreGraphic: View, Equatable {
                 HStack(spacing: AIscendTheme.Spacing.small) {
                     ScanSignalPill(title: "Front", value: "locked", symbol: "checkmark.seal.fill", accent: .mint)
                     ScanSignalPill(title: "Side", value: "aligned", symbol: "viewfinder", accent: .sky)
-                    ScanSignalPill(title: "Model", value: "active", symbol: "waveform.path.ecg", accent: .dawn)
+                    ScanSignalPill(title: "Analysis", value: "active", symbol: "waveform.path.ecg", accent: .dawn)
                 }
             }
             .padding(AIscendTheme.Spacing.large)
@@ -911,61 +915,37 @@ private struct ScanFaceMap: View, Equatable {
 }
 
 private struct ScanAnalysisProgressPanel: View, Equatable {
-    let progress: Double
-    let remainingSeconds: Int
     let steps: [ScanAnalysisStep]
-
-    private var activeIndex: Int {
-        min(steps.count - 1, max(0, Int(floor(progress * Double(steps.count)))))
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                    Text("Analysis queue")
-                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-                    Text("ETA \(formattedETA)")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                }
-
-                Spacer(minLength: AIscendTheme.Spacing.small)
-
-                Text("\(Int((progress * 100).rounded()))%")
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .monospacedDigit()
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                Text("Analysis in progress")
+                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                Text("Each measurement completes at its own pace.")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
             }
-
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(AIscendTheme.Colors.surfaceMuted.opacity(0.82))
-
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    AIscendTheme.Colors.accentGlow,
-                                    AIscendTheme.Colors.accentCyan,
-                                    AIscendTheme.Colors.accentMint
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: max(16, proxy.size.width * progress))
-                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.22), radius: 6, x: 0, y: 0)
-                }
-            }
-            .frame(height: 10)
 
             VStack(spacing: AIscendTheme.Spacing.xSmall) {
-                ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
-                    ScanLoadingStep(
-                        step: step,
-                        state: state(for: index),
-                        progress: rowProgress(for: index)
+                ForEach(steps) { step in
+                    HStack(spacing: AIscendTheme.Spacing.small) {
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                            .frame(width: 28, height: 28)
+                            .background(AIscendTheme.Colors.accentGlow.opacity(0.14), in: Circle())
+
+                        Text(step.title)
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, AIscendTheme.Spacing.small)
+                    .padding(.vertical, AIscendTheme.Spacing.xSmall)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.32))
                     )
                 }
             }
@@ -981,79 +961,6 @@ private struct ScanAnalysisProgressPanel: View, Equatable {
         )
     }
 
-    private var formattedETA: String {
-        let minutes = remainingSeconds / 60
-        let seconds = remainingSeconds % 60
-        return "\(minutes):\(String(format: "%02d", seconds))"
-    }
-
-    private func state(for index: Int) -> ScanLoadingStepState {
-        if index < activeIndex {
-            return .complete
-        }
-
-        if index == activeIndex {
-            return .active
-        }
-
-        return .pending
-    }
-
-    private func rowProgress(for index: Int) -> Double {
-        let scaled = progress * Double(steps.count)
-        return min(1, max(0, scaled - Double(index)))
-    }
-}
-
-private struct ScanLoadingStep: View, Equatable {
-    let step: ScanAnalysisStep
-    let state: ScanLoadingStepState
-    let progress: Double
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.small) {
-            ZStack {
-                Circle()
-                    .fill(state.background)
-                Image(systemName: state.symbol)
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(state.tint)
-            }
-            .frame(width: 28, height: 28)
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                    Text(step.title)
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.84)
-
-                    Spacer(minLength: 0)
-
-                    Text(state.label)
-                        .aiscendTextStyle(.eyebrow, color: state.tint)
-                        .monospacedDigit()
-                }
-
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(AIscendTheme.Colors.surfaceMuted.opacity(0.62))
-                        Capsule()
-                            .fill(state.tint.opacity(state == .pending ? 0.20 : 0.92))
-                            .frame(width: max(state == .pending ? 0 : 6, proxy.size.width * progress))
-                    }
-                }
-                .frame(height: 4)
-            }
-        }
-        .padding(.horizontal, AIscendTheme.Spacing.small)
-        .padding(.vertical, AIscendTheme.Spacing.xSmall)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(state == .active ? AIscendTheme.Colors.surfaceHighlight.opacity(0.46) : .clear)
-        )
-    }
 }
 
 private struct ScanSignalPill: View {
@@ -1087,70 +994,16 @@ private struct ScanSignalPill: View {
     }
 }
 
-private struct ScanAnalysisStep: Identifiable, Equatable {
+struct ScanAnalysisStep: Identifiable, Equatable {
     let id: String
     let title: String
 
     static let defaultSteps: [ScanAnalysisStep] = [
-        ScanAnalysisStep(id: "load-model", title: "Loading facial model"),
-        ScanAnalysisStep(id: "capture-geometry", title: "Validating capture geometry"),
-        ScanAnalysisStep(id: "landmarks", title: "Landmarking your face"),
-        ScanAnalysisStep(id: "normalization", title: "Normalizing front and side profiles"),
-        ScanAnalysisStep(id: "calculations", title: "Running proportion calculations"),
-        ScanAnalysisStep(id: "taylor-pass", title: "Running Taylor-based model pass"),
-        ScanAnalysisStep(id: "signal-check", title: "Checking symmetry and structure signals"),
-        ScanAnalysisStep(id: "report", title: "Preparing your result")
+        ScanAnalysisStep(id: "balance", title: "Analyzing facial balance"),
+        ScanAnalysisStep(id: "symmetry", title: "Measuring symmetry"),
+        ScanAnalysisStep(id: "lower-face", title: "Evaluating lower-face structure"),
+        ScanAnalysisStep(id: "dimorphism", title: "Calculating dimorphism")
     ]
-}
-
-private enum ScanLoadingStepState {
-    case complete
-    case active
-    case pending
-
-    var symbol: String {
-        switch self {
-        case .complete:
-            return "checkmark"
-        case .active:
-            return "waveform.path.ecg"
-        case .pending:
-            return "circle"
-        }
-    }
-
-    var label: String {
-        switch self {
-        case .complete:
-            return "done"
-        case .active:
-            return "running"
-        case .pending:
-            return "queued"
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .complete:
-            return AIscendTheme.Colors.success
-        case .active:
-            return AIscendTheme.Colors.accentGlow
-        case .pending:
-            return AIscendTheme.Colors.textMuted
-        }
-    }
-
-    var background: Color {
-        switch self {
-        case .complete:
-            return AIscendTheme.Colors.success.opacity(0.16)
-        case .active:
-            return AIscendTheme.Colors.accentGlow.opacity(0.18)
-        case .pending:
-            return AIscendTheme.Colors.surfaceMuted.opacity(0.76)
-        }
-    }
 }
 
 private struct ScanLandmarkPoint: Identifiable {

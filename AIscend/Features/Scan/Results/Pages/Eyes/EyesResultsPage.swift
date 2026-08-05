@@ -25,7 +25,7 @@ struct EyesResultsPage: View {
     var body: some View {
         ResultsFullscreenShell(
             title: "Eyes & Brows",
-            subtitle: "Eye geometry, fissure proportions, and eyebrow traits",
+            subtitle: "Eye geometry, spacing, and eyebrow traits",
             step: step,
             total: total,
             topRight: { ScanResultsAccessPill(isPaid: isPaid, onUpgrade: onUpgrade) },

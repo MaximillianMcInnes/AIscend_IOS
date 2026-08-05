@@ -26,6 +26,30 @@ struct MogBattleResultTests {
         #expect(result.participant2.scores.overall == 32.39)
     }
 
+    @Test @MainActor func scorecardDisplaysOverallDimorphismSymmetryAndAngularity() throws {
+        let result = try #require(MogBattleResultNormalizer.normalize(try fixtureResponse()))
+        let comparisons = MogBattleResultViewModel(result: result).scoreComparisons
+
+        #expect(comparisons.first { $0.id == "overall" }?.participant1 == 34.99)
+        #expect(comparisons.first { $0.id == "dimorphism" }?.participant1 == 58)
+        #expect(comparisons.first { $0.id == "symmetry" }?.participant1 == 67.3)
+        #expect(comparisons.first { $0.id == "angularity" }?.participant1 == 52)
+    }
+
+    @Test func ratioBattlePreservesCoreAttributeScores() throws {
+        let result = try #require(MogBattleResultNormalizer.normalize(try fixtureResponse()))
+        let ratioBattle = try #require(result.ratioBattleResult)
+
+        #expect(ratioBattle.personAAttributeScores?.overall == 34.99)
+        #expect(ratioBattle.personAAttributeScores?.dimorphism == 58)
+        #expect(ratioBattle.personAAttributeScores?.symmetry == 67.3)
+        #expect(ratioBattle.personAAttributeScores?.angularity == 52)
+        #expect(ratioBattle.personBAttributeScores?.overall == 32.39)
+        #expect(ratioBattle.personBAttributeScores?.dimorphism == 61)
+        #expect(ratioBattle.personBAttributeScores?.symmetry == 70.1)
+        #expect(ratioBattle.personBAttributeScores?.angularity == 49)
+    }
+
     @Test func fallsBackToComparisonBreakdown() throws {
         let result = try normalizeJSON("""
         {"confidence":0.72,"comparison_breakdown":{"image_1":{"scores":{"overall":41}},"image_2":{"scores":{"overall":44}}}}
@@ -98,18 +122,42 @@ struct MogBattleResultTests {
         #expect(result.scoreDifference == 1)
     }
 
-    @Test @MainActor func categoryAggregationUsesSupportedPointsAndCountsWins() throws {
+    @Test @MainActor func categoryAggregationUsesReferenceFitAndCountsWins() throws {
         let result = try #require(MogBattleResultNormalizer.normalize(try fixtureResponse()))
         let categories = MogBattleResultViewModel(result: result).categories
         let eyes = try #require(categories.first { $0.key == "eyes" })
         let face = try #require(categories.first { $0.key == "face" })
         let lips = try #require(categories.first { $0.key == "lips" })
 
-        #expect(eyes.winner == .participant1)
-        #expect(eyes.participant1MetricWins == 1)
+        #expect(eyes.winner == .participant2)
+        #expect(eyes.participant2MetricWins == 1)
         #expect(face.participant1Points == -2.25)
-        #expect(face.winner == .participant2)
+        #expect(face.winner == .participant1)
+        #expect((face.participant1ReferenceScore ?? 0) > (face.participant2ReferenceScore ?? 0))
         #expect(lips.tiedMetrics == 1)
+        #expect(eyes.title == "Eyes & Brows")
+        #expect(face.title == "Facial Proportions")
+        #expect(lips.title == "Lips & Mouth")
+    }
+
+    @Test @MainActor func midpointProximityOverridesRawRubricPointOrdering() throws {
+        let result = try normalizeJSON("""
+        {"breakdown":{
+          "image_1":{"scores":{"symmetry":80,"angularity":60,"dimorphism":40},"metric_groups":{"face":{"fwhr":{"value":1.98,"points":-10,"tier":5}}}},
+          "image_2":{"scores":{"symmetry":80,"angularity":60,"dimorphism":40},"metric_groups":{"face":{"fwhr":{"value":1.90,"points":10,"tier":1}}}}
+        }}
+        """)
+        let viewModel = MogBattleResultViewModel(result: result)
+        let face = try #require(viewModel.categories.first { $0.key == "face" })
+        let metric = try #require(face.metrics.first)
+
+        #expect(metric.winner == .participant1)
+        #expect(metric.participant1Assessment?.reference?.target == 1.98)
+        #expect(metric.participant1Assessment?.fitScore == 100)
+        #expect(abs((metric.participant2Assessment?.fitScore ?? 0) - 50) < 0.001)
+        #expect(abs((viewModel.battleScores.participant1 ?? 0) - 79) < 0.001)
+        #expect(abs((viewModel.battleScores.participant2 ?? 0) - 59) < 0.001)
+        #expect(viewModel.outcome == .participant1)
     }
 
     @Test func confidenceLabelsUseRequiredBoundaries() {

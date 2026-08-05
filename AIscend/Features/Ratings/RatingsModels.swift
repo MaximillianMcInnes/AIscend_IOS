@@ -129,6 +129,66 @@ enum RatingsLeaderboardType: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum RatingsLeagueTier: String, Codable, CaseIterable, Identifiable, Sendable {
+    case bronze
+    case silver
+    case gold
+    case platinum
+    case diamond
+    case elite
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
+struct RatingsLeagueDefinition: Codable, Equatable, Identifiable, Sendable {
+    let tier: RatingsLeagueTier
+    let title: String
+    let minimumElo: Double
+    let maximumElo: Double?
+    let promotionThreshold: Double?
+    let demotionThreshold: Double?
+    let version: String
+
+    var id: RatingsLeagueTier { tier }
+}
+
+struct RatingsLeagueProgress: Codable, Equatable, Sendable {
+    let tier: RatingsLeagueTier
+    let title: String
+    let rating: Double
+    let minimumElo: Double
+    let promotionThreshold: Double?
+    let demotionThreshold: Double?
+    let progressToNextLeague: Double
+    let nextTier: RatingsLeagueTier?
+    let previousTier: RatingsLeagueTier?
+    let version: String
+
+    var clampedProgress: Double {
+        min(max(progressToNextLeague, 0), 1)
+    }
+}
+
+enum RatingsLeaderboardScope: String, Codable, CaseIterable, Identifiable, Sendable {
+    case global
+    case league
+    case friends
+    case gender
+
+    var id: String { rawValue }
+}
+
+enum RatingsFeatureContract {
+    static let schemaVersion = 2
+    static let initialRating = 1_500.0
+    static let provisionalComparisonCount = 10
+    static let leaderboardComparisonCount = 30
+
+    // Display-only. The backend timestamp and backend transaction always decide eligibility.
+    static let photoCooldown: TimeInterval = 7 * 24 * 60 * 60
+}
+
 struct RatingSubmission: Decodable, Identifiable, Equatable, Sendable {
     let id: String
     let ownerUserId: String?
@@ -278,6 +338,28 @@ struct UserRatingsProfile: Codable, Equatable, Sendable {
     }
 }
 
+struct RatingsOverview: Decodable, Equatable, Sendable {
+    let schemaVersion: Int
+    let serverTime: Date
+    let userId: String
+    let activeSubmissionId: String?
+    let activePhoto: RatingsCompetitionPhoto?
+    let currentRating: Double
+    let confidenceTier: RatingConfidenceTier
+    let league: RatingsLeagueProgress
+    let globalRank: Int?
+    let leagueRank: Int?
+    let weeklyMovement: Int?
+    let validComparisons: Int
+    let canReplacePhoto: Bool
+    let nextPhotoChangeAt: Date?
+    let accountStanding: RatingsAccountStanding
+
+    var authoritativePhotoChangeAllowed: Bool {
+        canReplacePhoto
+    }
+}
+
 struct SubmissionUploadSession: Codable, Equatable, Sendable {
     let submissionId: String
     let uploadStoragePath: String
@@ -311,9 +393,14 @@ struct RatingsLeaderboardEntry: Decodable, Identifiable, Equatable, Sendable {
     let completedComparisons: Int?
     let confidenceTier: RatingConfidenceTier
     let movement: Int?
+    let league: RatingsLeagueProgress?
     let ownerPublicProfile: RatingPublicProfile?
 
-    enum CodingKeys: String, CodingKey { case id, submissionId, position, leaderboardPosition, displayImageURL, thumbnailURL, rating, currentRating, percentile, completedComparisons, confidenceTier, movement, ownerPublicProfile }
+    enum CodingKeys: String, CodingKey {
+        case id, submissionId, position, leaderboardPosition, displayImageURL, thumbnailURL
+        case rating, currentRating, percentile, completedComparisons, confidenceTier
+        case movement, weeklyMovement, league, ownerPublicProfile
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? c.decode(String.self, forKey: .submissionId)
@@ -324,7 +411,9 @@ struct RatingsLeaderboardEntry: Decodable, Identifiable, Equatable, Sendable {
         percentile = try c.decodeIfPresent(Double.self, forKey: .percentile)
         completedComparisons = try c.decodeIfPresent(Int.self, forKey: .completedComparisons)
         confidenceTier = try c.decodeIfPresent(RatingConfidenceTier.self, forKey: .confidenceTier) ?? .unrated
-        movement = try c.decodeIfPresent(Int.self, forKey: .movement)
+        movement = try c.decodeIfPresent(Int.self, forKey: .weeklyMovement)
+            ?? c.decodeIfPresent(Int.self, forKey: .movement)
+        league = try c.decodeIfPresent(RatingsLeagueProgress.self, forKey: .league)
         ownerPublicProfile = try c.decodeIfPresent(RatingPublicProfile.self, forKey: .ownerPublicProfile)
     }
 }

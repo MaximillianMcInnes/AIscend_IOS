@@ -11,28 +11,34 @@ protocol StyleProfileUpdating: Sendable {
 
 actor StyleProfileUpdateService: StyleProfileUpdating {
     private let phenotypeRepository: PhenotypeRepositoryProtocol
-    private let recommendationsRepository: StyleRecommendationsRepositoryProtocol
-    private let recommendationService: StyleRecommendationServiceProtocol
-    private var inFlightScanIDs: Set<String> = []
+    private let generationCoordinator: StyleRecommendationCoordinating
 
     init(
         phenotypeRepository: PhenotypeRepositoryProtocol = PhenotypeRepository(),
-        recommendationsRepository: StyleRecommendationsRepositoryProtocol = StyleRecommendationsRepository(),
-        recommendationService: StyleRecommendationServiceProtocol = LocalStyleRecommendationService()
+        generationCoordinator: StyleRecommendationCoordinating = StyleRecommendationGenerationCoordinator.shared
     ) {
         self.phenotypeRepository = phenotypeRepository
-        self.recommendationsRepository = recommendationsRepository
-        self.recommendationService = recommendationService
+        self.generationCoordinator = generationCoordinator
+    }
+
+    init(
+        phenotypeRepository: PhenotypeRepositoryProtocol,
+        recommendationsRepository: StyleRecommendationsRepositoryProtocol,
+        recommendationService: StyleRecommendationServiceProtocol
+    ) {
+        self.phenotypeRepository = phenotypeRepository
+        self.generationCoordinator = StyleRecommendationGenerationCoordinator(
+            repository: recommendationsRepository,
+            service: recommendationService
+        )
     }
 
     func handle(_ scan: PersistedScanRecord, completion: ScanStyleProfileCompletion) async throws {
         guard case .succeeded = completion, scan.isDisplayable else { return }
         try Task.checkCancellation()
 
-        let phenotype = PhenotypeMapper.derive(from: scan)
-        guard !inFlightScanIDs.contains(phenotype.scanId) else { return }
-        inFlightScanIDs.insert(phenotype.scanId)
-        defer { inFlightScanIDs.remove(phenotype.scanId) }
+        let mapping = PhenotypeMapper.map(from: scan)
+        let phenotype = mapping.phenotype
 
         StyleProfileLogger.event("phenotype_derived", scanID: phenotype.scanId)
         var firstPersistenceError: Error?
@@ -45,12 +51,7 @@ actor StyleProfileUpdateService: StyleProfileUpdating {
         }
 
         do {
-            let recommendations = try await recommendationService.generateRecommendations(from: phenotype)
-            do {
-                try await recommendationsRepository.saveLatestRecommendations(recommendations)
-            } catch {
-                firstPersistenceError = firstPersistenceError ?? error
-            }
+            _ = try await generationCoordinator.recommendations(for: phenotype, force: false)
         } catch {
             StyleProfileLogger.event("style_recommendation_generation_failed", scanID: phenotype.scanId, error: error)
             throw error

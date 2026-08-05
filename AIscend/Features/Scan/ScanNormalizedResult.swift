@@ -61,12 +61,264 @@ struct ScanScoreSummary: Codable, Hashable, Sendable {
     }
 }
 
+enum AnalysisWarningLevel: String, Codable, Hashable, Sendable {
+    case info
+    case caution
+    case error
+}
+
+struct OverallScore: Codable, Hashable, Sendable {
+    let score: Double?
+    let confidence: Double?
+    let valid: Bool
+
+    init(score: Double?, confidence: Double? = nil, valid: Bool? = nil) {
+        self.score = score
+        self.confidence = confidence
+        self.valid = valid ?? (score != nil)
+    }
+
+    init(object: [String: ScanJSONValue], path: String) {
+        let score = ScanNormalization.number(object["score"], path: "\(path).score")
+        self.init(
+            score: score,
+            confidence: ScanNormalization.number(object["confidence"], path: "\(path).confidence"),
+            valid: object["valid"]?.boolValue
+        )
+    }
+}
+
+struct MetricResult: Codable, Hashable, Sendable {
+    let rawValue: Double?
+    let rawUnit: String?
+    let score: Double?
+    let weight: Double?
+    let weightedContribution: Double?
+    let valid: Bool
+    let confidence: Double?
+    let warning: String?
+
+    init(
+        rawValue: Double? = nil,
+        rawUnit: String? = nil,
+        score: Double? = nil,
+        weight: Double? = nil,
+        weightedContribution: Double? = nil,
+        valid: Bool? = nil,
+        confidence: Double? = nil,
+        warning: String? = nil
+    ) {
+        self.rawValue = rawValue
+        self.rawUnit = rawUnit
+        self.score = score
+        self.weight = weight
+        self.weightedContribution = weightedContribution
+        self.valid = valid ?? (score != nil || rawValue != nil)
+        self.confidence = confidence
+        self.warning = warning
+    }
+
+    init(value: ScanJSONValue, path: String) {
+        if let object = value.objectValue {
+            self.init(
+                rawValue: ScanNormalization.number(
+                    object["raw_value"] ?? object["rawValue"] ?? object["value"],
+                    path: "\(path).raw_value"
+                ),
+                rawUnit: ScanNormalization.string(in: object, keys: ["raw_unit", "rawUnit", "unit"]),
+                score: ScanNormalization.number(object["score"], path: "\(path).score"),
+                weight: ScanNormalization.number(object["weight"], path: "\(path).weight"),
+                weightedContribution: ScanNormalization.number(
+                    object["weighted_contribution"] ?? object["weightedContribution"],
+                    path: "\(path).weighted_contribution"
+                ),
+                valid: object["valid"]?.boolValue ?? object["supported"]?.boolValue,
+                confidence: ScanNormalization.number(object["confidence"], path: "\(path).confidence"),
+                warning: ScanNormalization.string(in: object, keys: ["warning", "reason", "message"])
+            )
+        } else {
+            let score = ScanNormalization.number(value, path: path)
+            self.init(score: score, valid: score != nil)
+        }
+    }
+
+    /// V2 metric scores are reported on the internal 0–10 scale. Customer-facing
+    /// progress is consistently normalized to 0–100.
+    var displayScore: Double? {
+        guard valid, let score, score.isFinite else { return nil }
+        let normalized = score >= 0 && score <= 10 ? score * 10 : score
+        return min(max(normalized, 0), 100)
+    }
+}
+
+struct CategoryResult: Codable, Hashable, Sendable {
+    let score: Double?
+    let internalScore: Double?
+    let confidence: Double?
+    let valid: Bool
+    let profile: String?
+    let metrics: [String: MetricResult]
+    let warnings: [String]
+
+    init(
+        score: Double?,
+        internalScore: Double? = nil,
+        confidence: Double? = nil,
+        valid: Bool? = nil,
+        profile: String? = nil,
+        metrics: [String: MetricResult] = [:],
+        warnings: [String] = []
+    ) {
+        self.score = score
+        self.internalScore = internalScore
+        self.confidence = confidence
+        self.valid = valid ?? (score != nil)
+        self.profile = profile
+        self.metrics = metrics
+        self.warnings = Self.uniqueWarnings(warnings)
+    }
+
+    init(object: [String: ScanJSONValue], path: String) {
+        let score = ScanNormalization.number(object["score"], path: "\(path).score")
+        let metricObject = object["metrics"]?.objectValue ?? [:]
+        let decodedMetrics = metricObject.reduce(into: [String: MetricResult]()) { result, entry in
+            result[entry.key] = MetricResult(value: entry.value, path: "\(path).metrics.\(entry.key)")
+        }
+
+        self.init(
+            score: score,
+            internalScore: ScanNormalization.number(
+                object["internal_score"] ?? object["internalScore"],
+                path: "\(path).internal_score"
+            ),
+            confidence: ScanNormalization.number(object["confidence"], path: "\(path).confidence"),
+            valid: object["valid"]?.boolValue,
+            profile: ScanNormalization.string(in: object, keys: ["profile", "gender_profile", "genderProfile"]),
+            metrics: decodedMetrics,
+            warnings: Self.warningStrings(from: object["warnings"])
+        )
+    }
+
+    var displayScore: Double? {
+        guard valid, let score, score.isFinite else { return nil }
+        return min(max(score, 0), 100)
+    }
+
+    static func warningStrings(from value: ScanJSONValue?) -> [String] {
+        guard let values = value?.arrayValue else {
+            return value?.stringValue.map { [$0] } ?? []
+        }
+        return values.compactMap { warning in
+            warning.stringValue
+                ?? warning.objectValue.flatMap {
+                    ScanNormalization.string(in: $0, keys: ["message", "warning", "reason", "code"])
+                }
+        }
+    }
+
+    static func uniqueWarnings(_ warnings: [String]) -> [String] {
+        var seen = Set<String>()
+        return warnings.compactMap { warning in
+            let trimmed = warning.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
+            let identity = trimmed.lowercased()
+            return seen.insert(identity).inserted ? trimmed : nil
+        }
+    }
+}
+
+struct ImageQualityResult: Codable, Hashable, Sendable {
+    let yawDegrees: Double?
+    let pitchDegrees: Double?
+    let rollDegrees: Double?
+    let blurScore: Double?
+    let faceVisibility: Double?
+    let warnings: [String]
+
+    init(object: [String: ScanJSONValue]) {
+        yawDegrees = ScanNormalization.number(object["yaw_degrees"] ?? object["yawDegrees"], path: "quality.yaw_degrees")
+        pitchDegrees = ScanNormalization.number(object["pitch_degrees"] ?? object["pitchDegrees"], path: "quality.pitch_degrees")
+        rollDegrees = ScanNormalization.number(object["roll_degrees"] ?? object["rollDegrees"], path: "quality.roll_degrees")
+        blurScore = ScanNormalization.number(object["blur_score"] ?? object["blurScore"], path: "quality.blur_score")
+        faceVisibility = ScanNormalization.number(object["face_visibility"] ?? object["faceVisibility"], path: "quality.face_visibility")
+        warnings = CategoryResult.uniqueWarnings(CategoryResult.warningStrings(from: object["warnings"]))
+    }
+}
+
+struct LandmarkAnalysisResult: Codable, Hashable, Sendable {
+    let overall: OverallScore
+    let categories: [String: CategoryResult]
+    let quality: ImageQualityResult
+    let scoringVersion: String?
+    let calibrationVersion: String?
+    let isLegacy: Bool
+
+    init(
+        structuredObject: [String: ScanJSONValue],
+        legacyObject: [String: ScanJSONValue],
+        qualityFallback: [String: ScanJSONValue] = [:]
+    ) {
+        let categoryObject = structuredObject["categories"]?.objectValue ?? [:]
+        var decodedCategories = categoryObject.reduce(into: [String: CategoryResult]()) { result, entry in
+            guard let object = entry.value.objectValue else { return }
+            result[entry.key.lowercased()] = CategoryResult(object: object, path: "landmark_analysis.categories.\(entry.key)")
+        }
+
+        for key in ["harmony", "symmetry", "angularity", "dimorphism"] where decodedCategories[key] == nil {
+            guard let value = legacyObject[key] else { continue }
+            if let object = value.objectValue {
+                decodedCategories[key] = CategoryResult(object: object, path: "landmark_ratings.\(key)")
+            } else if let score = ScanNormalization.number(value, path: "landmark_ratings.\(key)") {
+                decodedCategories[key] = CategoryResult(score: score)
+            }
+        }
+
+        let structuredOverall = structuredObject["overall"]?.objectValue
+        let legacyOverallObject = legacyObject["overall"]?.objectValue
+        let legacyOverallScore = ScanNormalization.number(legacyObject["overall"], path: "landmark_ratings.overall")
+        overall = structuredOverall.map { OverallScore(object: $0, path: "landmark_analysis.overall") }
+            ?? legacyOverallObject.map { OverallScore(object: $0, path: "landmark_ratings.overall") }
+            ?? OverallScore(score: legacyOverallScore)
+        categories = decodedCategories
+
+        let qualityObject = structuredObject["quality"]?.objectValue ?? qualityFallback
+        quality = ImageQualityResult(object: qualityObject)
+        scoringVersion = ScanNormalization.string(
+            in: structuredObject,
+            keys: ["scoring_version", "scoringVersion"]
+        )
+        calibrationVersion = ScanNormalization.string(
+            in: structuredObject,
+            keys: ["calibration_version", "calibrationVersion"]
+        )
+        isLegacy = categoryObject.isEmpty
+    }
+
+    func category(_ key: String) -> CategoryResult? {
+        categories[key.lowercased()]
+    }
+
+    var isProvisional: Bool {
+        [scoringVersion, calibrationVersion]
+            .compactMap { $0?.lowercased() }
+            .contains { $0.contains("provisional") || $0.contains("early") }
+    }
+}
+
 struct LandmarkCategoryScores: Codable, Hashable, Sendable {
     let overall: Double?
     let angularity: Double?
     let dimorphism: Double?
     let harmony: Double?
     let symmetry: Double?
+
+    init(analysis: LandmarkAnalysisResult) {
+        overall = analysis.overall.valid ? analysis.overall.score : nil
+        angularity = analysis.category("angularity")?.displayScore
+        dimorphism = analysis.category("dimorphism")?.displayScore
+        harmony = analysis.category("harmony")?.displayScore
+        symmetry = analysis.category("symmetry")?.displayScore
+    }
 
     var metrics: [NormalizedScanMetric] {
         [
@@ -433,6 +685,7 @@ struct ScanAnalysisMetadata: Codable, Hashable, Sendable {
 
 struct ScanResult: Codable, Hashable, Sendable {
     let scores: ScanScoreSummary
+    let landmarkAnalysis: LandmarkAnalysisResult
     let landmarkScores: LandmarkCategoryScores
     let ratioRankings: [RatioRanking]
     let facialRatios: [FacialRatio]
@@ -507,13 +760,38 @@ struct ScanResult: Codable, Hashable, Sendable {
             fallbackKeys: ["landmark_ratings", "landmarkRatings"],
             path: "landmark_ratings"
         )
-        landmarkScores = LandmarkCategoryScores(
-            overall: ScanNormalization.number(landmarkObject["overall"], path: "landmark_ratings.overall"),
-            angularity: ScanNormalization.number(landmarkObject["angularity"], path: "landmark_ratings.angularity"),
-            dimorphism: ScanNormalization.number(landmarkObject["dimorphism"], path: "landmark_ratings.dimorphism"),
-            harmony: ScanNormalization.number(landmarkObject["harmony"], path: "landmark_ratings.harmony"),
-            symmetry: ScanNormalization.number(landmarkObject["symmetry"], path: "landmark_ratings.symmetry")
+        var structuredLandmarkObject = ScanNormalization.preferredObject(
+            primary: data,
+            keys: ["landmark_analysis", "landmarkAnalysis", "landmark_analysis_result", "landmarkAnalysisResult"],
+            fallbackObjects: [outer],
+            fallbackKeys: ["landmark_analysis", "landmarkAnalysis", "landmark_analysis_result", "landmarkAnalysisResult"],
+            path: "landmark_analysis"
         )
+        if structuredLandmarkObject.isEmpty,
+           landmarkObject["categories"]?.objectValue != nil {
+            structuredLandmarkObject = landmarkObject
+        }
+        if structuredLandmarkObject.isEmpty,
+           data["categories"]?.objectValue != nil {
+            structuredLandmarkObject = data
+        }
+        for key in ["scoring_version", "scoringVersion", "calibration_version", "calibrationVersion"]
+        where structuredLandmarkObject[key] == nil {
+            structuredLandmarkObject[key] = data[key] ?? outer[key]
+        }
+        let qualityFallback = ScanNormalization.preferredObject(
+            primary: data,
+            keys: ["quality", "image_quality", "imageQuality"],
+            fallbackObjects: [outer],
+            fallbackKeys: ["quality", "image_quality", "imageQuality"],
+            path: "quality"
+        )
+        landmarkAnalysis = LandmarkAnalysisResult(
+            structuredObject: structuredLandmarkObject,
+            legacyObject: landmarkObject,
+            qualityFallback: qualityFallback
+        )
+        landmarkScores = LandmarkCategoryScores(analysis: landmarkAnalysis)
 
         let ratioObject = ScanNormalization.preferredObject(
             primary: data,
@@ -656,6 +934,9 @@ enum ScanDisplayNameFormatter {
         "facialconvexityangle": "Facial Convexity Angle",
         "landmark_overall": "Landmark Overall",
         "side_profile": "Side Profile",
+        "cupids_bow_angle": "Cupid's Bow Angle",
+        "cupids_bow_angle_deg": "Cupid's Bow Angle",
+        "central_cupids_bow_angle": "Central Cupid's Bow Angle",
         "cupids_bow_depth": "Cupid's Bow Depth",
         "eyebrow_low_setedness": "Eyebrow Low-Setness"
     ]
@@ -740,7 +1021,11 @@ private enum ScanNormalization {
     }
 
     static func looksLikeAnalysisData(_ object: [String: ScanJSONValue]) -> Bool {
-        ["Scores", "scores", "front_profile", "frontProfile", "side_profile", "sideProfile", "ratio_rankings", "ratios"]
+        [
+            "Scores", "scores", "front_profile", "frontProfile", "side_profile", "sideProfile",
+            "ratio_rankings", "ratios", "landmark_ratings", "landmarkRatings",
+            "landmark_analysis", "landmarkAnalysis", "categories"
+        ]
             .contains { object[$0] != nil }
     }
 
@@ -863,8 +1148,8 @@ private enum ScanDecodingDiagnostics {
 
     static func logUnknownTopLevelKeys(root: [String: ScanJSONValue], data: [String: ScanJSONValue]) {
         #if DEBUG
-        let knownRoot = Set(["status", "success", "scan_id", "scanId", "uid", "email", "subscription", "retry_after_seconds", "error", "meta", "data", "combined_rating", "landmark_ratings", "ratios", "classifications", "regular_ratings", "model_ratings", "metadata"])
-        let knownData = Set(["Scores", "scores", "front_profile", "frontProfile", "side_profile", "sideProfile", "colouring", "coloring", "landmark_ratings", "landmarkRatings", "ratio_rankings", "ratioRankings", "ratios", "harmony_details", "harmonyDetails", "subscores", "classifications", "skin", "Skin", "SkinAttributes", "recommendations", "json_data", "Acne_level", "acne_level", "acneLevel", "Skin_features", "skin_features", "skinFeatures", "overallScore", "overall_score", "overall"])
+        let knownRoot = Set(["status", "success", "scan_id", "scanId", "uid", "email", "subscription", "retry_after_seconds", "error", "meta", "data", "combined_rating", "landmark_ratings", "landmarkRatings", "landmark_analysis", "landmarkAnalysis", "landmark_analysis_result", "landmarkAnalysisResult", "quality", "image_quality", "imageQuality", "ratios", "classifications", "regular_ratings", "model_ratings", "metadata"])
+        let knownData = Set(["Scores", "scores", "front_profile", "frontProfile", "side_profile", "sideProfile", "colouring", "coloring", "landmark_ratings", "landmarkRatings", "landmark_analysis", "landmarkAnalysis", "landmark_analysis_result", "landmarkAnalysisResult", "categories", "quality", "image_quality", "imageQuality", "scoring_version", "scoringVersion", "calibration_version", "calibrationVersion", "ratio_rankings", "ratioRankings", "ratios", "harmony_details", "harmonyDetails", "subscores", "classifications", "skin", "Skin", "SkinAttributes", "recommendations", "json_data", "Acne_level", "acne_level", "acneLevel", "Skin_features", "skin_features", "skinFeatures", "overallScore", "overall_score", "overall"])
         let unknownRoot = Set(root.keys).subtracting(knownRoot)
         let unknownData = Set(data.keys).subtracting(knownData)
         if !unknownRoot.isEmpty { print("[ScanResult] Unknown response keys: \(unknownRoot.sorted().joined(separator: ", "))") }
@@ -886,7 +1171,7 @@ private enum ScanDecodingDiagnostics {
         let supportedResultCount = result.ratioRankings.filter(\.supported).count
         assert(supportedSourceCount == supportedResultCount, "Supported ratio rankings were silently discarded during normalization.")
 
-        let normalizedDataBranches = Set(["Scores", "scores", "front_profile", "frontProfile", "side_profile", "sideProfile", "colouring", "coloring", "landmark_ratings", "landmarkRatings", "ratio_rankings", "ratioRankings", "ratios", "harmony_details", "harmonyDetails", "subscores", "classifications", "skin", "Skin", "SkinAttributes", "recommendations"])
+        let normalizedDataBranches = Set(["Scores", "scores", "front_profile", "frontProfile", "side_profile", "sideProfile", "colouring", "coloring", "landmark_ratings", "landmarkRatings", "landmark_analysis", "landmarkAnalysis", "landmark_analysis_result", "landmarkAnalysisResult", "quality", "image_quality", "imageQuality", "ratio_rankings", "ratioRankings", "ratios", "harmony_details", "harmonyDetails", "subscores", "classifications", "skin", "Skin", "SkinAttributes", "recommendations"])
         for key in sourceData.keys where normalizedDataBranches.contains(key) {
             let reached: Bool
             switch key {
@@ -895,6 +1180,12 @@ private enum ScanDecodingDiagnostics {
             case "side_profile", "sideProfile": reached = !result.sideProfile.allMetrics.isEmpty
             case "colouring", "coloring": reached = !result.colouring.metrics.isEmpty || !result.colouring.samples.isEmpty
             case "landmark_ratings", "landmarkRatings": reached = !result.landmarkScores.metrics.isEmpty
+            case "landmark_analysis", "landmarkAnalysis", "landmark_analysis_result", "landmarkAnalysisResult":
+                reached = !result.landmarkAnalysis.categories.isEmpty || result.landmarkAnalysis.overall.score != nil
+            case "quality", "image_quality", "imageQuality":
+                reached = !result.landmarkAnalysis.quality.warnings.isEmpty
+                    || result.landmarkAnalysis.quality.faceVisibility != nil
+                    || result.landmarkAnalysis.quality.blurScore != nil
             case "ratio_rankings", "ratioRankings": reached = !result.ratioRankings.isEmpty
             case "ratios": reached = !result.facialRatios.isEmpty
             case "harmony_details", "harmonyDetails": reached = result.harmonyMetadata.totalPoints != nil || result.harmonyMetadata.geometryVersion != nil

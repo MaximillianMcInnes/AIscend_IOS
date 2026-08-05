@@ -89,7 +89,7 @@ enum VoiceProgressMetric: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .averagePitch: "Average pitch"; case .medianPitch: "Median pitch"; case .comfortableLow: "Comfortable lower boundary"; case .comfortableHigh: "Comfortable upper boundary"; case .pitchRange: "Pitch range"; case .stability: "Pitch stability"; case .variation: "Pitch variation"; case .voiced: "Voiced percentage"; case .pace: "Speaking pace"; case .pause: "Average pause"; case .resonance: "Resonance estimate"; case .comfort: "Reported comfort"
+        case .averagePitch: "Average voice frequency"; case .medianPitch: "Median pitch"; case .comfortableLow: "Comfortable lower boundary"; case .comfortableHigh: "Comfortable upper boundary"; case .pitchRange: "Pitch range"; case .stability: "Pitch stability"; case .variation: "Pitch variation"; case .voiced: "Voiced percentage"; case .pace: "Speaking pace"; case .pause: "Average pause"; case .resonance: "Resonance estimate"; case .comfort: "Reported comfort"
         }
     }
     var unit: String {
@@ -97,7 +97,7 @@ enum VoiceProgressMetric: String, CaseIterable, Identifiable, Sendable {
     }
     func value(_ session: VoiceSession) -> Double? {
         switch self {
-        case .averagePitch: session.metrics.averagePitchHz
+        case .averagePitch: session.pitchAnalysis?.averageHz ?? session.metrics.averagePitchHz
         case .medianPitch: session.metrics.medianPitchHz
         case .comfortableLow: session.pitchAnalysis?.percentile10Hz ?? session.metrics.minimumPitchHz
         case .comfortableHigh: session.pitchAnalysis?.percentile90Hz ?? session.metrics.maximumPitchHz

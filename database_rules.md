@@ -983,10 +983,52 @@ service cloud.firestore {
       allow read: if isOwnerExisting()
                   || isLegacyEmailOwnerExisting();
 
-      // Scan jobs and results are backend-authored only. The backend writes
-      // uid, ownerUid, scan_id, status, and result fields via Admin SDK after
-      // verifying Firebase Auth, rate limits, ownership, and image validation.
-      allow create, update, delete: if false;
+      // The scan backend can continue to write through the Admin SDK. The iOS
+      // client may also archive a completed private scan for its signed-in
+      // owner, including compatibility aliases used by older app versions.
+      allow create: if isOwnerIncoming()
+                    && request.resource.data.id == id
+                    && request.resource.data.recordType == 'scan'
+                    && request.resource.data.createdAt is timestamp
+                    && request.resource.data.updatedAt is timestamp
+                    && request.resource.data.jsonData is map;
+
+      allow update: if (
+                      isOwnerExisting()
+                      || isLegacyEmailOwnerExisting()
+                    )
+                    && isOwnerIncoming()
+                    && ownerImmutableOrLegacyBackfill()
+                    && request.resource.data.id == id
+                    && request.resource.data.recordType == 'scan'
+                    && request.resource.data.createdAt is timestamp
+                    && request.resource.data.updatedAt is timestamp
+                    && request.resource.data.jsonData is map;
+
+      allow delete: if isOwnerExisting()
+                    || isLegacyEmailOwnerExisting();
+    }
+
+    /* ========== Mog Battles ========== */
+
+    match /MogBattles/{id} {
+      allow read: if isOwnerExisting();
+
+      allow create: if isOwnerIncoming()
+                    && request.resource.data.recordType == 'mog-battle'
+                    && request.resource.data.createdAt is timestamp
+                    && request.resource.data.updatedAt is timestamp
+                    && request.resource.data.result is map;
+
+      allow update: if isOwnerExisting()
+                    && isOwnerIncoming()
+                    && ownerImmutable()
+                    && request.resource.data.recordType == 'mog-battle'
+                    && request.resource.data.createdAt is timestamp
+                    && request.resource.data.updatedAt is timestamp
+                    && request.resource.data.result is map;
+
+      allow delete: if isOwnerExisting();
     }
 
     /* ========== Ratings ========== */
@@ -1177,6 +1219,7 @@ service cloud.firestore {
     match /ratingSubmissions/{submissionId} {
       allow read, write: if false;
       match /ratingHistory/{eventId} { allow read, write: if false; }
+      match /photoHistory/{photoId} { allow read, write: if false; }
     }
     match /ratingComparisons/{comparisonId} { allow read, write: if false; }
     match /ratingVotes/{voteId} { allow read, write: if false; }
@@ -1189,6 +1232,291 @@ service cloud.firestore {
     match /ratingOperationalMetrics/{metricId} { allow read, write: if false; }
     match /ratingMetricUniqueVoters/{metricId} { allow read, write: if false; }
     match /ratingExposureMetrics/{metricId} { allow read, write: if false; }
+    match /ratingActiveOwners/{uid} { allow read, write: if false; }
+
+    // Direct-Firestore Ratings profile and battle flow. Profile owners may
+    // manage their photo and record choices, but cannot directly edit Elo.
+    // Candidate Elo changes must be tied to a comparison created atomically.
+    function ratingCount(data, field) {
+      return field in data && data[field] is int ? data[field] : 0;
+    }
+
+    function validRatingsLeague(value) {
+      return value in ['bronze', 'silver', 'gold', 'platinum', 'diamond', 'elite'];
+    }
+
+    function ratingsLeagueForElo(elo) {
+      return elo < 900
+             ? 'bronze'
+             : (elo < 1050
+                ? 'silver'
+                : (elo < 1200
+                   ? 'gold'
+                   : (elo < 1350
+                      ? 'platinum'
+                      : (elo < 1500 ? 'diamond' : 'elite'))));
+    }
+
+    function ratingsComparisonAfter(comparisonId) {
+      return getAfter(/databases/$(database)/documents/ratingsComparisons/$(comparisonId)).data;
+    }
+
+    function validCandidateEloUpdate(uid) {
+      let comparison = ratingsComparisonAfter(request.resource.data.lastComparisonId);
+      let isWinner = comparison.winnerUserId == uid;
+      let isLoser = comparison.loserUserId == uid;
+      let sameWeeklyPeriod = 'weeklyPeriodId' in resource.data
+                             && request.resource.data.weeklyPeriodId
+                                == resource.data.weeklyPeriodId;
+      let weeklyWinsBefore = sameWeeklyPeriod
+                             ? ratingCount(resource.data, 'weeklyWins')
+                             : 0;
+      let weeklyLossesBefore = sameWeeklyPeriod
+                               ? ratingCount(resource.data, 'weeklyLosses')
+                               : 0;
+      let weeklyEloBefore = sameWeeklyPeriod
+                            ? ratingCount(resource.data, 'weeklyEloChange')
+                            : 0;
+      let eloDelta = request.resource.data.elo - resource.data.elo;
+      return signedIn()
+             && request.auth.uid != uid
+             && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+               'elo', 'league', 'comparisonsReceivedCount', 'receivedRatingCount',
+               'winsCount', 'lossesCount', 'wins', 'losses', 'weeklyPeriodId',
+               'weeklyWins', 'weeklyLosses', 'weeklyEloChange',
+               'lastComparisonId', 'lastComparedAt', 'updatedAt'
+             ])
+             && request.resource.data.elo is int
+             && request.resource.data.elo >= 100
+             && request.resource.data.elo >= resource.data.elo - 40
+             && request.resource.data.elo <= resource.data.elo + 40
+             && validRatingsLeague(request.resource.data.league)
+             && request.resource.data.league == ratingsLeagueForElo(request.resource.data.elo)
+             && request.resource.data.comparisonsReceivedCount
+                  == ratingCount(resource.data, 'comparisonsReceivedCount') + 1
+             && request.resource.data.receivedRatingCount
+                  == ratingCount(resource.data, 'receivedRatingCount') + 1
+             && request.resource.data.winsCount
+                  == ratingCount(resource.data, 'winsCount') + (isWinner ? 1 : 0)
+             && request.resource.data.lossesCount
+                  == ratingCount(resource.data, 'lossesCount') + (isLoser ? 1 : 0)
+             && request.resource.data.wins
+                  == ratingCount(resource.data, 'wins') + (isWinner ? 1 : 0)
+             && request.resource.data.losses
+                  == ratingCount(resource.data, 'losses') + (isLoser ? 1 : 0)
+             && request.resource.data.weeklyPeriodId is string
+             && request.resource.data.weeklyPeriodId.matches('^[0-9]{4}-W[0-9]{2}$')
+             && request.resource.data.weeklyWins
+                  == weeklyWinsBefore + (isWinner ? 1 : 0)
+             && request.resource.data.weeklyLosses
+                  == weeklyLossesBefore + (isLoser ? 1 : 0)
+             && request.resource.data.weeklyEloChange == weeklyEloBefore + eloDelta
+             && comparison.status == 'accepted'
+             && comparison.affectedElo == true
+             && comparison.raterUserId == request.auth.uid
+             && (isWinner || isLoser)
+             && (
+               (isWinner
+                && comparison.winnerEloBefore == resource.data.elo
+                && comparison.winnerEloAfter == request.resource.data.elo)
+               ||
+               (isLoser
+                && comparison.loserEloBefore == resource.data.elo
+                && comparison.loserEloAfter == request.resource.data.elo)
+             );
+    }
+
+    function validOwnerRatingsProfileUpdate(uid) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      let photoFields = [
+        'userId', 'activePhotoId', 'activePhotoStoragePath', 'activePhotoURL',
+        'activePhotoContentHash', 'photoValidationStatus', 'photoValidation',
+        'photoUpdatedAt', 'nextPhotoChangeAt', 'eligibleForRatings', 'isActive',
+        'cooldownCheckedAt', 'updatedAt', 'displayName', 'elo', 'league',
+        'comparisonsReceivedCount', 'receivedRatingCount', 'winsCount',
+        'lossesCount', 'wins', 'losses', 'ratingsGivenCount',
+        'weeklyPeriodId', 'weeklyWins', 'weeklyLosses', 'weeklyEloChange'
+      ];
+      let choiceFields = [
+        'ratingsGivenCount', 'lastRatingGivenComparisonId',
+        'lastRatingGivenAt', 'updatedAt'
+      ];
+      let isChoiceUpdate = changed.hasOnly(choiceFields)
+                           && request.resource.data.ratingsGivenCount
+                                == ratingCount(resource.data, 'ratingsGivenCount') + 1
+                           && ratingsComparisonAfter(
+                                request.resource.data.lastRatingGivenComparisonId
+                              ).raterUserId == uid;
+      let initializesElo = !('elo' in resource.data)
+                           && request.resource.data.elo == 1000
+                           && request.resource.data.league == 'silver'
+                           && request.resource.data.comparisonsReceivedCount == 0
+                           && request.resource.data.receivedRatingCount == 0
+                           && request.resource.data.winsCount == 0
+                           && request.resource.data.lossesCount == 0
+                           && request.resource.data.wins == 0
+                           && request.resource.data.losses == 0
+                           && request.resource.data.weeklyWins == 0
+                           && request.resource.data.weeklyLosses == 0
+                           && request.resource.data.weeklyEloChange == 0;
+      let keepsElo = !changed.hasAny([
+        'elo', 'league', 'comparisonsReceivedCount', 'receivedRatingCount',
+        'winsCount', 'lossesCount', 'wins', 'losses', 'weeklyPeriodId',
+        'weeklyWins', 'weeklyLosses', 'weeklyEloChange'
+      ]);
+      let respectsCooldown = !changed.hasAny(['activePhotoId'])
+                             || !('nextPhotoChangeAt' in resource.data)
+                             || resource.data.nextPhotoChangeAt <= request.time;
+      return request.auth.uid == uid
+             && request.resource.data.userId == uid
+             && (
+               isChoiceUpdate
+               ||
+               (
+                 changed.hasOnly(photoFields)
+                 && (keepsElo || initializesElo)
+                 && respectsCooldown
+               )
+             );
+    }
+
+    function validRatingsComparisonCreate(comparisonId) {
+      let data = request.resource.data;
+      let left = get(/databases/$(database)/documents/ratingsProfiles/$(data.leftUserId)).data;
+      let right = get(/databases/$(database)/documents/ratingsProfiles/$(data.rightUserId)).data;
+      return signedIn()
+             && data.comparisonId == comparisonId
+             && data.raterUserId == request.auth.uid
+             && data.leftUserId != data.rightUserId
+             && data.leftUserId != request.auth.uid
+             && data.rightUserId != request.auth.uid
+             && (
+               data.status == 'rejected'
+               ||
+               (
+                 data.selectedUserId in [data.leftUserId, data.rightUserId]
+                 && data.selectedSide in ['left', 'right']
+               )
+             )
+             && data.responseDurationMilliseconds is int
+             && data.responseDurationMilliseconds >= 0
+             && data.status in ['accepted', 'rejected']
+             && data.affectedElo is bool
+             && data.abuseFlags is list
+             && data.abuseFlags.size() <= 12
+             && (
+               data.status == 'rejected'
+               ||
+               (
+                 left.eligibleForRatings == true
+                 && right.eligibleForRatings == true
+                 && left.isActive == true
+                 && right.isActive == true
+                 && left.activePhotoId == data.leftPhotoId
+                 && right.activePhotoId == data.rightPhotoId
+               )
+             );
+    }
+
+    function validRatingSessionWrite(uid, sessionId) {
+      let data = request.resource.data;
+      return signedIn()
+             && request.auth.uid == uid
+             && data.userId == uid
+             && data.sessionId == sessionId
+             && (!('ratingCount' in data) || (data.ratingCount is int && data.ratingCount >= 0))
+             && (!('dailyRatingCount' in data)
+                 || (data.dailyRatingCount is int && data.dailyRatingCount >= 0))
+             && (!('recentActionTimestamps' in data)
+                 || (data.recentActionTimestamps is list
+                     && data.recentActionTimestamps.size() <= 60))
+             && (!('leftSelectionCount' in data)
+                 || (data.leftSelectionCount is int && data.leftSelectionCount >= 0))
+             && (!('rightSelectionCount' in data)
+                 || (data.rightSelectionCount is int && data.rightSelectionCount >= 0))
+             && (!('sameDirectionStreak' in data)
+                 || (data.sameDirectionStreak is int && data.sameDirectionStreak >= 0))
+             && (!('alternatingPatternCount' in data)
+                 || (data.alternatingPatternCount is int && data.alternatingPatternCount >= 0))
+             && (!('suspicionScore' in data)
+                 || (data.suspicionScore is number
+                     && data.suspicionScore >= 0
+                     && data.suspicionScore <= 10000));
+    }
+
+    match /ratingsProfiles/{uid} {
+      allow get, list: if signedIn()
+                       && (
+                         request.auth.uid == uid
+                         || (resource.data.eligibleForRatings == true
+                             && resource.data.isActive == true)
+                       );
+      allow create: if signedIn()
+                    && request.auth.uid == uid
+                    && request.resource.data.userId == uid
+                    && (!('elo' in request.resource.data)
+                        || (request.resource.data.elo == 1000
+                            && request.resource.data.league == 'silver'));
+      allow update: if signedIn()
+                    && (validOwnerRatingsProfileUpdate(uid) || validCandidateEloUpdate(uid));
+      allow delete: if false;
+
+      match /choices/{comparisonId} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if signedIn()
+                      && request.auth.uid == uid
+                      && request.resource.data.comparisonId == comparisonId
+                      && request.resource.data.raterUserId == uid
+                      && ratingsComparisonAfter(comparisonId).status == 'accepted';
+        allow update, delete: if false;
+      }
+
+      match /pairHistory/{pairKey} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create, update: if signedIn()
+                              && request.auth.uid == uid
+                              && request.resource.data.pairKey == pairKey;
+        allow delete: if false;
+      }
+
+      match /weeklyStats/{weekKey} {
+        allow read, write: if false;
+      }
+
+      match /ratingSessions/{sessionId} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create, update: if validRatingSessionWrite(uid, sessionId);
+        allow delete: if false;
+      }
+    }
+
+    match /ratingsPhotos/{photoId} {
+      allow read: if signedIn()
+                  && resource.data.userId == request.auth.uid;
+      allow create: if signedIn()
+                    && request.resource.data.userId == request.auth.uid
+                    && request.resource.data.id == photoId;
+      allow update: if signedIn()
+                    && resource.data.userId == request.auth.uid
+                    && request.resource.data.userId == resource.data.userId;
+      allow delete: if false;
+    }
+
+    match /ratingsComparisons/{comparisonId} {
+      allow read: if signedIn()
+                  && resource.data.raterUserId == request.auth.uid;
+      allow create: if validRatingsComparisonCreate(comparisonId);
+      allow update: if signedIn()
+                    && resource.data.raterUserId == request.auth.uid
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                      'lastRejectedAttemptAt', 'abuseSignals', 'rejectedAttemptCount'
+                    ]);
+      allow delete: if false;
+    }
+
+    match /ratingsRateLimits/{uid} {
+      allow read, write: if false;
+    }
 
     match /CHATBOT_CHATS/{chatId} {
       allow read: if isOwnerExisting()

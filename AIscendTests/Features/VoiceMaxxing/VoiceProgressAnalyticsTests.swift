@@ -35,6 +35,29 @@ struct VoiceProgressAnalyticsTests {
         #expect(points.last?.rollingAverage == 153)
     }
 
+    @Test func thirtyDayFilterUsesThirtyCalendarDatesAndExcludesFutureSessions() throws {
+        let now = date(2026, 7, 26)
+        let sessions = [
+            session("too-old", date: date(2026, 6, 26), median: 151, confidence: 0.9),
+            session("first-day", date: date(2026, 6, 27), median: 152, confidence: 0.9),
+            session("today", date: now, median: 153, confidence: 0.9),
+            session("future", date: date(2026, 7, 27), median: 154, confidence: 0.9)
+        ]
+
+        let filtered = VoiceProgressAnalytics.filtered(sessions, by: .thirtyDays, now: now)
+        let range = try #require(
+            VoiceProgressAnalytics.dateRange(
+                for: .thirtyDays,
+                now: now,
+                calendar: calendar
+            )
+        )
+
+        #expect(filtered.map(\.id) == ["first-day", "today"])
+        #expect(range.lowerBound == calendar.startOfDay(for: date(2026, 6, 27)))
+        #expect(range.upperBound == now)
+    }
+
     @Test func consistencyRequiresComparableRecordingConditions() {
         let context = VoiceSessionContext(trainingMinutes: 0, completedExerciseId: nil, comfortScore: 4,
             reportedStrain: false, reportedHoarseness: false, microphoneRoute: "Built-in Microphone",

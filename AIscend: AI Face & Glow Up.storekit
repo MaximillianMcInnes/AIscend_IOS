@@ -52,6 +52,36 @@
           "codeOffers" : [
 
           ],
+          "displayPrice" : "2.00",
+          "familyShareable" : false,
+          "groupNumber" : 3,
+          "internalID" : "6775000001",
+          "introductoryOffers" : [
+
+          ],
+          "localizations" : [
+            {
+              "description" : "Full AIscend Premium access, billed weekly.",
+              "displayName" : "AIscend Pro Weekly",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "AIscend_Pro_Weekly",
+          "recurringSubscriptionPeriod" : "P1W",
+          "referenceName" : "AIscend Weekly Premium",
+          "subscriptionGroupID" : "22042581",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
           "displayPrice" : "5.99",
           "familyShareable" : false,
           "groupNumber" : 2,

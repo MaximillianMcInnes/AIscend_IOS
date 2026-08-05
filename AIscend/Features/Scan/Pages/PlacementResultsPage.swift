@@ -56,7 +56,7 @@ struct PlacementResultsPage: View {
                 }
 
                 ResultsNextButton(
-                    title: "Continue to Facial Scoring",
+                    title: "Continue to the 4 Pillars",
                     action: onContinue
                 )
                 .resultsCardEntrance(index: 5)
@@ -89,6 +89,40 @@ struct PlacementResultsPage: View {
         ].compactMap { $0 }
 
         return candidates.max(by: { $0.value < $1.value })
+    }
+}
+
+enum ScanPlacementDistribution {
+    static let mean = 5.0
+    static let standardDeviation = 0.5
+
+    static func rating(forScore score: Double) -> Double {
+        min(max(score.isFinite ? score / 10 : 0, 0), 10)
+    }
+
+    static func percentile(forScore score: Double) -> Double {
+        percentile(forRating: rating(forScore: score))
+    }
+
+    static func percentile(forRating rating: Double) -> Double {
+        let safeRating = min(max(rating.isFinite ? rating : 0, 0), 10)
+        let z = (safeRating - mean) / standardDeviation
+        let cdf = 0.5 * (1 + erfApproximation(z / sqrt(2.0)))
+        return min(max(cdf * 100, 0.0000001), 99.9999999)
+    }
+
+    private static func erfApproximation(_ x: Double) -> Double {
+        let sign = x < 0 ? -1.0 : 1.0
+        let ax = abs(x)
+        let a1 = 0.254829592
+        let a2 = -0.284496736
+        let a3 = 1.421413741
+        let a4 = -1.453152027
+        let a5 = 1.061405429
+        let p = 0.3275911
+        let t = 1 / (1 + p * ax)
+        let y = 1 - (((((a5 * t + a4) * t + a3) * t + a2) * t + a1) * t) * exp(-ax * ax)
+        return sign * y
     }
 }
 
@@ -125,27 +159,7 @@ private struct PlacementStats {
     }
 
     static func percentile(forScore score: Double) -> Double {
-        let safeScore = min(max(score.isFinite ? score : 0, 0), 100)
-        let z = (safeScore - mean) / standardDeviation
-        let cdf = 0.5 * (1 + erfApproximation(z / sqrt(2.0)))
-        return min(max(cdf * 100, 0.0000001), 99.9999999)
-    }
-
-    private static let mean = 50.0
-    private static let standardDeviation = 10.0
-
-    private static func erfApproximation(_ x: Double) -> Double {
-        let sign = x < 0 ? -1.0 : 1.0
-        let ax = abs(x)
-        let a1 = 0.254829592
-        let a2 = -0.284496736
-        let a3 = 1.421413741
-        let a4 = -1.453152027
-        let a5 = 1.061405429
-        let p = 0.3275911
-        let t = 1 / (1 + p * ax)
-        let y = 1 - (((((a5 * t + a4) * t + a3) * t + a2) * t + a1) * t) * exp(-ax * ax)
-        return sign * y
+        ScanPlacementDistribution.percentile(forScore: score)
     }
 }
 
@@ -231,7 +245,7 @@ private struct PlacementBellCurveHero: View {
     }
 
     private var meanProgress: Double {
-        PlacementStats.percentile(forScore: 50) / 100.0
+        ScanPlacementDistribution.percentile(forRating: ScanPlacementDistribution.mean) / 100.0
     }
 
     var body: some View {
@@ -471,7 +485,7 @@ private struct PlacementDistributionDisclosure: View {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
                     Text("How it is measured")
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-                    Text("The marker uses a clearly labeled simulated normal curve centred at 50 with a standard deviation of 10. It must not be interpreted as population research.")
+                    Text("The marker converts the 100-point score to a 10-point rating, then uses a clearly labeled simulated normal curve centred at 5 with a standard deviation of 0.5. It must not be interpreted as population research.")
                         .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                 }
             }

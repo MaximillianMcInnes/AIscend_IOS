@@ -9,9 +9,10 @@ extension ScoringBand {
     var tint: Color {
         switch self {
         case .exceptional: AIscendTheme.Colors.accentCyan
-        case .strong: AIscendTheme.Colors.accentPrimary
-        case .moderate: AIscendTheme.Colors.accentGlow
-        case .developing: AIscendTheme.Colors.accentAmber
+        case .high: AIscendTheme.Colors.accentPrimary
+        case .aboveAverage: AIscendTheme.Colors.accentGlow
+        case .average: AIscendTheme.Colors.accentGlow
+        case .belowAverage: AIscendTheme.Colors.accentAmber
         case .low: AIscendTheme.Colors.textSecondary
         }
     }
@@ -130,33 +131,57 @@ struct LandmarkScoreCard: View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
                 HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-                    Text(metric.title)
-                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(metric.title)
+                            .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        if metric.confidenceLabel != nil {
+                            ConfidenceBadge(confidence: metric.confidence, compact: true)
+                        }
+                    }
 
                     Spacer(minLength: 4)
 
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 11, weight: .bold))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(AIscendTheme.Colors.textMuted)
                 }
 
-                AnimatedMetricRing(
-                    score: metric.score,
-                    diameter: 104,
-                    lineWidth: 9,
-                    tint: metric.band.tint,
-                    animate: animate
-                )
-                .frame(maxWidth: .infinity)
+                if metric.isAvailable {
+                    AnimatedMetricRing(
+                        score: metric.score,
+                        diameter: 92,
+                        lineWidth: 8,
+                        tint: metric.band?.tint ?? AIscendTheme.Colors.accentPrimary,
+                        animate: animate
+                    )
+                    .frame(maxWidth: .infinity)
 
-                ScoringBandBadge(band: metric.band)
+                    if let band = metric.band {
+                        ScoringBandBadge(band: band)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(metric.hasResult && !metric.valid ? "Unable to calculate" : "Not available")
+                            .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(metric.hasResult && !metric.valid ? "Retake scan" : "No score in this scan")
+                            .aiscendTextStyle(
+                                .caption,
+                                color: metric.hasResult && !metric.valid
+                                    ? AIscendTheme.Colors.accentAmber
+                                    : AIscendTheme.Colors.textMuted
+                            )
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 98, alignment: .center)
+                }
 
                 Text(metric.explanation)
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(maxWidth: .infinity, minHeight: 270, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 250, alignment: .topLeading)
             .padding(AIscendTheme.Spacing.medium)
             .background(
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
@@ -165,14 +190,191 @@ struct LandmarkScoreCard: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(metric.band.tint.opacity(0.30), lineWidth: 1)
+                    .stroke((metric.band?.tint ?? AIscendTheme.Colors.textMuted).opacity(0.30), lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
         .matchedGeometryEffect(id: "landmark-score-\(metric.id)", in: namespace, isSource: isMatchedSource)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(metric.title), \(ScanResultValueFormatter.score(metric.score)), \(metric.band.rawValue). \(metric.explanation)")
+        .accessibilityLabel(metric.accessibilitySummary)
         .accessibilityHint("Opens score details")
+    }
+}
+
+struct ConfidenceBadge: View {
+    let confidence: Double?
+    var compact = false
+
+    var body: some View {
+        if let band = ConfidenceBand.band(for: confidence) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol(for: band))
+                    .font(.system(size: compact ? 9 : 10, weight: .bold))
+                Text(band.rawValue)
+                    .aiscendTextStyle(.caption, color: foreground(for: band))
+            }
+            .foregroundStyle(foreground(for: band))
+            .padding(.horizontal, compact ? 7 : 9)
+            .padding(.vertical, compact ? 4 : 6)
+            .background(foreground(for: band).opacity(0.12), in: Capsule(style: .continuous))
+            .overlay(Capsule(style: .continuous).stroke(foreground(for: band).opacity(0.24), lineWidth: 1))
+            .accessibilityLabel(band.rawValue)
+        }
+    }
+
+    private func foreground(for band: ConfidenceBand) -> Color {
+        switch band {
+        case .high: AIscendTheme.Colors.accentCyan
+        case .moderate: AIscendTheme.Colors.accentGlow
+        case .low: AIscendTheme.Colors.accentAmber
+        }
+    }
+
+    private func symbol(for band: ConfidenceBand) -> String {
+        band == .low ? "exclamationmark.triangle.fill" : "checkmark.shield.fill"
+    }
+}
+
+struct AnalysisWarningBanner: View {
+    let message: String
+    var level: AnalysisWarningLevel = .caution
+
+    var body: some View {
+        HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(tint)
+                .frame(width: 28, height: 28)
+                .background(tint.opacity(0.12), in: Circle())
+                .accessibilityHidden(true)
+
+            Text(message)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 0)
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(tint.opacity(0.22), lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(level.rawValue.capitalized) analysis note. \(message)")
+    }
+
+    private var tint: Color {
+        switch level {
+        case .info: AIscendTheme.Colors.accentCyan
+        case .caution: AIscendTheme.Colors.accentAmber
+        case .error: Color.red.opacity(0.9)
+        }
+    }
+
+    private var symbol: String {
+        switch level {
+        case .info: "info.circle.fill"
+        case .caution: "exclamationmark.triangle.fill"
+        case .error: "xmark.octagon.fill"
+        }
+    }
+}
+
+struct LandmarkMetricScoreRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let metric: LandmarkMetricDisplay
+    let animate: Bool
+    @State private var progress = 0.0
+    @State private var isExpanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            Button {
+                guard hasDetails else { return }
+                AIscendHaptics.selection()
+                withAnimation(ResultsMotion.animation(ResultsMotion.standardSpring, reduceMotion: reduceMotion)) {
+                    isExpanded.toggle()
+                }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.small) {
+                    Text(metric.title)
+                        .aiscendTextStyle(.body, color: AIscendTheme.Colors.textPrimary)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 8)
+                    Text(metric.formattedScore)
+                        .aiscendTextStyle(.metricCompact, color: metric.score == nil ? AIscendTheme.Colors.textMuted : AIscendTheme.Colors.textPrimary)
+                        .monospacedDigit()
+                    if hasDetails {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(AIscendTheme.Colors.textMuted)
+                            .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!hasDetails)
+
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule(style: .continuous).fill(Color.white.opacity(0.09))
+                    Capsule(style: .continuous)
+                        .fill(AIscendTheme.Colors.accentPrimary)
+                        .frame(width: geometry.size.width * min(max(progress / 100, 0), 1))
+                }
+            }
+            .frame(height: 6)
+            .accessibilityHidden(true)
+
+            if let warning = metric.result.warning {
+                Label(AnalysisWarningFormatter.message(warning), systemImage: "exclamationmark.triangle.fill")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentAmber)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if isExpanded {
+                VStack(alignment: .leading, spacing: 5) {
+                    if let confidence = metric.confidenceLabel {
+                        Text(confidence)
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    }
+                    if let weight = metric.result.weight {
+                        Text("Contribution weight: \(ScanResultValueFormatter.percentage(weight <= 1 ? weight * 100 : weight))")
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    }
+                    if let rawMeasurement = metric.rawMeasurement {
+                        Text(rawMeasurement)
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    }
+                }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+        .onAppear {
+            guard let score = metric.score else { return }
+            if reduceMotion || !animate {
+                progress = score
+            } else {
+                withAnimation(ResultsMotion.progressDraw) {
+                    progress = score
+                }
+            }
+        }
+    }
+
+    private var hasDetails: Bool {
+        metric.confidenceLabel != nil || metric.result.weight != nil || metric.rawMeasurement != nil
+    }
+
+    private var accessibilityLabel: String {
+        var parts = [metric.title, metric.score.map { "\(Int($0.rounded())) out of 100" } ?? "not available"]
+        if let confidence = metric.confidenceLabel { parts.append(confidence) }
+        if let warning = metric.result.warning { parts.append(AnalysisWarningFormatter.message(warning)) }
+        return parts.joined(separator: ". ")
     }
 }
 

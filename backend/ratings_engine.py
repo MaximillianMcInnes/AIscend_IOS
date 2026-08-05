@@ -5,30 +5,11 @@ from __future__ import annotations
 import hashlib
 import math
 import random
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Iterable
 
+from backend.ratings_config import CONFIG, RatingsAlgorithmConfig
 from backend.ratings_models import ConfidenceTier, IntegrityStatus
-
-
-@dataclass(frozen=True)
-class RatingsAlgorithmConfig:
-    version: str = "ratings-elo-v1"
-    baseline: float = 1500.0
-    elo_scale: float = 400.0
-    k_0_9: float = 48.0
-    k_10_29: float = 36.0
-    k_30_99: float = 24.0
-    k_100_plus: float = 16.0
-    leaderboard_min_comparisons: int = 30
-    leaderboard_activity_days: int = 30
-    comparison_ttl_seconds: int = 120
-    close_rating_window: float = 250.0
-    exploration_probability: float = 0.12
-
-
-CONFIG = RatingsAlgorithmConfig()
 
 
 def expected_score(rating_a: float, rating_b: float, config: RatingsAlgorithmConfig = CONFIG) -> float:
@@ -53,6 +34,60 @@ def confidence_tier(comparisons: int) -> ConfidenceTier:
     if comparisons < 30:
         return ConfidenceTier.DEVELOPING
     return ConfidenceTier.ESTABLISHED
+
+
+def league_for_rating(
+    rating: float,
+    config: RatingsAlgorithmConfig = CONFIG,
+) -> dict[str, Any]:
+    """Return the league and progress without accepting any client league input."""
+    thresholds = config.league_thresholds
+    current_index = 0
+    for index, threshold in enumerate(thresholds):
+        if rating >= threshold.minimum_elo:
+            current_index = index
+        else:
+            break
+
+    current = thresholds[current_index]
+    previous = thresholds[current_index - 1] if current_index > 0 else None
+    following = thresholds[current_index + 1] if current_index + 1 < len(thresholds) else None
+    if following is None:
+        progress = 1.0
+    else:
+        span = max(following.minimum_elo - current.minimum_elo, 1.0)
+        progress = min(max((rating - current.minimum_elo) / span, 0.0), 1.0)
+
+    return {
+        "tier": current.identifier,
+        "title": current.title,
+        "rating": rating,
+        "minimumElo": current.minimum_elo,
+        "promotionThreshold": None if following is None else following.minimum_elo,
+        "demotionThreshold": None if previous is None else current.minimum_elo,
+        "progressToNextLeague": round(progress, 6),
+        "nextTier": None if following is None else following.identifier,
+        "previousTier": None if previous is None else previous.identifier,
+        "version": config.league_version,
+    }
+
+
+def league_definitions(config: RatingsAlgorithmConfig = CONFIG) -> list[dict[str, Any]]:
+    definitions: list[dict[str, Any]] = []
+    for index, threshold in enumerate(config.league_thresholds):
+        following = config.league_thresholds[index + 1] if index + 1 < len(config.league_thresholds) else None
+        definitions.append(
+            {
+                "tier": threshold.identifier,
+                "title": threshold.title,
+                "minimumElo": threshold.minimum_elo,
+                "maximumElo": None if following is None else following.minimum_elo - 1,
+                "promotionThreshold": None if following is None else following.minimum_elo,
+                "demotionThreshold": None if index == 0 else threshold.minimum_elo,
+                "version": config.league_version,
+            }
+        )
+    return definitions
 
 
 def elo_update(
@@ -171,7 +206,24 @@ def leaderboard_projection(submissions: Iterable[dict[str, Any]], now: datetime 
     rows = []
     for index, item in enumerate(ordered):
         percentile = 100.0 if total <= 1 else 100.0 * (total - index - 1) / (total - 1)
-        rows.append({"submissionId": item["id"], "rating": item["currentRating"], "percentile": round(percentile, 2), "position": index + 1, "completedComparisons": item["completedComparisons"], "confidenceTier": confidence_tier(item["completedComparisons"]).value})
+        previous_position = item.get("positionAtWeekStart")
+        weekly_movement = (
+            int(previous_position) - (index + 1)
+            if isinstance(previous_position, int) and previous_position > 0
+            else None
+        )
+        rows.append(
+            {
+                "submissionId": item["id"],
+                "rating": item["currentRating"],
+                "percentile": round(percentile, 2),
+                "position": index + 1,
+                "weeklyMovement": weekly_movement,
+                "completedComparisons": item["completedComparisons"],
+                "confidenceTier": confidence_tier(item["completedComparisons"]).value,
+                "league": league_for_rating(float(item["currentRating"]), config),
+            }
+        )
     return rows
 
 

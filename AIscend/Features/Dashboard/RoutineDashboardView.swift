@@ -19,7 +19,6 @@ struct RoutineDashboardView: View {
     @ObservedObject var badgeManager: BadgeManager
     @ObservedObject var gamificationStore: GamificationStore
     @ObservedObject var routineIntelligenceStore: RoutineIntelligenceStore
-    @ObservedObject var challengeManager: ChallengeManager
     let isPremium: Bool
     @StateObject private var scanTrendStore = DashboardScanTrendStore()
     @StateObject private var referralViewModel = ReferralViewModel()
@@ -40,7 +39,6 @@ struct RoutineDashboardView: View {
     var onOpenHydration: () -> Void = {}
     var onOpenAccount: () -> Void = {}
     var onOpenReferrals: () -> Void = {}
-    var onOpenChallenge: () -> Void = {}
     var onOpenProgress: () -> Void = {}
     var onRequestPremiumFeature: (AIScendPremiumFeature, String) -> Void = { _, _ in }
     var onRefine: () -> Void = {}
@@ -207,18 +205,6 @@ struct RoutineDashboardView: View {
         .task(id: session.user?.id) {
             await scanTrendStore.loadScans(for: session.user)
             await referralViewModel.loadReferralDashboard()
-            await challengeManager.recordReferralProgress(
-                referralCount: referralViewModel.qualifiedCount,
-                premiumReferralCount: referralViewModel.hasPremium ? referralViewModel.qualifiedCount : 0
-            )
-        }
-        .onChange(of: referralViewModel.qualifiedCount) { _, count in
-            Task {
-                await challengeManager.recordReferralProgress(
-                    referralCount: count,
-                    premiumReferralCount: referralViewModel.hasPremium ? count : 0
-                )
-            }
         }
         .preferredColorScheme(.dark)
     }
@@ -252,12 +238,6 @@ struct RoutineDashboardView: View {
                         trendPhase: dashboardTrendPhase,
                         onOpenScan: onOpenScan,
                         onOpenProgress: onOpenProgress
-                    )
-
-                    ChallengeDashboardCard(
-                        manager: challengeManager,
-                        isPremium: isPremium,
-                        onOpen: onOpenChallenge
                     )
 
                     aestheticLabsSection
@@ -1280,7 +1260,6 @@ private struct DailyPhotosWidgetPreviewCard: View {
         badgeManager: BadgeManager(),
         gamificationStore: GamificationStore(),
         routineIntelligenceStore: RoutineIntelligenceStore(),
-        challengeManager: ChallengeManager(),
         isPremium: false
     )
 }

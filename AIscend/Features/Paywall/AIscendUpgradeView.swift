@@ -9,7 +9,7 @@ import Foundation
 import SwiftUI
 
 enum AIscendUpgradePlanID: String, CaseIterable, Identifiable {
-    case monthly
+    case weekly
     case yearly
 
     var id: String { rawValue }
@@ -32,14 +32,14 @@ struct AIscendUpgradePlan: Identifiable, Equatable {
     static func mockPlans(trialEligible: Bool) -> [AIscendUpgradePlan] {
         [
             AIscendUpgradePlan(
-                id: .monthly,
-                title: "Pro Monthly",
+                id: .weekly,
+                title: "Pro Weekly",
                 badge: nil,
-                price: "£5.99",
-                periodLabel: "per month",
+                price: "£2.00",
+                periodLabel: "per week",
                 secondaryLabel: "Flexible access with the full Pro layer.",
-                trialLabel: "Monthly premium access. Cancel anytime in Apple settings.",
-                billingDetail: "Billed monthly through Apple unless cancelled in Settings.",
+                trialLabel: "Weekly premium access. Cancel anytime in Apple settings.",
+                billingDetail: "Billed weekly through Apple unless cancelled in Settings.",
                 highlight: "Full reports, advanced insights, and priority processing.",
                 savingsNote: nil,
                 benefitHighlights: [
@@ -59,7 +59,7 @@ struct AIscendUpgradePlan: Identifiable, Equatable {
                 trialLabel: "Yearly premium access. Cancel anytime in Apple settings.",
                 billingDetail: "Billed yearly through Apple unless cancelled in Settings.",
                 highlight: "The strongest rate for deeper analysis and future Pro modules.",
-                savingsNote: "Save 50% vs monthly",
+                savingsNote: "Best value vs weekly",
                 benefitHighlights: [
                     "Advanced AI reports and full breakdowns",
                     "Deeper history, trend visibility, and archive access",
@@ -148,7 +148,7 @@ struct AIscendUpgradeFAQItem: Identifiable {
     static let previewItems: [AIscendUpgradeFAQItem] = [
         AIscendUpgradeFAQItem(question: "When does payment begin?", answer: "Billing begins after Apple confirms the subscription. You can cancel anytime in Settings."),
         AIscendUpgradeFAQItem(question: "Can I cancel anytime?", answer: "Yes. You can manage or cancel your subscription in Apple account settings. Access continues through the current billing period."),
-        AIscendUpgradeFAQItem(question: "Why is yearly the better value?", answer: "Yearly unlocks the same full Pro layer at a substantially lower effective monthly rate, which makes it the strongest long-term option if you plan to keep improving."),
+        AIscendUpgradeFAQItem(question: "Why is yearly the better value?", answer: "Yearly unlocks the same full Pro layer at a substantially lower effective weekly rate, making it the strongest long-term option if you plan to keep improving."),
         AIscendUpgradeFAQItem(question: "What happens after cancellation?", answer: "Your Pro access remains active until the current period ends. After that, the app returns to the free layer while preserving your account and prior data.")
     ]
 }
@@ -265,8 +265,8 @@ struct AIscendUpgradeView: View {
         Task { @MainActor in
             let productID: String
             switch selectedPlan.id {
-            case .monthly:
-                productID = SubscriptionManager.ProductID.monthly
+            case .weekly:
+                productID = SubscriptionManager.ProductID.weekly
             case .yearly:
                 productID = SubscriptionManager.ProductID.yearly
             }
@@ -539,7 +539,7 @@ private struct PlanSelectorSection: View {
             AIscendSectionHeader(
                 eyebrow: "Plans",
                 title: "Choose your access layer",
-                subtitle: "Yearly is positioned as the strongest value. Monthly keeps the full Pro layer flexible."
+                subtitle: "Yearly is the strongest value. Weekly keeps the full Pro layer flexible at £2 per week."
             )
 
             ViewThatFits(in: .horizontal) {

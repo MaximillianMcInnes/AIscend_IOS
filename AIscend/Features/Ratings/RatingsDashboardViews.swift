@@ -1,7 +1,7 @@
 import Charts
 import SwiftUI
 
-struct RatingsLeaderboardView: View {
+struct LegacyRatingsLeaderboardView: View {
     @Bindable var model: RatingsLeaderboardViewModel
 
     var body: some View {
@@ -154,7 +154,7 @@ struct RatingsSubmissionSettingsView: View {
                     }
                     visibility
                     privacy
-                    Button { showReplace = true } label: { AIscendButtonLabel(title: "Replace photo", leadingSymbol: "arrow.triangle.2.circlepath.camera", trailingSymbol: "arrow.right") }.buttonStyle(AIscendButtonStyle(variant: .secondary))
+                    Button { showReplace = true } label: { AIscendButtonLabel(title: "Manage Ratings photo", leadingSymbol: "arrow.triangle.2.circlepath.camera", trailingSymbol: "arrow.right") }.buttonStyle(AIscendButtonStyle(variant: .secondary))
                     Button { showDelete = true } label: { AIscendButtonLabel(title: "Delete Ratings submission", leadingSymbol: "trash.fill") }.buttonStyle(AIscendButtonStyle(variant: .destructive)).accessibilityIdentifier("ratings-delete-submission")
                     if let error = model.errorMessage { Text(error).aiscendTextStyle(.caption, color: AIscendTheme.Colors.error) }
                 }.padding(AIscendTheme.Spacing.screenInset)
@@ -162,10 +162,10 @@ struct RatingsSubmissionSettingsView: View {
         }
         .navigationTitle("Submission Settings").navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showDelete) { RatingsDeleteConfirmation(isWorking: model.isWorking) { if await model.delete() { showDelete = false; onDeleted() } } }
-        .confirmationDialog("Replace this photo?", isPresented: $showReplace, titleVisibility: .visible) {
-            Button("Create new submission") { onReplace() }
+        .confirmationDialog("Open photo manager?", isPresented: $showReplace, titleVisibility: .visible) {
+            Button("Manage Ratings photo") { onReplace() }
             Button("Cancel", role: .cancel) {}
-        } message: { Text("A new photo creates a new provisional rating. Your old rating is not silently carried across.") }
+        } message: { Text("The photo manager checks the authoritative seven-day cooldown before allowing a replacement.") }
     }
 
     @ViewBuilder private var preview: some View {

@@ -151,21 +151,21 @@ struct EntryBestVersionScanOnboardingPage: View {
 
                 Spacer()
 
-                if phase.allowsSkip {
-                    Button {
-                        EntryOnboardingHaptics.warning()
-                        onSkip()
-                    } label: {
-                        Text("Skip")
-                            .font(.system(size: 14, weight: .black, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.68))
-                            .padding(.horizontal, 14)
-                            .frame(height: 38)
-                            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.08)))
-                    }
-                    .buttonStyle(EntryOnboardingTactileButtonStyle())
-                    .accessibilityLabel("Skip Best Version preview")
+                Button(action: skipPreview) {
+                    Text("Skip for now")
+                        .font(.system(size: 14, weight: .black, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.76))
+                        .padding(.horizontal, 14)
+                        .frame(height: 38)
+                        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.08)))
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                        )
                 }
+                .buttonStyle(EntryOnboardingTactileButtonStyle())
+                .accessibilityLabel("Skip Best Version preview for now")
+                .accessibilityHint("Continues onboarding without waiting for a preview")
             }
 
             Text(title)
@@ -314,10 +314,7 @@ struct EntryBestVersionScanOnboardingPage: View {
             .buttonStyle(EntryOnboardingTactileButtonStyle())
 
             if state == .network {
-                Button {
-                    EntryOnboardingHaptics.warning()
-                    onSkip()
-                } label: {
+                Button(action: skipPreview) {
                     recoveryButtonLabel(title: "Continue later", symbol: "clock.arrow.circlepath")
                 }
                 .buttonStyle(EntryOnboardingTactileButtonStyle())
@@ -443,10 +440,7 @@ struct EntryBestVersionScanOnboardingPage: View {
             .frame(maxWidth: 300)
             .frame(maxWidth: .infinity)
 
-            Button {
-                EntryOnboardingHaptics.warning()
-                onSkip()
-            } label: {
+            Button(action: skipPreview) {
                 EntryOnboardingPrimaryButtonLabel(
                     title: "Skip for now",
                     isActive: true,
@@ -568,6 +562,20 @@ struct EntryBestVersionScanOnboardingPage: View {
         requestTask?.cancel()
         requestTask = nil
         startGeneration()
+    }
+
+    private func skipPreview() {
+        AnalyticsManager.logRaw(
+            "best_version_skipped",
+            parameters: [
+                "source": "entry_onboarding_best_version",
+                "was_processing": phase.isProcessing
+            ]
+        )
+        requestTask?.cancel()
+        requestTask = nil
+        EntryOnboardingHaptics.tap()
+        onSkip()
     }
 
     private func startGeneration() {
@@ -862,15 +870,6 @@ private enum EntryBestVersionScanPhase {
         case .preparing, .uploading, .creating, .finalising:
             true
         default:
-            false
-        }
-    }
-
-    var allowsSkip: Bool {
-        switch self {
-        case .idle, .faceDetectionFailed, .error, .missingImage:
-            true
-        case .preparing, .uploading, .creating, .finalising, .success:
             false
         }
     }

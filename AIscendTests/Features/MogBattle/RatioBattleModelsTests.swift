@@ -29,6 +29,64 @@ struct RatioBattleModelsTests {
         #expect(battle.comparisons.filter { $0.id == "canthal_tilt" }.count == 1)
     }
 
+    @Test func legacyMetricGroupsScoreAllDimensionlessRatiosWithEmptyUnits() throws {
+        let metricIDs = [
+            "mouth_corner_position",
+            "mouth_to_nose_width",
+            "lower_lip_to_upper_lip_ratio",
+            "chin_to_philtrum_ratio",
+            "nose_tip_position",
+            "face_length",
+            "eyebrow_setness",
+            "intercanthal_nasal_width_ratio",
+            "cupids_bow_depth",
+            "fwhr",
+            "eye_aspect_ratio",
+            "midface_ratio",
+            "eyebrow_low_setedness"
+        ]
+        let image1Metrics = Dictionary(uniqueKeysWithValues: metricIDs.enumerated().map { index, id in
+            (
+                id,
+                [
+                    "value": Double(index + 1) / 10,
+                    "unit": "",
+                    "points": Double(index + 2),
+                    "supported": true
+                ] as [String: Any]
+            )
+        })
+        let image2Metrics = Dictionary(uniqueKeysWithValues: metricIDs.enumerated().map { index, id in
+            (
+                id,
+                [
+                    "value": Double(index + 2) / 10,
+                    "unit": "",
+                    "points": Double(index + 1),
+                    "supported": true
+                ] as [String: Any]
+            )
+        })
+        let payload: [String: Any] = [
+            "success": true,
+            "breakdown": [
+                "image_1": ["metric_groups": ["face": image1Metrics]],
+                "image_2": ["metric_groups": ["face": image2Metrics]]
+            ]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let battle = try battleFromJSON(String(decoding: data, as: UTF8.self))
+        let comparisons = try metricIDs.map { try comparison($0, in: battle) }
+
+        #expect(comparisons.count == 13)
+        #expect(comparisons.allSatisfy { $0.winner == .personA })
+        #expect(comparisons.allSatisfy { $0.scoringMethod == .backendPoints })
+        #expect(comparisons.allSatisfy { $0.countsTowardTotal })
+        #expect(battle.summary.unsupported == 0)
+        #expect(battle.summary.totalExcluded == 0)
+        #expect(battle.summary.countedComparisons == 13)
+    }
+
     @Test func personAWinsClearlyFromBackendPoints() throws {
         let comparison = try comparison("canthal_tilt", in: fixtureBattle())
 

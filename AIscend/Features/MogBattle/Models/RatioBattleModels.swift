@@ -333,12 +333,46 @@ struct RatioComparisonSummary: Codable, Equatable, Sendable {
     var totalTies: Int { ties }
 }
 
+struct RatioBattleAttributeScores: Codable, Equatable, Sendable {
+    let overall: Double?
+    let dimorphism: Double?
+    let symmetry: Double?
+    let angularity: Double?
+
+    init(scores: BattleScoresDTO?) {
+        overall = scores?.overall
+        dimorphism = scores?.dimorphism
+        symmetry = scores?.symmetry
+        angularity = scores?.angularity
+    }
+}
+
 struct RatioBattleResult: Codable, Equatable, Sendable {
     let personA: RatioCompetitor
     let personB: RatioCompetitor
     let comparisons: [RatioComparison]
     let summary: RatioComparisonSummary
     let confidence: Double?
+    let personAAttributeScores: RatioBattleAttributeScores?
+    let personBAttributeScores: RatioBattleAttributeScores?
+
+    init(
+        personA: RatioCompetitor,
+        personB: RatioCompetitor,
+        comparisons: [RatioComparison],
+        summary: RatioComparisonSummary,
+        confidence: Double?,
+        personAAttributeScores: RatioBattleAttributeScores? = nil,
+        personBAttributeScores: RatioBattleAttributeScores? = nil
+    ) {
+        self.personA = personA
+        self.personB = personB
+        self.comparisons = comparisons
+        self.summary = summary
+        self.confidence = confidence
+        self.personAAttributeScores = personAAttributeScores
+        self.personBAttributeScores = personBAttributeScores
+    }
 }
 
 struct RatioComparisonTolerances: Equatable, Sendable {
@@ -455,7 +489,9 @@ enum RatioBattleResultNormalizer {
                 personALandmarkOverall: personA?.landmarkRatings?.overall ?? personA?.scores?.overall,
                 personBLandmarkOverall: personB?.landmarkRatings?.overall ?? personB?.scores?.overall
             ),
-            confidence: confidence
+            confidence: confidence,
+            personAAttributeScores: RatioBattleAttributeScores(scores: personA?.scores),
+            personBAttributeScores: RatioBattleAttributeScores(scores: personB?.scores)
         )
     }
 }

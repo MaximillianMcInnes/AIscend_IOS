@@ -167,6 +167,7 @@ struct MogBattleResultView: View {
                 )
             }
 
+            scoringMethodCard
             mainScoresSection
             categorySection
 
@@ -182,26 +183,17 @@ struct MogBattleResultView: View {
     private var mainScoresSection: some View {
         BattleResultSection(
             eyebrow: "Scorecard",
-            title: "Core attributes",
-            subtitle: "Four principal attributes on the same 0–100 scale."
+            title: "How the score is built",
+            subtitle: "The table-weighted score uses 40% reference fit, 30% symmetry, 15% angularity, and 15% dimorphism."
         ) {
             VStack(spacing: 0) {
-                ForEach(viewModel.scoreComparisons.filter { !["overall", "total_points"].contains($0.id) }) { comparison in
+                let displayedScores = viewModel.scoreComparisons.filter { $0.id != "total_points" }
+                ForEach(displayedScores) { comparison in
                     BattleScoreComparisonRow(comparison: comparison, revealed: revealed, reduceMotion: reduceMotion)
-                    if comparison.id != "harmony" {
+                    if comparison.id != displayedScores.last?.id {
                         Divider().overlay(AIscendTheme.Colors.divider)
                             .padding(.horizontal, AIscendTheme.Spacing.medium)
                     }
-                }
-
-                if let totalPoints = viewModel.scoreComparisons.first(where: { $0.id == "total_points" }) {
-                    Divider().overlay(AIscendTheme.Colors.divider)
-                    BattleScoreComparisonRow(
-                        comparison: totalPoints,
-                        revealed: revealed,
-                        reduceMotion: reduceMotion,
-                        isSecondary: true
-                    )
                 }
             }
             .background(
@@ -217,9 +209,9 @@ struct MogBattleResultView: View {
 
     private var categorySection: some View {
         BattleResultSection(
-            eyebrow: "Category battle",
-            title: "Where the round shifted",
-            subtitle: "Totals include supported metrics only. Individual wins are decided by backend points, not raw values."
+            eyebrow: "Anatomical areas",
+            title: "Where each image leads",
+            subtitle: "Five non-overlapping areas are scored independently, then given equal weight. Higher means closer to the reference center."
         ) {
             VStack(spacing: AIscendTheme.Spacing.small) {
                 ForEach(viewModel.categories) { category in
@@ -235,6 +227,36 @@ struct MogBattleResultView: View {
                 }
             }
         }
+    }
+
+    private var scoringMethodCard: some View {
+        HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+            Image(systemName: "scope")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(AIscendTheme.Colors.accentGlow.opacity(0.10)))
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Reference-centered scoring")
+                    .font(.headline)
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                Text("Both images use the same shared midpoint from the reference table. Distance is normalized by the ideal band’s width—never by an invented population standard deviation.")
+                    .font(.footnote)
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(AIscendTheme.Spacing.mediumLarge)
+        .background(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                .fill(AIscendTheme.Colors.surfaceMuted.opacity(0.94))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.20))
+        )
+        .accessibilityElement(children: .combine)
     }
 
     private var insightsSection: some View {
@@ -361,11 +383,12 @@ struct MogBattleResultView: View {
             confidencePercent: MogBattleValueFormatter.percent(viewModel.result.confidence),
             participant1Image: participant1Image,
             participant2Image: participant2Image,
-            participant1Score: viewModel.result.participant1.scores.overall,
-            participant2Score: viewModel.result.participant2.scores.overall,
+            participant1Score: viewModel.battleScores.participant1,
+            participant2Score: viewModel.battleScores.participant2,
             outcome: viewModel.outcome,
             categories: Array(viewModel.categories.sorted {
-                abs($0.participant1Points - $0.participant2Points) > abs($1.participant1Points - $1.participant2Points)
+                abs(($0.participant1ReferenceScore ?? 0) - ($0.participant2ReferenceScore ?? 0))
+                    > abs(($1.participant1ReferenceScore ?? 0) - ($1.participant2ReferenceScore ?? 0))
             }.prefix(3)),
             dateText: Date.now.formatted(date: .abbreviated, time: .omitted)
         )
@@ -464,7 +487,7 @@ private struct BattleWinnerHero: View {
                         BattlePortraitCard(
                             label: "Image 1",
                             image: participant1Image,
-                            score: viewModel.result.participant1.scores.overall,
+                            score: viewModel.battleScores.participant1,
                             isWinner: viewModel.outcome == .participant1,
                             accent: MogBattleParticipantSlot.person1.accent,
                             revealed: revealed,
@@ -473,7 +496,7 @@ private struct BattleWinnerHero: View {
                         BattlePortraitCard(
                             label: "Image 2",
                             image: participant2Image,
-                            score: viewModel.result.participant2.scores.overall,
+                            score: viewModel.battleScores.participant2,
                             isWinner: viewModel.outcome == .participant2,
                             accent: MogBattleParticipantSlot.person2.accent,
                             revealed: revealed,
@@ -597,7 +620,7 @@ private struct BattlePortraitCard: View {
                     Text(MogBattleValueFormatter.score(score))
                         .font(.title2.weight(.bold))
                         .monospacedDigit()
-                    Text("overall")
+                    Text("battle score")
                         .font(.caption2)
                         .foregroundStyle(AIscendTheme.Colors.textMuted)
                 }
@@ -607,7 +630,7 @@ private struct BattlePortraitCard: View {
         .scaleEffect(isWinner && revealed && !reduceMotion ? 1 : 0.985)
         .animation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.8), value: revealed)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label), \(isWinner ? "winner, " : "")overall score \(MogBattleValueFormatter.score(score))")
+        .accessibilityLabel("\(label), \(isWinner ? "winner, " : "")weighted battle score \(MogBattleValueFormatter.score(score))")
     }
 }
 
@@ -890,14 +913,24 @@ private struct BattleCategoryCard: View {
                     }
 
                     HStack {
-                        total(category.participant1Points, wins: category.participant1MetricWins, label: "Image 1", alignment: .leading)
+                        total(
+                            category.participant1ReferenceScore,
+                            wins: category.participant1MetricWins,
+                            label: "Image 1",
+                            alignment: .leading
+                        )
                         Spacer(minLength: AIscendTheme.Spacing.medium)
-                        total(category.participant2Points, wins: category.participant2MetricWins, label: "Image 2", alignment: .trailing)
+                        total(
+                            category.participant2ReferenceScore,
+                            wins: category.participant2MetricWins,
+                            label: "Image 2",
+                            alignment: .trailing
+                        )
                     }
                     BattleCenteredComparisonBar(
-                        participant1: category.participant1Points,
-                        participant2: category.participant2Points,
-                        kind: .totalPoints,
+                        participant1: category.participant1ReferenceScore,
+                        participant2: category.participant2ReferenceScore,
+                        kind: .standardScore,
                         revealed: true,
                         reduceMotion: reduceMotion
                     )
@@ -937,19 +970,21 @@ private struct BattleCategoryCard: View {
 
     private var summaryText: String {
         if !category.hasParticipant1Data && !category.hasParticipant2Data { return "No supported metrics" }
-        return "\(category.metrics.count) metrics · \(category.tiedMetrics) tied"
+        return "\(category.scoredMetricCount) scored metrics · equal area weight"
     }
 
     private var marginText: String {
-        guard category.hasParticipant1Data || category.hasParticipant2Data else { return "Margin unavailable" }
-        let margin = abs(category.participant1Points - category.participant2Points)
-        return category.winner == .draw ? "No point margin" : "\(MogBattleValueFormatter.score(margin)) pt margin"
+        guard let first = category.participant1ReferenceScore,
+              let second = category.participant2ReferenceScore else { return "Margin unavailable" }
+        let margin = abs(first - second)
+        return category.winner == .draw ? "Within tie range" : "\(MogBattleValueFormatter.score(margin)) fit margin"
     }
 
     private var categorySymbol: String {
         switch category.key.mogBattleNormalizedKey {
         case "eyes": "eye.fill"
         case "face": "person.crop.square.fill"
+        case "midface": "nose"
         case "jaw_area", "jaw": "angle"
         case "lips": "mouth.fill"
         default: "square.grid.2x2.fill"
@@ -960,6 +995,7 @@ private struct BattleCategoryCard: View {
         switch category.key.mogBattleNormalizedKey {
         case "eyes": AIscendTheme.Colors.accentGlow
         case "face": AIscendTheme.Colors.success
+        case "midface": AIscendTheme.Colors.accentPrimary
         case "jaw_area", "jaw": AIscendTheme.Colors.warning
         case "lips": MogBattleParticipantSlot.person2.accent
         default: AIscendTheme.Colors.textSecondary
@@ -967,16 +1003,19 @@ private struct BattleCategoryCard: View {
     }
 
     private var categoryAccessibilityLabel: String {
-        "\(category.title). Image 1 \(MogBattleValueFormatter.points(category.participant1Points)) points and \(category.participant1MetricWins) metric wins. Image 2 \(MogBattleValueFormatter.points(category.participant2Points)) points and \(category.participant2MetricWins) metric wins."
+        "\(category.title). Image 1 reference fit \(MogBattleValueFormatter.score(category.participant1ReferenceScore)) and \(category.participant1MetricWins) metric wins. Image 2 reference fit \(MogBattleValueFormatter.score(category.participant2ReferenceScore)) and \(category.participant2MetricWins) metric wins."
     }
 
-    private func total(_ value: Double, wins: Int, label: String, alignment: HorizontalAlignment) -> some View {
+    private func total(_ value: Double?, wins: Int, label: String, alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 2) {
             Text(label).font(.caption2).foregroundStyle(AIscendTheme.Colors.textMuted)
-            Text(MogBattleValueFormatter.points(value))
+            Text(MogBattleValueFormatter.score(value))
                 .font(.title3.weight(.bold))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
                 .monospacedDigit()
+            Text("reference fit")
+                .font(.caption2)
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
             Text("\(wins) metric \(wins == 1 ? "win" : "wins")")
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(AIscendTheme.Colors.textSecondary)
@@ -1033,9 +1072,19 @@ private struct BattleMetricRow: View {
             }
 
             HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-                metricColumn(comparison.participant1, label: "Image 1", isWinner: comparison.winner == .participant1)
+                metricColumn(
+                    comparison.participant1,
+                    assessment: comparison.participant1Assessment,
+                    label: "Image 1",
+                    isWinner: comparison.winner == .participant1
+                )
                 Divider().overlay(AIscendTheme.Colors.divider)
-                metricColumn(comparison.participant2, label: "Image 2", isWinner: comparison.winner == .participant2)
+                metricColumn(
+                    comparison.participant2,
+                    assessment: comparison.participant2Assessment,
+                    label: "Image 2",
+                    isWinner: comparison.winner == .participant2
+                )
             }
 
             if hasDetails {
@@ -1068,7 +1117,12 @@ private struct BattleMetricRow: View {
         comparison.participant1?.details?.hasDisplayContent == true || comparison.participant2?.details?.hasDisplayContent == true
     }
 
-    private func metricColumn(_ metric: BattleMetric?, label: String, isWinner: Bool) -> some View {
+    private func metricColumn(
+        _ metric: BattleMetric?,
+        assessment: MogBattleMetricAssessment?,
+        label: String,
+        isWinner: Bool
+    ) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 4) {
                 Text(label).font(.caption2.weight(.bold))
@@ -1077,17 +1131,45 @@ private struct BattleMetricRow: View {
             .foregroundStyle(isWinner ? AIscendTheme.Colors.success : AIscendTheme.Colors.textMuted)
 
             if let metric, metric.supported {
-                Text("\(MogBattleValueFormatter.points(metric.points)) pts")
+                Text(MogBattleValueFormatter.score(assessment?.fitScore))
                     .font(.title3.weight(.bold))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
                     .monospacedDigit()
+                Text("reference fit")
+                    .font(.caption2)
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.07))
+                        Capsule()
+                            .fill(isWinner ? AIscendTheme.Colors.success : AIscendTheme.Colors.accentPrimary)
+                            .frame(
+                                width: proxy.size.width * min(max((assessment?.fitScore ?? 0) / 100, 0), 1)
+                            )
+                    }
+                }
+                .frame(height: 6)
+                .accessibilityHidden(true)
+
                 Text("Measured \(MogBattleValueFormatter.rawValue(metric.value, unit: metric.unit))")
                     .font(.caption)
                     .foregroundStyle(AIscendTheme.Colors.textMuted)
                     .monospacedDigit()
-                Text(MogBattleTierConfiguration.label(for: metric.tier))
+
+                if let assessment {
+                    Text(assessment.referenceLabel)
+                        .font(.caption2)
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(assessment.method.label)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                }
+
+                Text("\(MogBattleTierConfiguration.label(for: metric.tier)) · \(MogBattleValueFormatter.points(metric.points)) rubric pts")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
                     .padding(.horizontal, 7)
                     .padding(.vertical, 4)
                     .background(Capsule().fill(Color.white.opacity(0.055)))
@@ -1445,16 +1527,16 @@ private struct BattleShareCard: View {
                             Text(category.title)
                                 .font(.system(size: 22, weight: .semibold))
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            Text(MogBattleValueFormatter.points(category.participant1Points))
+                            Text(MogBattleValueFormatter.score(category.participant1ReferenceScore))
                                 .font(.system(size: 22, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                             Rectangle()
                                 .fill(AIscendTheme.Colors.borderStrong)
                                 .frame(width: 1, height: 22)
-                            Text(MogBattleValueFormatter.points(category.participant2Points))
+                            Text(MogBattleValueFormatter.score(category.participant2ReferenceScore))
                                 .font(.system(size: 22, weight: .bold, design: .rounded))
                                 .monospacedDigit()
-                            Text(category.winner == .draw ? "DRAW" : "Δ \(MogBattleValueFormatter.score(abs(category.participant1Points - category.participant2Points)))")
+                            Text(categoryMargin(category))
                                 .font(.system(size: 16, weight: .bold))
                                 .foregroundStyle(AIscendTheme.Colors.textSecondary)
                                 .frame(width: 120, alignment: .trailing)
@@ -1481,7 +1563,7 @@ private struct BattleShareCard: View {
                 Spacer(minLength: 0)
 
                 HStack {
-                    Text("AI-powered comparison")
+                    Text("Reference-centered comparison")
                     Spacer()
                     Text("Scores are context, not personal worth")
                 }
@@ -1496,6 +1578,14 @@ private struct BattleShareCard: View {
     private var scoreMargin: String {
         guard let participant1Score, let participant2Score else { return "—" }
         return MogBattleValueFormatter.score(abs(participant1Score - participant2Score))
+    }
+
+    private func categoryMargin(_ category: BattleCategorySummary) -> String {
+        guard let first = category.participant1ReferenceScore,
+              let second = category.participant2ReferenceScore else { return "N/A" }
+        return category.winner == .draw
+            ? "DRAW"
+            : "Δ \(MogBattleValueFormatter.score(abs(first - second)))"
     }
 
     private func sharePortrait(image: UIImage?, label: String, score: Double?, winner: Bool) -> some View {

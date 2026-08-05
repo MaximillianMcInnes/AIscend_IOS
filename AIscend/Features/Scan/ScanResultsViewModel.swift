@@ -297,7 +297,7 @@ final class ScanResultsViewModel: ObservableObject {
         case .placement:
             "Where you place"
         case .facialScoring:
-            "Facial Scoring"
+            "The 4 Pillars"
         case .harmony:
             "Harmony and facial balance"
         case .eyes:

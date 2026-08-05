@@ -68,10 +68,8 @@ struct AIscendScanStudioView: View {
     @State private var selectedTab: ScanStudioTab = .newScan
     @State private var showScanFlow = false
     @State private var selectedArchivedScan: ArchivedScanPresentation?
-    @State private var skinLabsSnapshot: SkinLabsSnapshot = .placeholder
     @StateObject private var premiumAccessManager = PremiumAccessManager.shared
     @StateObject private var scanTrendStore = DashboardScanTrendStore()
-    private let skinLabsRepository: ScanResultsRepositoryProtocol = ScanResultsRepository()
 
     private var snapshot: DashboardSnapshot {
         .live(from: model)
@@ -148,17 +146,6 @@ struct AIscendScanStudioView: View {
         }
         .task(id: session.user?.id) {
             await scanTrendStore.loadScans(for: session.user)
-            await loadSkinLabsSnapshot()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .aiscendScanCompleted)) { notification in
-            if let record = notification.object as? PersistedScanRecord {
-                skinLabsSnapshot = SkinLabsScanMapper.snapshot(from: record)
-                return
-            }
-
-            Task {
-                await loadSkinLabsSnapshot()
-            }
         }
     }
 
@@ -193,7 +180,7 @@ struct AIscendScanStudioView: View {
             AIscendSkinLabsStudioPage(
                 selection: $selectedTab,
                 stats: scanStudioStats,
-                snapshot: skinLabsSnapshot,
+                authenticatedUserUID: session.user?.id,
                 onStartSkinScan: {
                     guard premiumAccessManager.canStartScan() else {
                         AIscendHaptics.warning()
@@ -244,10 +231,6 @@ struct AIscendScanStudioView: View {
         }
     }
 
-    private func loadSkinLabsSnapshot() async {
-        let latestRecord = await skinLabsRepository.loadLatestPersistedResult()
-        skinLabsSnapshot = SkinLabsScanMapper.snapshot(from: latestRecord)
-    }
 }
 
 private struct ScanStudioHeader: View {
@@ -466,7 +449,7 @@ private struct AIscendNewScanStudioPage: View {
 private struct AIscendSkinLabsStudioPage: View {
     @Binding var selection: ScanStudioTab
     let stats: ScanStudioStats
-    let snapshot: SkinLabsSnapshot
+    let authenticatedUserUID: String?
     let onStartSkinScan: () -> Void
 
     var body: some View {
@@ -475,7 +458,7 @@ private struct AIscendSkinLabsStudioPage: View {
                 ScanStudioHeader(stats: stats)
                 ScanStudioModeToggle(selection: $selection)
                 AIscendSkinLabsDashboardPage(
-                    snapshot: snapshot,
+                    authenticatedUserUID: authenticatedUserUID,
                     onStartSkinScan: onStartSkinScan
                 )
             }

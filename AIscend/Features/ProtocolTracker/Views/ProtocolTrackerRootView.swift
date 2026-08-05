@@ -80,6 +80,7 @@ struct ProtocolTrackerRootView: View {
                     }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .accessibilityIdentifier("protocol-tracker-root")
         }
         .task(id: authenticatedUserID) {
             service.updatePremiumAccess(premiumAccessManager.isPremium)

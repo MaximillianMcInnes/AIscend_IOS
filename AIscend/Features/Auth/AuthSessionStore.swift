@@ -680,7 +680,8 @@ final class AuthSessionStore {
         let collectionNames = [
             "Users",
             "Routines",
-            "Scans"
+            ScanPersistenceSchema.collectionName,
+            MogBattlePersistenceSchema.collectionName
         ] + configuration.chatCollectionCandidates + configuration.quotaCollectionCandidates
 
         var referencesByPath: [String: DocumentReference] = [:]

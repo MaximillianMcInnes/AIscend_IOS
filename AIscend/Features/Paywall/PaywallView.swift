@@ -139,11 +139,11 @@ struct PaywallView: View {
             )
 
             planButton(
-                id: .monthly,
-                title: "AIscend Premium Monthly",
-                subtitle: "Monthly fallback with all Premium features.",
+                id: .weekly,
+                title: "AIscend Premium Weekly",
+                subtitle: "Full Premium access for £2 per week.",
                 badge: nil,
-                product: purchaseManager.monthlyProduct,
+                product: purchaseManager.weeklyProduct,
                 emphasized: false
             )
 
@@ -269,6 +269,8 @@ struct PaywallView: View {
 
     private var ctaTitle: String {
         switch selectedProductID {
+        case .weekly:
+            "Continue for £2 / Week"
         case .yearly:
             "Start Premium Yearly"
         case .monthly:

@@ -2,48 +2,125 @@
 //  AIscendSkinLabsDashboardPage.swift
 //  AIscend
 //
-//  Created by Codex on 7/3/26.
-//
 
 import SwiftUI
 
 struct AIscendSkinLabsDashboardPage: View {
-    let snapshot: SkinLabsSnapshot
-    let onStartSkinScan: () -> Void
+    @StateObject private var viewModel: SkinLabsViewModel
+    @State private var showsLatestResult = false
+    @State private var showsHistory = false
+    @State private var selectedHistoricalScan: SavedSkinScan?
+
+    private let authenticatedUserUID: String?
+    private let actualAge: Int?
+    private let repository: SkinScanRepositoryProtocol
+    private let onStartSkinScan: () -> Void
 
     init(
-        snapshot: SkinLabsSnapshot = .placeholder,
+        authenticatedUserUID: String? = nil,
+        actualAge: Int? = nil,
+        repository: SkinScanRepositoryProtocol = FirestoreSkinScanRepository(),
         onStartSkinScan: @escaping () -> Void
     ) {
-        self.snapshot = snapshot
+        self.authenticatedUserUID = authenticatedUserUID
+        self.actualAge = actualAge
+        self.repository = repository
         self.onStartSkinScan = onStartSkinScan
+        self._viewModel = StateObject(wrappedValue: SkinLabsViewModel(repository: repository))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            SkinLabsHeroCard(snapshot: snapshot, onStartSkinScan: onStartSkinScan)
-            SkinLabsMetricGrid(metrics: snapshot.metrics)
-            SkinLabsBeforeAfterSection(comparison: snapshot.comparison)
-            SkinLabsRecommendationsSection(groups: snapshot.recommendationGroups)
+            SkinLabsIdentityHeader()
+            stateContent
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("skin-labs-dashboard")
+        .task { await viewModel.load() }
+        .onReceive(NotificationCenter.default.publisher(for: .aiscendScanCompleted)) { notification in
+            guard let record = notification.object as? PersistedScanRecord else { return }
+            Task {
+                await viewModel.accept(scanRecord: record, authenticatedUserUID: authenticatedUserUID)
+                if viewModel.currentScan != nil { showsLatestResult = true }
+            }
+        }
+        .fullScreenCover(isPresented: $showsLatestResult) {
+            if let scan = viewModel.currentScan {
+                SkinLabsResultFlowScreen(
+                    scan: scan,
+                    previousScan: viewModel.previousScan,
+                    comparison: viewModel.comparison,
+                    comparisonState: viewModel.comparisonState,
+                    saveState: viewModel.saveState,
+                    actualAge: actualAge,
+                    facePresentation: viewModel.facePresentation,
+                    regionAnchors: viewModel.regionAnchors,
+                    visionState: viewModel.visionProcessingState,
+                    repository: repository,
+                    isPastScan: false,
+                    onRetrySave: { Task { await viewModel.retrySave() } },
+                    onStartScan: {
+                        showsLatestResult = false
+                        onStartSkinScan()
+                    },
+                    onImageState: { viewModel.setImageState($0, improved: false) },
+                    onPreviewState: { viewModel.setImageState($0, improved: true) }
+                )
+                .task { await viewModel.processFacePresentation(for: scan) }
+            }
+        }
+        .fullScreenCover(isPresented: $showsHistory) {
+            SkinLabsHistoryFlowScreen(repository: repository)
+        }
+        .fullScreenCover(item: $selectedHistoricalScan) { scan in
+            SkinLabsHistoricalRootScreen(scan: scan, repository: repository)
+        }
+    }
+
+    @ViewBuilder
+    private var stateContent: some View {
+        switch viewModel.state {
+        case .idle, .loading:
+            SkinLabsLoadingPanel(
+                title: "Loading your Skin Labs",
+                detail: "Retrieving saved scans and the latest reliable comparison.",
+                symbol: "clock.arrow.circlepath"
+            )
+        case .empty:
+            SkinLabsEmptyState(onStartScan: onStartSkinScan)
+        case .failed(let message):
+            AIscendLabStatusCard(
+                title: "Skin Labs is unavailable",
+                detail: message,
+                symbol: "exclamationmark.triangle.fill",
+                accent: .dawn,
+                actionTitle: "Try Again",
+                action: { Task { await viewModel.retryLoad() } }
+            )
+        case .loaded(let scan):
+            SkinLabsHomeSummary(
+                scan: scan,
+                previousScan: viewModel.previousScan,
+                comparison: viewModel.comparison,
+                actualAge: actualAge,
+                onViewResult: { showsLatestResult = true },
+                onStartScan: onStartSkinScan
+            )
+            SkinLabsHistoryPreview(
+                scans: viewModel.history,
+                onSelect: { selectedHistoricalScan = $0 },
+                onOpenHistory: { showsHistory = true }
+            )
+        }
     }
 }
 
 struct AIscendSkinLabsRouteView: View {
-    @State private var snapshot = SkinLabsSnapshot.placeholder
-    @State private var latestRecord: PersistedScanRecord?
-    @State private var isLoading = true
+    let authenticatedUserUID: String?
+    let onStartSkinScan: () -> Void
 
-    private let repository: ScanResultsRepositoryProtocol
-    private let onStartSkinScan: () -> Void
-
-    init(
-        repository: ScanResultsRepositoryProtocol = ScanResultsRepository(),
-        onStartSkinScan: @escaping () -> Void = {}
-    ) {
-        self.repository = repository
+    init(authenticatedUserUID: String? = nil, onStartSkinScan: @escaping () -> Void = {}) {
+        self.authenticatedUserUID = authenticatedUserUID
         self.onStartSkinScan = onStartSkinScan
     }
 
@@ -51,13 +128,11 @@ struct AIscendSkinLabsRouteView: View {
         ZStack {
             AIscendBackdrop()
             DashboardAmbientLayer()
-
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                     AIscendLabCloseButton(label: "Close Skin Labs")
-                    statusCard
                     AIscendSkinLabsDashboardPage(
-                        snapshot: snapshot,
+                        authenticatedUserUID: authenticatedUserUID,
                         onStartSkinScan: onStartSkinScan
                     )
                 }
@@ -67,677 +142,505 @@ struct AIscendSkinLabsRouteView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .task {
-            await loadSkinLabs()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .aiscendScanCompleted)) { notification in
-            if let record = notification.object as? PersistedScanRecord {
-                latestRecord = record
-                snapshot = SkinLabsScanMapper.snapshot(from: record)
-            }
+    }
+}
 
-            Task {
-                await loadSkinLabs()
+private enum SkinLabsFlowRoute: Hashable {
+    case history
+    case historical(SavedSkinScan)
+    case comparison(current: SavedSkinScan, previous: SavedSkinScan)
+}
+
+private struct SkinLabsResultFlowScreen: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var path: [SkinLabsFlowRoute] = []
+    @State private var selectedRegion: FaceSkinRegion?
+
+    let scan: SavedSkinScan
+    let previousScan: SavedSkinScan?
+    let comparison: SkinScanComparison?
+    let comparisonState: SkinComparisonLoadState
+    let saveState: SkinScanSaveState
+    let actualAge: Int?
+    let facePresentation: ProcessedFacePresentation?
+    let regionAnchors: [SkinFaceRegionAnchor]
+    let visionState: SkinVisionProcessingState
+    let repository: SkinScanRepositoryProtocol
+    let isPastScan: Bool
+    let onRetrySave: () -> Void
+    let onStartScan: () -> Void
+    let onImageState: (SkinImageLoadingState) -> Void
+    let onPreviewState: (SkinImageLoadingState) -> Void
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            SkinLabsResultContent(
+                scan: scan,
+                previousScan: previousScan,
+                comparison: comparison,
+                comparisonState: comparisonState,
+                saveState: saveState,
+                actualAge: actualAge,
+                facePresentation: facePresentation,
+                regionAnchors: regionAnchors,
+                visionState: visionState,
+                selectedRegion: $selectedRegion,
+                isPastScan: isPastScan,
+                onRetrySave: onRetrySave,
+                onStartScan: onStartScan,
+                onOpenHistory: { path.append(.history) },
+                onOpenComparison: {
+                    if let previousScan { path.append(.comparison(current: scan, previous: previousScan)) }
+                },
+                onImageState: onImageState,
+                onPreviewState: onPreviewState
+            )
+            .navigationTitle(isPastScan ? "Past Scan" : "Skin Analysis")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() } }
             }
+            .navigationDestination(for: SkinLabsFlowRoute.self) { route in
+                destination(for: route)
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    @ViewBuilder
+    private func destination(for route: SkinLabsFlowRoute) -> some View {
+        switch route {
+        case .history:
+            SkinLabsHistoryScreen(repository: repository)
+        case .historical(let scan):
+            SkinLabsHistoricalDetailScreen(scan: scan, repository: repository)
+        case .comparison(let current, let previous):
+            SkinLabsComparisonDetailScreen(current: current, previous: previous)
+        }
+    }
+}
+
+struct SkinLabsResultContent: View {
+    let scan: SavedSkinScan
+    let previousScan: SavedSkinScan?
+    let comparison: SkinScanComparison?
+    let comparisonState: SkinComparisonLoadState
+    let saveState: SkinScanSaveState
+    let actualAge: Int?
+    let facePresentation: ProcessedFacePresentation?
+    let regionAnchors: [SkinFaceRegionAnchor]
+    let visionState: SkinVisionProcessingState
+    @Binding var selectedRegion: FaceSkinRegion?
+    let isPastScan: Bool
+    let onRetrySave: () -> Void
+    let onStartScan: () -> Void
+    let onOpenHistory: () -> Void
+    let onOpenComparison: () -> Void
+    let onImageState: (SkinImageLoadingState) -> Void
+    let onPreviewState: (SkinImageLoadingState) -> Void
+
+    private var visualRegions: [FaceRegionResult] {
+        SkinRegionPresentationService.visualResults(from: scan.faceRegionResults)
+    }
+
+    var body: some View {
+        ZStack {
+            AIscendBackdrop()
+            DashboardAmbientLayer()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                    if isPastScan {
+                        AIscendBadge(title: "Past scan", symbol: "clock.arrow.circlepath", style: .neutral)
+                    }
+                    SkinLabsFaceHero(
+                        scan: scan,
+                        saveState: saveState,
+                        facePresentation: facePresentation,
+                        regionAnchors: regionAnchors,
+                        visionState: visionState,
+                        comparison: comparison,
+                        selectedRegion: $selectedRegion,
+                        onImageState: onImageState
+                    )
+                    SkinLabsScoreSummary(scan: scan, actualAge: actualAge)
+                    SkinLabsPrimaryConcern(scan: scan, comparison: comparison)
+                    SkinLabsImprovementSection(
+                        comparison: comparison,
+                        onOpenComparison: previousScan == nil ? nil : onOpenComparison
+                    )
+                    SkinLabsImageRevealComparison(
+                        originalURL: scan.originalImageURL,
+                        previewURL: scan.improvedImageURL,
+                        onOriginalState: onImageState,
+                        onPreviewState: onPreviewState
+                    )
+                    SkinLabsConcernsSection(
+                        metrics: SkinConcernRankingService().topConcerns(for: scan),
+                        comparison: comparison
+                    )
+                    SkinLabsMetricBreakdown(metrics: scan.metrics, comparison: comparison)
+                    SkinLabsPreviousContext(
+                        previousScan: previousScan,
+                        comparisonState: comparisonState,
+                        onOpenComparison: previousScan == nil ? nil : onOpenComparison
+                    )
+                    if !scan.warnings.isEmpty {
+                        AIscendLabStatusCard(
+                            title: "Analysis notes",
+                            detail: scan.warnings.map(\.message).joined(separator: "\n"),
+                            symbol: "info.circle.fill",
+                            accent: .sky
+                        )
+                    }
+                    Button(action: onOpenHistory) {
+                        AIscendButtonLabel(title: "Open Scan History", leadingSymbol: "clock.arrow.circlepath", trailingSymbol: "arrow.right")
+                    }
+                    .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                    SkinLabsSaveStatus(state: saveState, onRetry: onRetrySave)
+                    if !isPastScan {
+                        Button(action: onStartScan) {
+                            AIscendButtonLabel(title: "Run Another Scan", leadingSymbol: "camera.aperture", trailingSymbol: "arrow.right")
+                        }
+                        .buttonStyle(AIscendButtonStyle(variant: .primary))
+                    }
+                }
+                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                .padding(.top, AIscendTheme.Spacing.large)
+                .padding(.bottom, AIscendTheme.Spacing.xxLarge)
+            }
+        }
+        .sheet(item: $selectedRegion) { region in
+            if let result = visualRegions.first(where: { $0.region == region }) {
+                SkinLabsRegionDetailSheet(
+                    result: result,
+                    scan: scan,
+                    previousScan: previousScan,
+                    comparison: comparison
+                )
+            }
+        }
+    }
+}
+
+private struct SkinLabsHistoryFlowScreen: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var path: [SkinLabsFlowRoute] = []
+    let repository: SkinScanRepositoryProtocol
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            SkinLabsHistoryScreen(repository: repository)
+                .navigationTitle("Skin Scan History")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+                }
+                .navigationDestination(for: SkinLabsFlowRoute.self) { route in
+                    switch route {
+                    case .historical(let scan):
+                        SkinLabsHistoricalDetailScreen(scan: scan, repository: repository)
+                    case .comparison(let current, let previous):
+                        SkinLabsComparisonDetailScreen(current: current, previous: previous)
+                    case .history:
+                        EmptyView()
+                    }
+                }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct SkinLabsHistoryScreen: View {
+    @StateObject private var viewModel: SkinScanHistoryViewModel
+    @State private var pendingDelete: SavedSkinScan?
+
+    init(repository: SkinScanRepositoryProtocol) {
+        self._viewModel = StateObject(wrappedValue: SkinScanHistoryViewModel(repository: repository))
+    }
+
+    var body: some View {
+        ZStack {
+            AIscendBackdrop()
+            historyContent
+        }
+        .task { await viewModel.load() }
+        .refreshable { await viewModel.load() }
+        .confirmationDialog(
+            "Delete this skin scan?",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete Scan", role: .destructive) {
+                guard let scan = pendingDelete else { return }
+                pendingDelete = nil
+                Task { await viewModel.delete(scan: scan) }
+            }
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text("This removes the saved Skin Labs result. This action cannot be undone.")
+        }
+        .alert("History update", isPresented: Binding(
+            get: { viewModel.errorMessage != nil },
+            set: { if !$0 { viewModel.clearError() } }
+        )) {
+            Button("OK") { viewModel.clearError() }
+        } message: {
+            Text(viewModel.errorMessage ?? "An unexpected error occurred.")
         }
     }
 
     @ViewBuilder
-    private var statusCard: some View {
-        if isLoading {
+    private var historyContent: some View {
+        switch viewModel.state {
+        case .idle, .loading:
+            SkinLabsLoadingPanel(
+                title: "Loading scan history",
+                detail: "Retrieving chronological Skin Labs results.",
+                symbol: "clock.arrow.circlepath"
+            )
+            .padding(AIscendTheme.Spacing.screenInset)
+        case .empty:
             AIscendLabStatusCard(
-                title: "Loading skin analysis",
-                detail: "Checking the saved scan archive for skin scores, severity labels, and routine signals.",
-                symbol: "arrow.triangle.2.circlepath",
-                accent: .sky,
-                isLoading: true
+                title: "No saved skin scans",
+                detail: "Successful skin analyses will appear here without sample or fabricated results.",
+                symbol: "clock.arrow.circlepath",
+                accent: .sky
             )
-        } else if latestRecord == nil {
+            .padding(AIscendTheme.Spacing.screenInset)
+        case .failed(let message):
             AIscendLabStatusCard(
-                title: "No saved skin scan yet",
-                detail: "AIScend is showing realistic placeholder data. Upload or scan a face to replace it with your skin analysis JSON.",
-                symbol: "face.smiling.inverse",
-                accent: .mint,
-                actionTitle: "Start Skin Scan",
-                action: onStartSkinScan
-            )
-        }
-    }
-
-    private func loadSkinLabs() async {
-        let latest = await repository.loadLatestPersistedResult()
-
-        await MainActor.run {
-            latestRecord = latest
-            snapshot = SkinLabsScanMapper.snapshot(from: latest)
-            isLoading = false
-        }
-    }
-}
-
-struct SkinLabsSnapshot: Hashable {
-    let overallScore: Int
-    let scanStatus: String
-    let scanDetail: String
-    let metrics: [SkinLabsMetric]
-    let comparison: SkinLabsComparison
-    let recommendationGroups: [SkinLabsRecommendationGroup]
-
-    static let placeholder = SkinLabsSnapshot(
-        overallScore: 81,
-        scanStatus: "Placeholder analysis",
-        scanDetail: "Upload a fresh front-facing photo to replace these sample lab signals with your live skin map.",
-        metrics: [
-            SkinLabsMetric(
-                title: "Acne",
-                score: 82,
-                state: "Low activity",
-                detail: "Minor congestion around the T-zone.",
-                symbol: "circle.grid.2x2.fill",
-                accent: .mint
-            ),
-            SkinLabsMetric(
-                title: "Redness",
-                score: 74,
-                state: "Mild",
-                detail: "Cheek flush likely from irritation or heat.",
-                symbol: "thermometer.medium",
-                accent: .dawn
-            ),
-            SkinLabsMetric(
-                title: "Texture",
-                score: 68,
-                state: "Uneven",
-                detail: "Soft bumpiness across forehead and jaw.",
-                symbol: "waveform.path.ecg",
-                accent: .sky
-            ),
-            SkinLabsMetric(
-                title: "Pores",
-                score: 71,
-                state: "Visible",
-                detail: "Most visible around nose and inner cheek.",
-                symbol: "scope",
-                accent: .sky
-            ),
-            SkinLabsMetric(
-                title: "Pigmentation",
-                score: 78,
-                state: "Balanced",
-                detail: "Slight post-blemish marks on lower face.",
-                symbol: "sun.max.fill",
-                accent: .dawn
-            ),
-            SkinLabsMetric(
-                title: "Oiliness",
-                score: 63,
-                state: "Elevated",
-                detail: "Midday shine pattern suggests T-zone excess.",
-                symbol: "drop.fill",
-                accent: .mint
-            ),
-            SkinLabsMetric(
-                title: "Hydration",
-                score: 59,
-                state: "Needs support",
-                detail: "Fine dehydration lines near cheeks.",
-                symbol: "drop.degreesign.fill",
-                accent: .mint
-            ),
-            SkinLabsMetric(
-                title: "Eye area",
-                score: 72,
-                state: "Watch",
-                detail: "Mild under-eye shadow and dryness.",
-                symbol: "eye.fill",
-                accent: .sky
-            ),
-            SkinLabsMetric(
-                title: "Overall skin",
-                score: 81,
-                state: "Strong base",
-                detail: "Good clarity with hydration and texture upside.",
-                symbol: "sparkles",
-                accent: .dawn
-            )
-        ],
-        comparison: SkinLabsComparison(
-            beforeTitle: "Original",
-            beforeDetail: "Visible shine, light redness, uneven cheek texture.",
-            afterTitle: "Enhanced preview",
-            afterDetail: "Tone balanced, pores softened, hydration glow lifted."
-        ),
-        recommendationGroups: [
-            SkinLabsRecommendationGroup(
-                title: "Skincare",
-                symbol: "cross.case.fill",
-                accent: .mint,
-                items: [
-                    "AM: gentle cleanse, niacinamide serum, SPF 50.",
-                    "PM: barrier moisturizer, 0.2-0.3% retinoid two nights weekly.",
-                    "Add salicylic acid once weekly only if congestion persists."
-                ]
-            ),
-            SkinLabsRecommendationGroup(
-                title: "Grooming",
-                symbol: "mustache.fill",
-                accent: .sky,
-                items: [
-                    "Use a fresh blade or guarded trimmer on irritation-prone areas.",
-                    "Apply fragrance-free balm after shaving.",
-                    "Keep hair products away from forehead and temples."
-                ]
-            ),
-            SkinLabsRecommendationGroup(
-                title: "Diet & lifestyle",
-                symbol: "leaf.fill",
-                accent: .mint,
-                items: [
-                    "Prioritize 2-3 liters water with electrolytes on training days.",
-                    "Keep high-glycemic snacks lower during breakout windows.",
-                    "Sleep target: 7.5+ hours for eye area recovery."
-                ]
-            ),
-            SkinLabsRecommendationGroup(
-                title: "Cosmetic options",
-                symbol: "wand.and.stars",
+                title: "History unavailable",
+                detail: message,
+                symbol: "exclamationmark.triangle.fill",
                 accent: .dawn,
-                items: [
-                    "Optional LED red light for redness support.",
-                    "Consider light chemical peel consultation for texture.",
-                    "Discuss persistent pigmentation with a licensed dermatologist."
-                ]
+                actionTitle: "Try Again",
+                action: { Task { await viewModel.retry() } }
             )
-        ]
-    )
-}
-
-struct SkinLabsMetric: Identifiable, Hashable {
-    var id: String { title }
-    let title: String
-    let score: Int
-    let state: String
-    let detail: String
-    let symbol: String
-    let accent: RoutineAccent
-
-    var normalizedScore: Double {
-        min(max(Double(score) / 100, 0), 1)
-    }
-}
-
-struct SkinLabsComparison: Hashable {
-    let beforeTitle: String
-    let beforeDetail: String
-    let afterTitle: String
-    let afterDetail: String
-}
-
-struct SkinLabsRecommendationGroup: Identifiable, Hashable {
-    var id: String { title }
-    let title: String
-    let symbol: String
-    let accent: RoutineAccent
-    let items: [String]
-}
-
-private struct SkinLabsHeroCard: View {
-    let snapshot: SkinLabsSnapshot
-    let onStartSkinScan: () -> Void
-
-    var body: some View {
-        DashboardGlassCard(tone: .hero) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                        HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                            AIscendBadge(title: "Skin Labs", symbol: "face.smiling.inverse", style: .accent)
-                            AIscendBadge(title: "AI preview", symbol: "sparkles", style: .neutral)
+            .padding(AIscendTheme.Spacing.screenInset)
+        case .loaded:
+            ScrollView(showsIndicators: false) {
+                LazyVStack(spacing: AIscendTheme.Spacing.small) {
+                    ForEach(viewModel.scans) { scan in
+                        NavigationLink(value: SkinLabsFlowRoute.historical(scan)) {
+                            SkinLabsHistoryRow(
+                                scan: scan,
+                                previousScan: viewModel.previousScan(for: scan)
+                            )
                         }
-
-                        AIscendSectionHeader(
-                            title: "Facial skin analysis",
-                            subtitle: snapshot.scanDetail,
-                            prominence: .standard
-                        )
-                    }
-
-                    Spacer(minLength: AIscendTheme.Spacing.small)
-
-                    SkinLabsScoreRing(score: snapshot.overallScore, size: 86)
-                        .accessibilityLabel("Overall skin score \(snapshot.overallScore) out of 100")
-                }
-
-                SkinLabsUploadEntryCard(status: snapshot.scanStatus, onStartSkinScan: onStartSkinScan)
-            }
-        }
-    }
-}
-
-private struct SkinLabsUploadEntryCard: View {
-    let status: String
-    let onStartSkinScan: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
-                AIscendIconOrb(symbol: "camera.viewfinder", accent: .sky, size: 54)
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                    Text("Upload or scan")
-                        .aiscendTextStyle(.cardTitle)
-
-                    Text(status)
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                }
-
-                Spacer(minLength: AIscendTheme.Spacing.small)
-            }
-
-            Button(action: onStartSkinScan) {
-                AIscendButtonLabel(
-                    title: "Start Skin Scan",
-                    leadingSymbol: "camera.aperture",
-                    trailingSymbol: "arrow.right"
-                )
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .primary))
-            .accessibilityLabel("Start Skin Scan")
-        }
-        .padding(AIscendTheme.Spacing.mediumLarge)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: AIscendTheme.Stroke.thin)
-        )
-    }
-}
-
-private struct SkinLabsMetricGrid: View {
-    let metrics: [SkinLabsMetric]
-
-    private let columns = [
-        GridItem(.adaptive(minimum: 154), spacing: AIscendTheme.Spacing.small)
-    ]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            DashboardSectionHeading(
-                eyebrow: "Analysis",
-                title: "Skin signal cards",
-                subtitle: "Nine key facial skin markers, using realistic sample values until backend data is available."
-            )
-
-            LazyVGrid(columns: columns, spacing: AIscendTheme.Spacing.small) {
-                ForEach(metrics) { metric in
-                    SkinLabsMetricCard(metric: metric)
-                }
-            }
-        }
-    }
-}
-
-private struct SkinLabsMetricCard: View {
-    let metric: SkinLabsMetric
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-                AIscendIconOrb(symbol: metric.symbol, accent: metric.accent, size: 42)
-
-                Spacer(minLength: AIscendTheme.Spacing.xSmall)
-
-                Text("\(metric.score)")
-                    .aiscendTextStyle(.metricCompact)
-                    .monospacedDigit()
-                    .minimumScaleFactor(0.72)
-                    .lineLimit(1)
-            }
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                Text(metric.title)
-                    .aiscendTextStyle(.cardTitle)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-
-                Text(metric.state)
-                    .aiscendTextStyle(.caption, color: metric.accent.tint)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-
-                Text(metric.detail)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            SkinLabsProgressBar(progress: metric.normalizedScore, tint: metric.accent.tint)
-        }
-        .frame(maxWidth: .infinity, minHeight: 178, alignment: .topLeading)
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            AIscendTheme.Colors.surfaceGlass.opacity(0.96),
-                            AIscendTheme.Colors.cardGradientEnd.opacity(0.98)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: AIscendTheme.Stroke.thin)
-        )
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(metric.title), \(metric.score) out of 100, \(metric.state). \(metric.detail)")
-    }
-}
-
-private struct SkinLabsBeforeAfterSection: View {
-    let comparison: SkinLabsComparison
-
-    var body: some View {
-        DashboardGlassCard(tone: .premium) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                DashboardSectionHeading(
-                    eyebrow: "Enhanced image",
-                    title: "Before and after preview",
-                    subtitle: "A sample enhancement pass showing how the skin map can visualize tone, clarity, and hydration changes."
-                )
-
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    SkinLabsFacePreviewCard(
-                        title: comparison.beforeTitle,
-                        detail: comparison.beforeDetail,
-                        isEnhanced: false
-                    )
-
-                    SkinLabsFacePreviewCard(
-                        title: comparison.afterTitle,
-                        detail: comparison.afterDetail,
-                        isEnhanced: true
-                    )
-                }
-            }
-        }
-    }
-}
-
-private struct SkinLabsFacePreviewCard: View {
-    let title: String
-    let detail: String
-    let isEnhanced: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            ZStack {
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                    .fill(background)
-
-                SkinLabsFaceMap(isEnhanced: isEnhanced)
-                    .padding(AIscendTheme.Spacing.medium)
-
-                VStack {
-                    HStack {
-                        AIscendBadge(
-                            title: isEnhanced ? "After" : "Before",
-                            symbol: isEnhanced ? "sparkles" : "camera.metering.center.weighted",
-                            style: isEnhanced ? .accent : .neutral
-                        )
-                        Spacer(minLength: 0)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(AIscendTheme.Spacing.small)
-            }
-            .aspectRatio(0.78, contentMode: .fit)
-            .frame(maxWidth: .infinity)
-            .overlay(
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                    .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: AIscendTheme.Stroke.thin)
-            )
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                Text(title)
-                    .aiscendTextStyle(.cardTitle)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
-
-                Text(detail)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(title). \(detail)")
-    }
-
-    private var background: LinearGradient {
-        LinearGradient(
-            colors: isEnhanced
-                ? [
-                    AIscendTheme.Colors.accentPrimary.opacity(0.36),
-                    AIscendTheme.Colors.accentMint.opacity(0.18),
-                    AIscendTheme.Colors.surfaceGlass.opacity(0.96)
-                ]
-                : [
-                    AIscendTheme.Colors.surfaceMuted.opacity(0.98),
-                    AIscendTheme.Colors.accentAmber.opacity(0.12),
-                    AIscendTheme.Colors.cardGradientEnd.opacity(0.98)
-                ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-    }
-}
-
-private struct SkinLabsFaceMap: View {
-    let isEnhanced: Bool
-
-    var body: some View {
-        ZStack {
-            Ellipse()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(isEnhanced ? 0.28 : 0.18),
-                            AIscendTheme.Colors.accentGlow.opacity(isEnhanced ? 0.20 : 0.10),
-                            AIscendTheme.Colors.surfaceGlass.opacity(0.38)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .overlay(
-                    Ellipse()
-                        .stroke(Color.white.opacity(isEnhanced ? 0.26 : 0.16), lineWidth: 1)
-                )
-
-            VStack(spacing: 16) {
-                HStack(spacing: 28) {
-                    Capsule()
-                        .fill(AIscendTheme.Colors.textPrimary.opacity(0.64))
-                        .frame(width: 18, height: 5)
-                    Capsule()
-                        .fill(AIscendTheme.Colors.textPrimary.opacity(0.64))
-                        .frame(width: 18, height: 5)
-                }
-
-                Capsule()
-                    .fill(AIscendTheme.Colors.textSecondary.opacity(0.42))
-                    .frame(width: 8, height: 24)
-
-                Capsule()
-                    .stroke(AIscendTheme.Colors.textPrimary.opacity(0.58), lineWidth: 2)
-                    .frame(width: 42, height: 16)
-            }
-            .offset(y: 4)
-
-            skinSignal(x: -34, y: -18, size: 28, tint: AIscendTheme.Colors.error, opacity: isEnhanced ? 0.10 : 0.28)
-            skinSignal(x: 34, y: -8, size: 34, tint: AIscendTheme.Colors.accentAmber, opacity: isEnhanced ? 0.08 : 0.22)
-            skinSignal(x: -18, y: 38, size: 22, tint: AIscendTheme.Colors.accentCyan, opacity: isEnhanced ? 0.20 : 0.10)
-
-            if isEnhanced {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .offset(x: 42, y: -54)
-            }
-        }
-    }
-
-    private func skinSignal(x: CGFloat, y: CGFloat, size: CGFloat, tint: Color, opacity: Double) -> some View {
-        Circle()
-            .fill(tint.opacity(opacity))
-            .frame(width: size, height: size)
-            .blur(radius: isEnhanced ? 8 : 4)
-            .offset(x: x, y: y)
-    }
-}
-
-private struct SkinLabsRecommendationsSection: View {
-    let groups: [SkinLabsRecommendationGroup]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            DashboardSectionHeading(
-                eyebrow: "Next actions",
-                title: "Recommended protocol",
-                subtitle: "Practical steps grouped by skincare, grooming, lifestyle, and optional cosmetic support."
-            )
-
-            VStack(spacing: AIscendTheme.Spacing.small) {
-                ForEach(groups) { group in
-                    SkinLabsRecommendationCard(group: group)
-                }
-            }
-        }
-    }
-}
-
-private struct SkinLabsRecommendationCard: View {
-    let group: SkinLabsRecommendationGroup
-
-    var body: some View {
-        DashboardGlassCard(tone: .standard) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
-                    AIscendIconOrb(symbol: group.symbol, accent: group.accent, size: 44)
-
-                    Text(group.title)
-                        .aiscendTextStyle(.cardTitle)
-
-                    Spacer(minLength: 0)
-                }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    ForEach(group.items, id: \.self) { item in
-                        HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(group.accent.tint)
-                                .padding(.top, 2)
-
-                            Text(item)
-                                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            Button(role: .destructive) { pendingDelete = scan } label: {
+                                Label("Delete Scan", systemImage: "trash")
+                            }
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            Button { pendingDelete = scan } label: {
+                                Image(systemName: "ellipsis")
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("More actions for scan from \(scan.createdAt.formatted(date: .abbreviated, time: .omitted))")
                         }
                     }
                 }
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(group.title). \(group.items.joined(separator: " "))")
-    }
-}
-
-private struct SkinLabsScoreRing: View {
-    let score: Int
-    let size: CGFloat
-
-    private var progress: Double {
-        min(max(Double(score) / 100, 0), 1)
-    }
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(AIscendTheme.Colors.surfaceHighlight.opacity(0.82), lineWidth: 8)
-
-            Circle()
-                .trim(from: 0, to: max(progress, 0.04))
-                .stroke(
-                    AngularGradient(
-                        colors: [
-                            AIscendTheme.Colors.accentMint,
-                            AIscendTheme.Colors.accentGlow,
-                            AIscendTheme.Colors.accentPrimary,
-                            AIscendTheme.Colors.accentMint
-                        ],
-                        center: .center
-                    ),
-                    style: StrokeStyle(lineWidth: 8, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
-
-            VStack(spacing: 0) {
-                Text("\(score)")
-                    .aiscendTextStyle(.metricCompact)
-                    .monospacedDigit()
-
-                Text("skin")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-            }
-        }
-        .frame(width: size, height: size)
-    }
-}
-
-private struct SkinLabsProgressBar: View {
-    let progress: Double
-    let tint: Color
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule(style: .continuous)
-                    .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.76))
-
-                Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                tint.opacity(0.88),
-                                AIscendTheme.Colors.accentGlow.opacity(0.86)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: max(8, proxy.size.width * min(max(progress, 0), 1)))
-            }
-        }
-        .frame(height: 8)
-        .accessibilityHidden(true)
-    }
-}
-
-#Preview {
-    ZStack {
-        AIscendBackdrop()
-        DashboardAmbientLayer()
-
-        ScrollView {
-            AIscendSkinLabsDashboardPage {}
                 .padding(AIscendTheme.Spacing.screenInset)
+            }
         }
     }
-    .preferredColorScheme(.dark)
+}
+
+private struct SkinLabsHistoricalRootScreen: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var path: [SkinLabsFlowRoute] = []
+    let scan: SavedSkinScan
+    let repository: SkinScanRepositoryProtocol
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            SkinLabsHistoricalDetailScreen(scan: scan, repository: repository)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) { Button("Close") { dismiss() } }
+                }
+                .navigationDestination(for: SkinLabsFlowRoute.self) { route in
+                    switch route {
+                    case .comparison(let current, let previous):
+                        SkinLabsComparisonDetailScreen(current: current, previous: previous)
+                    case .history:
+                        SkinLabsHistoryScreen(repository: repository)
+                    case .historical(let scan):
+                        SkinLabsHistoricalDetailScreen(scan: scan, repository: repository)
+                    }
+                }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
+private struct SkinLabsHistoricalDetailScreen: View {
+    @Environment(\.dismiss) private var dismiss
+    @StateObject private var viewModel: SkinScanDetailViewModel
+    @State private var confirmsDelete = false
+    @State private var showsComparison = false
+    @State private var showsHistory = false
+    private let repository: SkinScanRepositoryProtocol
+
+    init(scan: SavedSkinScan, repository: SkinScanRepositoryProtocol) {
+        self.repository = repository
+        self._viewModel = StateObject(wrappedValue: SkinScanDetailViewModel(scan: scan, repository: repository))
+    }
+
+    var body: some View {
+        Group {
+            switch viewModel.state {
+            case .loaded(let scan):
+                SkinLabsResultContent(
+                    scan: scan,
+                    previousScan: viewModel.previousScan,
+                    comparison: viewModel.comparison,
+                    comparisonState: viewModel.comparisonState,
+                    saveState: .saved,
+                    actualAge: nil,
+                    facePresentation: viewModel.facePresentation,
+                    regionAnchors: viewModel.regionAnchors,
+                    visionState: viewModel.visionProcessingState,
+                    selectedRegion: $viewModel.selectedRegion,
+                    isPastScan: true,
+                    onRetrySave: {},
+                    onStartScan: {},
+                    onOpenHistory: { showsHistory = true },
+                    onOpenComparison: { showsComparison = true },
+                    onImageState: { viewModel.setImageState($0, improved: false) },
+                    onPreviewState: { viewModel.setImageState($0, improved: true) }
+                )
+            case .idle, .loading:
+                ZStack {
+                    AIscendBackdrop()
+                    SkinLabsLoadingPanel(title: "Loading past scan", detail: "Retrieving its images, metrics and preceding comparison.", symbol: "clock.arrow.circlepath")
+                        .padding(AIscendTheme.Spacing.screenInset)
+                }
+            case .empty:
+                ZStack {
+                    AIscendBackdrop()
+                    AIscendLabStatusCard(title: "Scan unavailable", detail: "This past scan is no longer available.", symbol: "doc.questionmark", accent: .sky)
+                        .padding(AIscendTheme.Spacing.screenInset)
+                }
+            case .failed(let message):
+                ZStack {
+                    AIscendBackdrop()
+                    AIscendLabStatusCard(title: "Past scan unavailable", detail: message, symbol: "exclamationmark.triangle.fill", accent: .dawn, actionTitle: "Try Again", action: { Task { await viewModel.load() } })
+                        .padding(AIscendTheme.Spacing.screenInset)
+                }
+            }
+        }
+        .navigationTitle("Past Scan")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(role: .destructive) { confirmsDelete = true } label: {
+                    Image(systemName: "trash")
+                }
+                .disabled(viewModel.isDeleting)
+                .accessibilityLabel("Delete past scan")
+            }
+        }
+        .confirmationDialog("Delete this past scan?", isPresented: $confirmsDelete, titleVisibility: .visible) {
+            Button("Delete Scan", role: .destructive) {
+                Task { if await viewModel.delete() { dismiss() } }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .navigationDestination(isPresented: $showsComparison) {
+            if case .loaded(let current) = viewModel.state,
+               let previous = viewModel.previousScan {
+                SkinLabsComparisonDetailScreen(current: current, previous: previous)
+            }
+        }
+        .navigationDestination(isPresented: $showsHistory) {
+            SkinLabsHistoryScreen(repository: repository)
+        }
+        .task { await viewModel.load() }
+    }
+}
+
+private struct SkinLabsComparisonDetailScreen: View {
+    let current: SavedSkinScan
+    let previous: SavedSkinScan
+
+    private var comparison: SkinScanComparison? {
+        SkinScanComparisonService().comparison(current: current, previous: previous)
+    }
+
+    var body: some View {
+        ZStack {
+            AIscendBackdrop()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                    AIscendSectionHeader(
+                        eyebrow: "Comparison detail",
+                        title: "What changed",
+                        subtitle: "\(previous.createdAt.formatted(date: .abbreviated, time: .omitted)) to \(current.createdAt.formatted(date: .abbreviated, time: .omitted))"
+                    )
+                    SkinLabsImprovementSection(comparison: comparison, onOpenComparison: nil)
+                    if let comparison {
+                        ForEach(comparison.metricComparisons) { item in
+                            SkinLabsComparisonMetricRow(comparison: item)
+                        }
+                    } else {
+                        AIscendLabStatusCard(
+                            title: "Comparison unavailable",
+                            detail: "These scans cannot be compared in chronological order.",
+                            symbol: "arrow.left.arrow.right",
+                            accent: .sky
+                        )
+                    }
+                }
+                .padding(AIscendTheme.Spacing.screenInset)
+                .padding(.bottom, AIscendTheme.Spacing.xxLarge)
+            }
+        }
+        .navigationTitle("Comparison")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct SkinLabsComparisonMetricRow: View {
+    let comparison: SkinMetricComparison
+
+    private var config: SkinMetricConfiguration {
+        SkinMetricCatalog.configuration(for: comparison.metricType)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack(spacing: AIscendTheme.Spacing.medium) {
+                AIscendIconOrb(symbol: config.symbol, accent: comparison.status == .improved ? .mint : .sky, size: 44)
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                    Text(config.displayName).aiscendTextStyle(.cardTitle)
+                    Label(SkinLabsPresentationService.changeDescription(comparison), systemImage: comparisonSymbol(comparison.status))
+                        .aiscendTextStyle(.caption, color: comparisonColor(comparison.status))
+                }
+                Spacer()
+                Text(comparison.status.rawValue.capitalized)
+                    .aiscendTextStyle(.caption, color: comparisonColor(comparison.status))
+            }
+            SkinLabsFactRow(
+                label: "Previous raw severity",
+                value: comparison.previousRawSeverity.map { "\($0.formatted(.number.precision(.fractionLength(1)))) / 10" } ?? "Unavailable"
+            )
+            SkinLabsFactRow(
+                label: "Current raw severity",
+                value: comparison.currentRawSeverity.map { "\($0.formatted(.number.precision(.fractionLength(1)))) / 10" } ?? "Unavailable"
+            )
+            if let percentage = comparison.improvementPercentage, comparison.status != .notComparable {
+                SkinLabsFactRow(label: "Relative improvement", value: "\(percentage.formatted(.number.precision(.fractionLength(1))))%")
+            }
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .aiscendPanel(.standard)
+        .accessibilityElement(children: .combine)
+    }
 }

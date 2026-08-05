@@ -7,12 +7,15 @@ import Foundation
 import StoreKit
 
 enum StoreProductID: String, CaseIterable, Codable, Hashable, Sendable {
+    case weekly = "AIscend_Pro_Weekly"
     case monthly = "AIscend_Pro_Monthly"
     case yearly = "AIscend_Pro_Yearly"
     case singleReport = "aiscend_single_ai_report"
 
     var plan: SubscriptionPlan {
         switch self {
+        case .weekly:
+            .weekly
         case .monthly:
             .monthly
         case .yearly:
@@ -29,6 +32,7 @@ enum UserEntitlement: String, Codable, Hashable, Sendable {
 }
 
 enum SubscriptionPlan: String, Codable, Hashable, Sendable {
+    case weekly
     case monthly
     case yearly
     case singleReport = "single_report"
@@ -36,6 +40,8 @@ enum SubscriptionPlan: String, Codable, Hashable, Sendable {
 
     var analyticsValue: String {
         switch self {
+        case .weekly:
+            "weekly"
         case .monthly:
             "monthly"
         case .yearly:

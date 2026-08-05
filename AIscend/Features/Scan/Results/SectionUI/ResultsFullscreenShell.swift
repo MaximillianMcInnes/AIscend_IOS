@@ -48,15 +48,15 @@ struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: V
 
     var body: some View {
         GeometryReader { geometry in
-            let horizontalInset = geometry.size.width < 380 ? AIscendTheme.Spacing.medium : AIscendTheme.Spacing.screenInset
+            let horizontalInset: CGFloat = geometry.size.width < 380 ? 20 : AIscendTheme.Spacing.screenInset
             let topPadding = geometry.safeAreaInsets.top + (geometry.size.height < 720 ? AIscendTheme.Spacing.medium : AIscendTheme.Spacing.large)
-            let bottomPadding = geometry.safeAreaInsets.bottom + (showsBottomCTA ? 142 : 108)
+            let bottomPadding: CGFloat = showsBottomCTA ? 28 : 24
 
             ZStack {
                 ResultsFullscreenBackground()
 
                 ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: geometry.size.height < 720 ? AIscendTheme.Spacing.large : AIscendTheme.Spacing.xLarge) {
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                         header
                             .opacity(voiceOverEnabled || headerAppeared ? 1 : 0)
                             .offset(y: reduceMotion || voiceOverEnabled ? 0 : (headerAppeared ? 0 : 10))
@@ -112,7 +112,7 @@ struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: V
 
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                 Text(title)
-                    .font(.system(size: 33, weight: .black, design: .rounded))
+                    .font(.title2.weight(.bold))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
                     .lineSpacing(1)
                     .lineLimit(2)
@@ -131,31 +131,20 @@ struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: V
     }
 
     private var bottomBar: some View {
-        VStack(spacing: 0) {
-            Rectangle()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            .clear,
-                            AIscendTheme.Colors.appBackground.opacity(0.78)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .frame(height: 20)
-
-            bottomCTA
-                .frame(maxWidth: maxContentWidth)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                .padding(.top, AIscendTheme.Spacing.small)
-                .padding(.bottom, AIscendTheme.Spacing.medium)
-                .background(
-                    AIscendTheme.Colors.appBackground.opacity(0.90)
-                        .background(.ultraThinMaterial)
-                )
-        }
+        bottomCTA
+            .frame(maxWidth: maxContentWidth)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+            .padding(.vertical, 10)
+            .background(
+                AIscendTheme.Colors.appBackground.opacity(0.92)
+                    .background(.ultraThinMaterial)
+            )
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(AIscendTheme.Colors.borderSubtle)
+                    .frame(height: 1)
+            }
     }
 }
 

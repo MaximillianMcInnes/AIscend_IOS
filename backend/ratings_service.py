@@ -14,24 +14,25 @@ from firebase_admin import firestore
 from fastapi import HTTPException
 from google.cloud.firestore import SERVER_TIMESTAMP, Increment
 
-from backend.ratings_engine import CONFIG, confidence_tier, elo_update, integrity_assessment, leaderboard_projections, select_pair
+from backend.ratings_config import COLLECTIONS, CONFIG
+from backend.ratings_engine import confidence_tier, elo_update, integrity_assessment, league_for_rating, leaderboard_projections, select_pair
 from backend.ratings_images import process_rating_image
 from backend.scan_jobs import _bucket, _firestore_client
 
-SUBMISSIONS = "ratingSubmissions"
-COMPARISONS = "ratingComparisons"
-VOTES = "ratingVotes"
-REPORTS = "ratingReports"
-BLOCKS = "ratingBlocks"
-PUBLIC = "publicRatingSubmissions"
-LEADERBOARD = "ratingLeaderboardEntries"
-SNAPSHOTS = "ratingLeaderboardSnapshots"
-AUDIT = "ratingAuditEvents"
-IDEMPOTENCY = "ratingIdempotency"
-METRICS = "ratingOperationalMetrics"
-UNIQUE_VOTERS = "ratingMetricUniqueVoters"
-EXPOSURE_METRICS = "ratingExposureMetrics"
-MODERATION_QUEUE = "ratingModerationQueue"
+SUBMISSIONS = COLLECTIONS.submissions
+COMPARISONS = COLLECTIONS.comparisons
+VOTES = COLLECTIONS.votes
+REPORTS = COLLECTIONS.reports
+BLOCKS = COLLECTIONS.blocks
+PUBLIC = COLLECTIONS.public_submissions
+LEADERBOARD = COLLECTIONS.leaderboard_entries
+SNAPSHOTS = COLLECTIONS.leaderboard_snapshots
+AUDIT = COLLECTIONS.audit_events
+IDEMPOTENCY = COLLECTIONS.idempotency
+METRICS = COLLECTIONS.operational_metrics
+UNIQUE_VOTERS = COLLECTIONS.unique_voters
+EXPOSURE_METRICS = COLLECTIONS.exposure_metrics
+MODERATION_QUEUE = COLLECTIONS.moderation_queue
 USERS = "Users"
 
 logger = logging.getLogger("aiscend.ratings")
@@ -42,8 +43,13 @@ class RatingsError(ValueError):
 
 
 def profile_defaults(uid: str) -> dict[str, Any]:
+    league = league_for_rating(CONFIG.baseline)
     return {
+        "schemaVersion": CONFIG.schema_version,
         "userId": uid, "ratingsEnabled": True, "onboardingCompleted": False,
+        "currentRating": CONFIG.baseline, "confidenceTier": "unrated",
+        "league": league, "validComparisons": 0,
+        "activePhotoVersion": None, "photoUpdatedAt": None, "nextPhotoChangeAt": None,
         "previousSubmissionIds": [], "totalVotesCast": 0, "validVotesCast": 0,
         "skippedComparisons": 0, "votingAccuracyWeight": 1.0, "trustScore": 1.0,
         "blockedUserIds": [], "hiddenSubmissionIds": [],
@@ -81,15 +87,19 @@ class RatingsService:
         original = f"ratings/{uid}/{submission_id}/{secrets.token_urlsafe(18)}/original.jpg"
         now = datetime.now(UTC)
         submission = {
+            "schemaVersion": CONFIG.schema_version,
             "id": submission_id, "ownerUserId": uid, "status": "pending_upload", "visibility": visibility,
             "createdAt": now, "updatedAt": now, "originalImageStoragePath": original,
+            "activePhotoVersion": 1, "photoUpdatedAt": None, "nextPhotoChangeAt": None,
             "imageValidation": {"passed": False, "faceDetected": False, "faceCount": 0, "validatorVersion": "ratings-image-v1"},
             "moderation": {"decision": "pending", "reasonCodes": [], "moderationVersion": "ratings-moderation-v1"},
             "ageEligibility": {"status": "unverified"}, "consentVersion": consent_version, "consentAcceptedAt": now,
             "currentRating": CONFIG.baseline, "provisionalRating": CONFIG.baseline, "completedComparisons": 0,
             "wins": 0, "losses": 0, "skips": 0, "uniqueVoterCount": 0, "voterIds": [],
             "confidenceTier": "unrated", "leaderboardEligible": False, "rankingPoolIds": ["global", *[pool for pool in profile.get("rankingPoolIds", []) if str(pool).startswith("region:")]],
-            "algorithmVersion": CONFIG.version, "reportCount": 0, "riskFlags": [], "recentExposureCount": 0,
+            "algorithmVersion": CONFIG.version, "leagueVersion": CONFIG.league_version,
+            "league": league_for_rating(CONFIG.baseline),
+            "reportCount": 0, "riskFlags": [], "recentExposureCount": 0,
         }
         self.db.collection(SUBMISSIONS).document(submission_id).set(submission)
         self.profile_ref(uid).set({**profile, "onboardingCompleted": True, "lastSubmissionAt": now, "updatedAt": now}, merge=True)
@@ -247,7 +257,7 @@ class RatingsService:
         profile = self.get_profile(uid)
         if profile.get("accountStanding") in {"voting_suspended", "banned"}: raise RatingsError("voting_not_allowed")
         candidates = [snap.to_dict() or {} for snap in self.db.collection(SUBMISSIONS).where("status", "==", "active").limit(250).stream()]
-        recent = list(self.db.collection(COMPARISONS).where("voterUserId", "==", uid).order_by("issuedAt", direction=firestore.Query.DESCENDING).limit(80).stream())
+        recent = list(self.db.collection(COMPARISONS).where("voterUserId", "==", uid).order_by("issuedAt", direction=firestore.Query.DESCENDING).limit(CONFIG.recent_comparison_limit).stream())
         recent_ids: set[str] = set(profile.get("hiddenSubmissionIds", []))
         pairs: set[str] = set()
         for snap in recent:
@@ -414,7 +424,7 @@ class RatingsService:
     def _transaction_rating_update(self, txn: Any, a_ref: Any, b_ref: Any, a: dict[str, Any], b: dict[str, Any], selected: str, ids: tuple[str, str], update: dict[str, float], voter: str, vote_id: str, now: datetime) -> None:
         for ref, item, after, delta, opponent, won in ((a_ref, a, update["afterA"], update["deltaA"], ids[1], selected == ids[0]), (b_ref, b, update["afterB"], update["deltaB"], ids[0], selected == ids[1])):
             comparisons = int(item.get("completedComparisons", 0)) + 1
-            txn.update(ref, {"currentRating": after, "provisionalRating": after, "completedComparisons": comparisons, "wins": Increment(1 if won else 0), "losses": Increment(0 if won else 1), "uniqueVoterCount": Increment(0 if voter in item.get("voterIds", []) else 1), "voterIds": firestore.ArrayUnion([voter]), "confidenceTier": confidence_tier(comparisons).value, "leaderboardEligible": comparisons >= CONFIG.leaderboard_min_comparisons, "lastComparedAt": now, "updatedAt": now})
+            txn.update(ref, {"currentRating": after, "provisionalRating": after, "completedComparisons": comparisons, "wins": Increment(1 if won else 0), "losses": Increment(0 if won else 1), "uniqueVoterCount": Increment(0 if voter in item.get("voterIds", []) else 1), "voterIds": firestore.ArrayUnion([voter]), "confidenceTier": confidence_tier(comparisons).value, "league": league_for_rating(after), "leaderboardEligible": comparisons >= CONFIG.leaderboard_min_comparisons, "lastComparedAt": now, "updatedAt": now})
             history = {"id": f"{vote_id}_{item['id']}", "submissionId": item["id"], "voteId": vote_id, "ratingBefore": item["currentRating"], "ratingAfter": after, "ratingDelta": delta, "opponentSubmissionId": opponent, "result": "win" if won else "loss", "occurredAt": now, "algorithmVersion": CONFIG.version}
             txn.set(ref.collection("ratingHistory").document(history["id"]), history)
 
@@ -425,7 +435,11 @@ class RatingsService:
         return {"id": submission["id"], "displayImageURL": self._signed_url(submission["processedImageStoragePath"]), "thumbnailURL": self._signed_url(submission["thumbnailStoragePath"]), "confidenceTier": submission.get("confidenceTier", "unrated"), "activeSince": submission.get("activatedAt")}
 
     def _signed_url(self, path: str) -> str:
-        return self.bucket.blob(path).generate_signed_url(expiration=timedelta(minutes=10), method="GET", version="v4")
+        return self.bucket.blob(path).generate_signed_url(
+            expiration=timedelta(seconds=CONFIG.signed_image_url_ttl_seconds),
+            method="GET",
+            version="v4",
+        )
 
     def _duplicate_exists(self, submission_id: str, raw_hash: str) -> bool:
         return any(snap.id != submission_id for snap in self.db.collection(SUBMISSIONS).where("rawUploadHash", "==", raw_hash).where("status", "in", ["active", "pending_moderation"]).limit(1).stream())

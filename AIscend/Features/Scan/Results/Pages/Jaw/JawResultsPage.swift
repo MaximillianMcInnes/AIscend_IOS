@@ -25,16 +25,17 @@ struct JawResultsPage: View {
     var body: some View {
         ResultsFullscreenShell(
             title: "Jaw & Chin",
-            subtitle: "Width, angles, visibility, and chin structure",
+            subtitle: "Chin proportions and visible jaw contour",
             step: step,
             total: total,
+            maxContentWidth: 390,
             topRight: { ScanResultsAccessPill(isPaid: isPaid, onUpgrade: onUpgrade) },
             bottomCTA: { ResultsNextButton(title: "Next: Side profile", systemImage: "arrow.right", action: goNext) }
         ) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                 ResultsAnimatedPageHero(
                     title: "Lower-face structure",
-                    copy: "The jaw score is separated from its measured widths, angles, classifications, and visible contour traits.",
+                    copy: "Chin shape and length are paired with their measurements, while the jaw outline stays clear and descriptive.",
                     systemImage: "viewfinder",
                     score: result?.scores.jaw
                 )

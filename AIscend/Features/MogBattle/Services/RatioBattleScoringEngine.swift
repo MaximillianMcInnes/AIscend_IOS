@@ -15,6 +15,9 @@ enum RatioScoringUnit: String, Equatable, Sendable {
         guard let rawUnit else { return nil }
         let value = rawUnit.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch value {
+        // The Mog Battle geometry response uses an empty unit for
+        // dimensionless facial ratios. Treat it exactly like "ratio".
+        case "": return .ratio
         case "degree", "degrees", "deg", "°": return .degrees
         case "%", "percent", "percentage", "percentage_point", "percentage_points": return .percentagePoints
         case "ratio", "unitless", "decimal": return .ratio

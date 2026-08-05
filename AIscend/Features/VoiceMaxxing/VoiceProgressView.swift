@@ -5,7 +5,7 @@ struct VoiceProgressView: View {
     @ObservedObject var store: VoiceSessionStore
     @Environment(\.dismiss) private var dismiss
     @State private var filter = VoiceProgressTimeFilter.thirtyDays
-    @State private var metric = VoiceProgressMetric.medianPitch
+    @State private var metric = VoiceProgressMetric.averagePitch
     @State private var rollingWindow = VoiceRollingWindow.sevenSessions
     @State private var selectedSession: VoiceSession?
     @State private var calendarMonth = Date.now
@@ -95,6 +95,35 @@ struct VoiceProgressView: View {
                     }
                 }
                 .chartYScale(domain: yDomain)
+                .chartXScale(domain: chartDateDomain)
+                .chartXAxis {
+                    switch filter {
+                    case .sevenDays:
+                        AxisMarks(values: .stride(by: .day, count: 1)) {
+                            AxisGridLine()
+                            AxisTick()
+                            AxisValueLabel(format: .dateTime.weekday(.narrow))
+                        }
+                    case .thirtyDays:
+                        AxisMarks(values: .stride(by: .day, count: 7)) {
+                            AxisGridLine()
+                            AxisTick()
+                            AxisValueLabel(format: .dateTime.month(.abbreviated).day())
+                        }
+                    case .threeMonths, .sixMonths:
+                        AxisMarks(values: .stride(by: .month, count: 1)) {
+                            AxisGridLine()
+                            AxisTick()
+                            AxisValueLabel(format: .dateTime.month(.abbreviated))
+                        }
+                    case .oneYear, .allTime:
+                        AxisMarks(values: .automatic(desiredCount: 5)) {
+                            AxisGridLine()
+                            AxisTick()
+                            AxisValueLabel(format: .dateTime.month(.abbreviated).year(.twoDigits))
+                        }
+                    }
+                }
                 .chartYAxisLabel(metric.unit)
                 .chartYAxis { AxisMarks(position: .leading) }
                 .chartLegend(position: .bottom, alignment: .leading)
@@ -205,6 +234,22 @@ struct VoiceProgressView: View {
         let minimumSpan: Double = metric.unit == "Hz" ? 10 : metric.unit == "%" ? 10 : 1
         let span = max(high - low, minimumSpan)
         return (low - span * 0.12)...(high + span * 0.12)
+    }
+    private var chartDateDomain: ClosedRange<Date> {
+        if let range = VoiceProgressAnalytics.dateRange(for: filter) {
+            return range
+        }
+
+        let dates = points.map(\.session.createdAt)
+        guard let earliest = dates.min(), let latest = dates.max() else {
+            return Date.now.addingTimeInterval(-86_400)...Date.now
+        }
+
+        if earliest == latest {
+            return earliest.addingTimeInterval(-43_200)...latest.addingTimeInterval(43_200)
+        }
+
+        return earliest...latest
     }
     private func summaryMetric(_ title: String, _ value: String, _ symbol: String) -> some View { VStack(alignment: .leading, spacing: 5) { Image(systemName: symbol).foregroundStyle(AIscendTheme.Colors.accentMint); Text(value).font(.system(size: 19, weight: .bold, design: .rounded)).monospacedDigit(); Text(title).aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted) }.frame(maxWidth: .infinity, minHeight: 88, alignment: .topLeading).padding(12).background(RoundedRectangle(cornerRadius: 14).fill(AIscendTheme.Colors.surfaceHighlight)) }
     private func comparisonRow(_ label: String, baseline: Double?) -> some View { HStack { Text(label).aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary); Spacer(); Text(deltaText(current: latest?.metrics.medianPitchHz, baseline: baseline)).font(.system(size: 14, weight: .bold, design: .rounded)).monospacedDigit() } }

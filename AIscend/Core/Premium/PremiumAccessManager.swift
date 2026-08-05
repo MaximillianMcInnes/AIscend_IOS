@@ -576,6 +576,7 @@ final class PremiumAccessManager: ObservableObject {
 
     private static var configuredProductIDs: [String] {
         let defaults = [
+            StoreProductID.weekly.rawValue,
             StoreProductID.monthly.rawValue,
             StoreProductID.yearly.rawValue
         ]
@@ -589,10 +590,11 @@ final class PremiumAccessManager: ObservableObject {
             return Array(Set(configured + defaults)).sorted()
         }
 
+        let weekly = stringValue(for: "AISCEND_PREMIUM_WEEKLY_PRODUCT_ID") ?? StoreProductID.weekly.rawValue
         let monthly = stringValue(for: "AISCEND_PREMIUM_MONTHLY_PRODUCT_ID") ?? StoreProductID.monthly.rawValue
         let yearly = stringValue(for: "AISCEND_PREMIUM_YEARLY_PRODUCT_ID") ?? StoreProductID.yearly.rawValue
 
-        return Array(Set([monthly, yearly] + defaults)).sorted()
+        return Array(Set([weekly, monthly, yearly] + defaults)).sorted()
     }
 
     private static func stringValue(for key: String) -> String? {

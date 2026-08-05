@@ -16,6 +16,86 @@ import FirebaseAuth
 import FirebaseFirestore
 #endif
 
+enum ScanPersistenceSchema {
+    static let collectionName = "Scans"
+    static let recordType = "scan"
+    static let version = 2
+
+    static func documentData(
+        result: PersistedScanRecord,
+        ownerUID: String,
+        documentID: String,
+        email: String?,
+        scanType: String,
+        jsonData: [String: Any],
+        createdAt: Date,
+        updatedAt: Date
+    ) -> [String: Any] {
+        var data: [String: Any] = [
+            "schemaVersion": version,
+            "recordType": recordType,
+            "id": documentID,
+            "scanId": documentID,
+            "ownerUid": ownerUID,
+            "uid": ownerUID,
+            "userId": ownerUID,
+            "Scantype": scanType,
+            "scanType": scanType,
+            "type": scanType,
+            "accessLevel": result.accessLevel.rawValue,
+            "source": result.meta.source?.trimmedNonEmpty ?? "scan-flow",
+            "jsonData": jsonData,
+            "createdAt": createdAt,
+            "savedAt": createdAt,
+            "updatedAt": updatedAt
+        ]
+
+        if let frontURL = result.meta.frontUrl?.trimmedNonEmpty {
+            data["frontImageUrl"] = frontURL
+            data["frontUrl"] = frontURL
+        }
+
+        if let sideURL = result.meta.sideUrl?.trimmedNonEmpty {
+            data["sideImageUrl"] = sideURL
+            data["sideUrl"] = sideURL
+        }
+
+        if let trimmedEmail = email?.trimmedNonEmpty {
+            let normalizedEmail = trimmedEmail.lowercased()
+            data["email"] = trimmedEmail
+            data["emailLower"] = normalizedEmail
+            data["email_lower"] = normalizedEmail
+        }
+
+        if let overall = result.overallScoreValue {
+            data["overallScore"] = overall
+        }
+
+        if let potential = result.potentialScoreValue {
+            data["potentialScore"] = potential
+        }
+
+        if let eyes = result.payload.result.scores.eyes ?? result.payload.scores.eyes {
+            data["eyesScore"] = eyes
+        }
+
+        if let jaw = result.payload.result.scores.jaw ?? result.payload.scores.jaw {
+            data["jawScore"] = jaw
+        }
+
+        if let side = result.payload.result.scores.sideProfile ?? result.payload.scores.side {
+            data["sideScore"] = side
+            data["sideProfileScore"] = side
+        }
+
+        if let skin = result.payload.result.scores.skin ?? result.payload.scores.skin {
+            data["skinScore"] = skin
+        }
+
+        return data
+    }
+}
+
 protocol ScanResultsRepositoryProtocol: Sendable {
     func loadLatestPersistedResult() async -> PersistedScanRecord?
     func loadPersistedArchive() async -> [PersistedScanRecord]
@@ -81,13 +161,11 @@ actor ScanResultsRepository: ScanResultsRepositoryProtocol {
         }
 
         do {
-            let snapshot = try await getDocuments(
-                firestore
-                    .collection("Scans")
-                    .whereField("ownerUid", isEqualTo: userID)
+            let documents = try await remoteScanDocuments(
+                userID: userID,
+                email: Auth.auth().currentUser?.email
             )
-
-            let remoteArchive = snapshot.documents
+            let remoteArchive = documents
                 .compactMap(ScanArchiveRecordBuilder.item(from:))
                 .map(\.record)
                 .filter(\.isDisplayable)
@@ -132,19 +210,10 @@ actor ScanResultsRepository: ScanResultsRepositoryProtocol {
 
         await storeLatestPersistedResult(result)
 
-        let frontURL = result.meta.frontUrl?.trimmedNonEmpty
-        let sideURL = result.meta.sideUrl?.trimmedNonEmpty
-        let scanType = result.meta.type?.trimmedNonEmpty
-
-        guard
-            let frontURL,
-            let sideURL,
-            let scanType,
-            result.isDisplayable
-        else {
+        guard result.isDisplayable else {
             return ScanAutoSaveResult(
                 result: result,
-                state: .failed("Scan sync skipped because the result payload was incomplete.")
+                state: .failed("Scan sync skipped because the result did not contain a usable analysis.")
             )
         }
 
@@ -169,33 +238,11 @@ actor ScanResultsRepository: ScanResultsRepositoryProtocol {
             inFlightFingerprints.remove(fingerprint)
         }
 
-        if let backendScanID = result.meta.scanId?.trimmedNonEmpty {
-            do {
-                try await ScanGeneratedGlowupRoutineRepository().saveGeneratedRoutine(
-                    from: result,
-                    userId: sessionUser.id
-                )
-                try? await ScanGeneratedRoutineTaskRepository().overwriteGeneratedTasks(
-                    for: result,
-                    userId: sessionUser.id
-                )
-                return ScanAutoSaveResult(result: result, state: .saved(backendScanID))
-            } catch {
-                return ScanAutoSaveResult(
-                    result: result,
-                    state: .failed("Scan saved, but the Glow-Up routine could not finish saving right now.")
-                )
-            }
-        }
-
         #if canImport(FirebaseFirestore)
         do {
             let savedResult = try await saveScan(
                 result,
-                sessionUser: sessionUser,
-                frontURL: frontURL,
-                sideURL: sideURL,
-                scanType: scanType
+                sessionUser: sessionUser
             )
             await storeLatestPersistedResult(savedResult)
 
@@ -394,58 +441,34 @@ enum AIscendNetworkRefreshPolicy {
 private extension ScanResultsRepository {
     func saveScan(
         _ result: PersistedScanRecord,
-        sessionUser: SessionUser,
-        frontURL: String,
-        sideURL: String,
-        scanType: String
+        sessionUser: SessionUser
     ) async throws -> PersistedScanRecord {
-        let reference = firestore.collection("Scans").document()
+        let requestedDocumentID = result.meta.scanId?.trimmedNonEmpty
+        let reference: DocumentReference
+        if let requestedDocumentID, !requestedDocumentID.contains("/") {
+            reference = firestore
+                .collection(ScanPersistenceSchema.collectionName)
+                .document(requestedDocumentID)
+        } else {
+            reference = firestore.collection(ScanPersistenceSchema.collectionName).document()
+        }
+
         let createdAt = result.savedAt ?? .now
         let email = result.meta.email?.trimmedNonEmpty
             ?? sessionUser.email?.trimmedNonEmpty
+        let scanType = result.meta.type?.trimmedNonEmpty ?? result.accessLevel.rawValue
+        let data = ScanPersistenceSchema.documentData(
+            result: result,
+            ownerUID: sessionUser.id,
+            documentID: reference.documentID,
+            email: email,
+            scanType: scanType,
+            jsonData: try firestoreJSONMap(for: result.payload),
+            createdAt: createdAt,
+            updatedAt: .now
+        )
 
-        var data: [String: Any] = [
-            "id": reference.documentID,
-            "ownerUid": sessionUser.id,
-            "Scantype": scanType,
-            "frontImageUrl": frontURL,
-            "sideImageUrl": sideURL,
-            "accessLevel": result.accessLevel.rawValue,
-            "source": result.meta.source ?? "scan-flow",
-            "overallScore": result.overallScore,
-            "jsonData": try firestoreJSONMap(for: result.payload),
-            "createdAt": Timestamp(date: createdAt),
-            "updatedAt": Timestamp(date: .now)
-        ]
-
-        if let email {
-            data["email"] = email
-            data["email_lower"] = email.lowercased()
-            data["emailLower"] = email.lowercased()
-        }
-
-        if let potential = result.payload.scores.potential {
-            data["potentialScore"] = potential
-        }
-
-        if let eyes = result.payload.scores.eyes {
-            data["eyesScore"] = eyes
-        }
-
-        if let jaw = result.payload.scores.jaw {
-            data["jawScore"] = jaw
-        }
-
-        if let side = result.payload.scores.side {
-            data["sideScore"] = side
-            data["sideProfileScore"] = side
-        }
-
-        if let skin = result.payload.scores.skin {
-            data["skinScore"] = skin
-        }
-
-        try await setData(data, on: reference)
+        try await setData(data, on: reference, merge: true)
 
         var saved = result
         saved.meta.scanId = reference.documentID
@@ -498,9 +521,13 @@ private extension ScanResultsRepository {
         }
     }
 
-    func setData(_ data: [String: Any], on reference: DocumentReference) async throws {
+    func setData(
+        _ data: [String: Any],
+        on reference: DocumentReference,
+        merge: Bool
+    ) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            reference.setData(data) { error in
+            reference.setData(data, merge: merge) { error in
                 if let error {
                     continuation.resume(throwing: error)
                 } else {
@@ -522,6 +549,49 @@ private extension ScanResultsRepository {
                 }
             }
         }
+    }
+
+    func remoteScanDocuments(
+        userID: String,
+        email: String?
+    ) async throws -> [QueryDocumentSnapshot] {
+        let collection = firestore.collection(ScanPersistenceSchema.collectionName)
+        let canonicalSnapshot = try await getDocuments(
+            collection.whereField("ownerUid", isEqualTo: userID)
+        )
+        var documentsByID = Dictionary(
+            uniqueKeysWithValues: canonicalSnapshot.documents.map { ($0.documentID, $0) }
+        )
+
+        for ownerField in ["uid", "userId", "userID", "ownerUID"] {
+            if let snapshot = try? await getDocuments(
+                collection.whereField(ownerField, isEqualTo: userID)
+            ) {
+                snapshot.documents.forEach { documentsByID[$0.documentID] = $0 }
+            }
+        }
+
+        if let email = email?.trimmedNonEmpty {
+            let normalizedEmail = email.lowercased()
+            for emailField in ["email", "emailLower", "email_lower"] {
+                let value = emailField == "email" ? email : normalizedEmail
+                if let snapshot = try? await getDocuments(
+                    collection.whereField(emailField, isEqualTo: value)
+                ) {
+                    snapshot.documents.forEach { document in
+                        let data = document.data()
+                        let existingOwner = data["ownerUid"] as? String
+                            ?? data["uid"] as? String
+                            ?? data["userId"] as? String
+                        if existingOwner == nil || existingOwner == userID {
+                            documentsByID[document.documentID] = document
+                        }
+                    }
+                }
+            }
+        }
+
+        return Array(documentsByID.values)
     }
 }
 #endif

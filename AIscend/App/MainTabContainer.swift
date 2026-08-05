@@ -90,7 +90,6 @@ struct MainTabContainer: View {
     @StateObject private var nutritionStore = NutritionStore()
     @StateObject private var routineIntelligenceStore = RoutineIntelligenceStore()
     @StateObject private var notificationManager = NotificationManager()
-    @StateObject private var challengeManager = ChallengeManager()
     @Namespace private var tabNamespace
 
     var body: some View {
@@ -144,7 +143,6 @@ struct MainTabContainer: View {
             }
             await premiumAccessManager.start(userID: session.user?.id, email: session.user?.email)
             await refreshSubscriptionStatus()
-            await refreshChallengeContext()
             if maybePresentAppOpenPaywallAfterSignIn() {
                 return
             }
@@ -176,9 +174,6 @@ struct MainTabContainer: View {
         }
         .onChange(of: hasPremiumAccess) { _, isPremium in
             AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: isPremium)
-            Task {
-                await refreshChallengeContext()
-            }
         }
         .onOpenURL(perform: handleDeepLink)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
@@ -206,10 +201,9 @@ struct MainTabContainer: View {
                 await handleDailyPhotoNotificationChange()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .aiscendScanCompleted)) { notification in
+        .onReceive(NotificationCenter.default.publisher(for: .aiscendScanCompleted)) { _ in
             Task {
-                let scanID = (notification.object as? PersistedScanRecord)?.meta.scanId
-                await handleScanNotificationChange(scanID: scanID)
+                await handleScanNotificationChange()
             }
         }
         .fullScreenCover(isPresented: $showingDailyPhotoCapture) {
@@ -444,7 +438,6 @@ struct MainTabContainer: View {
                 badgeManager: badgeManager,
                 gamificationStore: gamificationStore,
                 routineIntelligenceStore: routineIntelligenceStore,
-                challengeManager: challengeManager,
                 isPremium: hasPremiumAccess,
                 onOpenAdvisor: { select(.chat) },
                 onOpenHydrationChat: openHydrationChat,
@@ -482,10 +475,6 @@ struct MainTabContainer: View {
                 onOpenReferrals: {
                     homePath.append(.referrals)
                 },
-                onOpenChallenge: {
-                    AIScendPaywallAnalytics.track("challenge_opened", params: ["source": "dashboard_card"])
-                    homePath.append(.challenge)
-                },
                 onOpenProgress: {
                     homePath.append(.progress)
                 },
@@ -519,32 +508,11 @@ struct MainTabContainer: View {
                     )
                 case .referrals:
                     ReferralDashboardView()
-                case .challenge:
-                    ChallengeView(
-                        manager: challengeManager,
-                        isPremium: hasPremiumAccess,
-                        onUnlockChallenge: {
-                            presentPremiumPaywall(for: .challenge, source: "challenge_locked")
-                        },
-                        onCompleteRoutine: {
-                            homePath.removeAll()
-                            select(.routine)
-                        },
-                        onInviteFriends: {
-                            homePath.append(.referrals)
-                        },
-                        onUploadProgressPhoto: {
-                            showingDailyPhotoCapture = true
-                        },
-                        onStartScan: {
-                            homePath.removeAll()
-                            select(.scan)
-                        }
-                    )
                 case .skinLabs:
-                    AIscendSkinLabsRouteView(onStartSkinScan: {
-                        showingScanCapture = true
-                    })
+                    AIscendSkinLabsRouteView(
+                        authenticatedUserUID: session.user?.id,
+                        onStartSkinScan: { showingScanCapture = true }
+                    )
                 case .lookalike:
                     CelebrityLookalikeView(onStartScan: {
                         showingScanCapture = true
@@ -655,10 +623,10 @@ struct MainTabContainer: View {
                 notificationManager: notificationManager,
                 isPremium: hasPremiumAccess,
                 isProtocolTrackerPresented: $isProtocolTrackerPresented,
-                onStartSkinScan: {
+                onStartLookalikeScan: {
                     showingScanCapture = true
                 },
-                onStartLookalikeScan: {
+                onStartStyleScan: {
                     showingScanCapture = true
                 }
             )
@@ -739,24 +707,6 @@ struct MainTabContainer: View {
             subscriptionQuota.isPremium = true
         }
         AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: hasPremiumAccess)
-    }
-
-    private func refreshChallengeContext() async {
-        await challengeManager.configure(
-            userID: session.user?.id,
-            email: session.user?.email,
-            displayName: session.user?.displayName ?? model.profile.displayName,
-            photoURL: session.user?.photoURL,
-            isPremium: hasPremiumAccess
-        )
-        challengeManager.seedBaselines(
-            routinesCompleted: model.completedRoutineCount,
-            referralCount: 0,
-            premiumReferralCount: 0,
-            scansCompleted: challengeManager.participant?.scansCompleted ?? 0,
-            progressPhotosUploaded: dailyPhotoStore.captureCount
-        )
-        await challengeManager.syncXPPoints(gamificationStore.xpState.totalXP)
     }
 
     private func mergeQuota(repository: AIscendChatQuota, auth: AIscendChatQuota) -> AIscendChatQuota {
@@ -1037,13 +987,6 @@ struct MainTabContainer: View {
         }
 
         await notificationManager.rescheduleSmartNotifications(context: context)
-        await challengeManager.syncXPPoints(gamificationStore.xpState.totalXP)
-        await challengeManager.recordRoutineProgress(
-            completedCount: model.completedRoutineCount,
-            totalCount: model.totalRoutineCount,
-            streakDays: dailyCheckInStore.snapshot.currentStreak,
-            longestStreak: dailyCheckInStore.snapshot.bestStreak
-        )
     }
 
     private func handleHydrationNotificationChange() async {
@@ -1058,14 +1001,12 @@ struct MainTabContainer: View {
         await notificationManager.requestPermissionAfterMeaningfulActionIfNeeded(context: context)
         notificationManager.cancelDailyPhotoReminder()
         await notificationManager.rescheduleSmartNotifications(context: context)
-        await challengeManager.recordProgressPhotoUploaded()
     }
 
-    private func handleScanNotificationChange(scanID: String? = nil) async {
+    private func handleScanNotificationChange() async {
         let context = currentNotificationContext(daysSinceLastScan: 0)
         await notificationManager.requestPermissionAfterMeaningfulActionIfNeeded(context: context)
         await notificationManager.scheduleScanProgressReminder(context: context)
-        await challengeManager.recordWeeklyScanCompleted(scanID: scanID)
     }
 }
 
@@ -1103,7 +1044,6 @@ private extension MainTabContainer {
         case profile
         case progress
         case referrals
-        case challenge
         case skinLabs
         case lookalike
         case style

@@ -535,7 +535,7 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AIscend/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = AIscend;
+				INFOPLIST_KEY_CFBundleDisplayName = Aiscend;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
 				INFOPLIST_KEY_NSCameraUsageDescription = "AIscend uses the camera so you can capture daily photos and scan images inside the app.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "AIscend uses the microphone only when you choose to record a voice sample for on-device training analysis.";
@@ -586,7 +586,7 @@
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AIscend/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = AIscend;
+				INFOPLIST_KEY_CFBundleDisplayName = Aiscend;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
 				INFOPLIST_KEY_NSCameraUsageDescription = "AIscend uses the camera so you can capture daily photos and scan images inside the app.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "AIscend uses the microphone only when you choose to record a voice sample for on-device training analysis.";

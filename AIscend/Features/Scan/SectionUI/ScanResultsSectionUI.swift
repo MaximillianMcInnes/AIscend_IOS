@@ -80,7 +80,7 @@ struct ResultsDotsBar: View {
     let onTap: (Int) -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 7) {
             ForEach(0..<totalPages, id: \.self) { index in
                 Button {
                     onTap(index)
@@ -100,7 +100,7 @@ struct ResultsDotsBar: View {
                             )
                             : AnyShapeStyle(AIscendTheme.Colors.surfaceHighlight.opacity(0.84))
                         )
-                        .frame(width: index == currentPage ? 26 : 8, height: 8)
+                        .frame(width: index == currentPage ? 22 : 6, height: 6)
                         .shadow(
                             color: index == currentPage
                             ? AIscendTheme.Colors.accentPrimary.opacity(0.30)
@@ -115,20 +115,12 @@ struct ResultsDotsBar: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Result page \(index + 1) of \(max(totalPages, 1))")
+                .accessibilityValue(index == currentPage ? "Current page" : "")
             }
         }
-        .padding(.horizontal, AIscendTheme.Spacing.large)
-        .padding(.vertical, AIscendTheme.Spacing.medium)
-        .background(
-            Capsule(style: .continuous)
-                .fill(Color(hex: "0C1017").opacity(0.82))
-                .overlay(Capsule(style: .continuous).fill(.ultraThinMaterial).opacity(0.62))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(AIscendTheme.Colors.borderStrong, lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.34), radius: 18, x: 0, y: 12)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
     }
 }
 
@@ -142,16 +134,20 @@ struct ResultsSyncCapsule: View {
                 .font(.system(size: 12, weight: .semibold))
 
             Text(text)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, AIscendTheme.Spacing.medium)
-        .padding(.vertical, AIscendTheme.Spacing.small)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
         .background(
-            Capsule(style: .continuous)
-                .fill(Color(hex: "11151C").opacity(0.92))
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(backgroundColor)
         )
         .overlay(
-            Capsule(style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(borderColor, lineWidth: 1)
         )
     }
@@ -181,6 +177,15 @@ struct ResultsSyncCapsule: View {
             AIscendTheme.Colors.borderStrong
         case .syncing, .idle, .skipped:
             AIscendTheme.Colors.borderSubtle
+        }
+    }
+
+    private var backgroundColor: Color {
+        switch state {
+        case .failed:
+            AIscendTheme.Colors.warning.opacity(0.10)
+        default:
+            Color(hex: "11151C").opacity(0.92)
         }
     }
 }

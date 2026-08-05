@@ -11,7 +11,7 @@ import FirebaseFirestore
 #endif
 
 struct DashboardScanTrendPoint: Identifiable {
-    let id = UUID()
+    let id: String
     let label: String
     let actual: Double?
     let predicted: Double?
@@ -30,7 +30,7 @@ struct DashboardScanTrendModel {
     var highlightedPoint: DashboardScanTrendPoint {
         points.last(where: { $0.actual != nil })
             ?? points.first(where: { $0.predicted != nil })
-            ?? DashboardScanTrendPoint(label: "Now", actual: latestScore, predicted: nil)
+            ?? DashboardScanTrendPoint(id: "now", label: "Now", actual: latestScore, predicted: nil)
     }
 
     var highlightedScore: Double {
@@ -79,7 +79,11 @@ final class DashboardScanTrendStore: ObservableObject {
     }
 
     func loadScans(for user: SessionUser?) async {
-        phase = .loading
+        if case .loaded = phase {
+            // Keep the current graph in place while fresh records are fetched.
+        } else {
+            phase = .loading
+        }
 
         let cachedRecords = await repository.loadPersistedArchive()
         if let cachedModel = DashboardScanTrendBuilder.model(from: cachedRecords) {
@@ -108,7 +112,12 @@ final class DashboardScanTrendStore: ObservableObject {
                 await repository.storeLatestPersistedResult(record)
             }
 
-            guard let model = DashboardScanTrendBuilder.model(from: records) else {
+            let mergedRecords = DashboardScanTrendBuilder.mergedRecords(
+                cached: cachedRecords,
+                remote: records
+            )
+
+            guard let model = DashboardScanTrendBuilder.model(from: mergedRecords) else {
                 if case .loading = phase {
                     phase = .empty
                 }
@@ -174,12 +183,12 @@ final class DashboardScanTrendStore: ObservableObject {
     #endif
 }
 
-private struct DashboardRawScanPoint {
+struct DashboardRawScanPoint {
     let date: Date
     let score: Double
 }
 
-private enum DashboardScanTrendBuilder {
+enum DashboardScanTrendBuilder {
     private static let calendar = Calendar(identifier: .gregorian)
 
     private static let monthFormatter: DateFormatter = {
@@ -189,7 +198,15 @@ private enum DashboardScanTrendBuilder {
     }()
 
     static func model(from scans: [DashboardRawScanPoint]) -> DashboardScanTrendModel? {
-        let sortedScans = scans.sorted { $0.date < $1.date }
+        let sortedScans = scans
+            .filter { $0.score.isFinite }
+            .map {
+                DashboardRawScanPoint(
+                    date: $0.date,
+                    score: min(100, max(0, $0.score))
+                )
+            }
+            .sorted { $0.date < $1.date }
         guard let firstScan = sortedScans.first, let lastScan = sortedScans.last else {
             return nil
         }
@@ -206,6 +223,7 @@ private enum DashboardScanTrendBuilder {
             let scores = grouped[key]?.map(\.score) ?? []
             let average = scores.isEmpty ? nil : scores.reduce(0, +) / Double(scores.count)
             return DashboardScanTrendPoint(
+                id: key,
                 label: monthLabel(from: key),
                 actual: key <= nowKey ? average : nil,
                 predicted: nil
@@ -235,9 +253,10 @@ private enum DashboardScanTrendBuilder {
 
             if index == lastActualIndex {
                 return DashboardScanTrendPoint(
+                    id: point.id,
                     label: point.label,
                     actual: point.actual,
-                    predicted: applyUplift(lastActualValue, lastActual: lastActualValue, target: target)
+                    predicted: lastActualValue
                 )
             }
 
@@ -247,9 +266,10 @@ private enum DashboardScanTrendBuilder {
                 : lastActualValue
 
             return DashboardScanTrendPoint(
+                id: point.id,
                 label: point.label,
                 actual: point.actual,
-                predicted: applyUplift(rawPrediction, lastActual: lastActualValue, target: target)
+                predicted: min(100, max(lastActualValue, rawPrediction))
             )
         }
 
@@ -280,6 +300,30 @@ private enum DashboardScanTrendBuilder {
             }
 
         return model(from: points)
+    }
+
+    static func mergedRecords(
+        cached: [PersistedScanRecord],
+        remote: [PersistedScanRecord]
+    ) -> [PersistedScanRecord] {
+        var recordsByIdentity: [String: PersistedScanRecord] = [:]
+
+        for record in cached + remote where record.isDisplayable {
+            let scanID = record.meta.scanId?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let identity = scanID.flatMap { $0.isEmpty ? nil : $0 }
+                ?? record.archiveFingerprint
+            let existingDate = recordsByIdentity[identity]?.savedAt ?? .distantPast
+            let incomingDate = record.savedAt ?? .distantPast
+
+            if recordsByIdentity[identity] == nil || incomingDate >= existingDate {
+                recordsByIdentity[identity] = record
+            }
+        }
+
+        return recordsByIdentity.values.sorted {
+            ($0.savedAt ?? .distantPast) < ($1.savedAt ?? .distantPast)
+        }
     }
 
     static func score(from object: [String: Any]) -> Double? {
@@ -403,13 +447,12 @@ private enum DashboardScanTrendBuilder {
 
         let target = max(target, start + 0.1)
         let count = max(1, steps)
-        let base = -log(max(0.000001, 1 - closeFraction))
-        let curve = base / max(0.000001, Double(count) * alpha)
+        let strength = min(1, max(0, closeFraction * alpha))
 
         return (1...steps).map { step in
             let x = Double(step) / Double(count)
-            let u = 1 - pow(1 - x, power)
-            return target - (target - start) * exp(-curve * u)
+            let easedProgress = 1 - pow(1 - x, power)
+            return start + (target - start) * easedProgress * strength
         }
     }
 
@@ -418,10 +461,6 @@ private enum DashboardScanTrendBuilder {
         return min(99, max(lastScore + 8, min(98, scaled)))
     }
 
-    private static func applyUplift(_ value: Double, lastActual: Double, target: Double) -> Double {
-        let baseUplift = max(1.4, 0.18 * (target - lastActual))
-        return min(99, value + baseUplift)
-    }
 }
 
 private extension Array where Element == Double {
@@ -431,24 +470,17 @@ private extension Array where Element == Double {
 }
 
 struct ChartSection: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     let snapshot: DashboardSnapshot
     var trendPhase: DashboardScanTrendPhase = .idle
     var onOpenScan: () -> Void = {}
     var onOpenProgress: () -> Void = {}
 
     @State private var selectedRange: DashboardTrendRange = .yearly
-    @State private var arrowHintBounces = false
 
     private var rangeSelection: Binding<DashboardTrendRange> {
         Binding(
             get: { selectedRange },
-            set: { newValue in
-                withAnimation(.snappy(duration: 0.28)) {
-                    selectedRange = newValue
-                }
-            }
+            set: { selectedRange = $0 }
         )
     }
 
@@ -499,7 +531,7 @@ struct ChartSection: View {
             ?? finiteDisplayedPoints.first(where: { $0.point.predicted?.isFinite == true })
             ?? DashboardTrendPlotPoint(
                 index: 0,
-                point: DashboardScanTrendPoint(label: "Scan", actual: nil, predicted: nil)
+                point: DashboardScanTrendPoint(id: "empty", label: "Scan", actual: nil, predicted: nil)
             )
     }
 
@@ -510,12 +542,26 @@ struct ChartSection: View {
 
     private var minTrendValue: Double {
         let values = finiteDisplayedPoints.flatMap { [$0.point.actual, $0.point.predicted].compactMap { $0 }.filter { $0.isFinite } }
-        return max((values.min() ?? 0) - 4, 0)
+        return min(96, max((values.min() ?? 0) - 4, 0))
     }
 
     private var maxTrendValue: Double {
         let values = finiteDisplayedPoints.flatMap { [$0.point.actual, $0.point.predicted].compactMap { $0 }.filter { $0.isFinite } }
-        return max(values.max() ?? 1, minTrendValue + 1)
+        return min(100, max(values.max() ?? 1, minTrendValue + 1))
+    }
+
+    private var xAxisIndexes: [Int] {
+        let indexes = displayedPoints.map(\.index)
+        guard indexes.count > 6 else {
+            return indexes
+        }
+
+        let step = max(1, Int(ceil(Double(indexes.count - 1) / 4)))
+        var reduced = stride(from: 0, to: indexes.count, by: step).map { indexes[$0] }
+        if let last = indexes.last, reduced.last != last {
+            reduced.append(last)
+        }
+        return reduced
     }
 
     var body: some View {
@@ -542,7 +588,10 @@ struct ChartSection: View {
 
                 Spacer(minLength: AIscendTheme.Spacing.small)
 
-                currentScorePill
+                HStack(spacing: AIscendTheme.Spacing.small) {
+                    currentScorePill
+                    openProgressButton
+                }
             }
 
             ViewThatFits(in: .horizontal) {
@@ -571,7 +620,7 @@ struct ChartSection: View {
                             yStart: .value("Baseline", minTrendValue),
                             yEnd: .value("Score", actual)
                         )
-                        .interpolationMethod(.monotone)
+                        .interpolationMethod(.linear)
                         .foregroundStyle(
                             LinearGradient(
                                 colors: [
@@ -592,7 +641,7 @@ struct ChartSection: View {
                             y: .value("Score", actual),
                             series: .value("Series", "Actual")
                         )
-                        .interpolationMethod(.monotone)
+                        .interpolationMethod(.linear)
                         .foregroundStyle(AIscendTheme.Colors.accentGlow)
                         .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
                     }
@@ -605,7 +654,7 @@ struct ChartSection: View {
                             y: .value("Forecast", predicted),
                             series: .value("Series", "Forecast")
                         )
-                        .interpolationMethod(.monotone)
+                        .interpolationMethod(.linear)
                         .foregroundStyle(AIscendTheme.Colors.accentPrimary.opacity(0.62))
                         .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [8, 7]))
                     }
@@ -629,11 +678,26 @@ struct ChartSection: View {
                 .symbolSize(90)
                 .foregroundStyle(Color.white)
             }
-            .id(selectedRange)
             .chartLegend(.hidden)
-            .chartYAxis(.hidden)
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 1))
+                        .foregroundStyle(AIscendTheme.Colors.divider.opacity(0.72))
+
+                    AxisTick(stroke: StrokeStyle(lineWidth: 0))
+
+                    AxisValueLabel {
+                        if let score = value.as(Double.self) {
+                            Text(score.formatted(.number.precision(.fractionLength(0))))
+                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        }
+                    }
+                }
+            }
             .chartXAxis {
-                AxisMarks(values: displayedPoints.map(\.index)) { value in
+                AxisMarks(values: xAxisIndexes) { value in
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 0))
                     AxisTick(stroke: StrokeStyle(lineWidth: 0))
                     AxisValueLabel {
@@ -647,7 +711,10 @@ struct ChartSection: View {
                     }
                 }
             }
-            .chartYScale(domain: minTrendValue...(maxTrendValue + 4))
+            .chartYScale(domain: minTrendValue...min(100, maxTrendValue + 4))
+            .transaction { transaction in
+                transaction.animation = nil
+            }
             .frame(maxWidth: .infinity)
             .frame(height: 220)
         }
@@ -696,37 +763,6 @@ struct ChartSection: View {
                     lineWidth: 1
                 )
         )
-        .overlay(alignment: .topTrailing) {
-            Button(action: onOpenProgress) {
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary.opacity(0.82))
-                    .frame(width: 36, height: 36)
-                    .background(
-                        Circle()
-                            .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.58))
-                    )
-                    .overlay(
-                        Circle()
-                            .stroke(AIscendTheme.Colors.accentGlow.opacity(0.18), lineWidth: 1)
-                    )
-                    .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.16), radius: 12, x: 0, y: 6)
-            }
-            .buttonStyle(PressableScaleButtonStyle())
-            .offset(x: arrowHintBounces ? 2 : 0, y: arrowHintBounces ? -2 : 0)
-            .scaleEffect(arrowHintBounces ? 1.035 : 1)
-            .padding(14)
-            .onAppear {
-                guard !reduceMotion else {
-                    return
-                }
-
-                withAnimation(.easeInOut(duration: 1.15).delay(1.1).repeatForever(autoreverses: true)) {
-                    arrowHintBounces = true
-                }
-            }
-            .accessibilityLabel("Open Progress")
-        }
         .shadow(color: Color.black.opacity(0.34), radius: 24, x: 0, y: 16)
     }
 
@@ -740,6 +776,26 @@ struct ChartSection: View {
                 Capsule(style: .continuous)
                     .fill(AIscendTheme.Colors.accentPrimary)
             )
+    }
+
+    private var openProgressButton: some View {
+        Button(action: onOpenProgress) {
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary.opacity(0.82))
+                .frame(width: 36, height: 36)
+                .background(
+                    Circle()
+                        .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.58))
+                )
+                .overlay(
+                    Circle()
+                        .stroke(AIscendTheme.Colors.accentGlow.opacity(0.18), lineWidth: 1)
+                )
+                .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.16), radius: 12, x: 0, y: 6)
+        }
+        .buttonStyle(PressableScaleButtonStyle())
+        .accessibilityLabel("Open Progress")
     }
 
     private var trendRangePicker: some View {

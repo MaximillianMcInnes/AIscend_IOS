@@ -117,13 +117,19 @@ struct InitialAppLoader: View {
             .opacity(hasStarted ? 1 : 0)
             .offset(y: hasStarted ? 0 : 8)
 
-            Text("AIscend")
-                .font(.system(size: 32, weight: .bold, design: .default))
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.82)
-                .opacity(hasStarted ? 1 : 0)
-                .offset(y: hasStarted ? 0 : 6)
+            VStack(spacing: AIscendTheme.Spacing.xxSmall) {
+                Text("Aiscend")
+                    .font(.system(size: 32, weight: .bold, design: .default))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+
+                Text("Your Personal aesthetician")
+                    .font(.system(size: 13, weight: .semibold, design: .default))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.82)
+            .opacity(hasStarted ? 1 : 0)
+            .offset(y: hasStarted ? 0 : 6)
         }
     }
 

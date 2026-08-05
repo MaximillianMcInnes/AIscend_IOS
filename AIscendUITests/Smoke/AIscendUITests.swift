@@ -17,7 +17,8 @@ final class AIscendUITests: XCTestCase {
             "--uitest-complete-onboarding",
             "--uitest-force-signed-in",
             "--uitest-start-tab=\(startTab)",
-            "--uitest-disable-daily-photo-prompts"
+            "--uitest-disable-daily-photo-prompts",
+            "--uitest-disable-app-open-paywall"
         ] + additionalArguments
         app.launch()
         return app
@@ -62,27 +63,45 @@ final class AIscendUITests: XCTestCase {
     }
 
     @MainActor
-    func testMoreLookalikePreviewOpens() throws {
+    func testMoreLookalikeIsDisabled() throws {
         let app = launchApp(startTab: "more")
 
-        let lookalikeButton = app.buttons["Lookalike"]
+        let lookalikeButton = app.buttons["more-lookalike"]
         XCTAssertTrue(lookalikeButton.waitForExistence(timeout: 5))
-        lookalikeButton.tap()
-
-        XCTAssertTrue(app.staticTexts["Celebrity Lookalike"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Instant match"].waitForExistence(timeout: 5))
+        XCTAssertFalse(lookalikeButton.isEnabled)
+        XCTAssertFalse(app.staticTexts["Celebrity Lookalike"].exists)
     }
 
     @MainActor
-    func testMoreSkinLabPreviewOpens() throws {
+    func testMoreHubOmitsLeaderboardAndSkinLab() throws {
         let app = launchApp(startTab: "more")
 
-        let skinLabButton = app.buttons["Skin Lab"]
-        XCTAssertTrue(skinLabButton.waitForExistence(timeout: 5))
-        skinLabButton.tap()
+        XCTAssertTrue(app.buttons["more-peptide-tracking"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["more-leaderboard"].exists)
+        XCTAssertFalse(app.buttons["more-skin-lab"].exists)
+    }
 
-        XCTAssertTrue(app.staticTexts["Skin Lab"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Texture map"].waitForExistence(timeout: 5))
+    @MainActor
+    func testMorePeptideTrackingOpens() throws {
+        let app = launchApp(startTab: "more")
+
+        let peptideButton = app.buttons["more-peptide-tracking"]
+        XCTAssertTrue(peptideButton.waitForExistence(timeout: 5))
+        peptideButton.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["protocol-tracker-root"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testMoreVoiceMaxxingOpens() throws {
+        let app = launchApp(startTab: "more")
+
+        let voiceButton = app.buttons["more-voice-maxxing"]
+        XCTAssertTrue(voiceButton.waitForExistence(timeout: 5))
+        voiceButton.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["voice-maxxing-root"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Back to More"].waitForExistence(timeout: 5))
     }
 
     @MainActor

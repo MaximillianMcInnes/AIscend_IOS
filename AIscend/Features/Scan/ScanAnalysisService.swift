@@ -306,8 +306,17 @@ enum ScanAnalysisError: LocalizedError, Equatable {
             message
         case .upload(let message), .transport(let message):
             message
-        case .backend(_, let message):
-            message
+        case .backend(let statusCode, _):
+            switch statusCode {
+            case 400:
+                "The selected photos could not be analyzed as provided."
+            case 401:
+                "Your secure scan session expired."
+            case 403:
+                "AIScend could not authorize this scan for the current account."
+            default:
+                "The analysis service could not complete this request."
+            }
         }
     }
 

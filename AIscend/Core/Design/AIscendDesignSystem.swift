@@ -503,14 +503,15 @@ struct AIscendBrandMark: View {
                     emblem(size: emblemSize)
 
                     VStack(alignment: alignment, spacing: AIscendTheme.Spacing.xxSmall) {
-                        Text("AIscend")
+                        Text("Aiscend")
                             .font(.system(size: max(18, size * 0.34), weight: .bold, design: .default))
                             .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
-                        Text("PRIVATE ANALYSIS")
+                        Text("Your Personal aesthetician")
                             .font(.system(size: max(10, size * 0.15), weight: .semibold, design: .default))
-                            .tracking(1.2)
                             .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
                     }
                 }
             } else {
@@ -518,7 +519,7 @@ struct AIscendBrandMark: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("AIscend")
+        .accessibilityLabel("Aiscend, Your Personal aesthetician")
     }
 
     private func emblem(size: CGFloat) -> some View {

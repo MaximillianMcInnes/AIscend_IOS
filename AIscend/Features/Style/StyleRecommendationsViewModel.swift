@@ -13,32 +13,64 @@ final class StyleRecommendationsViewModel: ObservableObject {
     @Published private(set) var latestScan: PersistedScanRecord?
     @Published private(set) var state: StyleProfileLoadingState = .idle
     @Published private(set) var errorMessage: String?
+    @Published private(set) var mappingDiagnostics: PhenotypeMappingDiagnostics?
 
     private let latestScanRepository: ScanResultsRepositoryProtocol
     private let phenotypeRepository: PhenotypeRepositoryProtocol
     private let recommendationsRepository: StyleRecommendationsRepositoryProtocol
-    private let recommendationService: StyleRecommendationServiceProtocol
+    private let generationCoordinator: StyleRecommendationCoordinating
     private var loadTask: Task<Void, Never>?
     private var generationTask: Task<Void, Never>?
     private var lastManualRefreshAt: Date = .distantPast
 
+    init() {
+        let recommendationsRepository = StyleRecommendationsRepository()
+        self.latestScanRepository = ScanResultsRepository()
+        self.phenotypeRepository = PhenotypeRepository()
+        self.recommendationsRepository = recommendationsRepository
+        self.generationCoordinator = StyleRecommendationGenerationCoordinator.shared
+    }
+
     init(
-        latestScanRepository: ScanResultsRepositoryProtocol = ScanResultsRepository(),
-        phenotypeRepository: PhenotypeRepositoryProtocol = PhenotypeRepository(),
-        recommendationsRepository: StyleRecommendationsRepositoryProtocol = StyleRecommendationsRepository(),
-        recommendationService: StyleRecommendationServiceProtocol = LocalStyleRecommendationService()
+        latestScanRepository: ScanResultsRepositoryProtocol,
+        phenotypeRepository: PhenotypeRepositoryProtocol,
+        recommendationsRepository: StyleRecommendationsRepositoryProtocol,
+        recommendationService: StyleRecommendationServiceProtocol
     ) {
         self.latestScanRepository = latestScanRepository
         self.phenotypeRepository = phenotypeRepository
         self.recommendationsRepository = recommendationsRepository
-        self.recommendationService = recommendationService
+        self.generationCoordinator = StyleRecommendationGenerationCoordinator(
+            repository: recommendationsRepository,
+            service: recommendationService
+        )
     }
+
+    #if DEBUG
+    init(
+        previewPhenotype: UserPhenotype?,
+        previewRecommendations: StyleRecommendations?,
+        previewState: StyleProfileLoadingState,
+        previewErrorMessage: String? = nil
+    ) {
+        self.latestScanRepository = ScanResultsRepository()
+        self.phenotypeRepository = PhenotypeRepository()
+        self.recommendationsRepository = StyleRecommendationsRepository()
+        self.generationCoordinator = StyleRecommendationGenerationCoordinator.shared
+        self.phenotype = previewPhenotype
+        self.recommendations = previewRecommendations
+        self.state = previewState
+        self.errorMessage = previewErrorMessage
+    }
+    #endif
 
     var isShowingCachedData: Bool { state == .showingCache }
 
     var isRefreshing: Bool {
         state == .loading || state == .generating
     }
+
+    var isOutdated: Bool { state == .outdated }
 
     func load() async {
         loadTask?.cancel()
@@ -116,6 +148,14 @@ private extension StyleRecommendationsViewModel {
             errorMessage = "Your cached style profile is available, but cloud refresh could not finish."
         }
 
+        let mapping = PhenotypeMapper.map(from: scan)
+        mappingDiagnostics = mapping.diagnostics
+        let derived = mapping.phenotype
+        if let recommendations, recommendations.isStale(comparedWith: derived.scanId) {
+            state = .outdated
+            return
+        }
+
         await regenerateForLatestScan(force: false)
     }
 
@@ -125,7 +165,9 @@ private extension StyleRecommendationsViewModel {
             return
         }
 
-        let derived = PhenotypeMapper.derive(from: latestScan)
+        let mapping = PhenotypeMapper.map(from: latestScan)
+        mappingDiagnostics = mapping.diagnostics
+        let derived = mapping.phenotype
         let needsPhenotype = phenotype?.scanId != derived.scanId
         let needsRecommendations = recommendations?.isStale(comparedWith: derived.scanId) ?? true
 
@@ -146,14 +188,12 @@ private extension StyleRecommendationsViewModel {
                 }
             }
 
-            let generated = try await recommendationService.generateRecommendations(from: derived)
+            let generated = try await generationCoordinator.recommendations(
+                for: derived,
+                force: force
+            )
             guard !Task.isCancelled else { return }
             recommendations = generated
-            do {
-                try await recommendationsRepository.saveLatestRecommendations(generated)
-            } catch {
-                errorMessage = "Recommendations are ready offline; cloud sync will retry later."
-            }
             state = .ready
         } catch is CancellationError {
             return

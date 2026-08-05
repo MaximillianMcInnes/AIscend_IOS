@@ -447,6 +447,9 @@ struct PersistedScanRecord: Codable, Hashable, Sendable {
 
     var overallScoreValue: Double? {
         payload.result.scores.overall
+        ?? (payload.result.landmarkAnalysis.overall.valid
+            ? payload.result.landmarkAnalysis.overall.score
+            : nil)
         ?? payload.rawNumberValue(for: ["overallScore", "overall_score", "overall"])
     }
 
@@ -500,14 +503,15 @@ struct PersistedScanRecord: Codable, Hashable, Sendable {
     var isDisplayable: Bool {
         overallScoreValue != nil
         || potentialScoreValue != nil
+        || !payload.result.landmarkAnalysis.categories.isEmpty
         || !payload.result.frontProfile.allMetrics.isEmpty
         || !payload.result.sideProfile.allMetrics.isEmpty
         || !payload.result.ratioRankings.isEmpty
+        || containsSkinAnalysis
     }
 
     var isFreshScanCandidate: Bool {
-        (meta.source?.lowercased() == "scan-flow")
-        && (meta.scanId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        meta.source?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "scan-flow"
     }
 
     var saveFingerprint: String {

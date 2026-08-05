@@ -71,6 +71,12 @@ actor PhenotypeRepository: PhenotypeRepositoryProtocol {
 
     func saveLatestPhenotype(_ phenotype: UserPhenotype) async throws {
         let cacheKey = await cacheKey()
+        if let current = load(UserPhenotype.self, forKey: cacheKey),
+           current.scanId != phenotype.scanId,
+           current.createdAt > phenotype.createdAt {
+            StyleProfileLogger.event("older_phenotype_write_ignored", scanID: phenotype.scanId)
+            return
+        }
         try save(phenotype, forKey: cacheKey)
         StyleProfileLogger.event("phenotype_saved_locally", scanID: phenotype.scanId)
 
@@ -93,6 +99,12 @@ actor PhenotypeRepository: PhenotypeRepositoryProtocol {
             return await loadCachedPhenotype()
         }
         if let remote = try await remoteStore.loadPhenotype(userID: userID) {
+            if let cached = await loadCachedPhenotype(),
+               cached.scanId != remote.scanId,
+               cached.createdAt > remote.createdAt {
+                try? await remoteStore.savePhenotype(cached, userID: userID)
+                return cached
+            }
             try save(remote, forKey: await cacheKey())
             return remote
         }
@@ -153,6 +165,14 @@ actor StyleRecommendationsRepository: StyleRecommendationsRepositoryProtocol {
 
     func saveLatestRecommendations(_ recommendations: StyleRecommendations) async throws {
         let cacheKey = await cacheKey()
+        if let current = load(StyleRecommendations.self, forKey: cacheKey),
+           shouldKeep(current, insteadOf: recommendations) {
+            StyleProfileLogger.event(
+                "older_style_recommendation_write_ignored",
+                scanID: recommendations.scanId
+            )
+            return
+        }
         try save(recommendations, forKey: cacheKey)
 
         guard let userID = await normalizedUserID() else {
@@ -169,7 +189,16 @@ actor StyleRecommendationsRepository: StyleRecommendationsRepositoryProtocol {
     }
 
     func loadCachedRecommendations() async -> StyleRecommendations? {
-        let cached = load(StyleRecommendations.self, forKey: await cacheKey())
+        let key = await cacheKey()
+        var cached = load(StyleRecommendations.self, forKey: key)
+        if cached == nil {
+            let legacyKey = await cacheKey(version: 2)
+            cached = load(StyleRecommendations.self, forKey: legacyKey)
+            if let cached {
+                try? save(cached, forKey: key)
+                defaults.removeObject(forKey: legacyKey)
+            }
+        }
         if let cached {
             StyleProfileLogger.event("style_recommendations_loaded_from_cache", scanID: cached.scanId)
         }
@@ -181,6 +210,11 @@ actor StyleRecommendationsRepository: StyleRecommendationsRepositoryProtocol {
             return await loadCachedRecommendations()
         }
         if let remote = try await remoteStore.loadRecommendations(userID: userID) {
+            if let cached = await loadCachedRecommendations(),
+               shouldKeep(cached, insteadOf: remote) {
+                try? await remoteStore.saveRecommendations(cached, userID: userID)
+                return cached
+            }
             try save(remote, forKey: await cacheKey())
             return remote
         }
@@ -193,7 +227,21 @@ actor StyleRecommendationsRepository: StyleRecommendationsRepositoryProtocol {
     }
 
     private func cacheKey() async -> String {
-        "aiscend.style.recommendations.\(await normalizedUserID() ?? "guest").v1"
+        await cacheKey(version: 3)
+    }
+
+    private func cacheKey(version: Int) async -> String {
+        "aiscend.style.recommendations.\(await normalizedUserID() ?? "guest").v\(version)"
+    }
+
+    private func shouldKeep(
+        _ current: StyleRecommendations,
+        insteadOf incoming: StyleRecommendations
+    ) -> Bool {
+        guard current.scanId != incoming.scanId else { return false }
+        let currentDate = current.metadata.sourceScanSavedAt ?? current.generatedAt
+        let incomingDate = incoming.metadata.sourceScanSavedAt ?? incoming.generatedAt
+        return currentDate > incomingDate
     }
 
     private func save<T: Encodable>(_ value: T, forKey key: String) throws {
@@ -258,8 +306,9 @@ actor FirebaseStyleProfileRemoteStore: StyleProfileRemoteStoreProtocol {
 
     func saveRecommendations(_ recommendations: StyleRecommendations, userID: String) async throws {
         #if canImport(FirebaseFirestore)
-        try await save(
+        try await saveRecommendations(
             recommendations,
+            userID: userID,
             document: profileDocument(userID: userID, name: "styleRecommendations")
         )
         #endif
@@ -303,6 +352,38 @@ private extension FirebaseStyleProfileRemoteStore {
         }
     }
 
+    func saveRecommendations(
+        _ recommendations: StyleRecommendations,
+        userID: String,
+        document: DocumentReference
+    ) async throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let encoded = try encoder.encode(recommendations)
+        guard var dictionary = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
+            throw StyleProfilePersistenceError.malformedDocument
+        }
+        dictionary["schemaVersion"] = 3
+        dictionary["recordType"] = "styleRecommendation"
+        dictionary["sourceScanId"] = recommendations.scanId
+        dictionary["ownerUserId"] = userID
+        dictionary["engineVersion"] = recommendations.metadata.engineVersion
+        dictionary["sourceScanSavedAt"] = recommendations.metadata.sourceScanSavedAt.map {
+            Timestamp(date: $0)
+        } ?? NSNull()
+        dictionary["updatedAt"] = FieldValue.serverTimestamp()
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            document.setData(dictionary) { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
     func load<T: Decodable>(_ type: T.Type, document: DocumentReference) async throws -> T? {
         let data: [String: Any]? = try await withCheckedThrowingContinuation { continuation in
             document.getDocument { snapshot, error in
@@ -315,6 +396,12 @@ private extension FirebaseStyleProfileRemoteStore {
         }
         guard var data else { return nil }
         data.removeValue(forKey: "updatedAt")
+        data.removeValue(forKey: "schemaVersion")
+        data.removeValue(forKey: "recordType")
+        data.removeValue(forKey: "sourceScanId")
+        data.removeValue(forKey: "ownerUserId")
+        data.removeValue(forKey: "engineVersion")
+        data.removeValue(forKey: "sourceScanSavedAt")
         let encoded = try JSONSerialization.data(withJSONObject: data)
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601

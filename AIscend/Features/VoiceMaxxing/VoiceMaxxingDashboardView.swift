@@ -47,6 +47,7 @@ struct VoiceMaxxingDashboardView: View {
                 destination(for: route)
             }
             .toolbar(.hidden, for: .navigationBar)
+            .accessibilityIdentifier("voice-maxxing-root")
         }
         .task { await store.load(); track("voicemaxxing_dashboard_viewed") }
         .alert("Voice history", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
@@ -59,7 +60,7 @@ struct VoiceMaxxingDashboardView: View {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
                 Text("VOICE LAB").aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentMint)
                 Text("VoiceMaxxing").aiscendTextStyle(.screenTitle)
-                Text("Train a clearer, steadier, more intentional voice—without forcing pitch.")
+                Text("Measure your average voice frequency in Hz and track it across sessions.")
                     .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
             }
             Spacer(minLength: 8)
@@ -111,7 +112,12 @@ struct VoiceMaxxingDashboardView: View {
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
             }
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                metric(title: "Average pitch", value: hz(store.latestSession?.metrics.averagePitchHz), detail: "Approximate F0", symbol: "waveform")
+                metric(
+                    title: "Average voice frequency",
+                    value: hz(store.latestSession?.pitchAnalysis?.averageHz ?? store.latestSession?.metrics.averagePitchHz),
+                    detail: "Reliable voiced frames · Hz",
+                    symbol: "waveform"
+                )
                 metric(title: "Comfortable range", value: range(store.latestSession?.metrics), detail: "Observed reliable sample", symbol: "arrow.left.and.right")
                 metric(title: "Training streak", value: "\(store.currentStreak) days", detail: "Consecutive practice", symbol: "flame.fill")
                 metric(title: "Sessions", value: "\(store.completedSessionCount)", detail: "Completed analyses", symbol: "checkmark.seal.fill")
@@ -124,7 +130,7 @@ struct VoiceMaxxingDashboardView: View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Pitch trend").aiscendTextStyle(.cardTitle)
+                    Text("Average Hz trend").aiscendTextStyle(.cardTitle)
                     Text("7-day focus · 30-day context").aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                 }
                 Spacer()
@@ -144,7 +150,7 @@ struct VoiceMaxxingDashboardView: View {
                 }
                 .chartYAxis { AxisMarks(position: .leading) }
                 .frame(height: 180)
-                .accessibilityLabel("Average pitch trend for the last 30 days")
+                .accessibilityLabel("Average voice frequency in hertz for the last 30 days")
             }
         }
         .padding(AIscendTheme.Spacing.large).aiscendPanel(.standard)

@@ -3935,8 +3935,9 @@ struct MoreHubView: View {
     @ObservedObject var notificationManager: NotificationManager
     let isPremium: Bool
     @Binding var isProtocolTrackerPresented: Bool
-    let onStartSkinScan: () -> Void
     let onStartLookalikeScan: () -> Void
+    let onStartStyleScan: () -> Void
+    @State private var isVoiceMaxxingPresented = false
 
     var body: some View {
         ZStack {
@@ -3954,16 +3955,49 @@ struct MoreHubView: View {
                     }
 
                     VStack(spacing: AIscendTheme.Spacing.small) {
-                        NavigationLink(value: MoreHubDestination.profile) {
-                            MoreHubTabChip(tab: .profile, isSelected: true)
+                        NavigationLink {
+                            destinationView(for: .profile)
+                        } label: {
+                            MoreHubTabChip(tab: .profile)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("more-profile")
 
                         ForEach(MoreHubTab.availableTabs) { tab in
-                            NavigationLink(value: tab.destination) {
-                                MoreHubTabChip(tab: tab, isSelected: tab == .ratings)
+                            if tab == .voiceMaxxing {
+                                Button {
+                                    isVoiceMaxxingPresented = true
+                                } label: {
+                                    MoreHubTabChip(tab: tab)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("more-voice-maxxing")
+                            } else if tab == .peptideTracking {
+                                Button {
+                                    isProtocolTrackerPresented = true
+                                } label: {
+                                    MoreHubTabChip(tab: tab)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("more-peptide-tracking")
+                            } else if tab == .lookalike {
+                                Button(action: {}) {
+                                    MoreHubTabChip(tab: tab, isDisabled: true)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(true)
+                                .accessibilityLabel("Lookalike, coming soon")
+                                .accessibilityHint("This feature is currently unavailable")
+                                .accessibilityIdentifier("more-lookalike")
+                            } else {
+                                NavigationLink {
+                                    destinationView(for: tab)
+                                } label: {
+                                    MoreHubTabChip(tab: tab)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier("more-\(tab.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"))")
                             }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -3973,39 +4007,42 @@ struct MoreHubView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .navigationDestination(for: MoreHubDestination.self) { destination in
-            switch destination {
-            case .profile:
-                AccountView(
-                    model: model,
-                    session: session,
-                    dailyCheckInStore: dailyCheckInStore,
-                    badgeManager: badgeManager,
-                    notificationManager: notificationManager
-                )
-            case .lookalike:
-                CelebrityLookalikeView(onStartScan: onStartLookalikeScan)
-            case .skinLab:
-                AIscendSkinLabsRouteView(onStartSkinScan: onStartSkinScan)
-            case .style:
-                AIscendStyleDashboardView(onStartScan: onStartLookalikeScan)
-            case .peptideTracking:
-                ProtocolTrackerRootView(
-                    authenticatedUserID: session.user?.id,
-                    userDisplayName: session.user?.displayName ?? model.profile.displayName,
-                    notificationManager: notificationManager
-                )
-                    .onAppear {
-                        isProtocolTrackerPresented = true
-                    }
-                    .onDisappear {
-                        isProtocolTrackerPresented = false
-                    }
-            case .ratings:
-                RatingsRootView()
-            case .leaderboard:
-                MoreLabDetailView(section: .leaderboard)
-            }
+        .fullScreenCover(isPresented: $isVoiceMaxxingPresented) {
+            MoreVoiceMaxxingRouteView(
+                userID: session.user?.id ?? "local-user",
+                notificationManager: notificationManager
+            )
+        }
+        .fullScreenCover(isPresented: $isProtocolTrackerPresented) {
+            ProtocolTrackerRootView(
+                authenticatedUserID: session.user?.id,
+                userDisplayName: session.user?.displayName ?? model.profile.displayName,
+                notificationManager: notificationManager
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func destinationView(for tab: MoreHubTab) -> some View {
+        switch tab {
+        case .profile:
+            AccountView(
+                model: model,
+                session: session,
+                dailyCheckInStore: dailyCheckInStore,
+                badgeManager: badgeManager,
+                notificationManager: notificationManager
+            )
+        case .lookalike:
+            CelebrityLookalikeView(onStartScan: onStartLookalikeScan)
+        case .style:
+            AIscendStyleDashboardView(onStartScan: onStartStyleScan)
+        case .peptideTracking:
+            EmptyView()
+        case .ratings:
+            RatingsView()
+        case .voiceMaxxing:
+            EmptyView()
         }
     }
 }
@@ -4013,16 +4050,15 @@ struct MoreHubView: View {
 private enum MoreHubTab: String, CaseIterable, Identifiable {
     case profile = "Profile"
     case lookalike = "Lookalike"
-    case skinLab = "Skin Lab"
     case style = "Style"
     case peptideTracking = "Peptide Tracking"
     case ratings = "Ratings"
-    case leaderboard = "Leaderboard"
+    case voiceMaxxing = "Voice Maxxing"
 
     var id: String { rawValue }
 
     static var availableTabs: [MoreHubTab] {
-        [.ratings, .peptideTracking, .style, .leaderboard, .lookalike, .skinLab]
+        [.ratings, .voiceMaxxing, .peptideTracking, .style, .lookalike]
     }
 
     var symbol: String {
@@ -4031,16 +4067,14 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
             "person.crop.circle.fill"
         case .lookalike:
             "person.2.fill"
-        case .skinLab:
-            "sparkles"
         case .style:
             "tshirt.fill"
         case .peptideTracking:
             "waveform.path.ecg.rectangle.fill"
         case .ratings:
             "rectangle.split.2x1.fill"
-        case .leaderboard:
-            "trophy.fill"
+        case .voiceMaxxing:
+            "waveform.and.mic"
         }
     }
 
@@ -4049,36 +4083,15 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
         case .profile:
             "Account, privacy, subscription, and routine controls."
         case .lookalike:
-            "Rank saved face scans against public style references."
-        case .skinLab:
-            "Skin scores, before-and-after previews, and routine actions."
+            "Celebrity matching is temporarily unavailable."
         case .style:
             "Palette, grooming, and outfit guidance from face analysis."
         case .peptideTracking:
             "Peptides, doses, inventory, active levels, bloodwork, documents, and daily notes inside AIScend."
         case .ratings:
             "Community comparisons, your private rating, leaderboards, and safety controls."
-        case .leaderboard:
-            "Build streak history to unlock consistency context."
-        }
-    }
-
-    var accent: RoutineAccent {
-        switch self {
-        case .profile:
-            .sky
-        case .lookalike:
-            .dawn
-        case .skinLab:
-            .mint
-        case .style:
-            .dawn
-        case .peptideTracking:
-            .sky
-        case .ratings:
-            .mint
-        case .leaderboard:
-            .dawn
+        case .voiceMaxxing:
+            "Record your voice and track its average frequency in Hz across sessions."
         }
     }
 
@@ -4086,124 +4099,119 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
         switch self {
         case .profile:
             "Open"
-        case .peptideTracking, .style, .ratings:
+        case .peptideTracking, .style, .ratings, .voiceMaxxing:
             "Open"
-        case .leaderboard:
-            "Coming soon"
-        case .lookalike, .skinLab:
-            "Open"
-        }
-    }
-
-    var destination: MoreHubDestination {
-        switch self {
-        case .profile:
-            .profile
         case .lookalike:
-            .lookalike
-        case .skinLab:
-            .skinLab
-        case .style:
-            .style
-        case .peptideTracking:
-            .peptideTracking
-        case .ratings:
-            .ratings
-        case .leaderboard:
-            .leaderboard
+            "Coming soon"
         }
     }
-}
-
-private enum MoreHubDestination: Hashable {
-    case profile
-    case lookalike
-    case skinLab
-    case style
-    case peptideTracking
-    case ratings
-    case leaderboard
 }
 
 private struct MoreHubTabChip: View {
     let tab: MoreHubTab
-    let isSelected: Bool
+    var isDisabled = false
 
     var body: some View {
         HStack(spacing: AIscendTheme.Spacing.medium) {
-            AIscendIconOrb(symbol: tab.symbol, accent: tab.accent, size: isSelected ? 50 : 44)
+            ZStack {
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(Color.white.opacity(0.055))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 15, style: .continuous)
+                            .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+                    )
+
+                Image(systemName: tab.symbol)
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(isDisabled ? AIscendTheme.Colors.textMuted : AIscendTheme.Colors.textSecondary)
+            }
+            .frame(width: 44, height: 44)
 
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
                 HStack(spacing: AIscendTheme.Spacing.xSmall) {
                     Text(tab.rawValue)
-                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                        .aiscendTextStyle(
+                            .cardTitle,
+                            color: isDisabled ? AIscendTheme.Colors.textMuted : AIscendTheme.Colors.textPrimary
+                        )
                         .lineLimit(1)
 
                     AIscendBadge(
                         title: tab.statusLabel,
-                        symbol: tab.statusSymbol(isSelected: isSelected),
-                        style: isSelected ? .accent : .subtle
+                        symbol: isDisabled ? "clock.fill" : "checkmark.circle.fill",
+                        style: .neutral
                     )
                 }
 
                 Text(tab.subtitle)
-                    .aiscendTextStyle(.caption, color: isSelected ? AIscendTheme.Colors.textSecondary : AIscendTheme.Colors.textMuted)
+                    .aiscendTextStyle(
+                        .caption,
+                        color: isDisabled ? AIscendTheme.Colors.textMuted : AIscendTheme.Colors.textSecondary
+                    )
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             Spacer(minLength: AIscendTheme.Spacing.small)
 
-            Image(systemName: "chevron.right")
+            Image(systemName: isDisabled ? "lock.fill" : "chevron.right")
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(isSelected ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted)
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
         }
         .padding(AIscendTheme.Spacing.mediumLarge)
-        .frame(maxWidth: .infinity, minHeight: isSelected ? 104 : 88, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(isSelected ? AIscendTheme.Colors.surfaceInteractive.opacity(0.96) : AIscendTheme.Colors.surfaceMuted.opacity(0.48))
-                .overlay(
-                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    tab.accent.tint.opacity(isSelected ? 0.18 : 0.06),
-                                    .clear
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                )
+                .fill(AIscendTheme.Colors.surfaceMuted.opacity(0.90))
         )
         .overlay(
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(
-                    isSelected
-                    ? tab.accent.tint.opacity(0.34)
-                    : AIscendTheme.Colors.borderSubtle.opacity(0.72),
-                    lineWidth: 1
-                )
+                .stroke(AIscendTheme.Colors.borderSubtle.opacity(0.88), lineWidth: 1)
         )
-        .shadow(color: isSelected ? tab.accent.glow : .clear, radius: 22, x: 0, y: 12)
-        .opacity(isSelected ? 1 : 0.58)
+        .shadow(color: Color.black.opacity(0.12), radius: 12, x: 0, y: 7)
+        .grayscale(isDisabled ? 1 : 0)
+        .opacity(isDisabled ? 0.52 : 1)
     }
 }
 
-private extension MoreHubTab {
-    func statusSymbol(isSelected: Bool) -> String {
-        switch self {
-        case .profile:
-            isSelected ? "checkmark.circle.fill" : "person.crop.circle.fill"
-        case .leaderboard:
-            "clock.fill"
-        case .skinLab:
-            "checkmark.circle.fill"
-        case .lookalike:
-            "checkmark.circle.fill"
-        case .peptideTracking, .style, .ratings:
-            "checkmark.circle.fill"
+private struct MoreVoiceMaxxingRouteView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let userID: String
+    @ObservedObject var notificationManager: NotificationManager
+
+    var body: some View {
+        VoiceMaxxingDashboardView(
+            userId: userID,
+            notificationManager: notificationManager
+        )
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack {
+                Button {
+                    dismiss()
+                } label: {
+                    Label("Back", systemImage: "chevron.left")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .padding(.horizontal, AIscendTheme.Spacing.medium)
+                        .frame(height: 40)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.96))
+                        )
+                        .overlay(
+                            Capsule(style: .continuous)
+                                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back to More")
+
+                Spacer()
+            }
+            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+            .padding(.vertical, AIscendTheme.Spacing.xSmall)
+            .background(AIscendTheme.Colors.appBackground.opacity(0.94))
         }
     }
 }
@@ -5991,7 +5999,7 @@ struct AccountView: View {
 
     private var currentPlanDetail: String {
         guard hasPremiumAccess else {
-            return "Free preview access. Choose a monthly or yearly Premium plan when you are ready."
+            return "Free preview access. Choose a weekly or yearly Premium plan when you are ready."
         }
 
         let planName = readablePremiumPlanName(from: premiumAccessManager.premiumProductID)
@@ -6015,6 +6023,10 @@ struct AccountView: View {
         let normalizedProductID = productID.lowercased()
         if normalizedProductID.contains("year") {
             return "Premium Yearly"
+        }
+
+        if normalizedProductID.contains("week") {
+            return "Premium Weekly"
         }
 
         if normalizedProductID.contains("month") {

@@ -170,7 +170,7 @@ struct AIScendPremiumPaywallView: View {
     let onRestore: () async -> Bool
 
     @State private var baseplate: AIScendPremiumPaywallBaseplate
-    @State private var selectedPlan: AIScendPremiumPlan = .monthly
+    @State private var selectedPlan: AIScendPremiumPlan = .yearly
     @State private var hasTrackedShown = false
     @State private var hasTrackedDismissed = false
     @State private var hasStartedPurchase = false
@@ -412,7 +412,7 @@ struct AIScendPremiumPaywallView: View {
 
                 Spacer()
 
-                Text("FROM £5.99")
+                Text("FROM £2 / WEEK")
                     .font(.system(size: 10, weight: .black))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
                     .padding(.horizontal, 9)
@@ -804,15 +804,15 @@ struct AIScendPremiumPaywallView: View {
 }
 
 private enum AIScendPremiumPlan: String, CaseIterable, Identifiable {
-    case monthly
+    case weekly
     case yearly
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .monthly:
-            "Monthly"
+        case .weekly:
+            "Weekly"
         case .yearly:
             "Yearly"
         }
@@ -820,8 +820,8 @@ private enum AIScendPremiumPlan: String, CaseIterable, Identifiable {
 
     var price: String {
         switch self {
-        case .monthly:
-            "£5.99"
+        case .weekly:
+            "£2.00"
         case .yearly:
             "£49.99"
         }
@@ -829,8 +829,8 @@ private enum AIScendPremiumPlan: String, CaseIterable, Identifiable {
 
     var period: String {
         switch self {
-        case .monthly:
-            "month"
+        case .weekly:
+            "week"
         case .yearly:
             "year"
         }
@@ -838,8 +838,8 @@ private enum AIScendPremiumPlan: String, CaseIterable, Identifiable {
 
     var productID: String {
         switch self {
-        case .monthly:
-            StoreProductID.monthly.rawValue
+        case .weekly:
+            StoreProductID.weekly.rawValue
         case .yearly:
             StoreProductID.yearly.rawValue
         }
@@ -847,8 +847,8 @@ private enum AIScendPremiumPlan: String, CaseIterable, Identifiable {
 
     var detail: String {
         switch self {
-        case .monthly:
-            "Flexible premium access"
+        case .weekly:
+            "Full Premium with flexible weekly billing"
         case .yearly:
             "Best value for long-term progress"
         }
@@ -856,10 +856,10 @@ private enum AIScendPremiumPlan: String, CaseIterable, Identifiable {
 
     var badge: String? {
         switch self {
-        case .monthly:
+        case .weekly:
             nil
         case .yearly:
-            "Selected"
+            "Best value"
         }
     }
 }

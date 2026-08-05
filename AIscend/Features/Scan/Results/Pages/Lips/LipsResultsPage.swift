@@ -42,7 +42,7 @@ struct LipsResultsPage: View {
                 ResultsOwnedMetricSections(
                     sections: ScanResultPagePresentation.sections(for: .lips, result: result),
                     isPaid: isPaid,
-                    freeMetricIDs: ["cupids_bow", "fullness", "type"],
+                    freeMetricIDs: ["cupids_bow", "fullness", "lower_lip_to_upper_lip_ratio"],
                     onUpgrade: onUpgrade
                 )
             }

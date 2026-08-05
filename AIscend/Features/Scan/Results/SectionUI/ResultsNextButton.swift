@@ -33,8 +33,7 @@ struct ResultsNextButton: View {
                 Image(systemName: systemImage)
                     .font(.system(size: 14, weight: .bold))
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 15)
+            .frame(maxWidth: .infinity, minHeight: 58)
             .padding(.horizontal, AIscendTheme.Spacing.medium)
             .background(buttonBackground)
             .overlay(

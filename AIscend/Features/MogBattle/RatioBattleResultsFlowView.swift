@@ -804,6 +804,9 @@ struct OverallRatioWinnerSlide: View {
                 finalScore
                     .ratioBattleEntrance(revealed: contentRevealed, reduceMotion: reduceMotion, verticalOffset: 8)
 
+                coreAttributeScorecard
+                    .ratioBattleEntrance(revealed: contentRevealed, reduceMotion: reduceMotion, verticalOffset: 8)
+
                 categoryScoreboard
                     .ratioBattleEntrance(revealed: contentRevealed, reduceMotion: reduceMotion, verticalOffset: 8)
 
@@ -951,6 +954,86 @@ struct OverallRatioWinnerSlide: View {
             }
         }
         .font(.caption2.weight(.semibold))
+    }
+
+    private var coreAttributeScorecard: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            sectionTitle("Core scores", symbol: "chart.bar.fill")
+
+            HStack(spacing: 8) {
+                Text("Score")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(personAName)
+                    .foregroundStyle(MogBattleParticipantSlot.person1.accent)
+                    .frame(width: 74, alignment: .trailing)
+                Text(personBName)
+                    .foregroundStyle(MogBattleParticipantSlot.person2.accent)
+                    .frame(width: 74, alignment: .trailing)
+            }
+            .font(.caption2.weight(.bold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+
+            coreScoreRow(
+                "Overall",
+                personA: result.personAAttributeScores?.overall ?? result.summary.personALandmarkOverall,
+                personB: result.personBAttributeScores?.overall ?? result.summary.personBLandmarkOverall
+            )
+            coreScoreRow(
+                "Dimorphism",
+                personA: result.personAAttributeScores?.dimorphism,
+                personB: result.personBAttributeScores?.dimorphism
+            )
+            coreScoreRow(
+                "Symmetry",
+                personA: result.personAAttributeScores?.symmetry,
+                personB: result.personBAttributeScores?.symmetry
+            )
+            coreScoreRow(
+                "Angularity",
+                personA: result.personAAttributeScores?.angularity,
+                personB: result.personBAttributeScores?.angularity
+            )
+        }
+        .summaryPanel()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ratio-battle-core-scores")
+    }
+
+    private func coreScoreRow(
+        _ label: String,
+        personA: Double?,
+        personB: Double?
+    ) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            animatedCoreScore(personA)
+            animatedCoreScore(personB)
+        }
+        .font(.caption.weight(.semibold))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "\(label). \(personAName) \(MogBattleValueFormatter.score(personA)). \(personBName) \(MogBattleValueFormatter.score(personB))."
+        )
+    }
+
+    @ViewBuilder
+    private func animatedCoreScore(_ value: Double?) -> some View {
+        if let value {
+            RatioBattleAnimatedNumber(
+                value: contentRevealed ? value : 0,
+                formatter: { MogBattleValueFormatter.score($0) },
+                font: .caption.monospacedDigit().weight(.bold)
+            )
+            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            .frame(width: 74, alignment: .trailing)
+        } else {
+            Text("—")
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                .frame(width: 74, alignment: .trailing)
+        }
     }
 
     private var categoryScoreboard: some View {

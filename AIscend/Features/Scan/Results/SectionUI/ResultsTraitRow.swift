@@ -41,6 +41,8 @@ struct ResultsTraitRow<ExpandedContent: View>: View {
     let value: String
     let explanation: String?
     let status: ResultsTraitStatus
+    let disclosureLabel: String?
+    let showsDisclosurePulse: Bool
     private let hasExpandedContent: Bool
     private let expandedContent: ExpandedContent
 
@@ -51,24 +53,28 @@ struct ResultsTraitRow<ExpandedContent: View>: View {
         value: String,
         explanation: String? = nil,
         status: ResultsTraitStatus = .neutral,
+        disclosureLabel: String? = nil,
+        showsDisclosurePulse: Bool = false,
         @ViewBuilder expandedContent: () -> ExpandedContent
     ) {
         self.label = label
         self.value = value
         self.explanation = explanation
         self.status = status
+        self.disclosureLabel = disclosureLabel
+        self.showsDisclosurePulse = showsDisclosurePulse
         self.hasExpandedContent = true
         self.expandedContent = expandedContent()
     }
 
     var body: some View {
-        Button {
-            AIscendHaptics.selection()
-            withAnimation(ResultsMotion.animation(ResultsMotion.standardSpring, reduceMotion: reduceMotion)) {
-                isExpanded.toggle()
-            }
-        } label: {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            Button {
+                AIscendHaptics.selection()
+                withAnimation(ResultsMotion.animation(ResultsMotion.standardSpring, reduceMotion: reduceMotion)) {
+                    isExpanded.toggle()
+                }
+            } label: {
                 HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
                     glowBar
 
@@ -86,27 +92,38 @@ struct ResultsTraitRow<ExpandedContent: View>: View {
 
                     Spacer(minLength: AIscendTheme.Spacing.small)
 
-                    ResultsTraitStatusChip(status: status)
+                    if let disclosureLabel {
+                        ResultsTraitDisclosureCue(
+                            title: disclosureLabel,
+                            tint: status.tint,
+                            pulses: showsDisclosurePulse && !isExpanded
+                        )
+                    } else {
+                        ResultsTraitStatusChip(status: status)
+                    }
 
                     Image(systemName: "chevron.down")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(AIscendTheme.Colors.textMuted)
                         .rotationEffect(.degrees(isExpanded ? 180 : 0))
                 }
-
-                if isExpanded {
-                    expandedBody
-                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .padding(AIscendTheme.Spacing.medium)
+                .background(rowBackground)
+                .clipShape(rowShape)
+                .overlay(rowShape.stroke(borderGradient, lineWidth: 1))
+                .shadow(color: Color.black.opacity(0.18), radius: 14, x: 0, y: 8)
             }
-            .padding(AIscendTheme.Spacing.medium)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(rowBackground)
-            .clipShape(rowShape)
-            .overlay(rowShape.stroke(borderGradient, lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.18), radius: 14, x: 0, y: 8)
+            .buttonStyle(.plain)
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+
+            if isExpanded {
+                expandedBody
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            }
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -122,7 +139,6 @@ struct ResultsTraitRow<ExpandedContent: View>: View {
                 expandedContent
             }
         }
-        .padding(.leading, 18)
         .padding(.top, AIscendTheme.Spacing.xSmall)
     }
 
@@ -195,8 +211,50 @@ extension ResultsTraitRow where ExpandedContent == EmptyView {
         self.value = value
         self.explanation = explanation
         self.status = status
+        self.disclosureLabel = nil
+        self.showsDisclosurePulse = false
         self.hasExpandedContent = false
         self.expandedContent = EmptyView()
+    }
+}
+
+private struct ResultsTraitDisclosureCue: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let title: String
+    let tint: Color
+    let pulses: Bool
+
+    @State private var pulseExpanded = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ZStack {
+                Circle()
+                    .stroke(tint.opacity(0.42), lineWidth: 1.5)
+                    .frame(width: 18, height: 18)
+                    .scaleEffect(pulses && pulseExpanded && !reduceMotion ? 1.45 : 0.85)
+                    .opacity(pulses && pulseExpanded && !reduceMotion ? 0 : 0.72)
+
+                Image(systemName: "chart.xyaxis.line")
+                    .font(.system(size: 9, weight: .bold))
+            }
+
+            Text(title)
+                .lineLimit(1)
+        }
+        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+        .padding(.horizontal, AIscendTheme.Spacing.small)
+        .padding(.vertical, 7)
+        .background(Capsule(style: .continuous).fill(tint.opacity(0.16)))
+        .overlay(Capsule(style: .continuous).stroke(tint.opacity(0.30), lineWidth: 1))
+        .onAppear {
+            guard pulses, !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 1.25).repeatForever(autoreverses: false)) {
+                pulseExpanded = true
+            }
+        }
+        .accessibilityLabel(title)
     }
 }
 

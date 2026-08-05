@@ -10,9 +10,12 @@ import pytest
 from fastapi import HTTPException
 from google.cloud import firestore
 from PIL import Image
+from pydantic import ValidationError
 
-from backend.ratings_engine import CONFIG, confidence_tier, elo_update, expected_score, integrity_assessment, k_factor, leaderboard_projection, leaderboard_projections, select_pair
+from backend.ratings_config import CONFIG
+from backend.ratings_engine import confidence_tier, elo_update, expected_score, integrity_assessment, k_factor, league_definitions, league_for_rating, leaderboard_projection, leaderboard_projections, select_pair
 from backend.ratings_images import process_rating_image
+from backend.ratings_models import InitiateRatingPhotoRequest, RatingPhotoSource
 from backend.ratings_service import RatingsError, RatingsService, profile_defaults
 from backend.tests.fakes import FakeBucket, FakeDB, atomic_transactional
 
@@ -250,3 +253,82 @@ def test_34_algorithm_version_persistence(service):
 def test_supported_leaderboard_views_are_materialized():
     pools = leaderboard_projections([submission("a", "a", 1600, 30)])
     assert set(pools) == {"global", "new_this_week", "rising", "most_compared"}
+
+
+def test_35_server_derived_league_boundaries():
+    assert league_for_rating(1299.99)["tier"] == "bronze"
+    assert league_for_rating(1300)["tier"] == "silver"
+    assert league_for_rating(1500)["tier"] == "gold"
+    assert league_for_rating(1600)["tier"] == "platinum"
+    assert league_for_rating(1750)["tier"] == "diamond"
+    assert league_for_rating(1900)["tier"] == "elite"
+
+
+def test_36_league_progress_and_thresholds():
+    platinum = league_for_rating(1675)
+    assert platinum["progressToNextLeague"] == .5
+    assert platinum["promotionThreshold"] == 1750
+    assert platinum["demotionThreshold"] == 1600
+    assert league_for_rating(2000)["promotionThreshold"] is None
+    assert len(league_definitions()) == 6
+
+
+def test_37_photo_cooldown_is_seven_days():
+    assert CONFIG.photo_replacement_cooldown_seconds == 7 * 24 * 60 * 60
+
+
+def test_38_saved_photo_requires_opaque_source_reference():
+    with pytest.raises(ValidationError):
+        InitiateRatingPhotoRequest.model_validate(
+            {
+                "source": "scan_photo",
+                "consentVersion": "ratings-consent-v1",
+                "consentConfirmed": True,
+                "idempotencyKey": "idempotency-key",
+            }
+        )
+    request = InitiateRatingPhotoRequest.model_validate(
+        {
+            "source": "daily_photo",
+            "sourceRecordId": "opaque-daily-record",
+            "sourceImageKind": "daily",
+            "consentVersion": "ratings-consent-v1",
+            "consentConfirmed": True,
+            "idempotencyKey": "idempotency-key",
+        }
+    )
+    assert request.source is RatingPhotoSource.DAILY_PHOTO
+    assert request.source_record_id == "opaque-daily-record"
+
+
+def test_39_photo_request_rejects_client_authority_fields():
+    with pytest.raises(ValidationError):
+        InitiateRatingPhotoRequest.model_validate(
+            {
+                "source": "camera",
+                "consentVersion": "ratings-consent-v1",
+                "consentConfirmed": True,
+                "idempotencyKey": "idempotency-key",
+                "uid": "attacker-selected-uid",
+                "elo": 9999,
+                "nextPhotoChangeAt": "2000-01-01T00:00:00Z",
+            }
+        )
+
+
+def test_40_leaderboard_weekly_movement_is_server_calculated():
+    first = submission("a", "a", 1700, 30)
+    first["positionAtWeekStart"] = 3
+    second = submission("b", "b", 1600, 30)
+    second["positionAtWeekStart"] = 1
+    rows = leaderboard_projection([first, second])
+    assert rows[0]["weeklyMovement"] == 2
+    assert rows[1]["weeklyMovement"] == -1
+    assert rows[0]["league"]["tier"] == "platinum"
+
+
+def test_41_profile_defaults_are_schema_versioned():
+    profile = profile_defaults("owner")
+    assert profile["schemaVersion"] == CONFIG.schema_version
+    assert profile["currentRating"] == CONFIG.baseline
+    assert profile["league"]["tier"] == "gold"
