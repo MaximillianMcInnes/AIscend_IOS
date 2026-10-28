@@ -486,10 +486,10 @@ struct FacialTrainingLuxuryPanel: View {
             .fill(
                 LinearGradient(
                     colors: [
-                        Color(hex: "0D0E12").opacity(0.98),
+                        Color(hex: "140B29").opacity(0.98),
                         Color(hex: "171822").opacity(0.98),
                         AIscendTheme.Colors.accentDeep.opacity(0.34),
-                        Color(hex: "0A0B0F").opacity(0.99)
+                        Color(hex: "100822").opacity(0.99)
                     ],
                     startPoint: pulse ? .topTrailing : .topLeading,
                     endPoint: pulse ? .bottomLeading : .bottomTrailing
@@ -749,7 +749,7 @@ private struct FacialTrainingOnboardingView: View {
         case .higher:
             "Softer features, higher storage"
         case .unsure:
-            "Let AIScend adapt conservatively"
+            "Let AIscend adapt conservatively"
         }
     }
 

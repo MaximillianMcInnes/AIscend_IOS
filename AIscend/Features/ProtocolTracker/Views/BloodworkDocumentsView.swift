@@ -586,7 +586,7 @@ private struct AddBloodTestFlow: View {
             }
 
             if markers.isEmpty {
-                BloodworkEmptyState(title: "No markers yet", message: "Add the markers from your lab report. AIScend will flag values only against the ranges you enter.") {
+                BloodworkEmptyState(title: "No markers yet", message: "Add the markers from your lab report. AIscend will flag values only against the ranges you enter.") {
                     editingMarker = BloodMarker(markerId: UUID().uuidString, name: "", category: .hormones, value: 0, unit: "", referenceMin: nil, referenceMax: nil, referenceText: "", optimalMin: nil, optimalMax: nil, flag: .unknown, previousValue: nil, trend: .new, percentChange: nil, notes: "")
                 }
             } else {
@@ -1495,7 +1495,7 @@ private struct BloodworkDisclaimer: View {
     var body: some View {
         ProtocolTrackerGlassCard(padding: 14) {
             Label(
-                "AIScend is for tracking and education only. It does not diagnose, treat, or replace medical advice. Always discuss abnormal results with a qualified clinician.",
+                "AIscend is for tracking and education only. It does not diagnose, treat, or replace medical advice. Always discuss abnormal results with a qualified clinician.",
                 systemImage: "cross.case.fill"
             )
             .font(.system(size: 12, weight: .bold))

@@ -1,6 +1,46 @@
 import Charts
 import SwiftUI
 
+private enum VoiceAnalysisPreparationStage: Equatable {
+    case analysingLocally
+    case applyingPrivacy(VoiceCloudPrivacyMode)
+    case preparingReveal
+
+    var title: String {
+        switch self {
+        case .analysingLocally: "Analysing your recording"
+        case .applyingPrivacy(.saveRecordings), .applyingPrivacy(.temporaryAnalysis): "Securing your recording"
+        case .applyingPrivacy(.metricsOnly), .applyingPrivacy(.doNotUpload): "Applying your privacy choice"
+        case .preparingReveal: "Your analysis is ready"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .analysingLocally:
+            "Checking pitch, range, consistency, and signal quality on this device."
+        case .applyingPrivacy(.saveRecordings):
+            "Uploading the audio privately because you chose to save recordings."
+        case .applyingPrivacy(.temporaryAnalysis):
+            "Uploading temporarily, then deleting the remote audio as requested."
+        case .applyingPrivacy(.metricsOnly):
+            "Keeping analysis metrics without uploading the audio recording."
+        case .applyingPrivacy(.doNotUpload):
+            "Keeping this recording off cloud storage."
+        case .preparingReveal:
+            "The measured result is complete. Choose what you want to improve before viewing it."
+        }
+    }
+
+    var progress: Double {
+        switch self {
+        case .analysingLocally: 0.34
+        case .applyingPrivacy: 0.72
+        case .preparingReveal: 1
+        }
+    }
+}
+
 struct VoiceRecordingView: View {
     let userId: String
     let recordingType: VoiceRecordingType
@@ -9,10 +49,13 @@ struct VoiceRecordingView: View {
     var onStartExercise: ((String) -> Void)?
     var onSessionSaved: ((VoiceSession) -> Void)? = nil
     @StateObject private var recorder = VoiceRecorderService()
+    @StateObject private var premiumAccessManager = PremiumAccessManager.shared
     @State private var reviewFile: RecordedVoiceFile?
     @State private var isAnalyzing = false
+    @State private var analysisPreparationStage: VoiceAnalysisPreparationStage?
     @State private var result: VoiceSession?
     @State private var resultIsSaved = false
+    @State private var premiumPresentation: AIScendPremiumPaywallPresentation?
     @State private var isResultActionRunning = false
     @State private var errorMessage: String?
     @State private var countdown: Int?
@@ -35,20 +78,31 @@ struct VoiceRecordingView: View {
     }
 
     var body: some View {
-        Group {
-            if let result {
-                VoiceAnalysisResultsView(
-                    session: result,
-                    comparisonHistory: store.sessions,
-                    isSaved: resultIsSaved,
-                    isActionRunning: isResultActionRunning,
-                    onSave: { await saveResult() },
-                    onDeleteRecording: { await deleteResultRecording() },
-                    onRetake: { await retakeResult() },
-                    onStartExercise: { exerciseId in await startExercise(exerciseId) }
-                )
+        ZStack {
+            Group {
+                if let result, premiumAccessManager.isPremium {
+                    VoiceAnalysisResultsView(
+                        session: result,
+                        comparisonHistory: store.sessions,
+                        isSaved: resultIsSaved,
+                        isActionRunning: isResultActionRunning,
+                        onSave: { await saveResult() },
+                        onDeleteRecording: { await deleteResultRecording() },
+                        onRetake: { await retakeResult() },
+                        onStartExercise: { exerciseId in await startExercise(exerciseId) }
+                    )
+                } else if let result {
+                    lockedResultReadyView(result)
+                } else {
+                    recordingBody
+                }
             }
-            else { recordingBody }
+
+            if let analysisPreparationStage {
+                VoiceAnalysisProcessingView(stage: analysisPreparationStage)
+                    .transition(.opacity)
+                    .zIndex(20)
+            }
         }
         .toolbar(.hidden, for: .navigationBar)
         .alert("Recording unavailable", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
@@ -61,6 +115,23 @@ struct VoiceRecordingView: View {
                 Task { await store.discardDraftRecording(draft, reportErrors: false) }
             }
         }
+        .fullScreenCover(item: $premiumPresentation, onDismiss: handlePremiumPaywallDismissed) { presentation in
+            AIScendPremiumPaywallView(
+                presentation: presentation,
+                onDismiss: { premiumPresentation = nil },
+                onPurchase: { productID in
+                    await premiumAccessManager.purchase(productID: productID)
+                },
+                onRestore: {
+                    await premiumAccessManager.restorePurchases()
+                }
+            )
+        }
+    }
+
+    private func handlePremiumPaywallDismissed() {
+        // Keep the analysed draft available on the locked result screen. It is deleted only
+        // when the user explicitly retakes/deletes or leaves without saving.
     }
 
     private var recordingBody: some View {
@@ -364,7 +435,11 @@ struct VoiceRecordingView: View {
 
     private func analyze(_ recorded: RecordedVoiceFile) async {
         isAnalyzing = true
-        defer { isAnalyzing = false }
+        analysisPreparationStage = .analysingLocally
+        defer {
+            isAnalyzing = false
+            analysisPreparationStage = nil
+        }
         do {
             recorder.stopPlayback()
             let analysis = try await analyzer.analyze(fileURL: recorded.url)
@@ -380,6 +455,7 @@ struct VoiceRecordingView: View {
                 )
             )
             let sessionId = UUID().uuidString
+            analysisPreparationStage = .applyingPrivacy(store.settings.cloudPrivacyMode)
             let retainedPath = await persistRecording(recorded.url, sessionId: sessionId)
             let exerciseId = VoiceExercise.exercise(for: activePrompt.id)?.id
             let context = VoiceSessionContext(
@@ -396,11 +472,111 @@ struct VoiceRecordingView: View {
             AIScendPaywallAnalytics.track("voice_analysis_completed", params: ["type": recordingType.rawValue, "confidence": analysis.metrics.confidenceScore])
             if store.settings.hapticsEnabled { AIscendHaptics.success() }
             recorder.releaseSubmittedRecording()
+            analysisPreparationStage = .preparingReveal
             result = session
             resultIsSaved = false
+            if !premiumAccessManager.isPremium {
+                premiumPresentation = PaywallRouter.shared.makePresentation(
+                    feature: .voiceMaxxing,
+                    placement: .voiceAnalysis,
+                    source: "voice_recording_result",
+                    valueContext: premiumValueContext(for: session)
+                )
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    private func premiumValueContext(for session: VoiceSession) -> PremiumValueContext? {
+        let confidence = session.pitchAnalysis?.confidenceScore ?? session.metrics.confidenceScore
+        let qualityValue = confidence >= PitchAnalysisResult.authoritativeConfidenceThreshold
+            ? "Reliable sample"
+            : "Review recommended"
+
+        return PremiumValueContextFactory.contextual(
+            feature: .voiceMaxxing,
+            realSignals: [
+                PremiumValueSignal(
+                    id: "voice-recording-ready",
+                    title: "Your recording",
+                    value: "\(Int(session.durationSeconds.rounded())) seconds",
+                    detail: "Measured from the sample you just submitted.",
+                    symbol: "waveform"
+                ),
+                PremiumValueSignal(
+                    id: "voice-analysis-ready",
+                    title: "Signal quality",
+                    value: qualityValue,
+                    detail: "Based on the acoustic confidence measured in this sample.",
+                    symbol: confidence >= PitchAnalysisResult.authoritativeConfidenceThreshold
+                        ? "checkmark.seal.fill"
+                        : "exclamationmark.triangle.fill"
+                )
+            ],
+            sourceKind: .completedResult
+        )
+    }
+
+    private func lockedResultReadyView(_ session: VoiceSession) -> some View {
+        ZStack {
+            AIscendBackdrop()
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: AIscendTheme.Spacing.large) {
+                    VoiceScreenHeader(title: "Analysis ready", subtitle: recordingType.title, onBack: { dismiss() })
+
+                    VStack(spacing: AIscendTheme.Spacing.medium) {
+                        Image(systemName: "waveform.badge.checkmark")
+                            .font(.system(size: 40, weight: .semibold))
+                            .foregroundStyle(AIscendTheme.Colors.accentMint)
+                            .accessibilityHidden(true)
+
+                        Text("Your voice sample was analysed")
+                            .aiscendTextStyle(.sectionTitle)
+                            .multilineTextAlignment(.center)
+
+                        Text("\(Int(session.durationSeconds.rounded())) seconds · \(recordingType.title)")
+                            .font(.system(size: 15, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textSecondary)
+
+                        Text("Premium reveals the measured acoustic breakdown, pitch contour, comfort-first coaching, and progress context.")
+                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+
+                        Button {
+                            premiumPresentation = PaywallRouter.shared.makePresentation(
+                                feature: .voiceMaxxing,
+                                placement: .voiceAnalysis,
+                                source: "voice_analysis_ready",
+                                valueContext: premiumValueContext(for: session)
+                            )
+                        } label: {
+                            AIscendButtonLabel(title: "Unlock My Voice Analysis", leadingSymbol: "crown.fill")
+                        }
+                        .buttonStyle(AIscendButtonStyle(variant: .primary))
+                        .accessibilityIdentifier("voice-analysis-ready-unlock")
+
+                        Button { Task { await retakeResult() } } label: {
+                            AIscendButtonLabel(title: "Retake Recording", leadingSymbol: "arrow.counterclockwise")
+                        }
+                        .buttonStyle(AIscendButtonStyle(variant: .ghost))
+                    }
+                    .padding(AIscendTheme.Spacing.large)
+                    .aiscendPanel(.hero)
+
+                    Text("Your measured values stay hidden until Premium is active. Your recording privacy and retention settings still apply.")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: 620)
+                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                .padding(.vertical, AIscendTheme.Spacing.large)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .accessibilityIdentifier("voice-analysis-ready")
     }
 
     private func retainRecording(_ source: URL) throws -> URL {
@@ -481,6 +657,82 @@ struct VoiceRecordingView: View {
         if !resultIsSaved { await saveResult() }
         guard resultIsSaved else { return }
         onStartExercise?(exerciseId)
+    }
+}
+
+private struct VoiceAnalysisProcessingView: View {
+    let stage: VoiceAnalysisPreparationStage
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var symbol: String {
+        switch stage {
+        case .analysingLocally: "waveform.path.ecg"
+        case .applyingPrivacy: "lock.shield.fill"
+        case .preparingReveal: "checkmark.seal.fill"
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            AIscendBackdrop()
+            Color.black.opacity(0.36).ignoresSafeArea()
+
+            VStack(spacing: AIscendTheme.Spacing.large) {
+                ZStack {
+                    Circle()
+                        .fill(AIscendTheme.Colors.accentMint.opacity(0.12))
+                        .frame(width: 108, height: 108)
+                    Circle()
+                        .stroke(AIscendTheme.Colors.accentMint.opacity(0.28), lineWidth: 1)
+                        .frame(width: 86, height: 86)
+                    Image(systemName: symbol)
+                        .font(.system(size: 36, weight: .semibold))
+                        .foregroundStyle(AIscendTheme.Colors.accentMint)
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.pulse, options: .repeating, value: reduceMotion ? false : stage != .preparingReveal)
+                }
+                .accessibilityHidden(true)
+
+                VStack(spacing: 10) {
+                    Text(stage.title)
+                        .aiscendTextStyle(.sectionTitle)
+                        .multilineTextAlignment(.center)
+                    Text(stage.detail)
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                VStack(spacing: 12) {
+                    SwiftUI.ProgressView(value: stage.progress)
+                        .tint(AIscendTheme.Colors.accentMint)
+
+                    HStack {
+                        stepLabel("Analyse", threshold: 0.34)
+                        Spacer()
+                        stepLabel("Privacy", threshold: 0.72)
+                        Spacer()
+                        stepLabel("Ready", threshold: 1)
+                    }
+                }
+            }
+            .padding(AIscendTheme.Spacing.large)
+            .frame(maxWidth: 480)
+            .aiscendPanel(.hero)
+            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+        }
+        .ignoresSafeArea()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: stage)
+        .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier("voice-analysis-processing")
+        .accessibilityLabel(stage.title)
+        .accessibilityValue("\(Int(stage.progress * 100)) percent. \(stage.detail)")
+    }
+
+    private func stepLabel(_ title: String, threshold: Double) -> some View {
+        Text(title)
+            .font(.system(size: 12, weight: stage.progress >= threshold ? .bold : .medium, design: .rounded))
+            .foregroundStyle(stage.progress >= threshold ? AIscendTheme.Colors.accentMint : AIscendTheme.Colors.textMuted)
     }
 }
 

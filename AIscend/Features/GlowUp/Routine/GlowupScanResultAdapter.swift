@@ -11,6 +11,13 @@ func buildGlowupInputFromScanResult(scanResult: PersistedScanRecord) -> GlowupRo
 
 private struct GlowupScanResultAdapter {
     let scanResult: PersistedScanRecord
+    /// The scan's classification labels mapped to concrete actions (see ScanGlowupFindings).
+    private let findings: [ScanGlowupFinding]
+
+    init(scanResult: PersistedScanRecord) {
+        self.scanResult = scanResult
+        self.findings = ScanGlowupFindings.findings(in: scanResult.payload)
+    }
 
     func build() -> GlowupRoutineInput {
         let overallLabel = ScanJSONValue.formatted(number: scanResult.overallScore.rounded())
@@ -40,14 +47,15 @@ private struct GlowupScanResultAdapter {
 
     private func furtherRecommendations() -> GlowupRoutineSection {
         let signals = signals(
-            matching: ["harmony", "symmetry", "balance", "proportion", "ratio", "hair", "forehead", "third"],
+            for: .haircut,
+            matching: ["face_shape", "fwhr", "width_height", "facial_thirds", "symmetry", "cheekbone", "harmony"],
             fallbackLabels: ["Overall score", "Potential score"]
         )
 
         return buildHaircutSection(
             signals: signals,
             snapshotChips: chips(from: signals),
-            personalisedTips: tips(from: signals, fallback: "Anchor haircut changes to the strongest returned harmony signal, then rescan before changing direction.")
+            personalisedTips: personalisedTips(for: .haircut, signals: signals, fallback: "Anchor haircut changes to the strongest returned harmony signal, then rescan before changing direction.")
         )
     }
 
@@ -114,14 +122,15 @@ private struct GlowupScanResultAdapter {
 
     private func eyebrowRecommendations() -> GlowupRoutineSection {
         let signals = signals(
-            matching: ["brow", "eyebrow", "eye", "canthal", "orbital", "lid"],
+            for: .eyebrow,
+            matching: ["brow", "eyebrow", "eye", "canthal"],
             fallbackLabels: ["Eye score"]
         )
 
         return buildEyebrowSection(
             signals: signals,
             snapshotChips: chips(from: signals),
-            personalisedTips: tips(from: signals, fallback: "Make small brow edits and compare them against the exact eye-area signal shown here.")
+            personalisedTips: personalisedTips(for: .eyebrow, signals: signals, fallback: "Make small brow edits and compare them against the exact eye-area signal shown here.")
         )
     }
 
@@ -188,33 +197,15 @@ private struct GlowupScanResultAdapter {
 
     private func jawAreaRecommendationsSimple() -> GlowupRoutineSection {
         let signals = signals(
-            matching: ["jaw", "chin", "mandible", "lower", "gonial", "hollow", "neckline", "posture"],
+            for: .jaw,
+            matching: ["jaw_area", "jaw", "chin"],
             fallbackLabels: ["Jaw score", "Overall score"]
         )
-        let jawText = signals.map { "\($0.label) \($0.value)" }.joined(separator: " ").lowercased()
-        var personalisedTips: [String] = []
-
-        if jawText.contains("short") {
-            personalisedTips.append("If chin reads short, keep the beard neckline slightly lower to lengthen the lower third visually.")
-        } else if jawText.contains("narrow") {
-            personalisedTips.append("If jaw width reads narrow, short boxed stubble can add stronger side framing.")
-        } else if jawText.contains("round") {
-            personalisedTips.append("If chin reads round, keep beard lines straighter at the chin apex instead of rounding them.")
-        } else if jawText.contains("wide") {
-            personalisedTips.append("If chin reads wide, keep the point tidy so it does not look heavy or bulbous.")
-        }
-
-        if jawText.contains("soft") || jawText.contains("blur") {
-            personalisedTips.append("If jawline looks soft, prioritize sleep, hydration, and a consistent neckline first because those show fastest.")
-        } else if jawText.contains("hollow") {
-            personalisedTips.append("If cheeks read hollow, avoid pushing leanness too hard so the face does not look gaunt.")
-        }
-
-        personalisedTips.append(contentsOf: tips(
-            from: signals,
+        let personalisedTips = self.personalisedTips(
+            for: .jaw,
+            signals: signals,
             fallback: "Baseline: consistent neckline, posture, and matched lighting will show the fastest change in photos."
-        ))
-        personalisedTips = uniqueStrings(personalisedTips).prefixArray(3)
+        )
 
         let postureActions = [
             "Mewing cue: tongue fully on palate, lips closed, nasal breathing. Use light pressure, not force.",
@@ -274,13 +265,16 @@ private struct GlowupScanResultAdapter {
 
     private func lipRecommendations() -> GlowupRoutineSection {
         let signals = signals(
-            matching: ["lip", "mouth", "philtrum", "smile", "cupid", "fullness", "color", "colour"],
-            fallbackLabels: ["Lip context", "Overall score"]
+            for: .lip,
+            matching: ["lips", "philtrum", "cupid"],
+            fallbackLabels: ["Overall score"]
         )
-        let personalisedTips = uniqueStrings([
-            "Day: use SPF lip balm outdoors and reapply after eating or drinking.",
-            "Night: use a thicker occlusive layer and avoid lip-licking because it dries the lips out."
-        ] + tips(from: signals, fallback: "Hydrated, sealed, reflective lips look fuller fastest."))
+        let personalisedTips = uniqueStrings(
+            findingTips(for: .lip) + [
+                "Day: use SPF lip balm outdoors and reapply after eating or drinking.",
+                "Night: use a thicker occlusive layer and avoid lip-licking because it dries the lips out."
+            ]
+        )
         .prefixArray(3)
 
         let hydrationActions = [
@@ -341,14 +335,15 @@ private struct GlowupScanResultAdapter {
 
     private func sideProfileGlowUpCard() -> GlowupRoutineSection {
         let signals = signals(
-            matching: ["side", "profile", "projection", "nose", "convexity", "chin", "neckline", "ramus", "gonial"],
+            for: .side,
+            matching: ["side_profile"],
             fallbackLabels: ["Side profile score", "Potential score"]
         )
 
         return buildSideProfileSection(
             signals: signals,
             snapshotChips: chips(from: signals),
-            personalisedTips: tips(from: signals, fallback: "Keep side-profile comparisons strict: same lens height, same distance, same relaxed jaw.")
+            personalisedTips: personalisedTips(for: .side, signals: signals, fallback: "Keep side-profile comparisons strict: same lens height, same distance, same relaxed jaw.")
         )
     }
 
@@ -357,29 +352,7 @@ private struct GlowupScanResultAdapter {
         snapshotChips: [String],
         personalisedTips: [String]
     ) -> GlowupRoutineSection {
-        let sideText = signals.map { "\($0.label) \($0.value)" }.joined(separator: " ").lowercased()
-        var tailoredTips: [String] = []
-
-        if sideText.contains("short") {
-            tailoredTips.append("Posture stack: ears over shoulders plus gentle chin-tuck reps 2-3x/day.")
-        }
-        if sideText.contains("maxilla") || sideText.contains("low") || sideText.contains("convex") {
-            tailoredTips.append("Use full-tongue contact on the palate and nasal breathing cues as posture anchors.")
-        }
-        if sideText.contains("recess") || sideText.contains("retrud") {
-            tailoredTips.append("Turn 10-15 degrees and raise the camera slightly for a stronger forward read.")
-        }
-        if sideText.contains("soft") || sideText.contains("blur") {
-            tailoredTips.append("Day-before photos: hydrate well and lower evening salt to reduce puffiness.")
-        }
-        if sideText.contains("overbite") {
-            tailoredTips.append("Relax lips and keep the camera just above eye line to avoid upper-lip strain.")
-        }
-        if sideText.contains("underbite") {
-            tailoredTips.append("Avoid ultra-low angles and use soft top-front lighting.")
-        }
-
-        let resolvedTips = uniqueStrings(tailoredTips + personalisedTips + [
+        let resolvedTips = uniqueStrings(personalisedTips + [
             "Maintain clean borders: neckline tidy and consistent lighting for definition."
         ])
         .prefixArray(3)
@@ -492,10 +465,11 @@ private struct GlowupScanResultAdapter {
 
     private func generalRecommendations() -> GlowupRoutineSection {
         let signals = signals(
-            matching: ["overall", "potential", "harmony", "symmetry", "balance", "skin", "jaw", "eye", "lip"],
+            for: .general,
+            matching: ["scores", "landmark_scores", "colouring"],
             fallbackLabels: ["Overall score", "Potential score"]
         )
-        let personalisedTips = tips(from: signals, fallback: "Use the scan as a directional read, not a verdict. Adjust one variable at a time.")
+        let personalisedTips = self.personalisedTips(for: .general, signals: signals, fallback: "Use the scan as a directional read, not a verdict. Adjust one variable at a time.")
         let photoActions = [
             "Take the next comparison photo with the same lighting, distance, lens height, and expression.",
             "Save one front and one side reference so future scans are judged against consistent evidence.",
@@ -562,6 +536,33 @@ private struct GlowupScanResultAdapter {
         )
     }
 
+    /// Section signals come from the classified findings first, so chips show the
+    /// backend's real labels (e.g. "Brow tilt: negative"); raw fields are a fallback.
+    private func signals(for section: GlowupSectionKey, matching keywords: [String], fallbackLabels: [String]) -> [GlowupScanSignal] {
+        let fromFindings = findings
+            .filter { $0.section == section }
+            .map { GlowupScanSignal(id: $0.path, label: $0.feature, value: $0.value, detail: $0.insight) }
+        let deduplicatedFindings = deduplicated(fromFindings)
+        if !deduplicatedFindings.isEmpty {
+            return Array(deduplicatedFindings.prefix(4))
+        }
+        return signals(matching: keywords, fallbackLabels: fallbackLabels)
+    }
+
+    /// Actions tied to what this scan actually returned for the section.
+    private func findingTips(for section: GlowupSectionKey) -> [String] {
+        findings
+            .filter { $0.section == section && $0.kind == .improve }
+            .compactMap { finding in
+                finding.tipText.map { "\(finding.feature) (\(finding.value)): \($0)" }
+            }
+    }
+
+    private func personalisedTips(for section: GlowupSectionKey, signals: [GlowupScanSignal], fallback: String) -> [String] {
+        let tips = uniqueStrings(findingTips(for: section))
+        return tips.isEmpty ? self.tips(from: signals, fallback: fallback) : tips.prefixArray(3)
+    }
+
     private func signals(matching keywords: [String], fallbackLabels: [String]) -> [GlowupScanSignal] {
         let matched = flattenedSignals()
             .filter { signal in
@@ -584,7 +585,10 @@ private struct GlowupScanResultAdapter {
         values["scores"] = .object(scanResult.payload.scores.asObject)
 
         return flatten(values).compactMap { key, value in
-            guard let display = value.displayString?.trimmedNonEmpty else {
+            guard !Self.isExcludedSignal(key),
+                  !value.isScanPlaceholder,
+                  let display = value.displayString?.trimmedNonEmpty
+            else {
                 return nil
             }
 
@@ -599,6 +603,18 @@ private struct GlowupScanResultAdapter {
                 detail: detail?.trimmedNonEmpty
             )
         }
+    }
+
+    /// Fields that look like signals but aren't usable ones: raw ratios and RGB samples,
+    /// landmark distances, account metadata, and `chin_projection`, which the backend
+    /// currently computes as ~0 for every scan.
+    private static func isExcludedSignal(_ key: String) -> Bool {
+        let lowered = key.lowercased()
+        if lowered.hasPrefix("ratios.") || lowered.hasPrefix("colouring.samples") || lowered == "email" {
+            return true
+        }
+        let leaf = lowered.components(separatedBy: ".").last ?? lowered
+        return ["chin_projection", "jaw_width", "bigonial_width", "jaw_to_bigonial_ratio", "nose_symmetry_score"].contains(leaf)
     }
 
     private func fallbackSignals(labels: [String]) -> [GlowupScanSignal] {
@@ -712,6 +728,8 @@ private struct GlowupScanResultAdapter {
 }
 
 private struct SkincareRoutineEngine {
+    static let notAnalysed = "Not analysed"
+
     let scanResult: PersistedScanRecord
 
     func build() -> GeneratedSkincareRoutine {
@@ -770,7 +788,9 @@ private struct SkincareRoutineEngine {
             value(at: ["frontProfile", "skin", "acne_level"])
         ]
 
-        return candidates.compactMap(\.?.trimmedNonEmpty).first ?? "Clear Skin"
+        // The face scan has no acne field; only a separate skin analysis adds one.
+        // Without it, don't claim the skin is clear.
+        return candidates.compactMap(\.?.trimmedNonEmpty).first ?? Self.notAnalysed
     }
 
     private func resolvedSkinFeatures() -> [String] {
@@ -906,6 +926,14 @@ private struct SkincareRoutineEngine {
             weekly.append(activeTreatment("Minimal Exfoliation", "Low frequency", ["PHA"], "Keep exfoliation minimal while acne is severe."))
             warnings.append("Consider a dermatologist for severe, painful, scarring, or persistent acne.")
             warnings.append("Do not stack strong acne actives without clinician guidance.")
+        } else if acneLevel == Self.notAnalysed {
+            let skinScore = scanResult.payload.result.scores.skin.map { "\(Int($0.rounded()))/100" }
+            let context = skinScore.map { "Your face scan rated skin quality \($0), but it doesn't measure acne or texture." }
+                ?? "Your face scan doesn't measure acne or texture."
+            am.append(step("Hydrating serum", "Low-irritation hydration that suits any skin type. \(context)"))
+            pm.append(step("Hydrating treatment", "Keeps the barrier steady without guessing at actives."))
+            weekly.append(activeTreatment("Hydration Mask", "1x/week", ["Ceramides", "Hyaluronic Acid"], "Low-risk barrier support until a skin analysis identifies specific concerns."))
+            warnings.append("Run a skin analysis before adding retinoids or acids. This face scan only returns an overall skin score.")
         } else {
             am.append(step("Hydrating serum", "Maintains clear skin and helps prevent dullness."))
             pm.append(step("Hydrating treatment", "Keeps the barrier steady while maintaining clear skin."))

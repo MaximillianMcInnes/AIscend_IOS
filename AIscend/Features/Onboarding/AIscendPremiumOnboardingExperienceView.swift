@@ -118,7 +118,7 @@ struct OnboardingSlide: Identifiable {
         .init(
             eyebrow: "System",
             title: "See structure with a calmer frame",
-            copy: "AIScend organizes front and side analysis into a guided reveal instead of a noisy score dump.",
+            copy: "AIscend organizes front and side analysis into a guided reveal instead of a noisy score dump.",
             chips: ["Front + side input", "Structured reveal", "Private-first flow"],
             kind: .analysis
         ),
@@ -285,7 +285,7 @@ struct AIscendPremiumOnboardingExperienceView: View {
             scroller {
                 PremiumStageSection(
                     eyebrow: "Discover",
-                    title: "AIScend turns facial analysis into a guided premium flow",
+                    title: "AIscend turns facial analysis into a guided premium flow",
                     subtitle: "We show the system first, then the proof, then the setup. No clutter."
                 ) {
                     PremiumCarouselDeck(slides: slides)
@@ -296,7 +296,7 @@ struct AIscendPremiumOnboardingExperienceView: View {
                 PremiumStageSection(
                     eyebrow: "Step 1",
                     title: "Start with a system that reduces guesswork",
-                    subtitle: "AIScend turns raw capture data into a guided, easier-to-read breakdown from the beginning."
+                    subtitle: "AIscend turns raw capture data into a guided, easier-to-read breakdown from the beginning."
                 ) {
                     PremiumProjectionCard()
                     PremiumOnboardingNoteCard(
@@ -334,7 +334,7 @@ struct AIscendPremiumOnboardingExperienceView: View {
                 PremiumStageSection(
                     eyebrow: "Outcomes",
                     title: "Looks leak into real-world outcomes",
-                    subtitle: "AIScend frames this as leverage: stronger presentation can affect social, romantic, and professional reads."
+                    subtitle: "AIscend frames this as leverage: stronger presentation can affect social, romantic, and professional reads."
                 ) {
                     PremiumImpactBars(metrics: impactMetrics)
                     PremiumOnboardingNoteCard(
@@ -367,7 +367,7 @@ struct AIscendPremiumOnboardingExperienceView: View {
             scroller {
                 PremiumStageSection(
                     eyebrow: "Priorities",
-                    title: "Choose the levers you want AIScend to prioritize",
+                    title: "Choose the levers you want AIscend to prioritize",
                     subtitle: "Multiple selections are allowed. This tunes the first strategy around what you care about most."
                 ) {
                     PremiumGoalsGrid(model: model)
@@ -412,7 +412,7 @@ struct AIscendPremiumOnboardingExperienceView: View {
             }
             return notificationState == .idle ? "Enable Quiet Reminders" : "Continue Setup"
         case .name:
-            return isAuthenticated ? "Enter AIScend" : "Continue to Sign In"
+            return isAuthenticated ? "Enter AIscend" : "Continue to Sign In"
         case .goals:
             return "Continue Setup"
         case .carousel:

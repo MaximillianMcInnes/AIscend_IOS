@@ -10,7 +10,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         FirebaseBootstrapper.configure()
-        AIScendPaywallAnalytics.track("app_launch")
+        PostHogBootstrapper.configure()
+        // HealthKit background delivery relaunches the app; observers must exist before
+        // launch finishes for those wake-ups to reach them.
+        MainActor.assumeIsolated {
+            HealthDataManager.shared.startBackgroundObservers()
+        }
 
         return true
     }

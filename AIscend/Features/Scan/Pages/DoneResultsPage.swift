@@ -4,18 +4,57 @@
 //
 
 import SwiftUI
+import UserNotifications
 #if canImport(UIKit)
 import UIKit
 #endif
 
+/// One-tap "remind me to rescan" from the scan completion flow.
+enum ScanRescanReminder {
+    static let identifier = "aiscend.notifications.rescan.reminder"
+    private static let scheduledKey = "aiscend.rescanReminder.scheduledFor"
+
+    static var scheduledDate: Date? {
+        let interval = UserDefaults.standard.double(forKey: scheduledKey)
+        guard interval > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: interval)
+        return date > .now ? date : nil
+    }
+
+    static func schedule(inDays days: Int = 7) async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        if settings.authorizationStatus == .notDetermined {
+            let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+            guard granted else { return false }
+        } else if settings.authorizationStatus == .denied {
+            return false
+        }
+
+        let content = UNMutableNotificationContent()
+        content.title = "Time for your rescan"
+        content.body = "It’s been a week. Take a fresh scan and see what changed."
+        content.sound = .default
+        content.userInfo = ["deep_link": "aiscend://scan"]
+        let seconds = TimeInterval(days * 24 * 60 * 60)
+        let request = UNNotificationRequest(
+            identifier: identifier,
+            content: content,
+            trigger: UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false)
+        )
+        do {
+            try await center.add(request)
+            UserDefaults.standard.set(Date.now.addingTimeInterval(seconds).timeIntervalSince1970, forKey: scheduledKey)
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+
 struct DoneResultsPage: View {
-    let pageIndex: Int
-    let totalPages: Int
-    let title: String
-    let subtitle: String
+    let result: PersistedScanRecord?
     let isPremium: Bool
-    let cards: [ResultsCompletionCardModel]
-    let primaryTitle: String
     let allowsPostResultActions: Bool
     let onPrimary: () -> Void
     let onOpenResults: () -> Void
@@ -27,266 +66,492 @@ struct DoneResultsPage: View {
     let badgeCount: Int
     let onShare: () -> Void
     let onReturnHome: () -> Void
-    let showsBackToOverviewAction: Bool
+    var onUpgrade: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
-    @State private var completionStepIndex = 0
+    @State private var appeared = false
+    @State private var rescanReminderDate: Date? = ScanRescanReminder.scheduledDate
+    @State private var rescanReminderFailed = false
 
-    private var slides: [ScanCompletionSlide] {
-        [
-            ScanCompletionSlide(
-                id: "saved",
-                symbol: "checkmark.circle.fill",
-                title: "Scan complete.",
-                body: "Your results are saved securely to your account.",
-                hint: "Tap below to continue.",
-                primaryLabel: "Continue"
-            ),
-            ScanCompletionSlide(
-                id: "anytime",
-                symbol: "chart.bar.xaxis",
-                title: isPremium ? "Your results are always here." : "Your preview is always here.",
-                body: isPremium
-                    ? "You can come back and view your breakdown whenever you want."
-                    : "You can revisit the overall score, harmony read, and descriptive eye-area preview.",
-                hint: "Tap below to continue.",
-                primaryLabel: "Next",
-                secondary: isPremium && showsBackToOverviewAction ? ScanCompletionSecondaryAction(
-                    label: "Open results",
-                    symbol: "chart.bar.xaxis",
-                    action: onOpenResults
-                ) : nil
-            ),
-            ScanCompletionSlide(
-                id: "chat",
-                symbol: "message.fill",
-                title: isPremium ? "Ask the AI about any feature." : "Ask the AI about your preview.",
-                body: isPremium
-                    ? "Get personalised explanations and advice based on your scan."
-                    : "Premium unlocks scan-wide AI insights, recommendations, and deeper feature explanations.",
-                hint: "Tap below to continue.",
-                primaryLabel: "Next",
-                secondary: isPremium ? ScanCompletionSecondaryAction(
-                    label: "Open chatbot",
-                    symbol: "message.fill",
-                    action: onOpenChat
-                ) : nil
-            ),
-            ScanCompletionSlide(
-                id: "glowup",
-                symbol: "sparkles",
-                title: isPremium ? "Let's go to your Glow-Up plan." : "Unlock Your Full Facial Analysis",
-                body: isPremium
-                    ? "Your routine and next steps are ready."
-                    : "Access advanced AI-powered breakdowns, facial presentation metrics, and personalised improvement insights.",
-                hint: "You can revisit results anytime.",
-                primaryLabel: isPremium ? "Go to Glow-Up" : "Unlock with Premium"
-            )
-        ]
-    }
-
-    private var slide: ScanCompletionSlide {
-        slides[min(max(completionStepIndex, 0), max(slides.count - 1, 0))]
-    }
-
-    private var isLastSlide: Bool {
-        completionStepIndex == slides.count - 1
-    }
+    /// Mirrors the overview page: free scans keep these feature scores behind Premium.
+    private static let premiumLockedFeatures: Set<String> = ["Jaw", "Side profile", "Skin"]
 
     var body: some View {
         GeometryReader { geometry in
-            VStack(spacing: 0) {
-                Spacer(minLength: geometry.safeAreaInsets.top + AIscendTheme.Spacing.large)
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: AIscendTheme.Spacing.large) {
+                    header
+                        .doneEntrance(appeared, index: 0, reduceMotion: reduceMotion)
 
-                slideContent
-                    .frame(maxWidth: 420)
-                    .frame(maxWidth: .infinity)
+                    if let score = overallScore {
+                        summaryCard(score: score)
+                            .doneEntrance(appeared, index: 1, reduceMotion: reduceMotion)
+                    }
 
-                Spacer(minLength: AIscendTheme.Spacing.large)
+                    if !isPremium, allowsPostResultActions {
+                        premiumUnlockCard
+                            .doneEntrance(appeared, index: 2, reduceMotion: reduceMotion)
+                    }
 
-                bottomActions
-                    .padding(.bottom, geometry.safeAreaInsets.bottom + AIscendTheme.Spacing.medium)
+                    if allowsPostResultActions {
+                        nextStepsSection
+                            .doneEntrance(appeared, index: 3, reduceMotion: reduceMotion)
+                    }
+
+                    footerActions
+                        .doneEntrance(appeared, index: 4, reduceMotion: reduceMotion)
+                }
+                .frame(maxWidth: 480)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                .padding(.top, geometry.safeAreaInsets.top + 56)
+                .padding(.bottom, geometry.safeAreaInsets.bottom + AIscendTheme.Spacing.large)
             }
-            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topTrailing) {
+                Button(action: onReturnHome) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .frame(width: 38, height: 38)
+                        .background(Color.white.opacity(0.10), in: Circle())
+                        .overlay(Circle().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+                .padding(.top, geometry.safeAreaInsets.top + AIscendTheme.Spacing.small)
+                .padding(.trailing, AIscendTheme.Spacing.screenInset)
+            }
         }
         .onAppear {
+            guard !appeared else { return }
             notify(.success)
-        }
-        .onChange(of: completionStepIndex) { _, _ in
-            if isLastSlide {
-                notify(.success)
-            } else {
-                impact(style: .light)
+            withAnimation(ResultsMotion.animation(ResultsMotion.gentleSpring, reduceMotion: reduceMotion)) {
+                appeared = true
             }
         }
     }
 
-    private var slideContent: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                RadialGradient(
-                    colors: [
-                        AIscendTheme.Colors.accentPrimary.opacity(0.18),
-                        Color(hex: "E858FF").opacity(0.07),
-                        .clear
-                    ],
-                    center: .center,
-                    startRadius: 12,
-                    endRadius: 142
-                )
-                .frame(width: 284, height: 284)
-                .accessibilityHidden(true)
+    // MARK: Header
 
-                VStack(spacing: AIscendTheme.Spacing.medium) {
-                    if slide.id == "saved" {
-                        ResultsSuccessMark()
-                            .padding(.bottom, AIscendTheme.Spacing.small)
-                    } else {
-                        Image(systemName: slide.symbol)
-                            .font(.system(size: 46, weight: .semibold))
-                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                            .padding(.bottom, AIscendTheme.Spacing.small)
-                    }
+    private var header: some View {
+        VStack(spacing: AIscendTheme.Spacing.medium) {
+            ResultsSuccessMark()
 
-                    Text(slide.title)
-                        .font(.system(size: 28, weight: .black, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 6) {
+                Text("Scan complete")
+                    .font(.system(size: 30, weight: .black, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
-                    Text(slide.body)
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                        .multilineTextAlignment(.center)
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: 320)
+                Text(savedLine)
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
 
-                    if let hint = slide.hint {
-                        Text(hint)
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted.opacity(0.84))
-                            .padding(.top, 2)
-                    }
+    private var savedLine: String {
+        let date = (result?.savedAt ?? .now).formatted(.dateTime.month(.abbreviated).day())
+        return "Saved to your account · \(date)"
+    }
 
-                    DoneResultsProgressStrip(
-                        total: slides.count,
-                        currentIndex: completionStepIndex
-                    )
-                    .padding(.top, AIscendTheme.Spacing.small)
+    // MARK: Summary
 
-                    if let secondary = slide.secondary, allowsPostResultActions {
-                        Button {
-                            impact(style: .soft)
-                            secondary.action()
-                        } label: {
-                            HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                                Image(systemName: secondary.symbol)
-                                    .font(.system(size: 14, weight: .semibold))
+    private func summaryCard(score: Double) -> some View {
+        ResultsAuroraPanel(intensity: .hero, cornerRadius: 28) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
+                HStack(spacing: AIscendTheme.Spacing.mediumLarge) {
+                    AnimatedMetricRing(score: score, diameter: 104, lineWidth: 10)
 
-                                Text(secondary.label)
-                                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                            }
-                            .padding(.horizontal, AIscendTheme.Spacing.medium)
-                            .padding(.vertical, 10)
-                            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.055)))
-                            .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("OVERALL")
+                            .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
+
+                        Text(result?.tierTitle ?? "Your read")
+                            .font(.system(size: 22, weight: .heavy, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+
+                        if let potentialLine {
+                            Label(potentialLine, systemImage: "arrow.up.right")
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundStyle(AIscendTheme.Colors.accentMint)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         }
-                        .buttonStyle(.plain)
-                        .padding(.top, AIscendTheme.Spacing.small)
                     }
 
-                    if isLastSlide && !isPremium {
-                        PremiumGateView(
-                            onUnlock: onPrimary,
-                            onStartTrial: onPrimary
-                        )
-                        .padding(.top, AIscendTheme.Spacing.medium)
+                    Spacer(minLength: 0)
+                }
+
+                if !highlights.isEmpty {
+                    HStack(spacing: AIscendTheme.Spacing.small) {
+                        ForEach(highlights) { highlight in
+                            if highlight.isLocked {
+                                Button {
+                                    impact(.soft)
+                                    onUpgrade()
+                                } label: {
+                                    highlightChip(highlight)
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                highlightChip(highlight)
+                            }
+                        }
                     }
                 }
-                .id(slide.id)
-                .transition(
-                    reduceMotion || voiceOverEnabled
-                    ? .opacity
-                    : .asymmetric(
-                        insertion: .modifier(
-                            active: CompletionSlideTransitionModifier(offset: 14, opacity: 0),
-                            identity: CompletionSlideTransitionModifier(offset: 0, opacity: 1)
-                        ),
-                        removal: .modifier(
-                            active: CompletionSlideTransitionModifier(offset: -10, opacity: 0),
-                            identity: CompletionSlideTransitionModifier(offset: 0, opacity: 1)
-                        )
-                    )
-                )
             }
         }
     }
 
-    private var bottomActions: some View {
-        VStack(spacing: AIscendTheme.Spacing.small) {
-            Button(action: handlePrimary) {
+    private func highlightChip(_ highlight: DoneHighlight) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(highlight.label.uppercased())
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .tracking(0.8)
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+
+            HStack(spacing: 6) {
+                Image(systemName: highlight.symbol)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(highlight.tint)
+
+                Text(highlight.value)
+                    .font(.system(size: 15, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color.white.opacity(0.06))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    // MARK: Premium
+
+    private var lockedScoreCount: Int {
+        guard let scores = result?.payload.result.scores else { return 0 }
+        return [scores.jaw, scores.sideProfile, scores.skin].compactMap { $0 }.count
+    }
+
+    private var premiumUnlockCard: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack(spacing: 8) {
+                Image(systemName: "crown.fill")
+                    .font(.system(size: 13, weight: .bold))
+                Text("PREMIUM")
+                    .font(.system(size: 11, weight: .heavy, design: .rounded))
+                    .tracking(1)
+            }
+            .foregroundStyle(Color(hex: "FFD66B"))
+
+            Text(premiumHeadline)
+                .font(.system(size: 22, weight: .heavy, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            VStack(alignment: .leading, spacing: 8) {
+                premiumBenefit(lockedScoreCount > 0
+                    ? "Your \(lockedScoreCount) locked feature scores"
+                    : "Every feature score, explained")
+                premiumBenefit("Why each score landed where it did")
+                premiumBenefit("A routine built from this exact scan")
+                premiumBenefit("Unlimited AI coach + rescans to track change")
+            }
+
+            Button {
+                impact(.medium)
+                onUpgrade()
+            } label: {
+                HStack(spacing: 8) {
+                    Text("Unlock my full results")
+                        .font(.system(size: 17, weight: .heavy, design: .rounded))
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 15, weight: .bold))
+                }
+                .foregroundStyle(Color(hex: "2A0E5C"))
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .background(Capsule(style: .continuous).fill(Color.white))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("done-unlock-premium")
+        }
+        .padding(AIscendTheme.Spacing.mediumLarge)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color(hex: "7C3AED"), Color(hex: "4C1D95"), Color(hex: "1E1238")],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.45), radius: 24, x: 0, y: 12)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+        )
+    }
+
+    private var premiumHeadline: String {
+        if let overall = overallScore,
+           let potential = result?.potentialScoreValue,
+           potential.isFinite {
+            let gain = Int(min(max(potential, 0), 100).rounded()) - Int(overall.rounded())
+            if gain > 0 {
+                return "See exactly how to gain your +\(gain) points."
+            }
+        }
+        return "You've only seen part of your scan."
+    }
+
+    private func premiumBenefit(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentMint)
+            Text(text)
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(Color.white.opacity(0.9))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: Next steps
+
+    private var nextStepsSection: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            Text("WHAT'S NEXT")
+                .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
+                .padding(.leading, 4)
+
+            // Cendi leans in beside the next step. Same words whatever the score.
+            HStack(spacing: 10) {
+                CendiView(size: 40, state: .curious, isInteractive: false)
+                Text("Your plan turns these results into a few small steps a day.")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.leading, 2)
+            .accessibilityElement(children: .combine)
+
+            Button {
+                impact(.medium)
+                onPrimary()
+            } label: {
                 AIscendButtonLabel(
-                    title: slide.primaryLabel,
-                    trailingSymbol: isLastSlide && !isPremium ? "lock.fill" : "arrow.right"
+                    title: isPremium ? "Build my Glow-Up plan" : "See my Glow-Up plan",
+                    trailingSymbol: "arrow.right"
                 )
             }
             .buttonStyle(AIscendButtonStyle(variant: .primary))
-            .resultsCardEntrance(index: 0, verticalOffset: 8)
 
-            if isLastSlide {
-                if allowsPostResultActions {
-                    Button {
-                        impact(style: .soft)
-                        onShare()
-                    } label: {
-                        AIscendButtonLabel(title: "Share result card", leadingSymbol: "square.and.arrow.up")
-                    }
-                    .buttonStyle(AIscendButtonStyle(variant: .secondary))
-                    .resultsCardEntrance(index: 1, verticalOffset: 8)
+            LazyVGrid(
+                columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
+                spacing: 10
+            ) {
+                actionTile(title: "Ask the AI", detail: "About any score", symbol: "sparkles", action: onOpenChat)
+                actionTile(title: "Share", detail: "Your result card", symbol: "square.and.arrow.up", action: onShare)
+                actionTile(
+                    title: checkedInToday ? "Checked in" : "Check in",
+                    detail: streakDays > 0 ? "\(streakDays)-day streak" : "Start a streak",
+                    symbol: checkedInToday ? "checkmark.circle.fill" : "flame.fill",
+                    action: onOpenCheckIn
+                )
+                actionTile(title: "Review", detail: "Every result page", symbol: "chart.bar.xaxis", action: onOpenResults)
+            }
+
+            rescanReminderRow
+        }
+    }
+
+    private func actionTile(title: String, detail: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button {
+            impact(.soft)
+            action()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(AIscendTheme.Colors.accentGlow.opacity(0.14)))
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 14, weight: .heavy, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+
+                    Text(detail)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
 
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 60)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.09), lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var rescanReminderRow: some View {
+        Button {
+            impact(.soft)
+            Task {
+                if await ScanRescanReminder.schedule() {
+                    rescanReminderDate = ScanRescanReminder.scheduledDate
+                    rescanReminderFailed = false
+                    notify(.success)
+                } else {
+                    rescanReminderFailed = true
+                    notify(.warning)
+                }
+            }
+        } label: {
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                Image(systemName: rescanReminderDate == nil ? "bell.badge.fill" : "checkmark.circle.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(rescanReminderDate == nil ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.success)
+
+                Text(rescanReminderText)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, AIscendTheme.Spacing.medium)
+            .padding(.vertical, 14)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(AIscendTheme.Colors.accentPrimary.opacity(0.14)))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AIscendTheme.Colors.accentGlow.opacity(0.26), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .disabled(rescanReminderDate != nil)
+    }
+
+    private var rescanReminderText: String {
+        if let date = rescanReminderDate {
+            return "Rescan reminder set for \(date.formatted(.dateTime.weekday(.wide).day().month()))"
+        }
+        if rescanReminderFailed {
+            return "Turn on notifications in Settings to get your rescan reminder"
+        }
+        return "Remind me to rescan in 7 days"
+    }
+
+    // MARK: Footer
+
+    private var footerActions: some View {
+        VStack(spacing: AIscendTheme.Spacing.small) {
+            if !allowsPostResultActions {
                 Button(action: onReturnHome) {
-                    AIscendButtonLabel(title: isPremium ? "Back to Dashboard" : "Maybe Later", leadingSymbol: "xmark")
+                    AIscendButtonLabel(title: "Back to Dashboard", trailingSymbol: "arrow.right")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .primary))
+            } else {
+                Button(action: onReturnHome) {
+                    AIscendButtonLabel(title: "Back to Dashboard")
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .ghost))
-                .resultsCardEntrance(index: 2, verticalOffset: 8)
+            }
+
+            if allowsPostResultActions, badgeCount > 0 {
+                Button(action: onOpenStreakHub) {
+                    Label("\(badgeCount) \(badgeCount == 1 ? "badge" : "badges") earned", systemImage: "rosette")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                }
+                .buttonStyle(.plain)
             }
         }
     }
 
-    private func handlePrimary() {
-        impact(style: isLastSlide ? .medium : .soft)
+    // MARK: Data
 
-        guard allowsPostResultActions else {
-            onReturnHome()
-            return
-        }
-
-        guard !isLastSlide else {
-            onPrimary()
-            return
-        }
-
-        setCompletionStep(completionStepIndex + 1)
+    private var overallScore: Double? {
+        result?.overallScoreValue.map { min(max($0, 0), 100) }
     }
 
-    private func setCompletionStep(_ index: Int) {
-        let nextIndex = min(max(index, 0), slides.count - 1)
-        guard nextIndex != completionStepIndex else {
-            return
-        }
-
-        if reduceMotion || voiceOverEnabled {
-            completionStepIndex = nextIndex
-        } else {
-            withAnimation(ResultsMotion.standardSpring) {
-                completionStepIndex = nextIndex
-            }
-        }
+    private var potentialLine: String? {
+        guard let overall = overallScore,
+              let potential = result?.potentialScoreValue,
+              potential.isFinite
+        else { return nil }
+        let rounded = Int(min(max(potential, 0), 100).rounded())
+        let gain = rounded - Int(overall.rounded())
+        return gain > 0 ? "Potential \(rounded) · +\(gain) to unlock" : "Potential \(rounded)"
     }
 
-    private func impact(style: UIImpactFeedbackGenerator.FeedbackStyle) {
+    private var highlights: [DoneHighlight] {
+        guard let scores = result?.payload.result.scores else { return [] }
+        let all: [(String, Double?)] = [
+            ("Eyes", scores.eyes),
+            ("Jaw", scores.jaw),
+            ("Side profile", scores.sideProfile),
+            ("Skin", scores.skin)
+        ]
+        let visible = all.compactMap { name, value -> (String, Double)? in
+            guard let value, value.isFinite else { return nil }
+            guard isPremium || !Self.premiumLockedFeatures.contains(name) else { return nil }
+            return (name, value)
+        }
+        let hasLockedScores = !isPremium && all.contains { name, value in
+            value != nil && Self.premiumLockedFeatures.contains(name)
+        }
+
+        var items: [DoneHighlight] = []
+        if let strongest = visible.max(by: { $0.1 < $1.1 }) {
+            items.append(DoneHighlight(
+                label: "Strongest",
+                value: "\(strongest.0) \(Int(strongest.1.rounded()))",
+                symbol: "star.fill",
+                tint: AIscendTheme.Colors.accentMint
+            ))
+        }
+        if hasLockedScores {
+            items.append(DoneHighlight(
+                label: "Focus first",
+                value: "Unlock",
+                symbol: "lock.fill",
+                tint: AIscendTheme.Colors.accentGlow,
+                isLocked: true
+            ))
+        } else if visible.count > 1, let weakest = visible.min(by: { $0.1 < $1.1 }) {
+            items.append(DoneHighlight(
+                label: "Focus first",
+                value: "\(weakest.0) \(Int(weakest.1.rounded()))",
+                symbol: "scope",
+                tint: AIscendTheme.Colors.accentGlow
+            ))
+        }
+        return items
+    }
+
+    private func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle) {
         #if canImport(UIKit)
         UIImpactFeedbackGenerator(style: style).impactOccurred()
         #endif
@@ -299,58 +564,26 @@ struct DoneResultsPage: View {
     }
 }
 
-private struct ScanCompletionSlide: Identifiable {
-    let id: String
-    let symbol: String
-    let title: String
-    let body: String
-    let hint: String?
-    let primaryLabel: String
-    var secondary: ScanCompletionSecondaryAction?
-}
-
-private struct ScanCompletionSecondaryAction {
+private struct DoneHighlight: Identifiable {
     let label: String
+    let value: String
     let symbol: String
-    let action: () -> Void
+    let tint: Color
+    var isLocked = false
+
+    var id: String { label }
 }
 
-private struct DoneResultsProgressStrip: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    let total: Int
-    let currentIndex: Int
-
-    var body: some View {
-        HStack(spacing: 7) {
-            ForEach(0..<max(total, 1), id: \.self) { index in
-                Capsule(style: .continuous)
-                    .fill(index <= currentIndex ? AIscendTheme.Colors.accentGlow : Color.white.opacity(0.14))
-                    .frame(width: index == currentIndex ? 22 : 7, height: 7)
-                    .shadow(
-                        color: index == currentIndex ? AIscendTheme.Colors.accentGlow.opacity(0.35) : .clear,
-                        radius: 8,
-                        x: 0,
-                        y: 0
-                    )
-            }
-        }
-        .animation(
-            ResultsMotion.animation(ResultsMotion.standardSpring, reduceMotion: reduceMotion),
-            value: currentIndex
-        )
-        .accessibilityLabel("Completion step \(currentIndex + 1) of \(max(total, 1))")
-    }
-}
-
-private struct CompletionSlideTransitionModifier: ViewModifier {
-    let offset: CGFloat
-    let opacity: Double
-
-    func body(content: Content) -> some View {
-        content
-            .offset(x: offset)
-            .opacity(opacity)
+private extension View {
+    func doneEntrance(_ appeared: Bool, index: Int, reduceMotion: Bool) -> some View {
+        self
+            .opacity(appeared ? 1 : 0)
+            .offset(y: appeared || reduceMotion ? 0 : 14)
+            .animation(
+                ResultsMotion.animation(ResultsMotion.gentleSpring, reduceMotion: reduceMotion)
+                    .delay(reduceMotion ? 0 : Double(index) * 0.07),
+                value: appeared
+            )
     }
 }
 

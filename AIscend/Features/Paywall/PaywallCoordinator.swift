@@ -16,6 +16,23 @@ enum PaywallVariant: String, Identifiable, Hashable, Sendable {
 
     var id: String { rawValue }
 
+    var premiumFeature: AIScendPremiumFeature {
+        switch self {
+        case .lockedInsight, .deepReport: .lockedScanDiagnostics
+        case .rewardLoop: .scanTransformation
+        case .glowUpGate: .glowUpRoutine
+        }
+    }
+
+    var analyticsSource: String {
+        switch self {
+        case .lockedInsight: "scan_locked_insight"
+        case .rewardLoop: "scan_premium_push"
+        case .glowUpGate: "scan_glow_up_gate"
+        case .deepReport: "scan_deep_report"
+        }
+    }
+
     var badgeTitle: String {
         switch self {
         case .lockedInsight:
@@ -111,26 +128,9 @@ enum PaywallVariant: String, Identifiable, Hashable, Sendable {
     }
 }
 
-struct PaywallPresentation: Identifiable, Hashable, Sendable {
-    let id = UUID()
-    let variant: PaywallVariant
-    let isDismissable: Bool
-    let baseplate: AIScendPremiumPaywallBaseplate
-
-    init(
-        variant: PaywallVariant,
-        isDismissable: Bool,
-        baseplate: AIScendPremiumPaywallBaseplate = .random()
-    ) {
-        self.variant = variant
-        self.isDismissable = isDismissable
-        self.baseplate = baseplate
-    }
-}
-
 @MainActor
 final class PaywallCoordinator: ObservableObject {
-    @Published var activePresentation: PaywallPresentation?
+    @Published var activePresentation: AIScendPremiumPaywallPresentation?
 
     private var shownKeys = Set<String>()
 
@@ -138,8 +138,10 @@ final class PaywallCoordinator: ObservableObject {
         _ variant: PaywallVariant,
         dismissable: Bool = true,
         sourceKey: String? = nil,
-        force: Bool = false
+        force: Bool = false,
+        valueContext: PremiumValueContext? = nil
     ) {
+        _ = dismissable
         if let sourceKey, shownKeys.contains(sourceKey), !force {
             return
         }
@@ -148,7 +150,13 @@ final class PaywallCoordinator: ObservableObject {
             shownKeys.insert(sourceKey)
         }
 
-        activePresentation = PaywallPresentation(variant: variant, isDismissable: dismissable)
+        activePresentation = PaywallRouter.shared.makePresentation(
+            feature: variant.premiumFeature,
+            placement: variant.premiumFeature.canonicalPaywallPlacement,
+            source: variant.analyticsSource,
+            contextKey: sourceKey,
+            valueContext: valueContext
+        )
     }
 
     func dismiss() {

@@ -8,6 +8,7 @@ import Foundation
 enum SkinScoreDirection: String, Codable, Hashable, Sendable {
     case lowerIsBetter
     case higherIsBetter
+    case balancedAtFive
 }
 
 enum SkinMetricDisplayFormat: String, Codable, Hashable, Sendable {
@@ -15,17 +16,51 @@ enum SkinMetricDisplayFormat: String, Codable, Hashable, Sendable {
     case percentage
 }
 
+enum SkinMetricGroup: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case balance
+    case texture
+    case pigmentation
+    case ageRelated
+    case sensitiveAppearance
+    case eyeArea
+    case additional
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .balance: "Skin balance"
+        case .texture: "Texture"
+        case .pigmentation: "Pigmentation"
+        case .ageRelated: "Age-related appearance"
+        case .sensitiveAppearance: "Sensitive appearance"
+        case .eyeArea: "Eye area"
+        case .additional: "Additional signals"
+        }
+    }
+}
+
 enum SkinMetricType: Hashable, Identifiable, Sendable {
     case acne
     case darkCircles
     case redness
     case texture
+    case crowFeet
+    case foreheadLines
+    case hydration
+    case hyperpigmentation
+    case nasolabialFolds
     case sunSpots
     case pigmentation
+    case unevenPigmentation
     case wrinkles
     case pores
     case oiliness
     case dryness
+    case rosaceaLikeRedness
+    case eczemaLikeIrritation
+    case milia
+    case underEye
     case unknown(String)
 
     var id: String { backendKey }
@@ -33,15 +68,25 @@ enum SkinMetricType: Hashable, Identifiable, Sendable {
     init(backendKey: String) {
         switch backendKey.canonicalSkinKey {
         case "acne", "acnescore", "blemishes", "blemishscore": self = .acne
-        case "darkcircles", "darkcirclesscore", "eyearea", "eyeareascore", "eyebags": self = .darkCircles
+        case "darkcircles", "darkcirclesscore", "eyebags": self = .darkCircles
         case "redness", "rednessscore", "faceredness", "erythema": self = .redness
         case "texture", "texturescore", "skintexture", "smoothness": self = .texture
+        case "crowsfeet", "crowsfeetscore": self = .crowFeet
+        case "foreheadlines", "foreheadlinesscore": self = .foreheadLines
+        case "hydration", "hydrationscore", "moisture": self = .hydration
+        case "hyperpigmentation", "hyperpigmentationscore": self = .hyperpigmentation
+        case "nasolabialfolds", "nasolabialfoldsscore": self = .nasolabialFolds
         case "sunspots", "sunspot", "sunspotsscore": self = .sunSpots
-        case "pigmentation", "pigmentationscore", "darkspots", "hyperpigmentation", "tone", "tonescore": self = .pigmentation
+        case "pigmentation", "pigmentationscore", "darkspots", "tone", "tonescore": self = .pigmentation
+        case "unevenpigmentation", "unevenpigmentationscore": self = .unevenPigmentation
         case "wrinkles", "wrinklesscore", "finelines": self = .wrinkles
-        case "pores", "pore", "poresscore", "porescore", "largepores": self = .pores
+        case "pores", "pore", "poresscore", "porescore", "largepores", "visiblepores": self = .pores
         case "oiliness", "oilinessscore", "oilyskin", "sebum", "shine": self = .oiliness
-        case "dryness", "drynessscore", "dryskin", "hydration", "hydrationscore", "moisture": self = .dryness
+        case "dryness", "drynessscore", "dryskin": self = .dryness
+        case "rosacealikeredness", "rosacearedness": self = .rosaceaLikeRedness
+        case "eczemalikeirritation", "eczemairritation": self = .eczemaLikeIrritation
+        case "milia", "miliascore": self = .milia
+        case "undereye", "undereyes", "eyearea", "eyeareascore": self = .underEye
         default: self = .unknown(backendKey.trimmingCharacters(in: .whitespacesAndNewlines))
         }
     }
@@ -52,12 +97,22 @@ enum SkinMetricType: Hashable, Identifiable, Sendable {
         case .darkCircles: "dark_circles"
         case .redness: "redness"
         case .texture: "texture"
+        case .crowFeet: "crows_feet"
+        case .foreheadLines: "forehead_lines"
+        case .hydration: "hydration"
+        case .hyperpigmentation: "hyperpigmentation"
+        case .nasolabialFolds: "nasolabial_folds"
         case .sunSpots: "sun_spots"
         case .pigmentation: "pigmentation"
+        case .unevenPigmentation: "uneven_pigmentation"
         case .wrinkles: "wrinkles"
         case .pores: "pores"
         case .oiliness: "oiliness"
         case .dryness: "dryness"
+        case .rosaceaLikeRedness: "rosacea_like_redness"
+        case .eczemaLikeIrritation: "eczema_like_irritation"
+        case .milia: "milia"
+        case .underEye: "under_eye"
         case .unknown(let key): key.isEmpty ? "unknown" : key
         }
     }
@@ -124,6 +179,7 @@ struct SkinMetricConfiguration: Hashable, Sendable {
     let symbol: String
     let explanationFallback: String
     let recommendationFallback: String
+    let scaleExplanation: String
     let scoreDirection: SkinScoreDirection
     let displayFormat: SkinMetricDisplayFormat
     let contributesToOverallScore: Bool
@@ -136,32 +192,53 @@ enum SkinMetricCatalog {
     static func configuration(for type: SkinMetricType) -> SkinMetricConfiguration {
         switch type {
         case .acne:
-            config(type, "Acne", "circle.grid.2x2.fill", "Visible acne activity in the analyzed image.", "Keep the routine gentle and use acne-targeted products consistently.", 0, [.leftCheek, .rightCheek, .chin, .forehead])
+            config(type, "Blemishes", "circle.grid.2x2.fill", "Visible blemish activity in the analyzed image.", "", 0, [.leftCheek, .rightCheek, .chin, .forehead])
         case .darkCircles:
-            config(type, "Dark circles", "eye.fill", "Visible darkness in the under-eye area.", "Support sleep consistency and use gentle, hydrating eye-area care.", 1, [.underEyes, .leftUnderEye, .rightUnderEye])
+            config(type, "Dark circles", "eye.fill", "Visible darkness in the under-eye area.", "", 1, [.underEyes, .leftUnderEye, .rightUnderEye])
         case .redness:
-            config(type, "Redness", "thermometer.medium", "Visible redness across analyzed skin regions.", "Prioritize barrier support and reduce irritating actives when sensitivity appears.", 2, [.leftCheek, .rightCheek, .nose])
+            config(type, "Redness", "thermometer.medium", "Visible redness across analyzed skin regions.", "", 2, [.leftCheek, .rightCheek, .nose])
         case .texture:
-            config(type, "Texture", "waveform.path.ecg", "Visible surface texture in the analyzed image.", "Use conservative exfoliation and protect the skin barrier.", 3, [.forehead, .leftCheek, .rightCheek, .chin])
+            config(type, "Texture", "waveform.path.ecg", "Visible surface texture in the analyzed image.", "", 3, [.forehead, .leftCheek, .rightCheek, .chin])
+        case .crowFeet:
+            config(type, "Crow's feet", "eye.trianglebadge.exclamationmark", "Visible fine lines around the outer eye area.", "", 6, [.underEyes, .leftUnderEye, .rightUnderEye])
+        case .foreheadLines:
+            config(type, "Forehead lines", "line.3.horizontal", "Visible horizontal lines across the forehead.", "", 7, [.forehead])
+        case .hydration:
+            config(type, "Hydration", "drop.fill", "Estimated visible hydration from this photograph.", "", 2, [.forehead, .leftCheek, .rightCheek, .chin], direction: .higherIsBetter, scale: "0 is less hydrated; 10 is more hydrated.")
+        case .hyperpigmentation:
+            config(type, "Hyperpigmentation", "circle.lefthalf.filled", "Visible areas of concentrated pigmentation.", "", 9, [.forehead, .leftCheek, .rightCheek, .chin])
+        case .nasolabialFolds:
+            config(type, "Nasolabial folds", "lines.measurement.horizontal", "Visible depth around the folds from nose to mouth.", "", 8, [.leftCheek, .rightCheek])
         case .sunSpots:
-            config(type, "Sun spots", "sun.max.fill", "Visible sun-related spots in the analyzed image.", "Use broad-spectrum sunscreen consistently.", 4, [.forehead, .leftCheek, .rightCheek])
+            config(type, "Sun spots", "sun.max.fill", "Visible sun-related spots in the analyzed image.", "", 11, [.forehead, .leftCheek, .rightCheek])
         case .pigmentation:
-            config(type, "Pigmentation", "circle.lefthalf.filled", "Visible uneven pigmentation in the analyzed image.", "Keep daily sun protection consistent and avoid irritating the area.", 5, [.forehead, .leftCheek, .rightCheek, .chin])
+            config(type, "Pigmentation", "circle.lefthalf.filled", "Visible pigmentation variation in the analyzed image.", "", 10, [.forehead, .leftCheek, .rightCheek, .chin])
+        case .unevenPigmentation:
+            config(type, "Uneven pigmentation", "circle.dotted.circle", "Visible variation in skin pigmentation across the face.", "", 10, [.forehead, .leftCheek, .rightCheek, .chin])
         case .wrinkles:
-            config(type, "Wrinkles", "line.diagonal", "Visible lines detected in the analyzed image.", "Support hydration and daily sun protection.", 6, [.forehead, .underEyes])
+            config(type, "Wrinkles", "line.diagonal", "Visible lines detected in the analyzed image.", "", 8, [.forehead, .underEyes])
         case .pores:
-            config(type, "Pores", "scope", "Visible pore prominence in the analyzed image.", "Use non-stripping cleansing and introduce pore-targeted actives gradually.", 7, [.nose, .leftCheek, .rightCheek, .forehead])
+            config(type, "Visible pores", "scope", "Visible pore prominence in the analyzed image.", "", 5, [.nose, .leftCheek, .rightCheek, .forehead])
         case .oiliness:
-            config(type, "Oiliness", "drop.fill", "Visible surface oil in the analyzed image.", "Use a light moisturizer and avoid over-cleansing.", 8, [.forehead, .nose, .chin])
+            config(type, "Oil balance", "drop.halffull", "Estimated visible oil balance from this photograph.", "", 3, [.forehead, .nose, .chin], direction: .balancedAtFive, scale: "0 trends dry, 5 is balanced, and 10 trends oily.")
         case .dryness:
-            config(type, "Dryness", "drop.degreesign.fill", "Visible dryness in the analyzed image.", "Layer a humectant under moisturizer and reduce harsh actives when dry.", 9, [.forehead, .leftCheek, .rightCheek, .chin])
+            config(type, "Dryness", "drop.degreesign.fill", "Visible dryness in the analyzed image.", "", 4, [.forehead, .leftCheek, .rightCheek, .chin])
+        case .rosaceaLikeRedness:
+            config(type, "Rosacea-like redness", "waveform.path.ecg.rectangle", "Visible redness with a rosacea-like appearance. This is not a diagnosis.", "", 12, [.leftCheek, .rightCheek, .nose])
+        case .eczemaLikeIrritation:
+            config(type, "Eczema-like irritation", "allergens.fill", "Visible irritation with an eczema-like appearance. This is not a diagnosis.", "", 13, [.forehead, .leftCheek, .rightCheek, .chin])
+        case .milia:
+            config(type, "Milia", "circle.grid.cross", "Visible small, pale bumps with a milia-like appearance.", "", 14, [.underEyes, .leftUnderEye, .rightUnderEye])
+        case .underEye:
+            config(type, "Under-eye concerns", "eye.fill", "Visible characteristics in the under-eye area.", "", 15, [.underEyes, .leftUnderEye, .rightUnderEye])
         case .unknown(let key):
             SkinMetricConfiguration(
                 backendKey: key,
                 displayName: key.skinDisplayName,
                 symbol: "waveform.path.ecg",
                 explanationFallback: "This signal was returned by the skin analysis service.",
-                recommendationFallback: "Track this signal across future scans and follow professional guidance when needed.",
+                recommendationFallback: "",
+                scaleExplanation: "0 is less visible; 10 is more visible.",
                 scoreDirection: .lowerIsBetter,
                 displayFormat: .scoreOutOfTen,
                 contributesToOverallScore: false,
@@ -172,6 +249,25 @@ enum SkinMetricCatalog {
         }
     }
 
+    static func group(for type: SkinMetricType) -> SkinMetricGroup {
+        switch type {
+        case .hydration, .oiliness, .dryness:
+            .balance
+        case .acne, .texture, .pores:
+            .texture
+        case .pigmentation, .hyperpigmentation, .unevenPigmentation, .sunSpots:
+            .pigmentation
+        case .crowFeet, .foreheadLines, .nasolabialFolds, .wrinkles:
+            .ageRelated
+        case .redness, .rosaceaLikeRedness, .eczemaLikeIrritation, .milia:
+            .sensitiveAppearance
+        case .darkCircles, .underEye:
+            .eyeArea
+        case .unknown:
+            .additional
+        }
+    }
+
     private static func config(
         _ type: SkinMetricType,
         _ name: String,
@@ -179,7 +275,9 @@ enum SkinMetricCatalog {
         _ explanation: String,
         _ recommendation: String,
         _ ordering: Int,
-        _ regions: Set<FaceSkinRegion>
+        _ regions: Set<FaceSkinRegion>,
+        direction: SkinScoreDirection = .lowerIsBetter,
+        scale: String = "0 is less visible; 10 is more visible."
     ) -> SkinMetricConfiguration {
         SkinMetricConfiguration(
             backendKey: type.backendKey,
@@ -187,7 +285,8 @@ enum SkinMetricCatalog {
             symbol: symbol,
             explanationFallback: explanation,
             recommendationFallback: recommendation,
-            scoreDirection: .lowerIsBetter,
+            scaleExplanation: scale,
+            scoreDirection: direction,
             displayFormat: .scoreOutOfTen,
             contributesToOverallScore: true,
             reliabilityWeight: 1,
@@ -238,7 +337,12 @@ struct SkinMetric: Codable, Identifiable, Hashable, Sendable {
         switch scoreDirection {
         case .lowerIsBetter: return min(max(10 - rawSeverityScore, 0), 10)
         case .higherIsBetter: return min(max(rawSeverityScore, 0), 10)
+        case .balancedAtFive: return min(max(10 - (abs(rawSeverityScore - 5) * 2), 0), 10)
         }
+    }
+
+    var concernDisplayScore: Double? {
+        positiveDisplayScore.map { 10 - $0 }
     }
 
     var percentageDisplayScore: Double? {
@@ -335,6 +439,27 @@ struct SkinScanWarning: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+enum SkinTypeCategory: String, Codable, CaseIterable, Hashable, Sendable {
+    case dry
+    case normal
+    case oily
+    case unknown
+}
+
+struct SkinTypeResult: Codable, Hashable, Sendable {
+    let category: SkinTypeCategory
+    let modelProbability: Double?
+
+    init(category: SkinTypeCategory, modelProbability: Double? = nil) {
+        self.category = category
+        if let modelProbability, modelProbability.isFinite {
+            self.modelProbability = min(max(modelProbability, 0), 1)
+        } else {
+            self.modelProbability = nil
+        }
+    }
+}
+
 struct SkinAnalysisResponse: Codable, Hashable, Sendable {
     let success: Bool
     let scanID: String?
@@ -343,6 +468,7 @@ struct SkinAnalysisResponse: Codable, Hashable, Sendable {
     let improvedImageURL: URL?
     let createdAt: Date?
     let metrics: [SkinMetric]
+    let skinType: SkinTypeResult?
     let estimatedSkinAge: Double?
     let faceRegionResults: [FaceRegionResult]
     let warnings: [SkinScanWarning]
@@ -366,6 +492,7 @@ struct SkinAnalysisResponse: Codable, Hashable, Sendable {
         improvedImageURL: URL?,
         createdAt: Date?,
         metrics: [SkinMetric],
+        skinType: SkinTypeResult? = nil,
         estimatedSkinAge: Double?,
         faceRegionResults: [FaceRegionResult],
         warnings: [SkinScanWarning],
@@ -380,6 +507,7 @@ struct SkinAnalysisResponse: Codable, Hashable, Sendable {
         self.improvedImageURL = improvedImageURL
         self.createdAt = createdAt
         self.metrics = metrics
+        self.skinType = skinType
         self.estimatedSkinAge = estimatedSkinAge
         self.faceRegionResults = faceRegionResults
         self.warnings = warnings
@@ -389,7 +517,7 @@ struct SkinAnalysisResponse: Codable, Hashable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case success, scanID, userUUID, originalImageURL, improvedImageURL, createdAt, metrics
+        case success, scanID, userUUID, originalImageURL, improvedImageURL, createdAt, metrics, skinType
         case estimatedSkinAge, faceRegionResults, warnings, modelVersions
         case processingTimeMilliseconds, processingVersion
     }
@@ -403,6 +531,7 @@ struct SavedSkinScan: Codable, Identifiable, Hashable, Sendable {
     let originalImageURL: URL?
     let improvedImageURL: URL?
     let metrics: [SkinMetric]
+    let skinType: SkinTypeResult?
     let estimatedSkinAge: Double?
     let faceRegionResults: [FaceRegionResult]
     let warnings: [SkinScanWarning]
@@ -413,6 +542,42 @@ struct SavedSkinScan: Codable, Identifiable, Hashable, Sendable {
     let source: String?
     let captureType: String?
 
+    init(
+        scanID: String,
+        userUID: String,
+        createdAt: Date,
+        originalImageURL: URL?,
+        improvedImageURL: URL?,
+        metrics: [SkinMetric],
+        skinType: SkinTypeResult? = nil,
+        estimatedSkinAge: Double?,
+        faceRegionResults: [FaceRegionResult],
+        warnings: [SkinScanWarning],
+        modelVersions: [String: ScanJSONValue],
+        processingVersion: String?,
+        processingTimeMilliseconds: Double?,
+        appVersion: String?,
+        source: String?,
+        captureType: String?
+    ) {
+        self.scanID = scanID
+        self.userUID = userUID
+        self.createdAt = createdAt
+        self.originalImageURL = originalImageURL
+        self.improvedImageURL = improvedImageURL
+        self.metrics = metrics
+        self.skinType = skinType
+        self.estimatedSkinAge = estimatedSkinAge
+        self.faceRegionResults = faceRegionResults
+        self.warnings = warnings
+        self.modelVersions = modelVersions
+        self.processingVersion = processingVersion
+        self.processingTimeMilliseconds = processingTimeMilliseconds
+        self.appVersion = appVersion
+        self.source = source
+        self.captureType = captureType
+    }
+
     func replacingUserUID(_ userUID: String) -> SavedSkinScan {
         SavedSkinScan(
             scanID: scanID,
@@ -421,6 +586,7 @@ struct SavedSkinScan: Codable, Identifiable, Hashable, Sendable {
             originalImageURL: originalImageURL,
             improvedImageURL: improvedImageURL,
             metrics: metrics,
+            skinType: skinType,
             estimatedSkinAge: estimatedSkinAge,
             faceRegionResults: faceRegionResults,
             warnings: warnings,
@@ -516,22 +682,9 @@ private enum SkinAnalysisResponseParser {
         }
 
         let analysis = scope.skinValue(for: ["analysis", "skin_analysis"])?.objectValue ?? [:]
-        let regionsObject = analysis.skinValue(for: ["face_regions", "faceRegions", "regions"])?.objectValue
-            ?? scope.skinValue(for: ["face_regions", "faceRegions"])?.objectValue
-            ?? [:]
-        let regions = regionsObject.compactMap { key, value -> FaceRegionResult? in
-            guard let object = value.objectValue else { return nil }
-            let score = object.skinNumber(for: ["score", "severity_score", "raw_score"])
-            let concern = object.skinString(for: ["primary_concern", "primaryConcern", "metric"]).map(SkinMetricType.init(backendKey:))
-            return FaceRegionResult(
-                region: FaceSkinRegion(backendKey: key),
-                primaryConcern: concern,
-                rawSeverityScore: score?.isFinite == true ? score : nil,
-                severity: SkinSeverity(rawValue: object.skinString(for: ["severity", "level"])),
-                confidence: object.skinNumber(for: ["confidence"])
-            )
-        }
-        .sorted { $0.region.backendKey < $1.region.backendKey }
+        let regionsValue = analysis.skinValue(for: ["face_regions", "faceRegions", "regions"])
+            ?? scope.skinValue(for: ["face_regions", "faceRegions"])
+        let regions = faceRegions(from: regionsValue)
 
         return SkinAnalysisResponse(
             success: scope.skinBool(for: ["success"]) ?? !metrics.isEmpty,
@@ -541,6 +694,7 @@ private enum SkinAnalysisResponseParser {
             improvedImageURL: scope.skinURL(for: ["improved_image_url", "improvedImageURL", "generated_image_url", "enhanced_image_url"]),
             createdAt: FlexibleSkinDate.date(from: scope.skinValue(for: ["created_at", "createdAt", "saved_at", "savedAt"])),
             metrics: metrics,
+            skinType: skinType(from: scope.skinValue(for: ["skin_type", "skinType"])),
             estimatedSkinAge: analysis.skinNumber(for: ["skin_age", "skinAge", "estimated_skin_age"])
                 ?? scope.skinNumber(for: ["skin_age", "skinAge", "estimated_skin_age"]),
             faceRegionResults: regions,
@@ -549,6 +703,54 @@ private enum SkinAnalysisResponseParser {
             processingTimeMilliseconds: scope.skinNumber(for: ["processing_time_ms", "processingTimeMs", "processing_time_milliseconds"]),
             processingVersion: scope.skinString(for: ["processing_version", "processingVersion", "schema_version"])
         )
+    }
+
+    private static func faceRegions(from value: ScanJSONValue?) -> [FaceRegionResult] {
+        guard let value else { return [] }
+        let pairs: [(String, ScanJSONValue)]
+        if let object = value.objectValue {
+            pairs = Array(object)
+        } else if let array = value.arrayValue {
+            pairs = array.compactMap { item in
+                guard let object = item.objectValue,
+                      let key = object.skinString(for: ["region", "region_name", "name", "area", "zone"])
+                else { return nil }
+                return (key, item)
+            }
+        } else {
+            pairs = []
+        }
+
+        return pairs.compactMap { key, item -> FaceRegionResult? in
+            guard let object = item.objectValue else { return nil }
+            let score = object.skinNumber(for: ["score", "severity_score", "raw_score"])
+            let concern = object.skinString(for: ["primary_concern", "primaryConcern", "metric"])
+                .map(SkinMetricType.init(backendKey:))
+            return FaceRegionResult(
+                region: FaceSkinRegion(backendKey: key),
+                primaryConcern: concern,
+                rawSeverityScore: score?.isFinite == true ? score : nil,
+                severity: SkinSeverity(rawValue: object.skinString(for: ["severity", "level"])),
+                confidence: object.skinNumber(for: ["confidence", "reliability"])
+            )
+        }
+        .sorted { $0.region.backendKey < $1.region.backendKey }
+    }
+
+    private static func skinType(from value: ScanJSONValue?) -> SkinTypeResult? {
+        guard let value else { return nil }
+        let rawCategory: String?
+        let probability: Double?
+        if let object = value.objectValue {
+            rawCategory = object.skinString(for: ["skin_type", "type", "category", "label"])
+            probability = object.skinNumber(for: ["skin_type_model_probability", "model_probability", "probability"])
+        } else {
+            rawCategory = value.stringValue
+            probability = nil
+        }
+        guard let rawCategory else { return nil }
+        let category = SkinTypeCategory(rawValue: rawCategory.lowercased()) ?? .unknown
+        return SkinTypeResult(category: category, modelProbability: probability)
     }
 
     private static func preferredScope(in root: [String: ScanJSONValue]) -> [String: ScanJSONValue] {

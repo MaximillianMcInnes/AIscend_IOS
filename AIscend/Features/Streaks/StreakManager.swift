@@ -137,6 +137,9 @@ struct StreakManager: Sendable {
         }
 
         updated.lastDate = todayKey
+        if updated.streak >= KickstartChallenge.goalDays, updated.longest < KickstartChallenge.goalDays {
+            updated.freezes += KickstartChallenge.freezeReward
+        }
         updated.longest = max(updated.longest, updated.streak)
         return updated
     }
@@ -146,6 +149,7 @@ struct StreakManager: Sendable {
         state: StreakState,
         records: [String: DailyCheckInRecord],
         tier: WeeklyStreakRewardTier,
+        isPremium: Bool = false,
         now: Date = .now
     ) -> (state: StreakState, claim: WeeklyStreakRewardClaim, grantedFreezes: Int)? {
         let progress = weeklyCompletionProgress(from: records, state: state, now: now)
@@ -167,9 +171,10 @@ struct StreakManager: Sendable {
         var updated = state
         updated.weeklyRewardsClaimed.append(claim)
         updated.weeklyRewardsClaimed = dedupedWeeklyRewardClaims(updated.weeklyRewardsClaimed)
-        updated.freezes += tier.freezeGrant
+        let freezes = tier.freezeGrant(isPremium: isPremium)
+        updated.freezes += freezes
 
-        return (updated, claim, tier.freezeGrant)
+        return (updated, claim, freezes)
     }
 
     @MainActor

@@ -8,6 +8,24 @@ import Observation
 import StoreKit
 import UIKit
 
+enum PremiumPurchaseOutcome: Equatable, Sendable {
+    case none
+    case completed
+    case cancelled
+    case pending
+    case failed(String)
+
+    var failureCategory: String {
+        switch self {
+        case .none: "unknown"
+        case .completed: "none"
+        case .cancelled: "user_cancelled"
+        case .pending: "pending"
+        case .failed(let category): category
+        }
+    }
+}
+
 #if canImport(FirebaseAuth)
 import FirebaseAuth
 #endif
@@ -25,56 +43,116 @@ final class PremiumAccessManager: ObservableObject {
     @Published private(set) var isPremium = false
     @Published private(set) var subscriptionStatus: AIScendSubscriptionStatus = .free
     @Published private(set) var premiumProductID: String?
+    /// Premium bought on the website (Stripe). Apple can't manage or upgrade it.
+    @Published private(set) var isWebSubscriber = false
     @Published private(set) var premiumExpiresAt: Date?
     @Published private(set) var premiumTransactionID: String?
     @Published private(set) var premiumOriginalTransactionID: String?
     @Published private(set) var premiumLastVerifiedAt: Date?
     @Published private(set) var scansLeft: Int?
+    @Published private(set) var freeScansUsedThisWeek = 0
     @Published private(set) var monthlyChatsLeft: Int?
     @Published private(set) var products: [Product] = []
     @Published private(set) var lastErrorMessage: String?
     @Published private(set) var isSyncing = false
     @Published private(set) var isPurchasing = false
+    @Published private(set) var lastPurchaseOutcome: PremiumPurchaseOutcome = .none
 
     private let productIDs: [String]
     private var entitlementListenerTask: Task<Void, Never>?
     private var syncedUserID: String?
     private var syncedEmail: String?
     private var backendVerifiedTransactionIDs: Set<String> = []
+    private var revenueCatState: RevenueCatPremiumState?
+    private var revenueCatListenerTask: Task<Void, Never>?
+    private let scanQuotaRepository: ScanResultsRepositoryProtocol = ScanResultsRepository()
+
+    static let weeklyFreeScanLimit = 2
 
     private init() {
         productIDs = Self.configuredProductIDs
-        print("AIScend Premium product IDs configured:", productIDs.joined(separator: ", "))
+        print("AIscend Premium product IDs configured:", productIDs.joined(separator: ", "))
     }
 
     deinit {
         entitlementListenerTask?.cancel()
+        revenueCatListenerTask?.cancel()
     }
 
+    /// The launch path (ContentView) and the tab shell both start the manager moments
+    /// apart. Share one run per account instead of loading products, identifying with
+    /// RevenueCat and reading Users/{uid} twice.
+    private var startTask: (userID: String?, task: Task<Void, Never>)?
+    private var lastStart: (userID: String?, at: Date)?
+    private static let startReuseWindow: TimeInterval = 120
+
     func start(userID: String?, email: String?) async {
-        syncedUserID = normalizedUserID(userID)
+        let nextUserID = normalizedUserID(userID)
+        if let running = startTask, running.userID == nextUserID {
+            await running.task.value
+            return
+        }
+        if let last = lastStart, last.userID == nextUserID,
+           Date().timeIntervalSince(last.at) < Self.startReuseWindow {
+            return
+        }
+        let task = Task { await performStart(userID: userID, email: email) }
+        startTask = (nextUserID, task)
+        await task.value
+        if startTask?.userID == nextUserID {
+            startTask = nil
+            lastStart = (nextUserID, Date())
+        }
+    }
+
+    private func performStart(userID: String?, email: String?) async {
+        let nextUserID = normalizedUserID(userID)
+        if nextUserID != syncedUserID {
+            resetForAccountChange()
+        }
+        syncedUserID = nextUserID
         syncedEmail = normalizedEmail(email)
+        RevenueCatService.configureIfNeeded(appUserID: syncedUserID)
         startListeningForTransactionsIfNeeded()
+        startListeningForRevenueCatIfNeeded()
         await loadProducts()
+        revenueCatState = await RevenueCatService.identify(userID: syncedUserID)
         await refreshPremiumStateFromFirestore()
+        await migrateExistingSubscriberToRevenueCatIfNeeded()
+    }
+
+    /// Another account must never inherit the previous one's Premium, even for the
+    /// moment before its own Firestore/StoreKit/RevenueCat state has loaded.
+    private func resetForAccountChange() {
+        revenueCatState = nil
+        apply(.free(verifiedAt: Date()))
+        backendVerifiedTransactionIDs.removeAll()
+        isWebSubscriber = false
+        scansLeft = nil
+        monthlyChatsLeft = nil
+        lastErrorMessage = nil
     }
 
     func refresh(userID: String?, email: String?) async {
         syncedUserID = normalizedUserID(userID)
         syncedEmail = normalizedEmail(email)
         await refreshPremiumStateFromFirestore()
+        await refreshScanQuota()
     }
 
     func purchase(productID: String) async -> Bool {
         let normalizedProductID = productID.trimmingCharacters(in: .whitespacesAndNewlines)
+        lastPurchaseOutcome = .none
 
         guard productIDs.contains(normalizedProductID) else {
+            lastPurchaseOutcome = .failed("invalid_product")
             lastErrorMessage = "Invalid Premium product ID: \(normalizedProductID)"
             logPurchaseStage("purchase_failed_invalid_product_id", productID: normalizedProductID)
             return false
         }
 
         guard !isPurchasing else {
+            lastPurchaseOutcome = .failed("already_in_progress")
             lastErrorMessage = "A Premium purchase is already in progress."
             logPurchaseStage("purchase_ignored_already_in_progress", productID: normalizedProductID)
             return false
@@ -86,11 +164,53 @@ final class PremiumAccessManager: ObservableObject {
 
         logPurchaseStage("purchase_started", productID: normalizedProductID)
 
-        if products.isEmpty {
+        if RevenueCatService.isConfigured {
+            switch await RevenueCatService.purchase(productID: normalizedProductID) {
+            case .completed(let state):
+                revenueCatState = state
+                logPurchaseStage("revenuecat_purchase_completed", productID: normalizedProductID)
+                // Keep the server-owned Users/{uid} premium fields in sync until a
+                // RevenueCat webhook replaces the verify endpoint.
+                await verifyActiveStoreKitEntitlementWithBackendIfPossible()
+                await refreshPremiumStateFromFirestore()
+                lastPurchaseOutcome = isPremium ? .completed : .failed("entitlement_verification")
+                if !isPremium {
+                    lastErrorMessage = "Purchase received but Premium is not active yet. Please try Restore Purchases."
+                }
+                return isPremium
+            case .cancelled:
+                lastPurchaseOutcome = .cancelled
+                logPurchaseStage("purchase_cancelled", productID: normalizedProductID)
+                lastErrorMessage = nil
+                return false
+            case .pending:
+                lastPurchaseOutcome = .pending
+                logPurchaseStage("purchase_pending", productID: normalizedProductID)
+                lastErrorMessage = "Purchase pending approval. Premium will unlock once Apple approves it."
+                return false
+            case .failed(let error):
+                lastPurchaseOutcome = .failed("revenuecat_error")
+                lastErrorMessage = error.localizedDescription
+                logPurchaseStage("purchase_failed", productID: normalizedProductID, error: error)
+                return false
+            case .productUnavailable:
+                // e.g. a Test Store without this product ID; fall back to StoreKit directly.
+                logPurchaseStage("revenuecat_product_unavailable_using_storekit", productID: normalizedProductID)
+            }
+        }
+
+        // StoreKit can return a partial catalog at launch (e.g. only the weekly plan),
+        // so reload and then ask Apple for this exact product before giving up on it.
+        if !products.contains(where: { $0.id == normalizedProductID }) {
             await loadProducts()
+        }
+        if !products.contains(where: { $0.id == normalizedProductID }),
+           let fetched = try? await Product.products(for: [normalizedProductID]).first {
+            products.append(fetched)
         }
 
         guard let product = products.first(where: { $0.id == normalizedProductID }) else {
+            lastPurchaseOutcome = .failed("product_unavailable")
             let loadedIDs = products.map(\.id).joined(separator: ", ")
             lastErrorMessage = """
             Apple did not return the Premium product "\(normalizedProductID)".
@@ -111,29 +231,36 @@ final class PremiumAccessManager: ObservableObject {
                 switch verification {
                 case .verified(let transaction):
                     logPurchaseStage("purchase_success_verified", transaction: transaction)
-                    return await verifyDeliverAndFinish(transaction, signedTransactionInfo: verification.jwsRepresentation)
+                    let delivered = await verifyDeliverAndFinish(transaction, signedTransactionInfo: verification.jwsRepresentation)
+                    lastPurchaseOutcome = delivered ? .completed : .failed("entitlement_verification")
+                    return delivered
                 case .unverified(_, let error):
+                    lastPurchaseOutcome = .failed("unverified_transaction")
                     logPurchaseStage("purchase_unverified", productID: normalizedProductID, error: error)
                     lastErrorMessage = "Purchase could not be verified by Apple. Please try again."
                     return false
                 }
 
             case .userCancelled:
+                lastPurchaseOutcome = .cancelled
                 logPurchaseStage("purchase_cancelled", productID: normalizedProductID)
                 lastErrorMessage = nil
                 return false
 
             case .pending:
+                lastPurchaseOutcome = .pending
                 logPurchaseStage("purchase_pending", productID: normalizedProductID)
                 lastErrorMessage = "Purchase pending approval. Premium will unlock once Apple approves it."
                 return false
 
             @unknown default:
+                lastPurchaseOutcome = .failed("unknown_result")
                 logPurchaseStage("purchase_unknown_result", productID: normalizedProductID)
                 lastErrorMessage = "Apple returned an unknown purchase result. Please try again."
                 return false
             }
         } catch {
+            lastPurchaseOutcome = .failed("storekit_error")
             lastErrorMessage = error.localizedDescription
             logPurchaseStage("purchase_failed", productID: normalizedProductID, error: error)
             return false
@@ -144,7 +271,12 @@ final class PremiumAccessManager: ObservableObject {
         do {
             lastErrorMessage = nil
             logPurchaseStage("restore_started")
-            try await AppStore.sync()
+            if RevenueCatService.isConfigured {
+                // RevenueCat's restore already syncs with the App Store.
+                revenueCatState = try await RevenueCatService.restore()
+            } else {
+                try await AppStore.sync()
+            }
 
             var backendPremium = false
             var backendPremiumTransaction: StoreKit.Transaction?
@@ -173,7 +305,7 @@ final class PremiumAccessManager: ObservableObject {
                             AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: true)
                             backendPremium = true
                             backendPremiumTransaction = backendPremiumTransaction ?? transaction
-                            await transaction.finish()
+                            await finishIfOwned(transaction)
                             logPurchaseStage("backend_verify_deferred_until_sign_in", transaction: transaction)
                             continue
                         }
@@ -211,17 +343,62 @@ final class PremiumAccessManager: ObservableObject {
     }
 
     func canStartScan() -> Bool {
-        isPremium
+        isPremium || freeScansUsedThisWeek < Self.weeklyFreeScanLimit || bonusScanCredits > 0
+    }
+
+    /// Free scans still available this week, including earned bonus scans.
+    var remainingFreeScans: Int {
+        max(Self.weeklyFreeScanLimit - freeScansUsedThisWeek, 0) + bonusScanCredits
     }
 
     func recordFreeScanUsedIfNeeded() async {
         guard !isPremium else { return }
         scansLeft = 0
+        if freeScansUsedThisWeek >= Self.weeklyFreeScanLimit, bonusScanCredits > 0 {
+            bonusScanCredits -= 1
+        }
+        freeScansUsedThisWeek += 1
+    }
+
+    /// Extra free scans earned from challenges (Ascend Sprints). Spent only once
+    /// the weekly allowance is used up, and kept until spent.
+    @Published private(set) var bonusScanCredits: Int = UserDefaults.standard.integer(forKey: PremiumAccessManager.bonusScanCreditsKey) {
+        didSet { UserDefaults.standard.set(bonusScanCredits, forKey: Self.bonusScanCreditsKey) }
+    }
+
+    private static let bonusScanCreditsKey = "aiscend.premium.bonusScanCredits.v1"
+
+    func grantBonusScans(_ count: Int) {
+        guard count > 0 else { return }
+        bonusScanCredits += count
+    }
+
+    func refreshScanQuota() async {
+        guard !isPremium else { return }
+
+        let archive = await scanQuotaRepository.loadPersistedArchive()
+        let weekAgo = Calendar.current.date(byAdding: .day, value: -7, to: .now) ?? .now
+        freeScansUsedThisWeek = archive.filter { record in
+            record.isDisplayable && (record.savedAt ?? .distantPast) >= weekAgo
+        }.count
+    }
+
+    /// Web (Stripe) subscriptions are billed and cancelled on the website, not by Apple.
+    static let webBillingURL = URL(string: "https://aiscend.co.uk")!
+
+    func openWebBilling() {
+        UIApplication.shared.open(Self.webBillingURL)
     }
 
     func openManageSubscriptions() {
         guard let url = URL(string: "https://apps.apple.com/account/subscriptions") else { return }
         UIApplication.shared.open(url)
+    }
+
+    /// Called by plan pickers on appear so a partial launch catalog heals itself.
+    func ensureProductsLoaded() async {
+        guard !Set(productIDs).isSubset(of: products.map(\.id)) else { return }
+        await loadProducts()
     }
 
     private func loadProducts() async {
@@ -231,26 +408,68 @@ final class PremiumAccessManager: ObservableObject {
             return
         }
 
-        do {
-            products = try await Product.products(for: productIDs)
-                .sorted {
-                    let lhsIndex = productIDs.firstIndex(of: $0.id) ?? Int.max
-                    let rhsIndex = productIDs.firstIndex(of: $1.id) ?? Int.max
-                    return lhsIndex < rhsIndex
-                }
+        var loaded: [Product] = []
+        var lastError: Error?
 
-            let loadedIDs = products.map(\.id).joined(separator: ", ")
-            print("AIScend loaded StoreKit products:", loadedIDs.isEmpty ? "none" : loadedIDs)
+        // StoreKit occasionally returns a partial catalog right after launch. Retry so
+        // monthly/yearly don't silently go missing for the whole session.
+        for attempt in 0..<3 {
+            do {
+                let batch = try await Product.products(for: productIDs)
+                loaded = Self.merged(loaded, batch)
+                lastError = nil
+            } catch {
+                lastError = error
+            }
 
+            if Set(productIDs).isSubset(of: loaded.map(\.id)) { break }
+            if attempt < 2 {
+                try? await Task.sleep(nanoseconds: 600_000_000 * UInt64(attempt + 1))
+            }
+        }
+
+        // Ask for any still-missing products one at a time; a single bad ID must not
+        // hide the others.
+        for missingID in Set(productIDs).subtracting(loaded.map(\.id)) {
+            if let product = try? await Product.products(for: [missingID]).first {
+                loaded = Self.merged(loaded, [product])
+            }
+        }
+
+        guard !loaded.isEmpty || products.isEmpty else {
+            // Keep what we already had rather than wiping a working catalog.
+            if let lastError { logPurchaseStage("products_load_failed", error: lastError) }
+            return
+        }
+
+        products = Self.merged(products, loaded).sorted {
+            Self.displayIndex(of: $0.id) < Self.displayIndex(of: $1.id)
+        }
+
+        let loadedIDs = products.map(\.id).joined(separator: ", ")
+        print("AIscend loaded StoreKit products:", loadedIDs.isEmpty ? "none" : loadedIDs)
+
+        if let lastError, products.isEmpty {
+            lastErrorMessage = lastError.localizedDescription
+            logPurchaseStage("products_load_failed", error: lastError)
+        } else {
             lastErrorMessage = nil
             logPurchaseStage("products_loaded", productID: loadedIDs)
-        } catch {
-            lastErrorMessage = error.localizedDescription
-            logPurchaseStage("products_load_failed", error: error)
         }
     }
 
+    private static func merged(_ existing: [Product], _ incoming: [Product]) -> [Product] {
+        var byID = Dictionary(existing.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+        for product in incoming { byID[product.id] = product }
+        return Array(byID.values)
+    }
+
+    private static func displayIndex(of productID: String) -> Int {
+        StoreProductID.premiumSubscriptions.firstIndex { $0.rawValue == productID } ?? Int.max
+    }
+
     func processVerifiedTransactionUpdate(_ transaction: StoreKit.Transaction, signedTransactionInfo: String) async {
+        logSubscriptionLifecycle(for: transaction)
         guard isActivePremiumTransaction(transaction) else { return }
 
         logPurchaseStage("purchase_success_verified", transaction: transaction)
@@ -310,7 +529,14 @@ final class PremiumAccessManager: ObservableObject {
         isSyncing = true
         defer { isSyncing = false }
 
-        if await loadFirestorePremiumState() {
+        // Sign-out/sign-in can start a new refresh while this one is suspended. Drop results
+        // that belong to the previous account instead of applying them to the new one.
+        let requestedUserID = syncedUserID
+
+        let loadedFromFirestore = await loadFirestorePremiumState()
+        guard syncedUserID == requestedUserID else { return }
+
+        if loadedFromFirestore {
             if isPremium {
                 AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: isPremium)
                 return
@@ -329,6 +555,7 @@ final class PremiumAccessManager: ObservableObject {
         if entitlement.isPremium {
             await verifyActiveStoreKitEntitlementWithBackendIfPossible()
         }
+        guard syncedUserID == requestedUserID else { return }
         apply(entitlement)
         AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: entitlement.isPremium)
         await loadFirestoreCompatibilityFields()
@@ -375,7 +602,33 @@ final class PremiumAccessManager: ObservableObject {
         )
     }
 
+    /// Renewals and refunds only reach the app through `Transaction.updates`, so this is where
+    /// they are reported. The first purchase has `id == originalID` and is logged by the paywall.
+    private func logSubscriptionLifecycle(for transaction: StoreKit.Transaction) {
+        guard productIDs.contains(transaction.productID) else { return }
+
+        let event: AnalyticsEventName
+        if transaction.revocationDate != nil {
+            event = .refundIssued
+        } else if transaction.id != transaction.originalID {
+            event = .subscriptionRenewed
+        } else {
+            return
+        }
+
+        AnalyticsManager.logSubscriptionLifecycleEvent(
+            event,
+            productID: transaction.productID,
+            transactionID: String(transaction.id),
+            price: transaction.price.map { NSDecimalNumber(decimal: $0).stringValue },
+            currency: transaction.currency?.identifier
+        )
+    }
+
     private func apply(_ entitlement: PremiumEntitlementSnapshot) {
+        // While migrating, either source can grant Premium: Firestore/StoreKit for
+        // subscribers RevenueCat hasn't seen yet, RevenueCat for everything it has.
+        let entitlement = entitlement.isPremium ? entitlement : (revenueCatEntitlement ?? entitlement)
         isPremium = entitlement.isPremium
         subscriptionStatus = entitlement.status
         premiumProductID = entitlement.productID
@@ -387,13 +640,13 @@ final class PremiumAccessManager: ObservableObject {
 
     private func verifyDeliverAndFinish(_ transaction: StoreKit.Transaction, signedTransactionInfo: String) async -> Bool {
         guard isActivePremiumTransaction(transaction) else {
-            lastErrorMessage = "This purchase is not an active AIScend subscription."
+            lastErrorMessage = "This purchase is not an active AIscend subscription."
             return false
         }
 
         if backendVerifiedTransactionIDs.contains(transactionKey(transaction)) {
             await refreshPremiumStateFromFirestore(backendPremiumTransaction: transaction)
-            await transaction.finish()
+            await finishIfOwned(transaction)
             logPurchaseStage("transaction_finished", transaction: transaction)
             return isPremium
         }
@@ -406,14 +659,14 @@ final class PremiumAccessManager: ObservableObject {
 
             backendVerifiedTransactionIDs.insert(transactionKey(transaction))
             await refreshPremiumStateFromFirestore(backendPremiumTransaction: transaction)
-            await transaction.finish()
+            await finishIfOwned(transaction)
             logPurchaseStage("transaction_finished", transaction: transaction)
             return isPremium
         } catch {
             if Self.canDeferBackendVerification(for: error) {
                 apply(entitlementSnapshot(from: transaction))
                 AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: true)
-                await transaction.finish()
+                await finishIfOwned(transaction)
                 logPurchaseStage("backend_verify_deferred_until_sign_in", transaction: transaction)
                 lastErrorMessage = nil
                 return true
@@ -513,7 +766,8 @@ final class PremiumAccessManager: ObservableObject {
             metadata.append("error=\(error.localizedDescription)")
         }
 
-        print("AIScend purchase stage:", stage, metadata.joined(separator: " "))
+        print("AIscend purchase stage:", stage, metadata.joined(separator: " "))
+
     }
 
     private func loadFirestoreCompatibilityFields() async {
@@ -526,6 +780,7 @@ final class PremiumAccessManager: ObservableObject {
         #if canImport(FirebaseFirestore)
         do {
             let snapshot = try await getDocument(Firestore.firestore().collection("Users").document(userID))
+            guard syncedUserID == userID else { return }
             let data = snapshot.data() ?? [:]
             scansLeft = Self.intValue(for: ["scansLeft", "ScansLeft"], in: data)
             monthlyChatsLeft = Self.intValue(for: ["monthlyChatsLeft", "MonthlyChatsLeft"], in: data)
@@ -533,6 +788,61 @@ final class PremiumAccessManager: ObservableObject {
             lastErrorMessage = error.localizedDescription
         }
         #endif
+    }
+
+    /// RevenueCat finishes App Store transactions itself once configured with a real
+    /// key; finishing them here too could race its receipt upload.
+    private func finishIfOwned(_ transaction: StoreKit.Transaction) async {
+        guard !RevenueCatService.completesStoreKitTransactions else { return }
+        await transaction.finish()
+    }
+
+    private var revenueCatEntitlement: PremiumEntitlementSnapshot? {
+        guard let revenueCatState, revenueCatState.isActive else { return nil }
+        return PremiumEntitlementSnapshot(
+            isPremium: true,
+            status: .active,
+            productID: revenueCatState.productID,
+            expiresAt: revenueCatState.expiresAt,
+            transactionID: premiumTransactionID,
+            originalTransactionID: premiumOriginalTransactionID,
+            verifiedAt: Date()
+        )
+    }
+
+    private func startListeningForRevenueCatIfNeeded() {
+        guard revenueCatListenerTask == nil, RevenueCatService.isConfigured else { return }
+
+        revenueCatListenerTask = Task { [weak self] in
+            for await state in RevenueCatService.premiumStateUpdates() {
+                guard let self else { return }
+                await self.handleRevenueCatUpdate(state)
+            }
+        }
+    }
+
+    private func handleRevenueCatUpdate(_ state: RevenueCatPremiumState) async {
+        let wasActive = revenueCatState?.isActive ?? false
+        revenueCatState = state
+
+        if state.isActive, !isPremium, let entitlement = revenueCatEntitlement {
+            apply(entitlement)
+            AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: true)
+        } else if wasActive, !state.isActive {
+            // Expired or refunded in RevenueCat; let Firestore/StoreKit decide again.
+            await refreshPremiumStateFromFirestore()
+        }
+    }
+
+    /// Subscribers from before RevenueCat are unknown to it until their purchases are synced.
+    private func migrateExistingSubscriberToRevenueCatIfNeeded() async {
+        guard let userID = syncedUserID,
+              isPremium || premiumOriginalTransactionID != nil,
+              let state = await RevenueCatService.syncExistingPurchasesOnce(userID: userID)
+        else { return }
+
+        logPurchaseStage("revenuecat_existing_subscriber_synced", productID: state.productID)
+        await handleRevenueCatUpdate(state)
     }
 
     private func startListeningForTransactionsIfNeeded() {
@@ -696,6 +1006,7 @@ private struct PremiumEntitlementSnapshot: Sendable {
 private extension PremiumAccessManager {
     func loadFirestorePremiumState() async -> Bool {
         guard let userID = syncedUserID, !userID.isEmpty else {
+            isWebSubscriber = false
             return false
         }
 
@@ -704,6 +1015,7 @@ private extension PremiumAccessManager {
                 Firestore.firestore().collection("Users").document(userID),
                 source: .server
             )
+            guard syncedUserID == userID else { return false }
 
             let data = snapshot.data() ?? [:]
 
@@ -721,9 +1033,16 @@ private extension PremiumAccessManager {
                 lifetimePremium: lifetimePremium
             )
 
-            let serverPremium = resolvedPremium
+            var serverPremium = resolvedPremium
                 || (Self.boolValue(for: ["isPremium", "premium", "paid", "hasPremium"], in: data)
                     ?? ["paid", "premium", "pro", "active", "trialing"].contains(normalizedPlan ?? ""))
+
+            // The Apple webhook only downgrades the account the subscription is
+            // currently mapped to, so a "Paid" flag can outlive the subscription.
+            // Past Apple's expiry, StoreKit/RevenueCat decide instead.
+            if serverPremium, !lifetimePremium, PremiumAccessResolver.hasLapsedAppleSubscription(data) {
+                serverPremium = false
+            }
 
             let status: AIScendSubscriptionStatus
 
@@ -745,6 +1064,8 @@ private extension PremiumAccessManager {
                 verifiedAt: Date()
             )
 
+            isWebSubscriber = serverPremium
+                && Self.stringValue(for: ["stripeSubscriptionId", "stripeSubscriptionID"], in: data) != nil
             apply(entitlement)
             return true
         } catch {
@@ -763,6 +1084,10 @@ private extension PremiumAccessManager {
                 if let error {
                     continuation.resume(throwing: error)
                 } else if let snapshot {
+                    // Lets advisory readers (chat quota) reuse this fresh copy for a minute.
+                    if !snapshot.metadata.isFromCache {
+                        FirestoreRecentReads.markFetched(reference.path)
+                    }
                     continuation.resume(returning: snapshot)
                 } else {
                     continuation.resume(throwing: NSError(domain: "AIscendPremium", code: -1))

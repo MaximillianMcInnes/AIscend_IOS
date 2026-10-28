@@ -98,6 +98,15 @@ final class GamificationStore: ObservableObject {
         persist()
     }
 
+    /// Replaces the confirmed Growth total with the server-authoritative
+    /// ledger, then layers only still-unsynced local Growth events on top.
+    func reconcileCanonicalGrowthXP(confirmedTotalXP: Int, unconfirmedLocalXP: Int = 0) {
+        let resolved = max(confirmedTotalXP, 0) + max(unconfirmedLocalXP, 0)
+        xpState.totalXP = resolved
+        xpState.currentLevel = XPSystem.level(for: resolved)
+        persist()
+    }
+
     func syncStreakState(snapshot: StreakSnapshot) {
         latestStreakSnapshot = snapshot
         xpState.streakFreezeState.availableCount = snapshot.freezesRemaining
@@ -135,6 +144,8 @@ final class GamificationStore: ObservableObject {
         guard !xpState.completedRoutineItemKeys.contains(itemKey) else {
             return .empty
         }
+
+        NotificationCenter.default.post(name: .aiscendActionCompleted, object: nil)
 
         let previousLevel = xpState.currentLevel
         xpState.completedRoutineItemKeys.insert(itemKey)
@@ -362,7 +373,7 @@ final class GamificationStore: ObservableObject {
             return
         }
 
-        let milestones = [7, 14, 30, 60, 100]
+        let milestones = [7, KickstartChallenge.goalDays, 14, 30, 60, 100]
         guard milestones.contains(streak), !xpState.celebratedStreakMilestones.contains(streak) else {
             return
         }

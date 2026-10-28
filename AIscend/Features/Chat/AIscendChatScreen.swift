@@ -22,7 +22,7 @@ struct AIscendChatScreenContainer: View {
         self.session = session
         self.onPremiumUpsell = onPremiumUpsell
         self._pendingDraft = pendingDraft
-        _viewModel = State(initialValue: AIscendChatViewModel(session: session))
+        _viewModel = State(initialValue: AIscendChatViewModel.shared(session: session))
     }
 
     var body: some View {
@@ -36,6 +36,9 @@ struct AIscendChatScreenContainer: View {
             .task(id: pendingDraft) {
                 consumePendingDraftIfNeeded()
             }
+            .onAppear { viewModel.isScreenVisible = true }
+            .onDisappear { viewModel.isScreenVisible = false }
+            .aiscendReplayPrivate()
     }
 
     private func consumePendingDraftIfNeeded() {
@@ -55,16 +58,14 @@ struct AIscendChatScreenContainer: View {
 }
 
 private struct AIscendChatScreen: View {
-    @Environment(\.requestReview) private var requestReview
     @Bindable var viewModel: AIscendChatViewModel
     let onPremiumUpsell: () -> Void
     @FocusState private var composerFocused: Bool
     @StateObject private var paywallRouter = PaywallRouter.shared
-    @State private var isReviewBonusPromptPresented = false
-    @State private var reviewBonusRating = 0
 
     /// Raise this if your custom tab bar is taller.
     private let tabBarClearance: CGFloat = 86
+    private let composerFadeHeight: CGFloat = 36
 
     var body: some View {
         GeometryReader { geometry in
@@ -115,27 +116,41 @@ private struct AIscendChatScreen: View {
                 onPremiumUpsell()
             }
             .fullScreenCover(item: $paywallRouter.activePaywall) { route in
-                PaywallView(placement: route.placement) {
+                PaywallView(presentation: route.presentation) {
                     paywallRouter.activePaywall = nil
                 }
+            }
+            .sheet(isPresented: $viewModel.isAIDataConsentPresented) {
+                AIscendChatDataConsentView(
+                    onAllow: { Task { await viewModel.allowAIDataSharing() } },
+                    onDecline: { viewModel.declineAIDataSharing() }
+                )
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 composer
                     .padding(.horizontal, AIscendTheme.Spacing.medium)
                     .padding(.top, AIscendTheme.Spacing.small)
-                    .padding(.bottom, composerFocused ? AIscendTheme.Spacing.small : tabBarClearance + AIscendTheme.Spacing.small)
-                    .background(
-                        LinearGradient(
-                            colors: [
-                                AIscendTheme.Colors.appBackground.opacity(0),
-                                AIscendTheme.Colors.appBackground.opacity(0.68),
-                                AIscendTheme.Colors.appBackground.opacity(0.88),
-                                AIscendTheme.Colors.appBackground.opacity(0.97)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
+                    .padding(.bottom, composerFocused ? AIscendTheme.Spacing.small : tabBarClearance + AIscendTheme.Spacing.medium)
+                    .background(alignment: .top) {
+                        // Solid backing from just above the composer down past the tab bar, so
+                        // messages don't show through around it; only the top edge fades.
+                        VStack(spacing: 0) {
+                            LinearGradient(
+                                colors: [
+                                    AIscendTheme.Colors.appBackground.opacity(0),
+                                    AIscendTheme.Colors.appBackground.opacity(0.94)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: composerFadeHeight)
+
+                            AIscendTheme.Colors.appBackground.opacity(0.97)
+                        }
+                        .padding(.top, -composerFadeHeight)
+                        .ignoresSafeArea(edges: .bottom)
+                        .allowsHitTesting(false)
+                    }
                     .animation(.easeOut(duration: 0.22), value: composerFocused)
             }
             .onChange(of: viewModel.isHistoryPresented) { _, isPresented in
@@ -145,26 +160,6 @@ private struct AIscendChatScreen: View {
             }
             .onChange(of: viewModel.composerFocusRequestToken) { _, _ in
                 composerFocused = true
-            }
-            .sheet(isPresented: $isReviewBonusPromptPresented) {
-                AIscendChatReviewBonusSheet(
-                    rating: $reviewBonusRating,
-                    onSubmit: { rating in
-                        if rating == 5 {
-                            requestReview()
-                            viewModel.noteReviewBonusRequiresVerifiedReview()
-                        } else {
-                            viewModel.declineReviewBonus()
-                        }
-
-                        isReviewBonusPromptPresented = false
-                    },
-                    onDismiss: {
-                        isReviewBonusPromptPresented = false
-                    }
-                )
-                .presentationDetents([.height(360)])
-                .presentationDragIndicator(.visible)
             }
         }
     }
@@ -203,22 +198,28 @@ private struct AIscendChatScreen: View {
                 viewModel.presentHistory()
             }
 
-            VStack(spacing: 4) {
-                AIscendBadge(
-                    title: "Private advisor",
-                    symbol: "lock.shield.fill",
-                    style: .accent
-                )
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                AIscendCoachAvatar(size: 40, isThinking: viewModel.isAwaitingReply)
 
-                Text(viewModel.currentTitle)
-                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-                    .lineLimit(1)
-
-                Text(viewModel.currentSubtitle)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    .lineLimit(1)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("AIscend Coach")
+                        .font(.system(size: 16, weight: .heavy, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(viewModel.isAwaitingReply ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.success)
+                            .frame(width: 6, height: 6)
+                        Text(viewModel.isAwaitingReply ? "Searching the web…" : viewModel.currentTitle)
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                            .lineLimit(1)
+                            .contentTransition(.opacity)
+                    }
+                }
+                Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity)
+            .animation(.easeInOut(duration: 0.2), value: viewModel.isAwaitingReply)
 
             chromeButton(symbol: "square.and.pencil", action: {
                 dismissComposer()
@@ -243,6 +244,39 @@ private struct AIscendChatScreen: View {
         .padding(.bottom, AIscendTheme.Spacing.medium)
     }
 
+    private static let followUps = [
+        "Turn this into a daily plan",
+        "Explain it simpler",
+        "What should I do today?",
+        "What products do I need?"
+    ]
+
+    private var followUpChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: AIscendTheme.Spacing.xSmall) {
+                ForEach(Self.followUps, id: \.self) { prompt in
+                    Button {
+                        AIscendHaptics.selection()
+                        viewModel.draft = prompt
+                        Task { await viewModel.sendCurrentDraft() }
+                    } label: {
+                        Text(prompt)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(AIscendTheme.Colors.accentPrimary.opacity(0.18)))
+                            .overlay(Capsule().stroke(AIscendTheme.Colors.accentGlow.opacity(0.35), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!viewModel.canSend)
+                }
+            }
+            .padding(.leading, 38)
+        }
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
+    }
+
     private var messageScroller: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
@@ -251,13 +285,7 @@ private struct AIscendChatScreen: View {
                         AIscendChatQuotaBanner(
                             quota: viewModel.quota,
                             style: .prominent,
-                            reviewBonusRemaining: viewModel.reviewBonusRemaining,
-                            canClaimReviewBonus: viewModel.canClaimReviewBonus,
-                            onUpgradeTap: viewModel.presentPremiumUpsell,
-                            onReviewBonusTap: {
-                                reviewBonusRating = 0
-                                isReviewBonusPromptPresented = true
-                            }
+                            onUpgradeTap: viewModel.presentPremiumUpsell
                         )
                     }
 
@@ -289,11 +317,14 @@ private struct AIscendChatScreen: View {
                         }
 
                         if viewModel.isAwaitingReply {
-                            HStack {
-                                AIscendChatTypingIndicator()
+                            HStack(alignment: .top, spacing: AIscendTheme.Spacing.xSmall) {
+                                AIscendCoachAvatar(size: 30, isThinking: true)
+                                AIscendChatSearchingIndicator(startedAt: viewModel.replyStartedAt ?? .now)
                                 Spacer(minLength: 0)
                             }
                             .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        } else if viewModel.messages.last?.sender == .bot {
+                            followUpChips
                         }
                     }
 
@@ -303,7 +334,7 @@ private struct AIscendChatScreen: View {
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
                 .padding(.top, AIscendTheme.Spacing.small)
-                .padding(.bottom, AIscendTheme.Spacing.large)
+                .padding(.bottom, AIscendTheme.Spacing.xLarge + composerFadeHeight)
             }
             .scrollDismissesKeyboard(.interactively)
             .contentShape(Rectangle())
@@ -345,7 +376,7 @@ private struct AIscendChatScreen: View {
 
             AIscendSectionHeader(
                 title: "Sign in to continue the conversation",
-                subtitle: "AIScend keeps chat history private to the authenticated account, so the advisor screen stays locked until Firebase restores the session."
+                subtitle: "AIscend keeps chat history private to the authenticated account, so the advisor screen stays locked until Firebase restores the session."
             )
         }
         .padding(AIscendTheme.Spacing.xLarge)
@@ -420,72 +451,5 @@ private struct AIscendChatScreen: View {
             .padding(.bottom, AIscendTheme.Spacing.small)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
-    }
-}
-
-private struct AIscendChatReviewBonusSheet: View {
-    @Binding var rating: Int
-    let onSubmit: (Int) -> Void
-    let onDismiss: () -> Void
-
-    var body: some View {
-        ZStack {
-            AIscendBackdrop()
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                HStack {
-                    AIscendBadge(title: "Optional feedback", symbol: "star.fill", style: .accent)
-
-                    Spacer()
-
-                    Button(action: onDismiss) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                            .frame(width: 36, height: 36)
-                            .background(Circle().fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.86)))
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Text("Rate AIScend")
-                        .aiscendTextStyle(.sectionTitle)
-
-                    Text("Reviews are optional and never affect Premium, free chat access, or app functionality.")
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                }
-
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    ForEach(1...5, id: \.self) { star in
-                        Button {
-                            rating = star
-                            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                        } label: {
-                            Image(systemName: rating >= star ? "star.fill" : "star")
-                                .font(.system(size: 32, weight: .bold))
-                                .foregroundStyle(rating >= star ? AIscendTheme.Colors.accentAmber : AIscendTheme.Colors.textMuted)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 54)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(star) star rating")
-                    }
-                }
-
-                Button {
-                    onSubmit(rating)
-                } label: {
-                    AIscendButtonLabel(
-                        title: rating == 5 ? "Open App Store Review" : "Submit Rating",
-                        leadingSymbol: "star.fill"
-                    )
-                }
-                .buttonStyle(AIscendButtonStyle(variant: rating == 5 ? .primary : .secondary))
-                .disabled(rating == 0)
-            }
-            .padding(AIscendTheme.Spacing.large)
-        }
-        .preferredColorScheme(.dark)
     }
 }

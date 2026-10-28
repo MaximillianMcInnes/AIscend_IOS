@@ -23,6 +23,7 @@ final class RatingsFirestoreLeaderboardViewModel {
     }
 
     func start() {
+        guard RatingsFeatureAvailability.rankingsEnabled else { return }
         guard profiles.isEmpty, !isLoading else { return }
         reload()
     }
@@ -34,11 +35,13 @@ final class RatingsFirestoreLeaderboardViewModel {
     }
 
     func reload() {
+        guard RatingsFeatureAvailability.rankingsEnabled else { return }
         task?.cancel()
         task = Task { await load(reset: true) }
     }
 
     func loadMore() {
+        guard RatingsFeatureAvailability.rankingsEnabled else { return }
         guard hasMore, !isLoading, !isLoadingMore else { return }
         task?.cancel()
         task = Task { await load(reset: false) }
@@ -102,6 +105,7 @@ final class RatingsLeaguesViewModel {
     }
 
     func load() {
+        guard RatingsFeatureAvailability.rankingsEnabled else { return }
         guard !isLoading else { return }
         task?.cancel()
         task = Task {

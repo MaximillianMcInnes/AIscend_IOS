@@ -5,6 +5,7 @@
 //  Created by Codex on 4/19/26.
 //
 
+import Combine
 import Foundation
 import SwiftUI
 
@@ -33,25 +34,29 @@ struct ElectrolyteTrackingConfig: Equatable, Sendable {
             ElectrolytePreset(
                 id: "electrolyte-drink",
                 title: "Electrolyte drink",
-                subtitle: "Fast support with a balanced mix",
+                subtitle: "500ml · balanced mix, counts as fluid",
                 sodiumMg: 500,
                 potassiumMg: 200,
                 magnesiumMg: 50,
-                iconName: "sparkles"
+                iconName: "sparkles",
+                fluidMl: 500,
+                drinkCategory: .electrolyteDrink
             ),
             ElectrolytePreset(
                 id: "sports-drink",
                 title: "Sports drink",
-                subtitle: "Light sodium support",
+                subtitle: "500ml · light sodium, counts as fluid",
                 sodiumMg: 300,
                 potassiumMg: 100,
                 magnesiumMg: 0,
-                iconName: "bolt.fill"
+                iconName: "bolt.fill",
+                fluidMl: 500,
+                drinkCategory: .sportsDrink
             ),
             ElectrolytePreset(
                 id: "salt-added-to-water",
-                title: "Salt added to water",
-                subtitle: "Quick sodium top-up",
+                title: "Pinch of salt",
+                subtitle: "Sodium only · log the water separately",
                 sodiumMg: 400,
                 potassiumMg: 0,
                 magnesiumMg: 0,
@@ -68,12 +73,57 @@ struct ElectrolyteTrackingConfig: Equatable, Sendable {
             ),
             ElectrolytePreset(
                 id: "banana-potassium-snack",
-                title: "Banana / potassium snack",
-                subtitle: "Potassium-forward support",
+                title: "Banana",
+                subtitle: "Medium banana · potassium",
                 sodiumMg: 5,
                 potassiumMg: 400,
                 magnesiumMg: 30,
                 iconName: "leaf.fill"
+            ),
+            ElectrolytePreset(
+                id: "potato",
+                title: "Potato / sweet potato",
+                subtitle: "Medium, skin on · big potassium",
+                sodiumMg: 15,
+                potassiumMg: 900,
+                magnesiumMg: 50,
+                iconName: "carrot.fill"
+            ),
+            ElectrolytePreset(
+                id: "avocado",
+                title: "Half an avocado",
+                subtitle: "Potassium and magnesium",
+                sodiumMg: 7,
+                potassiumMg: 485,
+                magnesiumMg: 29,
+                iconName: "leaf.circle.fill"
+            ),
+            ElectrolytePreset(
+                id: "leafy-greens",
+                title: "Spinach / leafy greens",
+                subtitle: "Cooked cup · magnesium-rich",
+                sodiumMg: 125,
+                potassiumMg: 840,
+                magnesiumMg: 155,
+                iconName: "leaf.fill"
+            ),
+            ElectrolytePreset(
+                id: "nuts-seeds",
+                title: "Nuts / pumpkin seeds",
+                subtitle: "Handful · magnesium snack",
+                sodiumMg: 5,
+                potassiumMg: 220,
+                magnesiumMg: 150,
+                iconName: "circle.hexagongrid.fill"
+            ),
+            ElectrolytePreset(
+                id: "electrolyte-capsule",
+                title: "Electrolyte capsule",
+                subtitle: "Salt cap · take with water",
+                sodiumMg: 215,
+                potassiumMg: 63,
+                magnesiumMg: 11,
+                iconName: "pills.fill"
             ),
             ElectrolytePreset(
                 id: "magnesium-supplement",
@@ -108,86 +158,24 @@ struct ElectrolyteTrackingEngine {
         config.presets.first { $0.title == title }
     }
 
-    func entry(from preset: ElectrolytePreset, date: Date = .now) -> ElectrolyteEntry {
-        ElectrolyteEntry(
-            date: date,
-            sourceName: preset.title,
-            sodiumMg: preset.sodiumMg,
-            potassiumMg: preset.potassiumMg,
-            magnesiumMg: preset.magnesiumMg
-        )
-    }
-
-    func manualEntry(
-        sodiumMg: Int?,
-        potassiumMg: Int?,
-        magnesiumMg: Int?,
-        note: String,
-        date: Date = .now
-    ) -> ElectrolyteEntry? {
-        let sodium = max(0, sodiumMg ?? 0)
-        let potassium = max(0, potassiumMg ?? 0)
-        let magnesium = max(0, magnesiumMg ?? 0)
-        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard sodium > 0 || potassium > 0 || magnesium > 0 || !trimmedNote.isEmpty else {
-            return nil
-        }
-
-        return ElectrolyteEntry(
-            date: date,
-            sourceName: "Manual entry",
-            sodiumMg: sodium,
-            potassiumMg: potassium,
-            magnesiumMg: magnesium,
-            isManualEntry: true,
-            note: trimmedNote
-        )
-    }
-
-    func dailySummary(
-        entries: [ElectrolyteEntry],
-        waterIntakeMl: Int? = nil
-    ) -> ElectrolyteDailySummary {
-        let sortedEntries = entries.sorted { $0.date > $1.date }
-        let totalSodiumMg = sortedEntries.reduce(0) { $0 + max(0, $1.sodiumMg) }
-        let totalPotassiumMg = sortedEntries.reduce(0) { $0 + max(0, $1.potassiumMg) }
-        let totalMagnesiumMg = sortedEntries.reduce(0) { $0 + max(0, $1.magnesiumMg) }
-        let balanceState = evaluateBalanceState(
-            sodiumMg: totalSodiumMg,
-            potassiumMg: totalPotassiumMg,
-            magnesiumMg: totalMagnesiumMg,
-            waterIntakeMl: waterIntakeMl
-        )
-
-        return ElectrolyteDailySummary(
-            totalSodiumMg: totalSodiumMg,
-            totalPotassiumMg: totalPotassiumMg,
-            totalMagnesiumMg: totalMagnesiumMg,
-            entries: sortedEntries,
-            balanceState: balanceState,
-            shortInsight: shortInsight(
-                for: balanceState,
-                sodiumMg: totalSodiumMg,
-                potassiumMg: totalPotassiumMg,
-                magnesiumMg: totalMagnesiumMg
-            )
-        )
-    }
-
     func evaluateBalanceState(
         sodiumMg: Int,
         potassiumMg: Int,
         magnesiumMg: Int,
-        waterIntakeMl: Int?
+        waterIntakeMl: Int?,
+        targets: ElectrolyteTargets = .standard
     ) -> ElectrolyteBalanceState {
         let total = sodiumMg + potassiumMg + magnesiumMg
+        // Scale the fixed thresholds with the day's sodium target (training days need more).
+        let sodiumScale = Double(targets.sodiumMg) / Double(ElectrolyteTargets.standard.sodiumMg)
+        let lowSodium = Int(Double(config.thresholds.lowSodiumThresholdMg) * sodiumScale)
+        let balancedSodium = Int(Double(config.thresholds.balancedSodiumThresholdMg) * sodiumScale)
 
         if total < config.thresholds.lowSignalTotalMg {
             return .unknown
         }
 
-        if sodiumMg < config.thresholds.lowSodiumThresholdMg,
+        if sodiumMg < lowSodium,
            (waterIntakeMl ?? 0) >= config.thresholds.highWaterThresholdMl {
             return .lowSodiumHighWater
         }
@@ -197,7 +185,7 @@ struct ElectrolyteTrackingEngine {
             return .highSodiumLowPotassium
         }
 
-        if sodiumMg >= config.thresholds.balancedSodiumThresholdMg,
+        if sodiumMg >= balancedSodium,
            potassiumMg >= config.thresholds.balancedPotassiumThresholdMg {
             return .balanced
         }
@@ -217,19 +205,26 @@ struct ElectrolyteTrackingEngine {
         for state: ElectrolyteBalanceState,
         sodiumMg: Int,
         potassiumMg: Int,
-        magnesiumMg: Int
+        magnesiumMg: Int,
+        targets: ElectrolyteTargets = .standard
     ) -> String {
+        let magnesiumLow = magnesiumMg < targets.magnesiumMg / 4
+
         switch state {
         case .low:
             return "Electrolyte support looks low today."
         case .moderate:
-            return "Electrolyte support is building, but still light."
+            return magnesiumLow
+                ? "Building, but still light. Magnesium hasn't shown up yet."
+                : "Electrolyte support is building, but still light."
         case .balanced:
-            return "Balance looks solid so far."
+            return magnesiumLow
+                ? "Sodium and potassium look solid. Magnesium is the gap."
+                : "Balance looks solid so far."
         case .highSodiumLowPotassium:
-            return "Sodium is ahead of potassium today."
+            return "Sodium is ahead of potassium. A banana, potato or coconut water evens it out."
         case .lowSodiumHighWater:
-            return "You may need more electrolyte support if water intake is high."
+            return "Lots of water, little sodium. Add a pinch of salt or an electrolyte tab."
         case .unknown:
             return "No meaningful electrolyte logs yet."
         }
@@ -277,82 +272,52 @@ struct ElectrolyteTrackingEngine {
     }
 }
 
+/// Electrolyte-focused view over `HydrationTrackingStore`. All electrolyte logs live in the
+/// shared drink log, so totals match the hydration page, the Routine tile and the widget.
 @MainActor
 final class ElectrolyteTrackingStore: ObservableObject {
-    private enum Keys {
-        static let entries = "electrolytes.entries"
-        static let legacyImport = "electrolytes.legacyImport"
-    }
-
-    @Published private(set) var entriesByDay: [String: [ElectrolyteEntry]] = [:]
-
     let engine: ElectrolyteTrackingEngine
-
-    private let defaults: UserDefaults
-    private let encoder: JSONEncoder
-    private let decoder: JSONDecoder
-    private var storageNamespace: String
+    private unowned let hydrationStore: HydrationTrackingStore
+    private var forwardCancellable: AnyCancellable?
 
     init(
-        defaults: UserDefaults = .standard,
-        userID: String? = nil,
+        hydrationStore: HydrationTrackingStore,
         engine: ElectrolyteTrackingEngine = ElectrolyteTrackingEngine()
     ) {
-        self.defaults = defaults
+        self.hydrationStore = hydrationStore
         self.engine = engine
-        self.storageNamespace = Self.namespace(for: userID)
-
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        self.encoder = encoder
-
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        self.decoder = decoder
-
-        restorePersistedState()
+        forwardCancellable = hydrationStore.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+        }
     }
 
     var presets: [ElectrolytePreset] {
         engine.presetLibrary
     }
 
-    func applyAuthenticatedUserID(_ userID: String?) {
-        let newNamespace = Self.namespace(for: userID)
-        guard newNamespace != storageNamespace else {
-            return
-        }
-
-        storageNamespace = newNamespace
-        restorePersistedState()
+    var defaultPreset: ElectrolytePreset {
+        hydrationStore.goalProfile.defaultElectrolytePresetID
+            .flatMap(engine.preset(id:))
+            ?? engine.presetLibrary[0]
     }
 
-    func todaySummary(
-        waterIntakeMl: Int? = nil,
-        now: Date = .now
-    ) -> ElectrolyteDailySummary {
-        summary(for: now, waterIntakeMl: waterIntakeMl)
+    func setDefaultPreset(_ preset: ElectrolytePreset) {
+        hydrationStore.updateGoalProfile { $0.defaultElectrolytePresetID = preset.id }
     }
 
-    func summary(
-        for date: Date,
-        waterIntakeMl: Int? = nil
-    ) -> ElectrolyteDailySummary {
-        let dayKey = Self.dayKey(for: date)
-        let entries = entriesByDay[dayKey] ?? []
-        return engine.dailySummary(entries: entries, waterIntakeMl: waterIntakeMl)
+    func todaySummary(now: Date = .now) -> ElectrolyteDailySummary {
+        hydrationStore.electrolyteSummary(for: now)
     }
 
-    func recentEntries(limit: Int = 5, on date: Date = .now) -> [ElectrolyteEntry] {
-        let dayKey = Self.dayKey(for: date)
-        return (entriesByDay[dayKey] ?? [])
-            .sorted { $0.date > $1.date }
+    func recentEntries(limit: Int = 5, on date: Date = .now) -> [DrinkLogEntry] {
+        hydrationStore.hydrationSummary(for: date)
+            .electrolyteLogs
             .prefix(limit)
             .map { $0 }
     }
 
     func addPreset(_ preset: ElectrolytePreset, date: Date = .now) {
-        append(engine.entry(from: preset, date: date), on: date)
+        hydrationStore.logElectrolytePreset(preset, date: date)
     }
 
     func addManualEntry(
@@ -362,115 +327,114 @@ final class ElectrolyteTrackingStore: ObservableObject {
         note: String,
         date: Date = .now
     ) {
-        guard let entry = engine.manualEntry(
-            sodiumMg: sodiumMg,
-            potassiumMg: potassiumMg,
-            magnesiumMg: magnesiumMg,
-            note: note,
+        let trimmedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        hydrationStore.logElectrolytes(
+            sourceName: trimmedNote.isEmpty ? "Manual entry" : trimmedNote,
+            sodiumMg: sodiumMg ?? 0,
+            potassiumMg: potassiumMg ?? 0,
+            magnesiumMg: magnesiumMg ?? 0,
+            note: trimmedNote.isEmpty ? nil : trimmedNote,
             date: date
-        ) else {
-            return
-        }
-
-        append(entry, on: date)
+        )
     }
 
-    func delete(_ entry: ElectrolyteEntry, on date: Date = .now) {
-        let dayKey = Self.dayKey(for: date)
-        guard var entries = entriesByDay[dayKey] else {
-            return
-        }
-
-        entries.removeAll { $0.id == entry.id }
-        entriesByDay[dayKey] = entries
-        persist()
+    func delete(_ entry: DrinkLogEntry) {
+        hydrationStore.deleteLog(entry)
     }
 
     func lastSelectedPreset(on date: Date = .now) -> ElectrolytePreset? {
         recentEntries(limit: 20, on: date)
-            .first(where: { !$0.isManualEntry })
-            .flatMap { engine.preset(title: $0.sourceName) }
+            .lazy
+            .compactMap { self.engine.preset(title: $0.drinkName) }
+            .first
     }
 
-    func chatPrompt(
-        for intent: ElectrolyteChatIntent,
-        waterIntakeMl: Int? = nil,
-        now: Date = .now
-    ) -> String {
-        let summary = self.summary(for: now, waterIntakeMl: waterIntakeMl)
+    /// The underlying hydration store, for drink logging and activity.
+    var hydration: HydrationTrackingStore {
+        hydrationStore
+    }
+
+    /// Library drinks that carry electrolytes, best sources first.
+    var electrolyteDrinks: [DrinkItem] {
+        let order = Self.electrolyteDrinkOrder
+        return DrinkLibrary.shared.drinks
+            .filter { $0.totalElectrolytesMg >= 50 }
+            .sorted { lhs, rhs in
+                let left = order.firstIndex(of: lhs.id) ?? Int.max
+                let right = order.firstIndex(of: rhs.id) ?? Int.max
+                if left != right { return left < right }
+                return lhs.totalElectrolytesMg > rhs.totalElectrolytesMg
+            }
+    }
+
+    private static let electrolyteDrinkOrder = [
+        "coconut-water", "electrolyte-tablet-drink", "lmnt", "liquid-iv", "pedialyte",
+        "gatorade", "powerade", "lucozade-sport", "orange-juice", "tomato-juice",
+        "watermelon-juice", "milk", "chocolate-milk", "smoothie", "protein-shake",
+        "bone-broth", "pickle-juice", "mineral-water"
+    ]
+
+    func logDrink(_ drink: DrinkItem, amountMl: Int, date: Date = .now) {
+        hydrationStore.logDrink(drink, amountMl: amountMl, loggedAt: date)
+    }
+
+    /// A custom item from a label. With fluid it counts toward hydration like any drink;
+    /// without it is an electrolyte-only entry (food, tablets, salt).
+    func addCustomEntry(
+        name: String,
+        fluidMl: Int,
+        sodiumMg: Int,
+        potassiumMg: Int,
+        magnesiumMg: Int,
+        date: Date = .now
+    ) {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fluid = max(0, fluidMl)
+        guard fluid > 0 else {
+            addManualEntry(
+                sodiumMg: sodiumMg,
+                potassiumMg: potassiumMg,
+                magnesiumMg: magnesiumMg,
+                note: trimmedName
+            )
+            return
+        }
+
+        hydrationStore.logDrink(
+            DrinkLogEntry(
+                drinkId: "custom-electrolyte-\(UUID().uuidString.prefix(8).lowercased())",
+                drinkName: trimmedName.isEmpty ? "Custom drink" : trimmedName,
+                amountMl: fluid,
+                loggedAt: date,
+                hydrationCreditMl: fluid,
+                sodiumMg: max(0, sodiumMg),
+                potassiumMg: max(0, potassiumMg),
+                magnesiumMg: max(0, magnesiumMg),
+                drinkCategory: .custom
+            )
+        )
+    }
+
+    /// Where today's milligrams of one mineral came from, largest first.
+    func sources(of mineral: ElectrolyteMineral, on date: Date = .now) -> [ElectrolyteSourceShare] {
+        var totals: [String: Int] = [:]
+        for log in hydrationStore.hydrationSummary(for: date).logs {
+            let mg = mineral.amount(in: log)
+            guard mg > 0 else { continue }
+            totals[log.drinkName, default: 0] += mg
+        }
+        return totals
+            .map { ElectrolyteSourceShare(name: $0.key, mg: $0.value) }
+            .sorted { $0.mg > $1.mg }
+    }
+
+    func chatPrompt(for intent: ElectrolyteChatIntent, now: Date = .now) -> String {
+        let summary = todaySummary(now: now)
         return engine.buildChatPrompt(
             intent: intent,
             summary: summary,
             lastSelectedPreset: lastSelectedPreset(on: now),
-            waterIntakeMl: waterIntakeMl
+            waterIntakeMl: hydrationStore.hydrationSummary(for: now).hydrationCreditMl
         )
-    }
-
-    func importLegacyIfNeeded(servings: Int, now: Date = .now) {
-        guard !defaults.bool(forKey: namespacedKey(Keys.legacyImport)) else {
-            return
-        }
-
-        defer {
-            defaults.set(true, forKey: namespacedKey(Keys.legacyImport))
-        }
-
-        let safeServings = max(0, servings)
-        guard safeServings > 0 else {
-            return
-        }
-
-        let todayKey = Self.dayKey(for: now)
-        guard (entriesByDay[todayKey] ?? []).isEmpty, let preset = presets.first else {
-            return
-        }
-
-        for offset in 0..<safeServings {
-            let entryDate = Calendar.current.date(byAdding: .minute, value: -offset, to: now) ?? now
-            addPreset(preset, date: entryDate)
-        }
-    }
-
-    private func append(_ entry: ElectrolyteEntry, on date: Date) {
-        let dayKey = Self.dayKey(for: date)
-        var entries = entriesByDay[dayKey] ?? []
-        entries.append(entry)
-        entriesByDay[dayKey] = entries.sorted { $0.date > $1.date }
-        persist()
-    }
-
-    private func persist() {
-        guard let encodedEntries = try? encoder.encode(entriesByDay) else {
-            return
-        }
-
-        defaults.set(encodedEntries, forKey: namespacedKey(Keys.entries))
-    }
-
-    private func restorePersistedState() {
-        if let data = defaults.data(forKey: namespacedKey(Keys.entries)),
-           let decoded = try? decoder.decode([String: [ElectrolyteEntry]].self, from: data) {
-            entriesByDay = decoded
-        } else {
-            entriesByDay = [:]
-        }
-    }
-
-    private func namespacedKey(_ key: String) -> String {
-        "\(key).\(storageNamespace)"
-    }
-
-    private static func namespace(for userID: String?) -> String {
-        let trimmed = userID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? "guest" : trimmed
-    }
-
-    private static func dayKey(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar.current
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .current
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
     }
 }

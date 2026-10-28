@@ -117,13 +117,112 @@ struct HydrationPersistenceService {
         #endif
     }
 
-    func groupedByDay(_ logs: [DrinkLogEntry]) -> [String: [DrinkLogEntry]] {
-        Dictionary(grouping: logs) { HydrationGoalEngine.dayKey(for: $0.loggedAt) }
-            .mapValues { $0.sorted { $0.loggedAt > $1.loggedAt } }
+    /// Pulls the last `days` of logs back from Firestore so reinstalls and new devices keep history.
+    func fetchDrinkLogsFromFirestore(userID: String?, days: Int = 60) async -> [DrinkLogEntry] {
+        guard let userID = normalizedUserID(userID) else {
+            return []
+        }
+
+        #if canImport(FirebaseFirestore)
+        #if canImport(FirebaseCore)
+        guard FirebaseApp.app() != nil else {
+            return []
+        }
+        #endif
+
+        let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: .now) ?? .distantPast
+        let query = Firestore.firestore()
+            .collection("Users")
+            .document(userID)
+            .collection("hydrationLogs")
+            .whereField("loggedAt", isGreaterThanOrEqualTo: Timestamp(date: cutoff))
+
+        do {
+            let snapshot = try await query.getDocuments()
+            return snapshot.documents.compactMap { document in
+                DrinkLogEntry(firestoreID: document.documentID, data: document.data())
+            }
+        } catch {
+            return []
+        }
+        #else
+        return []
+        #endif
     }
 
-    func flatLogs(from logsByDay: [String: [DrinkLogEntry]]) -> [DrinkLogEntry] {
-        logsByDay.values.flatMap { $0 }.sorted { $0.loggedAt > $1.loggedAt }
+    func loadGoalProfile(userID: String?, defaults: UserDefaults) -> HydrationGoalProfile? {
+        guard let data = defaults.data(forKey: goalProfileKey(userID: userID)) else {
+            return nil
+        }
+        return try? decoder.decode(HydrationGoalProfile.self, from: data)
+    }
+
+    func saveGoalProfile(_ profile: HydrationGoalProfile, userID: String?, defaults: UserDefaults) {
+        guard let data = try? encoder.encode(profile) else {
+            return
+        }
+        defaults.set(data, forKey: goalProfileKey(userID: userID))
+    }
+
+    func syncGoalProfileToFirestore(_ profile: HydrationGoalProfile, userID: String?) async {
+        guard let userID = normalizedUserID(userID),
+              let data = try? encoder.encode(profile),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return
+        }
+
+        #if canImport(FirebaseFirestore)
+        #if canImport(FirebaseCore)
+        guard FirebaseApp.app() != nil else {
+            return
+        }
+        #endif
+
+        let reference = Firestore.firestore()
+            .collection("Users")
+            .document(userID)
+            .collection("hydration")
+            .document("goalProfile")
+
+        do {
+            try await setData(payload, on: reference, merge: false)
+        } catch {
+            return
+        }
+        #endif
+    }
+
+    func fetchGoalProfileFromFirestore(userID: String?) async -> HydrationGoalProfile? {
+        guard let userID = normalizedUserID(userID) else {
+            return nil
+        }
+
+        #if canImport(FirebaseFirestore)
+        #if canImport(FirebaseCore)
+        guard FirebaseApp.app() != nil else {
+            return nil
+        }
+        #endif
+
+        let reference = Firestore.firestore()
+            .collection("Users")
+            .document(userID)
+            .collection("hydration")
+            .document("goalProfile")
+
+        guard let snapshot = try? await reference.getDocument(),
+              let payload = snapshot.data(),
+              let data = try? JSONSerialization.data(withJSONObject: payload) else {
+            return nil
+        }
+        return try? decoder.decode(HydrationGoalProfile.self, from: data)
+        #else
+        return nil
+        #endif
+    }
+
+    private func goalProfileKey(userID: String?) -> String {
+        "hydration.goalProfile.\(HydrationDayKey.namespace(for: userID))"
     }
 
     private func drinkLogsURL(userID: String?) throws -> URL {
@@ -251,6 +350,27 @@ final class HydrationDrinkLogStore {
             await persistence.deleteDrinkLogFromFirestore(entry, userID: userID)
         }
     }
+
+    func fetchRemoteLogs() async -> [DrinkLogEntry] {
+        await persistence.fetchDrinkLogsFromFirestore(userID: userID)
+    }
+
+    func loadGoalProfile(defaults: UserDefaults) -> HydrationGoalProfile? {
+        persistence.loadGoalProfile(userID: userID, defaults: defaults)
+    }
+
+    func saveGoalProfile(_ profile: HydrationGoalProfile, defaults: UserDefaults) {
+        persistence.saveGoalProfile(profile, userID: userID, defaults: defaults)
+        let userID = userID
+        let persistence = persistence
+        Task {
+            await persistence.syncGoalProfileToFirestore(profile, userID: userID)
+        }
+    }
+
+    func fetchRemoteGoalProfile() async -> HydrationGoalProfile? {
+        await persistence.fetchGoalProfileFromFirestore(userID: userID)
+    }
 }
 
 extension DrinkLogEntry {
@@ -278,6 +398,10 @@ extension DrinkLogEntry {
             payload["category"] = drinkCategory.rawValue
         }
 
+        if let note, !note.isEmpty {
+            payload["note"] = note
+        }
+
         #if canImport(FirebaseFirestore)
         payload["loggedAt"] = Timestamp(date: loggedAt)
         payload["createdAt"] = Timestamp(date: createdAt ?? loggedAt)
@@ -289,5 +413,48 @@ extension DrinkLogEntry {
         #endif
 
         return payload
+    }
+}
+
+extension DrinkLogEntry {
+    init?(firestoreID: String, data: [String: Any]) {
+        guard let drinkId = data["drinkId"] as? String,
+              let drinkName = data["drinkName"] as? String,
+              let loggedAt = Self.date(from: data["loggedAt"]) else {
+            return nil
+        }
+
+        let electrolytes = data["electrolytes"] as? [String: Any] ?? [:]
+        self.init(
+            id: firestoreID,
+            drinkId: drinkId,
+            drinkName: drinkName,
+            amountMl: Self.int(data["amountMl"]),
+            loggedAt: loggedAt,
+            hydrationCreditMl: Self.int(data["hydrationCreditMl"]),
+            sodiumMg: Self.int(electrolytes["sodiumMg"]),
+            potassiumMg: Self.int(electrolytes["potassiumMg"]),
+            magnesiumMg: Self.int(electrolytes["magnesiumMg"]),
+            caffeineMg: Self.int(data["caffeineMg"]),
+            calories: Self.int(data["calories"]),
+            sugarG: (data["sugarG"] as? NSNumber)?.doubleValue ?? 0,
+            drinkCategory: (data["category"] as? String).flatMap(DrinkCategory.init(rawValue:)),
+            createdAt: Self.date(from: data["createdAt"]),
+            updatedAt: Self.date(from: data["updatedAt"]),
+            note: data["note"] as? String
+        )
+    }
+
+    private static func int(_ value: Any?) -> Int {
+        (value as? NSNumber)?.intValue ?? 0
+    }
+
+    private static func date(from value: Any?) -> Date? {
+        #if canImport(FirebaseFirestore)
+        if let timestamp = value as? Timestamp {
+            return timestamp.dateValue()
+        }
+        #endif
+        return value as? Date
     }
 }

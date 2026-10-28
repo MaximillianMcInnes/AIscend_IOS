@@ -22,20 +22,20 @@ struct AIscendChatComposer: View {
     var body: some View {
         HStack(alignment: .bottom, spacing: AIscendTheme.Spacing.small) {
             TextField(
-                "Ask for strategy, refinement, or your next best move",
+                "Message your coach…",
                 text: $text,
                 axis: .vertical
             )
             .focused(focusBinding)
             .font(AIscendTheme.Typography.input)
             .foregroundStyle(AIscendTheme.Colors.textPrimary)
-            .lineLimit(1...5)
+            .lineLimit(1...6)
             .submitLabel(.send)
             .onSubmit(onSend)
             .textInputAutocapitalization(.sentences)
             .autocorrectionDisabled(false)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 13)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
             .background(
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.9))
@@ -72,7 +72,7 @@ struct AIscendChatComposer: View {
                                 endPoint: .bottomTrailing
                             )
                         )
-                        .frame(width: 48, height: 48)
+                        .frame(width: 44, height: 44)
 
                     if isSending {
                         SwiftUI.ProgressView()
@@ -107,8 +107,8 @@ struct AIscendChatComposer: View {
             .buttonStyle(.plain)
             .disabled(sendDisabled)
         }
-        .padding(.horizontal, AIscendTheme.Spacing.small + 2)
-        .padding(.vertical, AIscendTheme.Spacing.small + 2)
+        .padding(.horizontal, AIscendTheme.Spacing.small)
+        .padding(.vertical, AIscendTheme.Spacing.small)
         .background(
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .fill(AIscendChatPalette.chrome)

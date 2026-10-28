@@ -20,7 +20,7 @@ struct EntryAgeOnboardingPage: View {
     var body: some View {
         EntryOnboardingPageContainer(
             title: "How old are you?",
-            subtitle: "Age helps AIScend tune the tone, timing, and structure of your plan.",
+            subtitle: "Age helps AIscend tune the tone, timing, and structure of your plan.",
             usesTypewriterSubtitle: false
         ) {
             VStack(spacing: 46) {

@@ -12,20 +12,50 @@ struct SkinLabsLoadingPanel: View {
     let symbol: String
 
     var body: some View {
-        DashboardGlassCard(tone: .subtle) {
+        AIscendSkeletonCard {
             HStack(spacing: AIscendTheme.Spacing.medium) {
-                SwiftUI.ProgressView()
-                    .tint(AIscendTheme.Colors.accentMint)
-                    .controlSize(.large)
+                AIscendSkeletonBlock(cornerRadius: 24)
+                    .frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                    Label(title, systemImage: symbol)
-                        .aiscendTextStyle(.cardTitle)
-                    Text(detail)
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                    AIscendSkeletonLine(width: 184, height: 16)
+                    AIscendSkeletonLine(height: 11)
+                    AIscendSkeletonLine(width: 218, height: 11)
                 }
             }
-            .accessibilityElement(children: .combine)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityHint(detail)
+    }
+}
+
+struct SkinLabsDashboardSkeleton: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                AIscendSkeletonLine(width: 108, height: 11)
+                AIscendSkeletonLine(width: 190, height: 22)
+                AIscendSkeletonRows(count: 2, rowHeight: 60)
+            }
+
+            AIscendSkeletonCard(cornerRadius: 28) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                            AIscendSkeletonLine(width: 92, height: 11)
+                            AIscendSkeletonLine(width: 174, height: 22)
+                        }
+                        Spacer()
+                        AIscendSkeletonBlock(cornerRadius: 42)
+                            .frame(width: 84, height: 84)
+                    }
+                    AIscendSkeletonBlock(cornerRadius: 20)
+                        .frame(height: 112)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading Skin Labs")
     }
 }
 
@@ -43,9 +73,119 @@ struct SkinLabsIdentityHeader: View {
     }
 }
 
-struct SkinLabsEmptyState: View {
+struct SkinLabsScanActionCard: View {
+    let allowance: SkinAnalysisWeeklyAllowance
     let onStartScan: () -> Void
 
+    var body: some View {
+        DashboardGlassCard(tone: .hero) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+                    AIscendIconOrb(symbol: "face.dashed", accent: .mint, size: 52)
+
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                        Text("START SKIN ANALYSIS")
+                            .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
+                        Text("Check your visible skin signals")
+                            .aiscendTextStyle(.cardTitle)
+                        Text("Choose one clear, front-facing photo. AIscend checks for exactly one face before anything is uploaded.")
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                HStack(spacing: AIscendTheme.Spacing.small) {
+                    Text(allowance.usageLabel)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    Spacer(minLength: AIscendTheme.Spacing.small)
+                    AIscendBadge(title: "2× weekly", symbol: "calendar", style: .neutral)
+                }
+
+                HStack(spacing: AIscendTheme.Spacing.small) {
+                    ForEach(0..<allowance.maximum, id: \.self) { index in
+                        Capsule()
+                            .fill(index < allowance.used ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.surfaceGlass)
+                            .frame(height: 7)
+                    }
+                }
+                .accessibilityHidden(true)
+
+                Label(
+                    allowance.availabilityMessage,
+                    systemImage: allowance.canStartAnalysis ? "calendar.badge.checkmark" : "calendar.badge.exclamationmark"
+                )
+                .aiscendTextStyle(
+                    .caption,
+                    color: allowance.canStartAnalysis ? AIscendTheme.Colors.textSecondary : AIscendTheme.Colors.accentAmber
+                )
+
+                Button(action: onStartScan) {
+                    AIscendButtonLabel(
+                        title: allowance.canStartAnalysis ? "Start Skin Analysis" : "Weekly Limit Reached",
+                        leadingSymbol: allowance.canStartAnalysis ? "camera.aperture" : "lock.fill",
+                        trailingSymbol: allowance.canStartAnalysis ? "arrow.right" : nil
+                    )
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .primary))
+                .disabled(!allowance.canStartAnalysis)
+                .accessibilityHint(
+                    allowance.canStartAnalysis
+                        ? "Opens the face photo check before skin analysis"
+                        : allowance.availabilityMessage
+                )
+                .accessibilityIdentifier("skin-labs-start-analysis")
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+struct SkinLabsRoutineBuilderCard: View {
+    let onBuildRoutine: () -> Void
+
+    var body: some View {
+        DashboardGlassCard(tone: .premium) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+                    AIscendIconOrb(symbol: "wand.and.stars", accent: .mint, size: 52)
+
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                        Text("NEXT STEP")
+                            .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
+                        Text("Build Your Skin Care Routine")
+                            .aiscendTextStyle(.sectionTitle)
+                        Text("Create a clear morning, evening, and weekly plan, then keep it alongside the rest of your routine.")
+                            .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                HStack(spacing: AIscendTheme.Spacing.xSmall) {
+                    AIscendBadge(title: "Morning", symbol: "sun.max.fill", style: .neutral)
+                    AIscendBadge(title: "Evening", symbol: "moon.stars.fill", style: .neutral)
+                    AIscendBadge(title: "Weekly", symbol: "calendar", style: .neutral)
+                }
+
+                Button {
+                    AIscendHaptics.softImpact()
+                    onBuildRoutine()
+                } label: {
+                    AIscendButtonLabel(
+                        title: "Build Your Skin Care Routine",
+                        leadingSymbol: "list.bullet.clipboard.fill",
+                        trailingSymbol: "arrow.right"
+                    )
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .primary))
+                .accessibilityHint("Opens the routine builder")
+                .accessibilityIdentifier("skin-labs-build-skin-care-routine")
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+struct SkinLabsEmptyState: View {
     var body: some View {
         DashboardGlassCard(tone: .hero) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
@@ -57,10 +197,6 @@ struct SkinLabsEmptyState: View {
                 )
                 Label("Your scan images and results stay linked to your authenticated account.", systemImage: "lock.shield.fill")
                     .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                Button(action: onStartScan) {
-                    AIscendButtonLabel(title: "Start Skin Scan", leadingSymbol: "camera.aperture", trailingSymbol: "arrow.right")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
             }
         }
     }
@@ -72,7 +208,6 @@ struct SkinLabsHomeSummary: View {
     let comparison: SkinScanComparison?
     let actualAge: Int?
     let onViewResult: () -> Void
-    let onStartScan: () -> Void
 
     private var overall: Double? { SkinOverallScoreService().overallPositivePercentage(for: scan) }
     private var status: SkinScoreStatus { SkinScoreStatusService().status(for: overall) }
@@ -108,10 +243,6 @@ struct SkinLabsHomeSummary: View {
                     }
                     .buttonStyle(AIscendButtonStyle(variant: .primary))
 
-                    Button(action: onStartScan) {
-                        AIscendButtonLabel(title: "Scan Again", leadingSymbol: "camera.aperture")
-                    }
-                    .buttonStyle(AIscendButtonStyle(variant: .secondary))
                 }
             }
         }
@@ -179,23 +310,32 @@ struct SkinLabsHistoryPreview: View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             DashboardSectionHeading(
                 eyebrow: "Timeline",
-                title: "Scan history",
+                title: "Previous scans",
                 subtitle: "Revisit past scans or compare them with the scan immediately before."
             )
-            ForEach(Array(scans.prefix(3).enumerated()), id: \.element.id) { index, scan in
-                Button { onSelect(scan) } label: {
-                    SkinLabsHistoryRow(
-                        scan: scan,
-                        previousScan: scans.dropFirst(index + 1).first
-                    )
+            if scans.isEmpty {
+                DashboardGlassCard(tone: .subtle) {
+                    Label("Your completed Skin Labs scans will appear here.", systemImage: "clock.arrow.circlepath")
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                 }
-                .buttonStyle(.plain)
-                .accessibilityHint("Opens this historical skin scan")
+            } else {
+                ForEach(Array(scans.prefix(3).enumerated()), id: \.element.id) { index, scan in
+                    Button { onSelect(scan) } label: {
+                        SkinLabsHistoryRow(
+                            scan: scan,
+                            previousScan: scans.dropFirst(index + 1).first
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Opens this historical skin scan")
+                }
+
+                Button(action: onOpenHistory) {
+                    AIscendButtonLabel(title: "View All Previous Scans", leadingSymbol: "clock.arrow.circlepath", trailingSymbol: "arrow.right")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                .accessibilityIdentifier("skin-labs-view-previous-scans")
             }
-            Button(action: onOpenHistory) {
-                AIscendButtonLabel(title: "View All Scans", leadingSymbol: "clock.arrow.circlepath", trailingSymbol: "arrow.right")
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .secondary))
         }
     }
 }
@@ -245,6 +385,7 @@ struct SkinLabsHistoryRow: View {
 struct SkinLabsThumbnail: View {
     let url: URL?
     @State private var image: UIImage?
+    @State private var loadState: SkinImageLoadingState = .idle
 
     var body: some View {
         ZStack {
@@ -252,16 +393,25 @@ struct SkinLabsThumbnail: View {
                 .fill(AIscendTheme.Colors.surfaceMuted)
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
+            } else if loadState == .idle || loadState == .loading {
+                AIscendSkeletonBlock(cornerRadius: AIscendTheme.Radius.small)
             } else {
-                Image(systemName: url == nil ? "photo.badge.exclamationmark" : "photo")
+                Image(systemName: "photo.badge.exclamationmark")
                     .foregroundStyle(AIscendTheme.Colors.textMuted)
             }
         }
-        .frame(width: 64, height: 76)
+        .frame(width: 60, height: 80)
         .clipShape(RoundedRectangle(cornerRadius: AIscendTheme.Radius.small, style: .continuous))
         .accessibilityHidden(true)
         .task(id: url) {
+            image = nil
+            guard let url else {
+                loadState = .missing
+                return
+            }
+            loadState = .loading
             image = await SkinLabsImageLoading.load(url: url, maxPixelDimension: 320)
+            loadState = image == nil ? .failed(message: "Thumbnail unavailable") : .loaded
         }
     }
 }
@@ -277,6 +427,7 @@ struct SkinLabsFaceHero: View {
     let onImageState: (SkinImageLoadingState) -> Void
 
     @State private var image: UIImage?
+    @State private var imageState: SkinImageLoadingState = .idle
 
     private var presentedImage: UIImage? {
         facePresentation.map { UIImage(cgImage: $0.displayImage) } ?? image
@@ -286,12 +437,22 @@ struct SkinLabsFaceHero: View {
         SkinRegionPresentationService.visualResults(from: scan.faceRegionResults)
     }
 
+    private var mapAnchors: [SkinFaceRegionAnchor] {
+        SkinFaceMapAnchorService.resolvedAnchors(detected: regionAnchors, results: visualResults)
+    }
+
+    private var usesEstimatedAnchors: Bool {
+        !mapAnchors.isEmpty && mapAnchors.contains { anchor in
+            !regionAnchors.contains { $0.region == anchor.region && $0.isReliable }
+        }
+    }
+
     var body: some View {
         DashboardGlassCard(tone: .hero) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                        AIscendBadge(title: "Current scan", symbol: "scope", style: .accent)
+                        AIscendBadge(title: "Tap a landmark", symbol: "scope", style: .accent)
                         Text(scan.createdAt.formatted(date: .long, time: .shortened))
                             .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                     }
@@ -301,17 +462,21 @@ struct SkinLabsFaceHero: View {
 
                 InteractiveSkinFaceView(
                     image: presentedImage,
-                    regionPoints: regionAnchors,
+                    regionPoints: mapAnchors,
                     regionResults: visualResults,
                     comparison: comparison,
                     contentMode: .aspectFill,
-                    sourceAvailable: scan.originalImageURL != nil,
+                    imageState: imageState,
                     selectedRegion: $selectedRegion
                 )
-                .aspectRatio(4.0 / 5.0, contentMode: .fit)
+                .aspectRatio(3.0 / 4.0, contentMode: .fit)
                 .accessibilityLabel("Cropped face image from the current skin scan")
 
-                SkinLabsVisionStatus(state: visionState, hasAnchors: regionAnchors.contains(where: \.isReliable))
+                SkinLabsVisionStatus(
+                    state: visionState,
+                    hasAnchors: !mapAnchors.isEmpty,
+                    usesEstimatedAnchors: usesEstimatedAnchors
+                )
 
                 if regionAnchors.isEmpty && !visualResults.isEmpty {
                     SkinLabsRegionFallbackPicker(results: visualResults, selectedRegion: $selectedRegion)
@@ -320,18 +485,23 @@ struct SkinLabsFaceHero: View {
         }
         .task(id: scan.originalImageURL) {
             guard facePresentation == nil else {
-                onImageState(.loaded)
+                updateImageState(.loaded)
                 return
             }
             guard let url = scan.originalImageURL else {
-                onImageState(.missing)
                 image = nil
+                updateImageState(.missing)
                 return
             }
-            onImageState(.loading)
+            updateImageState(.loading)
             image = await SkinLabsImageLoading.load(url: url, maxPixelDimension: 1_400)
-            onImageState(image == nil ? .failed(message: "The analysis image could not be loaded.") : .loaded)
+            updateImageState(image == nil ? .failed(message: "The analysis image could not be loaded.") : .loaded)
         }
+    }
+
+    private func updateImageState(_ state: SkinImageLoadingState) {
+        imageState = state
+        onImageState(state)
     }
 }
 
@@ -342,7 +512,7 @@ struct InteractiveSkinFaceView: View {
     let regionResults: [FaceRegionResult]
     let comparison: SkinScanComparison?
     let contentMode: SkinImageLayoutMode
-    let sourceAvailable: Bool
+    let imageState: SkinImageLoadingState
     @Binding var selectedRegion: FaceSkinRegion?
 
     var body: some View {
@@ -375,10 +545,13 @@ struct InteractiveSkinFaceView: View {
                             .position(point)
                         }
                     }
-                } else if !sourceAvailable {
-                    SkinLabsImageUnavailable(title: "Analysis image unavailable", symbol: "photo.badge.exclamationmark")
                 } else {
-                    SkinLabsLoadingLabel(title: "Preparing your scan", detail: "Loading the analysis image")
+                    switch imageState {
+                    case .idle, .loading:
+                        SkinLabsImageSkeleton()
+                    case .missing, .failed, .loaded:
+                        SkinLabsImageUnavailable(title: "Analysis image unavailable", symbol: "photo.badge.exclamationmark")
+                    }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous))
@@ -467,7 +640,7 @@ struct SkinLabsScoreSummary: View {
             symbol: status.symbol
         )
         summaryCell(
-            eyebrow: "Skin age",
+            eyebrow: "Predicted skin age",
             value: scan.estimatedSkinAge.map { "\(Int($0.rounded()))" } ?? "Unavailable",
             detail: SkinAgePresentationService.wording(estimatedSkinAge: scan.estimatedSkinAge, actualAge: actualAge) ?? "Not measured",
             symbol: "calendar.badge.clock"
@@ -512,8 +685,12 @@ struct SkinLabsPrimaryConcern: View {
                                 .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentAmber)
                             Text(config.displayName)
                                 .aiscendTextStyle(.sectionTitle)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.65)
+                                .allowsTightening(true)
                         }
-                        Spacer()
+                        .layoutPriority(1)
+                        Spacer(minLength: 0)
                         SkinLabsPositiveScorePill(metric: metric)
                     }
                     Text(metric.explanation ?? config.explanationFallback)
@@ -534,7 +711,9 @@ struct SkinLabsPrimaryConcern: View {
                     .aiscendTextStyle(.secondaryBody, color: comparisonColor(
                         SkinLabsPresentationService.comparison(for: metric.type, in: comparison)?.status
                     ))
-                    if let recommendation = metric.recommendation ?? Optional(config.recommendationFallback) {
+                    Text(config.scaleExplanation)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    if let recommendation = metric.recommendation, !recommendation.isEmpty {
                         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
                             Text("USEFUL NEXT STEP")
                                 .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
@@ -650,26 +829,32 @@ private struct SkinLabsConcernRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
             HStack(spacing: AIscendTheme.Spacing.medium) {
-                Text("\(rank)")
-                    .aiscendTextStyle(.cardTitle)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(AIscendTheme.Colors.surfaceHighlight))
+                SkinLabsRankBadge(rank: rank)
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
                     Text(SkinMetricCatalog.configuration(for: metric.type).displayName)
                         .aiscendTextStyle(.cardTitle)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .allowsTightening(true)
                     Text(metric.explanation ?? SkinMetricCatalog.configuration(for: metric.type).explanationFallback)
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
                         .lineLimit(2)
                 }
+                .layoutPriority(1)
                 Spacer(minLength: AIscendTheme.Spacing.xSmall)
-                SkinLabsPositiveScorePill(metric: metric)
+                SkinLabsConcernIndex(metric: metric)
             }
-            if let progress = metric.positiveDisplayScore.map({ $0 / 10 }) {
-                SkinLabsProgressBar(progress: progress, label: SkinMetricCatalog.configuration(for: metric.type).displayName)
+            if let progress = metric.concernDisplayScore.map({ $0 / 10 }) {
+                SkinLabsConcernMeter(progress: progress, rank: rank, label: SkinMetricCatalog.configuration(for: metric.type).displayName)
             }
             HStack {
                 SkinLabsSeverityBadge(severity: metric.severity)
                 Spacer()
+                Text(metric.percentageDisplayScore.map { "Health \(Int($0.rounded()))/100" } ?? "Health score unavailable")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .monospacedDigit()
+            }
+            HStack {
                 Label(
                     SkinLabsPresentationService.changeDescription(comparison),
                     systemImage: comparisonSymbol(comparison?.status)
@@ -683,22 +868,230 @@ private struct SkinLabsConcernRow: View {
     }
 }
 
+private struct SkinLabsRankBadge: View {
+    let rank: Int
+
+    var body: some View {
+        VStack(spacing: 1) {
+            Text("#\(String(format: "%02d", rank))")
+                .font(.system(size: 17, weight: .bold, design: .rounded))
+                .monospacedDigit()
+            Text("PRIORITY")
+                .font(.system(size: 7, weight: .bold))
+                .tracking(0.8)
+        }
+        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+        .frame(width: 58, height: 54)
+        .background(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.small, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [rankColor.opacity(0.46), AIscendTheme.Colors.surfaceInteractive],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.small, style: .continuous)
+                .stroke(rankColor.opacity(0.5), lineWidth: 1)
+        )
+        .accessibilityLabel("Priority \(rank)")
+    }
+
+    private var rankColor: Color {
+        switch rank {
+        case 1: AIscendTheme.Colors.accentAmber
+        case 2: AIscendTheme.Colors.accentGlow
+        default: AIscendTheme.Colors.accentCyan
+        }
+    }
+}
+
+private struct SkinLabsConcernIndex: View {
+    let metric: SkinMetric
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            Text(metric.concernDisplayScore.map { $0.formatted(.number.precision(.fractionLength(1))) } ?? "—")
+                .aiscendTextStyle(.metricCompact)
+                .monospacedDigit()
+            Text("CONCERN / 10")
+                .font(.system(size: 8, weight: .bold))
+                .tracking(0.7)
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct SkinLabsConcernMeter: View {
+    let progress: Double
+    let rank: Int
+    let label: String
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(AIscendTheme.Colors.surfaceHighlight)
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [AIscendTheme.Colors.accentGlow, rank == 1 ? AIscendTheme.Colors.accentAmber : AIscendTheme.Colors.accentCyan],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: proxy.size.width * min(max(progress, 0), 1))
+            }
+        }
+        .frame(height: 10)
+        .accessibilityLabel("\(label) concern indicator")
+        .accessibilityValue("\(Int(min(max(progress, 0), 1) * 100)) percent")
+    }
+}
+
+/// Predicted skin age and the skin health a consistent routine could reach. Two
+/// equal-sized tiles, then the top concerns with their current → potential health.
+struct SkinLabsSkinOutlook: View {
+    let scan: SavedSkinScan
+    let actualAge: Int?
+
+    private var overall: Double? { SkinOverallScoreService().overallPositivePercentage(for: scan) }
+
+    /// A routine rarely closes the whole gap; assume about half of it over 8–12 weeks.
+    static func potential(from current: Double) -> Double {
+        min(95, current + (100 - current) * 0.5)
+    }
+
+    private var concerns: [SkinMetric] {
+        Array(SkinConcernRankingService().topConcerns(for: scan).prefix(3))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+                tile(
+                    eyebrow: "Predicted skin age",
+                    symbol: "calendar.badge.clock",
+                    value: scan.estimatedSkinAge.map { "\(Int($0.rounded()))" } ?? "—",
+                    unit: "yrs",
+                    detail: SkinAgePresentationService.wording(estimatedSkinAge: scan.estimatedSkinAge, actualAge: actualAge)
+                        ?? "Not measured on this scan",
+                    tint: AIscendTheme.Colors.accentCyan
+                )
+                tile(
+                    eyebrow: "Potential skin health",
+                    symbol: "sparkles",
+                    value: overall.map { "\(Int(Self.potential(from: $0).rounded()))" } ?? "—",
+                    unit: "/100",
+                    detail: overall.map { "Up from \(Int($0.rounded())) today" } ?? "Score unavailable",
+                    tint: AIscendTheme.Colors.accentMint
+                )
+            }
+
+            if !concerns.isEmpty {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                    Text("Where the gains are")
+                        .aiscendTextStyle(.cardTitle)
+                    ForEach(concerns, id: \.id) { metric in
+                        potentialRow(metric)
+                    }
+                    Text("Estimated with 8–12 weeks of a consistent routine. Not a guaranteed result.")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(AIscendTheme.Spacing.medium)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .aiscendPanel(.standard)
+            }
+        }
+    }
+
+    private func tile(eyebrow: String, symbol: String, value: String, unit: String, detail: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+            Label(eyebrow, systemImage: symbol)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(tint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value)
+                    .font(.system(size: 34, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .monospacedDigit()
+                Text(unit)
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+            }
+            Text(detail)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                .lineLimit(2, reservesSpace: true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+        .padding(AIscendTheme.Spacing.medium)
+        .aiscendPanel(.standard)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func potentialRow(_ metric: SkinMetric) -> some View {
+        let current = metric.percentageDisplayScore ?? 0
+        let potential = Self.potential(from: current)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(SkinMetricCatalog.configuration(for: metric.type).displayName)
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 8)
+                Text("\(Int(current.rounded())) → \(Int(potential.rounded()))")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.accentMint)
+                    .monospacedDigit()
+            }
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(AIscendTheme.Colors.surfaceHighlight)
+                    Capsule()
+                        .fill(AIscendTheme.Colors.accentMint.opacity(0.3))
+                        .frame(width: proxy.size.width * potential / 100)
+                    Capsule()
+                        .fill(AIscendTheme.Colors.accentGlow)
+                        .frame(width: proxy.size.width * current / 100)
+                }
+            }
+            .frame(height: 8)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(SkinMetricCatalog.configuration(for: metric.type).displayName), health \(Int(current)) now, potential \(Int(potential))")
+    }
+}
+
 struct SkinLabsImageRevealComparison: View {
     enum DisplayMode: String, CaseIterable, Identifiable {
-        case original = "Original"
+        case original = "Before"
         case split = "Split view"
-        case preview = "Preview"
+        case preview = "After"
         var id: String { rawValue }
     }
 
     let originalURL: URL?
     let previewURL: URL?
+    var eyebrow = "Before & after"
+    var title = "See your potential"
+    var subtitle = "Drag the handle to reveal the modelled after preview."
+    var beforeLabel = "Now"
+    var afterLabel = "Potential"
+    var footnote = "The after image is a modelled preview, not a guaranteed result."
     let onOriginalState: (SkinImageLoadingState) -> Void
     let onPreviewState: (SkinImageLoadingState) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var originalImage: UIImage?
     @State private var previewImage: UIImage?
+    @State private var originalState: SkinImageLoadingState = .idle
+    @State private var previewState: SkinImageLoadingState = .idle
     @State private var mode: DisplayMode = .split
     @State private var splitFraction = 0.5
 
@@ -706,20 +1099,22 @@ struct SkinLabsImageRevealComparison: View {
         DashboardGlassCard(tone: .premium) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
                 DashboardSectionHeading(
-                    eyebrow: "Visual preview",
-                    title: "Original versus preview",
-                    subtitle: "Drag the handle to compare the two images."
+                    eyebrow: eyebrow,
+                    title: title,
+                    subtitle: subtitle
                 )
 
                 Picker("Comparison view", selection: $mode) {
-                    ForEach(DisplayMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
+                    ForEach(DisplayMode.allCases) { mode in
+                        Text(mode == .original ? beforeLabel : mode == .preview ? afterLabel : mode.rawValue).tag(mode)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .accessibilityHint("Choose the original image, split comparison, or visual preview")
 
                 comparisonCanvas
 
-                Label("This preview illustrates a possible visual outcome and is not a guaranteed result.", systemImage: "info.circle.fill")
+                Label(footnote, systemImage: "info.circle.fill")
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -727,35 +1122,38 @@ struct SkinLabsImageRevealComparison: View {
         .task(id: originalURL) {
             guard let originalURL else {
                 originalImage = nil
-                onOriginalState(.missing)
+                updateOriginalState(.missing)
                 return
             }
-            onOriginalState(.loading)
+            updateOriginalState(.loading)
             originalImage = await SkinLabsImageLoading.load(url: originalURL, maxPixelDimension: 1_400)
-            onOriginalState(originalImage == nil ? .failed(message: "Original image unavailable") : .loaded)
+            updateOriginalState(originalImage == nil ? .failed(message: "Original image unavailable") : .loaded)
         }
         .task(id: previewURL) {
             guard let previewURL else {
                 previewImage = nil
-                onPreviewState(.missing)
+                updatePreviewState(.missing)
                 return
             }
-            onPreviewState(.loading)
+            updatePreviewState(.loading)
             previewImage = await SkinLabsImageLoading.load(url: previewURL, maxPixelDimension: 1_400)
-            onPreviewState(previewImage == nil ? .failed(message: "Visual preview unavailable") : .loaded)
+            updatePreviewState(previewImage == nil ? .failed(message: "Visual preview unavailable") : .loaded)
         }
     }
 
     @ViewBuilder
     private var comparisonCanvas: some View {
         if let originalImage {
-            if previewURL == nil || previewImage == nil {
+            if previewURL != nil && previewImage == nil && (previewState == .idle || previewState == .loading) {
+                SkinLabsImageSkeleton()
+                    .frame(minHeight: 320)
+            } else if previewURL == nil || previewImage == nil {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                     Image(uiImage: originalImage)
                         .resizable()
                         .scaledToFill()
                         .frame(maxWidth: .infinity)
-                        .aspectRatio(0.86, contentMode: .fit)
+                        .aspectRatio(3.0 / 4.0, contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous))
                         .accessibilityLabel("Original skin scan image")
                     Label(
@@ -812,27 +1210,40 @@ struct SkinLabsImageRevealComparison: View {
                         }
                     }
                 }
-                .aspectRatio(0.86, contentMode: .fit)
+                .aspectRatio(3.0 / 4.0, contentMode: .fit)
             }
-        } else if originalURL == nil {
+        } else if originalState == .idle || originalState == .loading {
+            SkinLabsImageSkeleton()
+                .frame(minHeight: 320)
+        } else if originalURL == nil || originalState == .missing {
             SkinLabsImageUnavailable(title: "Original image unavailable", symbol: "photo.badge.exclamationmark")
                 .frame(minHeight: 260)
         } else {
-            SkinLabsLoadingLabel(title: "Preparing image comparison", detail: "Loading your scan images")
+            SkinLabsImageUnavailable(title: "Original image could not be loaded", symbol: "arrow.clockwise.circle")
                 .frame(minHeight: 260)
         }
+    }
+
+    private func updateOriginalState(_ state: SkinImageLoadingState) {
+        originalState = state
+        onOriginalState(state)
+    }
+
+    private func updatePreviewState(_ state: SkinImageLoadingState) {
+        previewState = state
+        onPreviewState(state)
     }
 
     private var comparisonLabels: some View {
         VStack {
             HStack {
-                Text("Original")
+                Text(beforeLabel)
                     .aiscendTextStyle(.caption)
                     .padding(.horizontal, AIscendTheme.Spacing.small)
                     .padding(.vertical, AIscendTheme.Spacing.xSmall)
                     .background(Capsule().fill(Color.black.opacity(0.62)))
                 Spacer()
-                Text("Visual preview")
+                Text(afterLabel)
                     .aiscendTextStyle(.caption)
                     .padding(.horizontal, AIscendTheme.Spacing.small)
                     .padding(.vertical, AIscendTheme.Spacing.xSmall)
@@ -862,26 +1273,67 @@ private struct SkinLabsRevealHandle: View {
 
 struct SkinLabsMetricBreakdown: View {
     let metrics: [SkinMetric]
+    let skinType: SkinTypeResult?
     let comparison: SkinScanComparison?
+
+    private var rankedMetrics: [(rank: Int, metric: SkinMetric)] {
+        metrics.enumerated().map { (rank: $0.offset + 1, metric: $0.element) }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             DashboardSectionHeading(
                 eyebrow: "Detailed analysis",
-                title: "All available metrics",
-                subtitle: "Open a metric for its raw severity, confidence, explanation and previous comparison."
+                title: "Visible skin signals",
+                subtitle: "Grouped by what each score describes. Open a metric for its scale and previous comparison."
             )
-            ForEach(metrics) { metric in
-                SkinLabsMetricDisclosure(
-                    metric: metric,
-                    comparison: SkinLabsPresentationService.comparison(for: metric.type, in: comparison)
-                )
+            if let skinType {
+                SkinLabsSkinTypeCard(skinType: skinType)
+            }
+            ForEach(SkinMetricGroup.allCases) { group in
+                let groupMetrics = rankedMetrics.filter { SkinMetricCatalog.group(for: $0.metric.type) == group }
+                if !groupMetrics.isEmpty {
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                        Text(group.title.uppercased())
+                            .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
+                        ForEach(groupMetrics, id: \.metric.id) { item in
+                            SkinLabsMetricDisclosure(
+                                rank: item.rank,
+                                metric: item.metric,
+                                comparison: SkinLabsPresentationService.comparison(for: item.metric.type, in: comparison)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
+private struct SkinLabsSkinTypeCard: View {
+    let skinType: SkinTypeResult
+
+    var body: some View {
+        HStack(spacing: AIscendTheme.Spacing.medium) {
+            AIscendIconOrb(symbol: "drop.halffull", accent: .sky, size: 44)
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                Text("Skin type").aiscendTextStyle(.cardTitle)
+                Text(skinType.category.rawValue.capitalized)
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                Text("A modelled balance category—not a diagnosis or diagnostic confidence.")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .aiscendPanel(.standard)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 private struct SkinLabsMetricDisclosure: View {
+    let rank: Int
     let metric: SkinMetric
     let comparison: SkinMetricComparison?
     @State private var isExpanded = false
@@ -893,8 +1345,10 @@ private struct SkinLabsMetricDisclosure: View {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
                 Text(metric.explanation ?? config.explanationFallback)
                     .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                Text(config.scaleExplanation)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                 metricFacts
-                if let recommendation = metric.recommendation ?? Optional(config.recommendationFallback) {
+                if let recommendation = metric.recommendation, !recommendation.isEmpty {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
                         Text("RECOMMENDATION")
                             .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
@@ -908,7 +1362,19 @@ private struct SkinLabsMetricDisclosure: View {
             .padding(.top, AIscendTheme.Spacing.medium)
         } label: {
             HStack(spacing: AIscendTheme.Spacing.medium) {
-                AIscendIconOrb(symbol: config.symbol, accent: metric.scorerFailed ? .dawn : .sky, size: 44)
+                VStack(spacing: 0) {
+                    Text(String(format: "%02d", rank))
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                    Image(systemName: config.symbol)
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(metric.scorerFailed ? AIscendTheme.Colors.accentAmber : AIscendTheme.Colors.accentCyan)
+                .frame(width: 44, height: 48)
+                .background(
+                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.small, style: .continuous)
+                        .fill(AIscendTheme.Colors.surfaceHighlight)
+                )
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
                     Text(config.displayName).aiscendTextStyle(.cardTitle)
                     Text(metric.scorerFailed ? "Scorer unavailable" : metric.severity.rawValue.capitalized)
@@ -927,7 +1393,7 @@ private struct SkinLabsMetricDisclosure: View {
     private var metricFacts: some View {
         VStack(spacing: AIscendTheme.Spacing.xSmall) {
             SkinLabsFactRow(label: "Positive score", value: metric.positiveDisplayScore.map { "\($0.formatted(.number.precision(.fractionLength(1)))) / 10" } ?? "Unavailable")
-            SkinLabsFactRow(label: "Raw severity", value: metric.rawSeverityScore.map { "\($0.formatted(.number.precision(.fractionLength(1)))) / 10" } ?? "Unavailable")
+            SkinLabsFactRow(label: "Model value", value: metric.rawSeverityScore.map { "\($0.formatted(.number.precision(.fractionLength(1)))) / 10" } ?? "Unavailable")
             SkinLabsFactRow(label: "Severity", value: metric.severity.rawValue.capitalized)
             if let coverage = metric.coveragePercentage {
                 SkinLabsFactRow(label: "Coverage", value: "\(coverage.formatted(.number.precision(.fractionLength(1))))%")
@@ -1049,6 +1515,15 @@ struct SkinLabsRegionDetailSheet: View {
                                     Text(SkinMetricCatalog.configuration(for: concern).displayName)
                                         .aiscendTextStyle(.sectionTitle)
                                 }
+                                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                                    Text("REGION SCORE")
+                                        .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
+                                    Text(metric?.positiveDisplayScore.map { "\($0.formatted(.number.precision(.fractionLength(1)))) / 10" }
+                                        ?? result.rawSeverityScore.map { "\($0.formatted(.number.precision(.fractionLength(1)))) / 10" }
+                                        ?? "Unavailable")
+                                        .aiscendTextStyle(.metricCompact)
+                                        .monospacedDigit()
+                                }
                                 HStack {
                                     SkinLabsSeverityBadge(severity: result.severity)
                                     Spacer()
@@ -1058,8 +1533,12 @@ struct SkinLabsRegionDetailSheet: View {
                                 if let metric {
                                     Text(metric.explanation ?? SkinMetricCatalog.configuration(for: metric.type).explanationFallback)
                                         .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                                    Text(metric.recommendation ?? SkinMetricCatalog.configuration(for: metric.type).recommendationFallback)
-                                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                                    Text(SkinMetricCatalog.configuration(for: metric.type).scaleExplanation)
+                                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                                    if let recommendation = metric.recommendation, !recommendation.isEmpty {
+                                        Text(recommendation)
+                                            .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                                    }
                                     Label(
                                         SkinLabsPresentationService.changeDescription(
                                             SkinLabsPresentationService.comparison(for: metric.type, in: comparison)
@@ -1188,8 +1667,19 @@ private struct SkinLabsCompactSaveBadge: View {
 private struct SkinLabsVisionStatus: View {
     let state: SkinVisionProcessingState
     let hasAnchors: Bool
+    let usesEstimatedAnchors: Bool
 
     var body: some View {
+        if usesEstimatedAnchors {
+            Label("Some markers use approximate zones because precise landmarks were unavailable.", systemImage: "scope")
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentAmber)
+        } else {
+            status
+        }
+    }
+
+    @ViewBuilder
+    private var status: some View {
         switch state {
         case .processing:
             SkinLabsLoadingLabel(title: "Mapping facial regions", detail: "Aligning reliable region points to the cropped image")
@@ -1234,6 +1724,21 @@ private struct SkinLabsImageUnavailable: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct SkinLabsImageSkeleton: View {
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            AIscendSkeletonBlock(cornerRadius: AIscendTheme.Radius.large)
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                AIscendSkeletonLine(width: 146, height: 13)
+                AIscendSkeletonLine(width: 214, height: 10)
+            }
+            .padding(AIscendTheme.Spacing.large)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading scan image")
     }
 }
 

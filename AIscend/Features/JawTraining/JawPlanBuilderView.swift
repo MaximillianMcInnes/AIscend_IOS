@@ -63,7 +63,7 @@ struct JawPlanBuilderView: View {
                 .font(.system(size: 36, weight: .bold, design: .rounded))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
-            Text("Choose a goal, time window, and experience level. AIScend will assemble a local plan from gentle predefined movements.")
+            Text("Choose a goal, time window, and experience level. AIscend will assemble a local plan from gentle predefined movements.")
                 .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
         }
     }

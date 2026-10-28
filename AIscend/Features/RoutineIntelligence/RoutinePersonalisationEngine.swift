@@ -18,7 +18,7 @@ enum RoutinePersonalisationEngine {
                 RoutinePersonalisationInsight(
                     id: "new-user-insight",
                     title: "Insights unlock after your first mission",
-                    detail: "Complete a few routine items and AIScend will start adapting the daily plan around your actual rhythm.",
+                    detail: "Complete a few routine items and AIscend will start adapting the daily plan around your actual rhythm.",
                     pattern: .consistencyImproving,
                     category: nil,
                     confidence: 0.4
@@ -73,7 +73,7 @@ enum RoutinePersonalisationEngine {
                 RoutinePersonalisationInsight(
                     id: "goal-\(goalAligned.category.rawValue)",
                     title: "\(goalAligned.category.title) supports your current goals",
-                    detail: "AIScend will prioritise this lane because it maps cleanly to your selected focus.",
+                    detail: "AIscend will prioritise this lane because it maps cleanly to your selected focus.",
                     pattern: .strongestHabitArea,
                     category: goalAligned.category,
                     confidence: 0.70
@@ -98,7 +98,7 @@ enum RoutinePersonalisationEngine {
                     id: "starter-first-mission",
                     type: .focusWeakestArea,
                     title: "Start with one clean mission",
-                    detail: "Complete a few routine items and AIScend will begin tailoring suggestions to your real rhythm.",
+                    detail: "Complete a few routine items and AIscend will begin tailoring suggestions to your real rhythm.",
                     category: nil,
                     action: .focusWeakestArea,
                     priority: 1,

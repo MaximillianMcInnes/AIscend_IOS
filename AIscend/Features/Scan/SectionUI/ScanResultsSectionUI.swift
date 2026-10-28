@@ -218,29 +218,34 @@ struct ResultsPhotoCard: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(Color(hex: "12161D"))
-
-            photoContent
-
-            LinearGradient(
-                colors: [
-                    .clear,
-                    Color.black.opacity(0.74)
-                ],
-                startPoint: .center,
-                endPoint: .bottom
-            )
+        // The frame comes from a size-less placeholder so every card is the same
+        // portrait shape; the photo only fills it and never sets its size.
+        Color(hex: "12161D")
+            .aspectRatio(ScanPhotoLayout.portraitAspectRatio, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .overlay {
+                photoContent
+            }
+            .overlay {
+                LinearGradient(
+                    colors: [
+                        .clear,
+                        Color.black.opacity(0.74)
+                    ],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
+            }
+            .overlay(alignment: .bottomLeading) {
+                Text(title)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                    .padding(AIscendTheme.Spacing.medium)
+            }
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-
-            Text(title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                .padding(AIscendTheme.Spacing.medium)
-        }
-        .frame(maxWidth: .infinity)
-        .aspectRatio(ScanPhotoLayout.portraitAspectRatio, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
+            )
     }
 
     @ViewBuilder
@@ -333,7 +338,7 @@ struct ResultsScoreOrb: View {
                 Text(ScanJSONValue.formatted(number: score.rounded()))
                     .aiscendTextStyle(.metric)
 
-                Text("AIScend")
+                Text("AIscend")
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
             }
         }

@@ -80,7 +80,7 @@ enum AIScendBadgeID: String, CaseIterable, Codable, Identifiable, Sendable {
     var detail: String {
         switch self {
         case .firstScan:
-            "The first reveal is logged. AIScend is now tracking the climb."
+            "The first reveal is logged. AIscend is now tracking the climb."
         case .firstDailyCheckIn:
             "The daily accountability loop is active."
         case .threeDayStreak:
@@ -98,7 +98,7 @@ enum AIScendBadgeID: String, CaseIterable, Codable, Identifiable, Sendable {
         case .aiExplorer:
             "You used the advisor to sharpen the plan instead of staying passive."
         case .premiumUnlocked:
-            "The deeper AIScend layer is open."
+            "The deeper AIscend layer is open."
         case .glowUpCommitted:
             "You turned the scan into an actual next move."
         case .weeklyPerfectRun:

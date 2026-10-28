@@ -30,6 +30,11 @@ struct ProtocolDetailView: View {
                 descriptionCard
                 scheduleCard
                 activeLevelCard
+                PeptideSourcesCard(
+                    sources: PeptideSourceLibrary.sources(forName: currentProtocol.name)
+                        + PeptideSourceLibrary.pharmacokinetics,
+                    title: "Half-life & research sources"
+                )
                 metricsCard
                 recentCard
                 actionCard
@@ -92,7 +97,7 @@ struct ProtocolDetailView: View {
                         .foregroundStyle(ProtocolTrackerTheme.textPrimary)
                 }
 
-                Text("Educational tracking only. AIScend does not recommend or validate compound use.")
+                Text("Educational tracking only. AIscend does not recommend or validate compound use.")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(ProtocolTrackerTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)

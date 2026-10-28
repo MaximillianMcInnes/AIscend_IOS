@@ -138,7 +138,7 @@ struct ProtocolTrackerEntryCard: View {
 
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
-                        Text("AIScend Peptide Tracking")
+                        Text("AIscend Peptide Tracking")
                             .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(ProtocolTrackerTheme.textPrimary)
                             .lineLimit(1)
@@ -172,6 +172,6 @@ struct ProtocolTrackerEntryCard: View {
         )
         .shadow(color: ProtocolTrackerTheme.accentBlue.opacity(0.24), radius: 22, x: 0, y: 12)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Open AIScend Peptide Tracking")
+        .accessibilityLabel("Open AIscend Peptide Tracking")
     }
 }

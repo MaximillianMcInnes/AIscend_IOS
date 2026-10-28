@@ -13,6 +13,7 @@ struct ScanFlowCoordinatorView: View {
     let onOpenChat: () -> Void
     let onReturnHome: () -> Void
     let onDismiss: () -> Void
+    let onOpenSkinLabs: (() -> Void)?
 
     @ObservedObject private var badgeManager: BadgeManager
     @ObservedObject private var dailyCheckInStore: DailyCheckInStore
@@ -28,9 +29,11 @@ struct ScanFlowCoordinatorView: View {
         onOpenGlowUpPlan: @escaping (PersistedScanRecord) -> Void = { _ in },
         onOpenChat: @escaping () -> Void = {},
         onReturnHome: @escaping () -> Void = {},
-        onDismiss: @escaping () -> Void = {}
+        onDismiss: @escaping () -> Void = {},
+        onOpenSkinLabs: (() -> Void)? = nil
     ) {
         self.session = session
+        self.onOpenSkinLabs = onOpenSkinLabs
         self.isPremium = isPremium
         self.onOpenRoutine = onOpenRoutine
         self.onOpenGlowUpPlan = onOpenGlowUpPlan
@@ -53,7 +56,8 @@ struct ScanFlowCoordinatorView: View {
             onOpenGlowUpPlan: onOpenGlowUpPlan,
             onOpenChat: onOpenChat,
             onReturnHome: onReturnHome,
-            onDismiss: onDismiss
+            onDismiss: onDismiss,
+            onOpenSkinLabs: onOpenSkinLabs
         )
     }
 }

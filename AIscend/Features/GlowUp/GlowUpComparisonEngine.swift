@@ -216,7 +216,7 @@ enum GlowUpComparisonEngine {
             return "Latest scan note: \(latestQualitativeValue). Numeric movement is limited for this area."
         }
 
-        return "AIScend does not have enough consistent signal to compare this area yet."
+        return "AIscend does not have enough consistent signal to compare this area yet."
     }
 
     private static func makeSummary(

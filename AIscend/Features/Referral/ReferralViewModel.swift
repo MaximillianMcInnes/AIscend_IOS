@@ -17,7 +17,9 @@ import FirebaseFirestore
 
 @MainActor
 final class ReferralViewModel: ObservableObject {
-    @Published var referralCode: String?
+    @Published var referralCode: String? {
+        didSet { AIscendShareLinks.cachedReferralCode = referralCode }
+    }
     @Published var enteredReferralCode: String = ""
     @Published var qualifiedCount: Int = 0
     @Published var unlockedMilestones: [Int] = []
@@ -267,7 +269,7 @@ final class ReferralViewModel: ObservableObject {
             return
         }
 
-        shareItems = ["Join me on AIscend and unlock your glow-up plan. Use my code: \(code)"]
+        shareItems = ["Join me on AIscend and unlock your glow-up plan. Use my code \(code) when you sign up.\n\n\(AIscendShareLinks.appStoreURL.absoluteString)"]
         successMessage = "Share invite ready."
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }

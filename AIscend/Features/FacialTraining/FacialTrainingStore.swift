@@ -153,6 +153,7 @@ final class FacialTrainingStore: ObservableObject {
         progress = Array(progress.prefix(180))
 
         persistAll()
+        NotificationCenter.default.post(name: .aiscendActionCompleted, object: nil)
         Task { await syncAfterMutation() }
     }
 

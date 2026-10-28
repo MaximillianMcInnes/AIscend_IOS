@@ -35,6 +35,7 @@ final class RatingsBattleViewModel {
 
     func start() {
         guard state == .idle else { return }
+        RatingsDiagnostics.info("stage=battle_started")
         loadNext()
     }
 
@@ -52,12 +53,16 @@ final class RatingsBattleViewModel {
 
     func loadNext() {
         guard isNetworkAvailable else {
+            RatingsDiagnostics.warning("stage=pair_load_skipped reason=network_monitor_offline")
             state = .offline
             return
         }
         task?.cancel()
         task = Task {
             state = .loading
+            RatingsDiagnostics.info(
+                "stage=pair_loading recent_users=\(recentUserIds.count) recent_pairs=\(recentPairKeys.count)"
+            )
             lastAcceptedMessage = nil
             do {
                 if raterUserId == nil {
@@ -69,6 +74,7 @@ final class RatingsBattleViewModel {
                 )
                 guard !Task.isCancelled else { return }
                 guard let pair else {
+                    RatingsDiagnostics.warning("stage=pair_loading_finished result=empty")
                     state = .empty
                     return
                 }
@@ -78,10 +84,13 @@ final class RatingsBattleViewModel {
                     pair.right.imageURL
                 ])
             } catch is CancellationError {
+                RatingsDiagnostics.info("stage=pair_loading_cancelled")
                 return
             } catch let error as RatingsBattleError {
+                RatingsDiagnostics.error("pair_loading_failed", error: error)
                 handle(error)
             } catch {
+                RatingsDiagnostics.error("pair_loading_failed_unexpected", error: error)
                 state = .failed(RatingsBattleError.serverUnavailable.localizedDescription)
             }
         }
@@ -216,6 +225,9 @@ final class RatingsBattleViewModel {
         remember(pair)
         pairShownAtUptime = ProcessInfo.processInfo.systemUptime
         state = .ready(pair)
+        RatingsDiagnostics.info(
+            "stage=pair_visible left=\(pair.left.id) right=\(pair.right.id)"
+        )
     }
 
     private func remember(_ pair: RatingsBattlePair) {
@@ -240,6 +252,20 @@ final class RatingsBattleViewModel {
             state = .rateLimited(until: until, signals: signals)
         default:
             state = .failed(error.localizedDescription)
+        }
+        RatingsDiagnostics.info("stage=battle_state_changed state=\(diagnosticStateName)")
+    }
+
+    private var diagnosticStateName: String {
+        switch state {
+        case .idle: "idle"
+        case .loading: "loading"
+        case .ready: "ready"
+        case .submitting: "submitting"
+        case .empty: "empty"
+        case .offline: "offline"
+        case .rateLimited: "rate_limited"
+        case .failed: "failed"
         }
     }
 }

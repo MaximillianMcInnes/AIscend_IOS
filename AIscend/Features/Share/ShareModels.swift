@@ -48,6 +48,58 @@ enum AIScendShareTemplate: String, CaseIterable, Identifiable, Hashable, Sendabl
     }
 }
 
+enum AIScendShareAspectRatio: String, CaseIterable, Identifiable, Hashable, Sendable {
+    case feed
+    case story
+
+    var id: String { rawValue }
+
+    /// Width divided by height.
+    var ratio: CGFloat {
+        switch self {
+        case .feed:
+            3.0 / 4.0
+        case .story:
+            9.0 / 16.0
+        }
+    }
+
+    var canvasSize: CGSize {
+        switch self {
+        case .feed:
+            CGSize(width: 1080, height: 1440)
+        case .story:
+            CGSize(width: 1080, height: 1920)
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .feed:
+            "Feed"
+        case .story:
+            "Story"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .feed:
+            "3:4 for feed posts"
+        case .story:
+            "9:16 for Stories & Reels"
+        }
+    }
+}
+
+struct AIScendShareDistribution: Hashable, Sendable {
+    let percentile: Double
+    let mean: Double
+    let standardDeviation: Double
+    let tierLabel: String
+    let topPercentLabel: String
+}
+
 enum AIScendSharePrivacyMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     case privateMode
     case minimal
@@ -126,6 +178,7 @@ struct AIScendSharePayload: Identifiable, Hashable, Sendable {
     let recommendedTemplate: AIScendShareTemplate
     let availableTemplates: [AIScendShareTemplate]
     let shareCaption: String
+    let distribution: AIScendShareDistribution?
 
     func displayedHeroValue(for privacy: AIScendSharePrivacyMode) -> String {
         if privacy == .minimal, let heroRedaction, !heroRedaction.isEmpty {
@@ -180,6 +233,38 @@ extension AIScendSharePayload {
         return nil
     }
 
+    static func distribution(forScore score: Double?) -> AIScendShareDistribution? {
+        guard let score, score.isFinite else {
+            return nil
+        }
+
+        let clamped = min(max(score, 0), 100)
+        let percentile = ScanPlacementDistribution.percentile(forScore: clamped)
+        let tier = ScanPlacementTier.tier(for: clamped)
+        let topPercent = max(0.0001, 100 - percentile)
+        let topPercentLabel: String
+        switch topPercent {
+        case ..<0.001:
+            topPercentLabel = String(format: "%.4f", topPercent)
+        case ..<0.01:
+            topPercentLabel = String(format: "%.3f", topPercent)
+        case ..<0.1:
+            topPercentLabel = String(format: "%.2f", topPercent)
+        case ..<1:
+            topPercentLabel = String(format: "%.1f", topPercent)
+        default:
+            topPercentLabel = String(Int(topPercent.rounded()))
+        }
+
+        return AIScendShareDistribution(
+            percentile: percentile,
+            mean: ScanPlacementDistribution.mean,
+            standardDeviation: ScanPlacementDistribution.standardDeviation,
+            tierLabel: tier.rawValue,
+            topPercentLabel: topPercentLabel
+        )
+    }
+
     static func scanResult(
         from record: PersistedScanRecord,
         identityLine: String? = nil
@@ -198,7 +283,7 @@ extension AIScendSharePayload {
             heroRedaction: record.tierTitle,
             supportingLine: "Top \(record.percentile)% placement",
             callout: record.accessLevel == .premium ? "Full report active" : "Preview report active",
-            footer: "AIScend // Private analysis",
+            footer: "AIscend // Private analysis",
             symbol: "sparkles.rectangle.stack.fill",
             accent: .sky,
             identityLine: identityLine,
@@ -221,7 +306,7 @@ extension AIScendSharePayload {
                     id: "tier",
                     title: "Class",
                     value: record.tierTitle,
-                    detail: "AIScend band"
+                    detail: "AIscend band"
                 ),
                 AIScendShareMetric(
                     id: "access",
@@ -232,7 +317,8 @@ extension AIScendSharePayload {
             ],
             recommendedTemplate: .obsidian,
             availableTemplates: [.obsidian, .precision, .signal],
-            shareCaption: "AIScend read: \(record.tierTitle), top \(record.percentile)% placement, \(overall)/100 overall."
+            shareCaption: "Just scored \(overall)/100 on AIscend — top \(record.percentile)%, \(record.tierTitle) tier. Think you can beat it? 👀",
+            distribution: distribution(forScore: record.overallScoreValue)
         )
     }
 
@@ -250,8 +336,8 @@ extension AIScendSharePayload {
             heroSuffix: "% top",
             heroRedaction: record.tierTitle,
             supportingLine: "\(record.tierTitle) tier with visible upside still open",
-            callout: "AIScend contextualises the read, not just the score",
-            footer: "AIScend // Quiet leverage compounds",
+            callout: "AIscend contextualises the read, not just the score",
+            footer: "AIscend // Quiet leverage compounds",
             symbol: "scope",
             accent: .dawn,
             identityLine: identityLine,
@@ -279,7 +365,8 @@ extension AIScendSharePayload {
             ],
             recommendedTemplate: .precision,
             availableTemplates: [.precision, .obsidian, .signal],
-            shareCaption: "AIScend placement: top \(record.percentile)% in the \(record.tierTitle) band."
+            shareCaption: "AIscend put me in the top \(record.percentile)% (\(record.tierTitle) tier). Where do you land?",
+            distribution: distribution(forScore: record.overallScoreValue)
         )
     }
 
@@ -298,9 +385,9 @@ extension AIScendSharePayload {
             heroValue: trait.value,
             heroSuffix: nil,
             heroRedaction: sectionTitle,
-            supportingLine: trait.locked ? "Premium insight preview" : "Highlighted from the current AIScend read",
+            supportingLine: trait.locked ? "Premium insight preview" : "Highlighted from the current AIscend read",
             callout: record.map { "\($0.tierTitle) tier // top \($0.percentile)%" },
-            footer: "AIScend // Feature highlight",
+            footer: "AIscend // Feature highlight",
             symbol: "eye.fill",
             accent: trait.locked ? .dawn : .mint,
             identityLine: identityLine,
@@ -326,7 +413,8 @@ extension AIScendSharePayload {
             ],
             recommendedTemplate: .signal,
             availableTemplates: [.signal, .precision, .obsidian],
-            shareCaption: "AIScend highlight: \(trait.label) is reading \(trait.value.lowercased())."
+            shareCaption: "AIscend highlight: \(trait.label) is reading \(trait.value.lowercased()).",
+            distribution: nil
         )
     }
 
@@ -345,7 +433,7 @@ extension AIScendSharePayload {
             heroRedaction: snapshot.currentStreak >= 7 ? "Locked In" : "Consistent",
             supportingLine: "\(snapshot.totalCheckIns) check-ins logged so far",
             callout: snapshot.checkedInToday ? "Today's accountability is closed" : "Today's check-in is still open",
-            footer: "AIScend // Discipline compounds",
+            footer: "AIscend // Discipline compounds",
             symbol: "flame.fill",
             accent: .mint,
             identityLine: identityLine,
@@ -371,7 +459,8 @@ extension AIScendSharePayload {
             ],
             recommendedTemplate: .signal,
             availableTemplates: [.signal, .obsidian, .precision],
-            shareCaption: "AIScend streak: \(snapshot.currentStreak) days and still climbing."
+            shareCaption: "\(snapshot.currentStreak)-day glow-up streak on AIscend and still climbing 🔥",
+            distribution: nil
         )
     }
 
@@ -390,9 +479,9 @@ extension AIScendSharePayload {
             heroValue: "Unlocked",
             heroSuffix: nil,
             heroRedaction: "Status",
-            supportingLine: "\(totalBadges) AIScend markers earned",
+            supportingLine: "\(totalBadges) AIscend markers earned",
             callout: currentStreak > 0 ? "\(currentStreak)-day streak currently active" : nil,
-            footer: "AIScend // Quiet status markers",
+            footer: "AIscend // Quiet status markers",
             symbol: badge.symbol,
             accent: badge.accent,
             identityLine: identityLine,
@@ -418,7 +507,8 @@ extension AIScendSharePayload {
             ],
             recommendedTemplate: .precision,
             availableTemplates: [.precision, .signal, .obsidian],
-            shareCaption: "AIScend badge unlocked: \(badge.title)."
+            shareCaption: "AIscend badge unlocked: \(badge.title).",
+            distribution: nil
         )
     }
 
@@ -441,7 +531,7 @@ extension AIScendSharePayload {
             heroRedaction: streakDays >= 7 ? "Locked In" : "In Motion",
             supportingLine: nextStep.map { "Next move: \($0.title)" } ?? "Today's routine is fully closed",
             callout: streakDays > 0 ? "\(streakDays)-day control streak active" : "Resetting today's cadence",
-            footer: "AIScend // Routine before noise",
+            footer: "AIscend // Routine before noise",
             symbol: "checkmark.seal.fill",
             accent: .sky,
             identityLine: identityLine,
@@ -467,7 +557,8 @@ extension AIScendSharePayload {
             ],
             recommendedTemplate: .obsidian,
             availableTemplates: [.obsidian, .precision, .signal],
-            shareCaption: "AIScend routine progress: \(progressPercent)% complete with a \(streakDays)-day streak."
+            shareCaption: "AIscend routine progress: \(progressPercent)% complete with a \(streakDays)-day streak.",
+            distribution: nil
         )
     }
 }

@@ -8,50 +8,131 @@
 import SwiftUI
 
 struct InitialAppLoader: View {
+    /// Polled after the intro plays; the loader holds on its last step until this
+    /// returns true (or a safety timeout passes) so the hand-off never lands on a
+    /// half-loaded screen.
+    var isReady: () -> Bool = { true }
+    /// Runs while the loader is still fully on screen: the host swaps in the next
+    /// screen underneath and returns once it has finished building, so the exit
+    /// plays over a ready UI instead of freezing mid-burst while the home tab builds.
+    var onHandOff: @MainActor () async -> Void = {}
+    /// Called once the exit has finished and the loader can be removed.
     var onComplete: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var hasStarted = false
+    @State private var convergeDate: Date?
+    @State private var burstDate: Date?
+    @State private var logoRevealed = false
+    @State private var skinScore: Double = 0
+    @State private var metricsProgress: Double = 0
+    @State private var metricsRevealed = false
+    @State private var scoreLocked = false
+    @State private var wordmarkRevealed = false
+    @State private var taglineRevealed = false
+    @State private var stepsRevealed = false
     @State private var currentStepIndex = 0
-    @State private var completedStepIDs: Set<InitialAppLoaderStep.ID> = []
+    @State private var completedStepCount = 0
     @State private var isFinishing = false
-    @State private var loaderProgress: CGFloat = 0.08
-    @State private var sweepOffset: CGFloat = -0.32
-    @State private var markScale: CGFloat = 0.96
     @State private var didCallComplete = false
+    @State private var mascotMood: AIscendMascot.Mood = .uneasy
+    @State private var acne: CGFloat = 1
+    @State private var glowUp: CGFloat = 0
+    @State private var finaleRevealed = false
+    /// Bumped to fire Cendi's sparkle burst and wave.
+    @State private var celebrationCount = 0
+    @State private var isSlow = false
 
     private let steps = InitialAppLoaderStep.defaultSteps
 
+    /// The "before" score the scan lands on, and the cleared-skin score it climbs to.
+    private static let startScore: Double = 38
+    private static let finalScore: Double = 96
+    /// How long the spots take to pop off. Linear so the pop haptics line up with each spot.
+    private static let clearDuration: Double = 1.4
+
     var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                InitialAppLoaderBackground()
+        ZStack {
+            LaunchAuroraBackground(isAwake: hasStarted, isAnimated: !reduceMotion)
 
-                VStack(spacing: AIscendTheme.Spacing.large) {
-                    Spacer(minLength: 0)
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
 
-                    VStack(spacing: AIscendTheme.Spacing.large) {
-                        logoMark
-                        statusStack
-                        progressTrack
+                LaunchScanEmblem(
+                    mascotMood: mascotMood,
+                    acne: acne,
+                    glowUp: glowUp,
+                    skinScore: skinScore,
+                    scoreLocked: scoreLocked,
+                    finaleRevealed: finaleRevealed,
+                    celebrationCount: celebrationCount,
+                    isRevealed: logoRevealed,
+                    isFinishing: isFinishing,
+                    isAnimated: !reduceMotion
+                )
+                .background {
+                    if !reduceMotion {
+                        LaunchParticleField(convergeDate: convergeDate, burstDate: burstDate)
+                            .frame(width: 800, height: 800)
+                            .allowsHitTesting(false)
                     }
-                    .frame(width: min(max(proxy.size.width - AIscendTheme.Spacing.screenInset * 2, 260), 380))
-                    .scaleEffect(isFinishing && !reduceMotion ? 0.985 : 1)
-                    .opacity(isFinishing ? 0 : 1)
-                    .offset(y: isFinishing && !reduceMotion ? -8 : 0)
-
-                    Spacer(minLength: 0)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                .safeAreaPadding(.vertical, AIscendTheme.Spacing.large)
+
+                VStack(spacing: AIscendTheme.Spacing.xSmall) {
+                    LaunchStaggeredWordmark(
+                        text: "AIscend",
+                        isRevealed: wordmarkRevealed,
+                        shines: finaleRevealed,
+                        isAnimated: !reduceMotion
+                    )
+
+                    Text("Your personal aesthetician")
+                        .font(.system(size: 14, weight: .semibold, design: .default))
+                        .tracking(0.4)
+                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                        .opacity(taglineRevealed ? 1 : 0)
+                        .offset(y: taglineRevealed || reduceMotion ? 0 : 8)
+
+                    LaunchSkinMetricsRow(progress: metricsProgress)
+                        .padding(.top, AIscendTheme.Spacing.medium)
+                        .opacity(metricsRevealed ? 1 : 0)
+                        .offset(y: metricsRevealed || reduceMotion ? 0 : 10)
+                        .blur(radius: metricsRevealed || reduceMotion ? 0 : 4)
+                }
+                .padding(.top, AIscendTheme.Spacing.large)
+                .opacity(isFinishing ? 0 : 1)
+
+                Spacer(minLength: 0)
+
+                LaunchStepIndicator(
+                    steps: steps,
+                    currentIndex: currentStepIndex,
+                    completedCount: completedStepCount,
+                    isAnimated: !reduceMotion
+                )
+                .opacity(stepsRevealed && !isFinishing ? 1 : 0)
+                .offset(y: stepsRevealed || reduceMotion ? 0 : 12)
+                .overlay(alignment: .bottom) {
+                    if isSlow && !isFinishing {
+                        Text("Still connecting — hang tight")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textMuted)
+                            .offset(y: 22)
+                            .transition(.opacity)
+                    }
+                }
+                .padding(.bottom, AIscendTheme.Spacing.xLarge)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+            .safeAreaPadding(.vertical, AIscendTheme.Spacing.large)
         }
-        .ignoresSafeArea()
         .preferredColorScheme(.dark)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(activeStep.message)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("AIscend. \(activeStep.message)")
         .task {
             await runSequence()
         }
@@ -59,156 +140,6 @@ struct InitialAppLoader: View {
 
     private var activeStep: InitialAppLoaderStep {
         steps[min(currentStepIndex, steps.count - 1)]
-    }
-
-    private var logoMark: some View {
-        VStack(spacing: AIscendTheme.Spacing.medium) {
-            ZStack {
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                AIscendTheme.Colors.accentGlow.opacity(0.22),
-                                AIscendTheme.Colors.accentPrimary.opacity(0.10),
-                                .clear
-                            ],
-                            center: .center,
-                            startRadius: 8,
-                            endRadius: 112
-                        )
-                    )
-                    .frame(width: 168, height: 168)
-                    .scaleEffect(hasStarted && !reduceMotion ? 1.04 : 0.96)
-                    .opacity(hasStarted ? 1 : 0)
-
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.12),
-                                AIscendTheme.Colors.surfaceGlass.opacity(0.82),
-                                AIscendTheme.Colors.elevatedSurface.opacity(0.94)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 96, height: 96)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 28, style: .continuous)
-                            .stroke(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(0.24),
-                                        AIscendTheme.Colors.accentGlow.opacity(0.34),
-                                        Color.white.opacity(0.08)
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 1
-                            )
-                    )
-                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.18), radius: 26, y: 14)
-
-                AIscendBrandMark(size: 70, showsWordmark: false)
-            }
-            .scaleEffect(markScale)
-            .opacity(hasStarted ? 1 : 0)
-            .offset(y: hasStarted ? 0 : 8)
-
-            VStack(spacing: AIscendTheme.Spacing.xxSmall) {
-                Text("Aiscend")
-                    .font(.system(size: 32, weight: .bold, design: .default))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-
-                Text("Your Personal aesthetician")
-                    .font(.system(size: 13, weight: .semibold, design: .default))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-            }
-            .lineLimit(1)
-            .minimumScaleFactor(0.82)
-            .opacity(hasStarted ? 1 : 0)
-            .offset(y: hasStarted ? 0 : 6)
-        }
-    }
-
-    private var statusStack: some View {
-        VStack(spacing: AIscendTheme.Spacing.small) {
-            ZStack {
-                ForEach(steps.indices, id: \.self) { index in
-                    InitialAppLoaderStatusLine(
-                        step: steps[index],
-                        isActive: currentStepIndex == index,
-                        isComplete: completedStepIDs.contains(steps[index].id)
-                    )
-                    .opacity(currentStepIndex == index ? 1 : 0)
-                    .scaleEffect(currentStepIndex == index && !reduceMotion ? 1 : 0.985)
-                    .offset(y: currentStepIndex == index || reduceMotion ? 0 : 8)
-                }
-            }
-            .frame(height: 28)
-
-            HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                ForEach(steps) { step in
-                    Circle()
-                        .fill(completedStepIDs.contains(step.id) ? AIscendTheme.Colors.success : AIscendTheme.Colors.textMuted.opacity(0.34))
-                        .frame(width: 5, height: 5)
-                        .scaleEffect(activeStep.id == step.id && !reduceMotion ? 1.2 : 1)
-                        .animation(.easeOut(duration: 0.22), value: completedStepIDs)
-                }
-            }
-            .opacity(0.82)
-        }
-    }
-
-    private var progressTrack: some View {
-        GeometryReader { proxy in
-            let width = proxy.size.width
-
-            ZStack(alignment: .leading) {
-                Capsule(style: .continuous)
-                    .fill(Color.white.opacity(0.09))
-
-                Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                AIscendTheme.Colors.accentCyan.opacity(0.88),
-                                AIscendTheme.Colors.accentGlow,
-                                Color.white.opacity(0.92)
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: max(18, width * loaderProgress))
-                    .overlay(alignment: .leading) {
-                        if !reduceMotion {
-                            Rectangle()
-                                .fill(
-                                    LinearGradient(
-                                        colors: [
-                                            .clear,
-                                            Color.white.opacity(0.42),
-                                            .clear
-                                        ],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                                .frame(width: width * 0.28)
-                                .offset(x: width * sweepOffset)
-                                .blendMode(.screen)
-                        }
-                    }
-                    .clipShape(Capsule(style: .continuous))
-                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.20), radius: 12)
-            }
-        }
-        .frame(height: 4)
-        .opacity(hasStarted ? 1 : 0)
-        .offset(y: hasStarted ? 0 : 6)
     }
 
     @MainActor
@@ -219,55 +150,168 @@ struct InitialAppLoader: View {
 
         if reduceMotion {
             hasStarted = true
-            markScale = 1
+            logoRevealed = true
+            mascotMood = .mogging
+            acne = 0
+            glowUp = 1
+            skinScore = Self.finalScore
+            metricsProgress = 1
+            metricsRevealed = true
+            scoreLocked = true
+            finaleRevealed = true
+            wordmarkRevealed = true
+            taglineRevealed = true
+            stepsRevealed = true
             currentStepIndex = steps.count - 1
-            completedStepIDs = Set(steps.map(\.id))
-            loaderProgress = 1
-            try? await Task.sleep(nanoseconds: 220_000_000)
+            completedStepCount = steps.count
+            await waitUntilReady()
+            await onHandOff()
+            AIscendHaptics.success()
+            withAnimation(.easeOut(duration: 0.2)) {
+                isFinishing = true
+            }
+            guard await pause(220) else { return }
             completeOnce()
             return
         }
 
-        withAnimation(.spring(response: 0.36, dampingFraction: 0.88)) {
+        // 1. Backdrop wakes and the broken-out face eases in out of a blur.
+        withAnimation(.easeOut(duration: 0.8)) {
             hasStarted = true
-            markScale = 1
         }
-
-        withAnimation(.linear(duration: 0.72).repeatForever(autoreverses: false)) {
-            sweepOffset = 1.08
+        convergeDate = .now
+        withAnimation(.smooth(duration: 0.9)) {
+            logoRevealed = true
         }
+        guard await pause(450) else { return }
 
-        for index in steps.indices {
-            guard !Task.isCancelled else { return }
-
-            withAnimation(.easeOut(duration: 0.16)) {
-                currentStepIndex = index
-                loaderProgress = CGFloat(index) / CGFloat(max(steps.count, 1)) + 0.16
-            }
-
-            try? await Task.sleep(nanoseconds: steps[index].displayNanoseconds)
-            guard !Task.isCancelled else { return }
-
-            withAnimation(.spring(response: 0.20, dampingFraction: 0.80)) {
-                completedStepIDs.insert(steps[index].id)
-                loaderProgress = CGFloat(index + 1) / CGFloat(max(steps.count, 1))
-                markScale = 1.018
-            }
-
-            try? await Task.sleep(nanoseconds: 80_000_000)
-
-            withAnimation(.easeOut(duration: 0.14)) {
-                markScale = 1
-            }
+        // 2. Scan: the line sweeps, every breakout gets a target ring and the score
+        //    gauge climbs to a weak "before" reading.
+        withAnimation(.smooth(duration: 0.4)) {
+            mascotMood = .scanning
+            stepsRevealed = true
+            currentStepIndex = 0
         }
+        withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 1.05).delay(0.1)) {
+            skinScore = Self.startScore
+        }
+        AIscendSound.reveal.play()
+        AIscendHaptics.softImpact()
+        guard await pause(steps[0].displayMilliseconds) else { return }
+        completeStep(0)
 
-        try? await Task.sleep(nanoseconds: 80_000_000)
-        withAnimation(.easeInOut(duration: 0.22)) {
+        // 3. Clear: spots swell and burst one by one while the score races up.
+        withAnimation(.smooth(duration: 0.35)) {
+            currentStepIndex = 1
+        }
+        withAnimation(.smooth(duration: 0.5)) {
+            mascotMood = .happy
+            metricsRevealed = true
+        }
+        withAnimation(.linear(duration: Self.clearDuration)) {
+            acne = 0
+        }
+        withAnimation(.easeInOut(duration: Self.clearDuration)) {
+            glowUp = 0.45
+        }
+        withAnimation(.timingCurve(0.3, 0, 0.15, 1, duration: 1.6)) {
+            skinScore = Self.finalScore
+            metricsProgress = 1
+        }
+        wordmarkRevealed = true
+        withAnimation(.easeOut(duration: 0.5).delay(0.3)) {
+            taglineRevealed = true
+        }
+        let popHaptics = Task { await playPopHaptics() }
+        guard await pause(steps[1].displayMilliseconds) else {
+            popHaptics.cancel()
+            return
+        }
+        completeStep(1)
+
+        // 4. Score locks in: shockwave off the ring, the face goes full mog.
+        withAnimation(.smooth(duration: 0.35)) {
+            currentStepIndex = 2
+        }
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.72)) {
+            mascotMood = .mogging
+            scoreLocked = true
+        }
+        withAnimation(.easeOut(duration: 0.6)) {
+            glowUp = 1
+        }
+        AIscendHaptics.mediumImpact()
+        guard await pause(steps[2].displayMilliseconds) else { return }
+        await waitUntilReady()
+        guard !Task.isCancelled else { return }
+        completeStep(2)
+
+        // 5. Finale: Cendi grins and waves, sparkles burst off the face, a prism ring
+        //    lights up round the gauge and a shine runs across the wordmark.
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.65)) {
+            mascotMood = .celebrating
+            finaleRevealed = true
+        }
+        celebrationCount += 1
+        AIscendSound.unlock.play()
+        AIscendHaptics.success()
+        guard await pause(1_100) else { return }
+
+        // 6. Build the next screen underneath while the loader still covers it. The
+        //    finale keeps moving during the wait, so a slow build reads as a beat,
+        //    not a frozen frame.
+        await onHandOff()
+        guard !Task.isCancelled else { return }
+
+        // 7. Exit over a screen that is already built.
+        burstDate = .now
+        withAnimation(.easeIn(duration: 0.45)) {
             isFinishing = true
         }
-
-        try? await Task.sleep(nanoseconds: 160_000_000)
+        guard await pause(480) else { return }
         completeOnce()
+    }
+
+    /// One tick per spot, timed to when each one bursts during the linear acne clear.
+    @MainActor
+    private func playPopHaptics() async {
+        let spotCount = 7
+        let window = 0.24
+        let spacing = Self.clearDuration * (1 - window) / Double(spotCount - 1)
+        let burstOffset = Self.clearDuration * window * 0.35
+        guard await pause(Int(burstOffset * 1000)) else { return }
+        for index in 0..<spotCount {
+            AIscendHaptics.selection()
+            if index < spotCount - 1 {
+                guard await pause(Int(spacing * 1000)) else { return }
+            }
+        }
+    }
+
+    @MainActor
+    private func completeStep(_ index: Int) {
+        withAnimation(.smooth(duration: 0.35)) {
+            completedStepCount = index + 1
+        }
+        AIscendHaptics.selection()
+    }
+
+    /// Holds on the last step until the app reports ready. It never fades out early:
+    /// finishing before sign-in resolved used to leave only the empty purple backdrop.
+    @MainActor
+    private func waitUntilReady() async {
+        let slowAfter = Date.now.addingTimeInterval(5)
+        while !isReady(), !Task.isCancelled {
+            if !isSlow, Date.now > slowAfter {
+                withAnimation(.easeOut(duration: 0.3)) { isSlow = true }
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    private func pause(_ milliseconds: Int) async -> Bool {
+        try? await Task.sleep(for: .milliseconds(milliseconds))
+        return !Task.isCancelled
     }
 
     @MainActor
@@ -292,82 +336,841 @@ struct AIscendLaunchLoadingView: View {
 private struct InitialAppLoaderStep: Identifiable, Hashable {
     let id: String
     let message: String
-    let displayNanoseconds: UInt64
+    let displayMilliseconds: Int
 
     static let defaultSteps: [InitialAppLoaderStep] = [
         InitialAppLoaderStep(
-            id: "routine",
-            message: "Fetching your routine",
-            displayNanoseconds: 220_000_000
+            id: "scan",
+            message: "Scanning your skin",
+            displayMilliseconds: 1_250
         ),
         InitialAppLoaderStep(
-            id: "insights",
-            message: "Searching your new data and insights",
-            displayNanoseconds: 260_000_000
+            id: "clear",
+            message: "Clearing breakouts",
+            displayMilliseconds: 1_650
         ),
         InitialAppLoaderStep(
-            id: "dashboard",
-            message: "Preparing your dashboard",
-            displayNanoseconds: 200_000_000
+            id: "score",
+            message: "Skin score unlocked",
+            displayMilliseconds: 600
         )
     ]
 }
 
-private struct InitialAppLoaderStatusLine: View {
-    let step: InitialAppLoaderStep
-    let isActive: Bool
-    let isComplete: Bool
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.xSmall) {
-            Text(step.message)
-                .aiscendTextStyle(.secondaryBody, color: isActive ? AIscendTheme.Colors.textSecondary : AIscendTheme.Colors.textMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.78)
-
-            ZStack {
-                Circle()
-                    .fill(isComplete ? AIscendTheme.Colors.success.opacity(0.16) : Color.white.opacity(0.08))
-                    .frame(width: 18, height: 18)
-
-                Image(systemName: isComplete ? "checkmark" : "ellipsis")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(isComplete ? AIscendTheme.Colors.success : AIscendTheme.Colors.textMuted)
-            }
-            .opacity(isActive || isComplete ? 1 : 0)
-            .scaleEffect(isComplete ? 1 : 0.94)
-        }
-        .frame(maxWidth: .infinity, alignment: .center)
+/// Rose for a rough score, amber in the middle, mint once the skin is clear.
+private func launchScoreColor(_ score: Double) -> Color {
+    let rose = Color(red: 0.98, green: 0.36, blue: 0.46)
+    let amber = AIscendTheme.Colors.accentAmber
+    let mint = AIscendTheme.Colors.accentMint
+    let t = min(max(score / 100, 0), 1)
+    if t < 0.55 {
+        return rose.mix(with: amber, by: t / 0.55)
     }
+    return amber.mix(with: mint, by: min((t - 0.55) / 0.3, 1))
 }
 
-private struct InitialAppLoaderBackground: View {
+
+// MARK: - Background
+
+private struct LaunchAuroraBackground: View {
+    let isAwake: Bool
+    let isAnimated: Bool
+
     var body: some View {
         ZStack {
-            AIscendBackdrop()
+            Self.launchBlack
+
+            TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isAnimated)) { context in
+                MeshGradient(
+                    width: 3,
+                    height: 3,
+                    points: meshPoints(at: context.date.timeIntervalSinceReferenceDate),
+                    colors: meshColors
+                )
+            }
+            .opacity(isAwake ? 1 : 0)
+
+            LaunchDotGrid()
+                .opacity(isAwake ? 1 : 0)
 
             RadialGradient(
                 colors: [
-                    AIscendTheme.Colors.accentGlow.opacity(0.12),
-                    AIscendTheme.Colors.accentPrimary.opacity(0.08),
-                    .clear
+                    .clear,
+                    AIscendTheme.Colors.canvasBottom.opacity(0.5),
+                    AIscendTheme.Colors.canvasBottom.opacity(0.88)
                 ],
                 center: .center,
-                startRadius: 0,
-                endRadius: 340
-            )
-
-            LinearGradient(
-                colors: [
-                    Color.black.opacity(0.12),
-                    .clear,
-                    Color.black.opacity(0.30)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
+                startRadius: 90,
+                endRadius: 440
             )
         }
         .ignoresSafeArea()
+    }
+
+    /// Near-black, matching LaunchScreen.storyboard so the system splash hands off seamlessly.
+    /// Matches LaunchScreen.storyboard and the app canvas, so launch → loader → app never flashes black.
+    static let launchBlack = AIscendTheme.Colors.appBackground
+
+    private var meshColors: [Color] {
+        [
+            Self.launchBlack,
+            AIscendTheme.Colors.accentDeep.opacity(0.38),
+            Self.launchBlack,
+
+            AIscendTheme.Colors.accentDeep.opacity(0.28),
+            AIscendTheme.Colors.accentPrimary.opacity(0.22),
+            AIscendTheme.Colors.accentCyan.opacity(0.08),
+
+            Self.launchBlack,
+            Self.launchBlack,
+            Self.launchBlack
+        ]
+    }
+
+    private func meshPoints(at time: TimeInterval) -> [SIMD2<Float>] {
+        let s = Float(sin(time * 0.7))
+        let c = Float(cos(time * 0.55))
+
+        return [
+            [0, 0], [0.5 + 0.12 * s, 0], [1, 0],
+            [0, 0.45 + 0.1 * c], [0.5 + 0.1 * c, 0.42 + 0.08 * s], [1, 0.5 - 0.1 * s],
+            [0, 1], [0.5 - 0.12 * c, 1], [1, 1]
+        ]
+    }
+}
+
+private struct LaunchDotGrid: View {
+    var body: some View {
+        Canvas { context, size in
+            let spacing: CGFloat = 22
+            let dot: CGFloat = 1.5
+            var path = Path()
+            var y = spacing / 2
+
+            while y < size.height {
+                var x = spacing / 2
+                while x < size.width {
+                    path.addEllipse(in: CGRect(x: x - dot / 2, y: y - dot / 2, width: dot, height: dot))
+                    x += spacing
+                }
+                y += spacing
+            }
+
+            context.fill(path, with: .color(Color.white.opacity(0.07)))
+        }
+        .mask {
+            RadialGradient(
+                colors: [.white, .clear],
+                center: .center,
+                startRadius: 40,
+                endRadius: 380
+            )
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+// MARK: - Particles
+
+private struct LaunchParticle {
+    let angle: Double
+    let startRadius: Double
+    let jitter: Double
+    let speed: Double
+    let size: Double
+    let brightness: Double
+
+    init(index: Int) {
+        func random(_ seed: Double) -> Double {
+            let value = sin(Double(index) * 12.9898 + seed * 78.233) * 43758.5453
+            return value - floor(value)
+        }
+
+        angle = Double(index) * 2.399963
+        startRadius = 190 + random(1) * 150
+        jitter = random(2)
+        speed = 0.6 + random(3) * 0.8
+        size = 0.9 + random(4) * 1.4
+        brightness = random(5)
+    }
+}
+
+private struct LaunchParticleField: View {
+    let convergeDate: Date?
+    let burstDate: Date?
+
+    private static let particles = (0..<28).map(LaunchParticle.init(index:))
+
+    var body: some View {
+        // 30fps is plenty for drifting dots. Uncapped, this 800pt canvas redrew at 120Hz
+        // beside the mesh and ring while sign-in work ran, which stuttered the launch
+        // (worst with screen recording on, which competes for the same GPU time).
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: convergeDate == nil)) { timeline in
+            Canvas { context, size in
+                guard let convergeDate else {
+                    return
+                }
+
+                let now = timeline.date
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                let elapsed = now.timeIntervalSince(convergeDate)
+                let converge = easeOutCubic(elapsed / 0.9)
+                let burst = burstDate.map { easeOutCubic(now.timeIntervalSince($0) / 0.55) } ?? 0
+
+                context.blendMode = .plusLighter
+
+                for particle in Self.particles {
+                    let orbit = 84 + particle.jitter * 18
+                    let radius = particle.startRadius
+                        + (orbit - particle.startRadius) * converge
+                        + burst * (200 + particle.jitter * 100)
+                    let angle = particle.angle + elapsed * 0.35 * particle.speed
+                    let point = CGPoint(
+                        x: center.x + cos(angle) * radius,
+                        y: center.y + sin(angle) * radius
+                    )
+                    let opacity = min(converge * 1.6, 1) * (0.35 + 0.65 * particle.brightness) * (1 - burst)
+                    let r = particle.size
+                    let core = CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2)
+
+                    context.fill(
+                        Path(ellipseIn: core.insetBy(dx: -r * 2, dy: -r * 2)),
+                        with: .color(AIscendTheme.Colors.accentGlow.opacity(opacity * 0.25))
+                    )
+                    context.fill(
+                        Path(ellipseIn: core),
+                        with: .color(Color.white.opacity(opacity))
+                    )
+                }
+            }
+        }
+    }
+
+    private func easeOutCubic(_ value: Double) -> Double {
+        let t = min(max(value, 0), 1)
+        return 1 - pow(1 - t, 3)
+    }
+}
+
+// MARK: - Emblem
+
+private struct LaunchScanEmblem: View {
+    let mascotMood: AIscendMascot.Mood
+    let acne: CGFloat
+    let glowUp: CGFloat
+    let skinScore: Double
+    let scoreLocked: Bool
+    let finaleRevealed: Bool
+    let celebrationCount: Int
+    let isRevealed: Bool
+    let isFinishing: Bool
+    let isAnimated: Bool
+
+    @State private var cometSpinning = false
+    @State private var armOut = false
+    @State private var waveAngle: Double = 28
+
+    private let emblemSize: CGFloat = 156
+    private let ringSize: CGFloat = 204
+
+    var body: some View {
+        ZStack {
+            Group {
+                LaunchScoreTicks(progress: skinScore / 100, diameter: ringSize + 30)
+                LaunchScoreRing(progress: skinScore / 100, diameter: ringSize)
+                comet
+                prismRing
+                lockShockwave
+            }
+            .scaleEffect(isFinishing ? 1.3 : (isRevealed ? 1 : 0.88))
+            .opacity(isRevealed && !isFinishing ? 1 : 0)
+
+            LaunchSparkleBurst(trigger: celebrationCount, radius: ringSize / 2 + 30)
+                .opacity(isAnimated && !isFinishing ? 1 : 0)
+
+            // Cendi's arm, behind the face so it pops out from the side.
+            CendiArm(size: emblemSize)
+                .rotationEffect(.degrees(waveAngle), anchor: .bottom)
+                .scaleEffect(armOut ? 1 : 0.2, anchor: .bottom)
+                .opacity(armOut && !isFinishing ? 1 : 0)
+                .offset(x: emblemSize * 0.47, y: -emblemSize * 0.12)
+                .accessibilityHidden(true)
+
+            // The AIscend face is the centrepiece: broken out, scanned, cleared, mogging.
+            AIscendMascot(
+                mood: mascotMood,
+                size: emblemSize,
+                showsHalo: true,
+                acne: acne,
+                glowUp: glowUp,
+                frameRate: 60
+            )
+            .scaleEffect(isFinishing ? 1.18 : (isRevealed ? 1 + 0.05 * glowUp : 0.7))
+            .blur(radius: isRevealed && !isFinishing ? 0 : 14)
+            .opacity(isRevealed && !isFinishing ? 1 : 0)
+
+            LaunchScorePill(score: skinScore, isLocked: scoreLocked)
+                .offset(y: ringSize / 2 + 4)
+                .scaleEffect(isRevealed ? 1 : 0.7, anchor: .top)
+                .opacity(isRevealed && !isFinishing ? 1 : 0)
+        }
+        .frame(width: ringSize + 44, height: ringSize + 44)
+        .background {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            launchScoreColor(skinScore).opacity(0.18 + 0.12 * Double(glowUp)),
+                            AIscendTheme.Colors.accentPrimary.opacity(0.12),
+                            .clear
+                        ],
+                        center: .center,
+                        startRadius: 6,
+                        endRadius: 140
+                    )
+                )
+                .frame(width: 280, height: 280)
+                .scaleEffect(isFinishing ? 1.4 : 1)
+                .opacity(isRevealed && !isFinishing ? 1 : 0)
+        }
+        .onAppear {
+            guard isAnimated else { return }
+            // Render-server driven spin: perfectly smooth and costs nothing per frame,
+            // unlike the 30fps TimelineView it replaces.
+            withAnimation(.linear(duration: 2.6).repeatForever(autoreverses: false)) {
+                cometSpinning = true
+            }
+        }
+        .task(id: celebrationCount) {
+            guard celebrationCount > 0, isAnimated else { return }
+            await wave()
+        }
+    }
+
+    /// Cendi's hello: the arm pops out, waves twice and tucks back in.
+    @MainActor
+    private func wave() async {
+        waveAngle = 28
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) { armOut = true }
+        try? await Task.sleep(for: .milliseconds(220))
+        for angle in [6.0, 44, 6, 44, 10, 28] {
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.17)) { waveAngle = angle }
+            try? await Task.sleep(for: .milliseconds(170))
+        }
+        try? await Task.sleep(for: .milliseconds(240))
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeIn(duration: 0.22)) { armOut = false }
+    }
+
+    /// Iridescent ring that lights up for the finale and slowly counter-rotates,
+    /// so the screen stays alive while the next screen builds.
+    private var prismRing: some View {
+        Circle()
+            .stroke(
+                AngularGradient(
+                    colors: [
+                        AIscendTheme.Colors.accentMint,
+                        AIscendTheme.Colors.accentCyan,
+                        AIscendTheme.Colors.accentGlow,
+                        AIscendTheme.Colors.accentPrimary.opacity(0.2),
+                        AIscendTheme.Colors.accentMint
+                    ],
+                    center: .center
+                ),
+                style: StrokeStyle(lineWidth: 2.2, lineCap: .round, dash: [2, 7])
+            )
+            .frame(width: ringSize + 18, height: ringSize + 18)
+            .rotationEffect(.degrees(cometSpinning ? -360 : 0))
+            .shadow(color: AIscendTheme.Colors.accentCyan.opacity(0.5), radius: 6)
+            .scaleEffect(finaleRevealed ? 1 : 0.9)
+            .opacity(finaleRevealed ? 0.9 : 0)
+            .allowsHitTesting(false)
+    }
+
+    /// Faint orbiting arc just outside the gauge.
+    private var comet: some View {
+        Circle()
+            .trim(from: 0, to: 0.2)
+            .stroke(
+                AngularGradient(
+                    colors: [.clear, AIscendTheme.Colors.accentGlow.opacity(0.9)],
+                    center: .center,
+                    startAngle: .degrees(0),
+                    endAngle: .degrees(72)
+                ),
+                style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+            )
+            .frame(width: ringSize + 44, height: ringSize + 44)
+            .rotationEffect(.degrees(cometSpinning ? 360 : 0))
+            .opacity(isAnimated ? 0.8 : 0)
+    }
+
+    /// A ring of light that blasts outward the moment the score locks in.
+    private var lockShockwave: some View {
+        Circle()
+            .stroke(AIscendTheme.Colors.accentMint, lineWidth: 3)
+            .frame(width: ringSize, height: ringSize)
+            .keyframeAnimator(initialValue: LaunchShockwave(), trigger: scoreLocked) { content, value in
+                content
+                    .scaleEffect(value.scale)
+                    .opacity(value.opacity)
+                    .blur(radius: value.blur)
+            } keyframes: { _ in
+                KeyframeTrack(\.opacity) {
+                    LinearKeyframe(0.95, duration: 0.06)
+                    CubicKeyframe(0, duration: 0.7)
+                }
+                KeyframeTrack(\.scale) {
+                    LinearKeyframe(1, duration: 0.06)
+                    CubicKeyframe(1.5, duration: 0.7)
+                }
+                KeyframeTrack(\.blur) {
+                    LinearKeyframe(0, duration: 0.06)
+                    CubicKeyframe(6, duration: 0.7)
+                }
+            }
+            .allowsHitTesting(false)
+    }
+}
+
+private struct LaunchShockwave {
+    var scale: CGFloat = 1
+    var opacity: Double = 0
+    var blur: CGFloat = 0
+}
+
+/// The skin score gauge: a thick arc that sweeps rose → amber → mint as it fills,
+/// with a glowing head riding the leading edge.
+private struct LaunchScoreRing: View, Animatable {
+    var progress: Double
+    let diameter: CGFloat
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private let lineWidth: CGFloat = 7
+
+    var body: some View {
+        let clamped = min(max(progress, 0), 1)
+        let head = launchScoreColor(clamped * 100)
+
+        ZStack {
+            Circle()
+                .stroke(Color.white.opacity(0.07), lineWidth: lineWidth)
+
+            Circle()
+                .trim(from: 0, to: clamped)
+                .stroke(
+                    AngularGradient(
+                        stops: [
+                            .init(color: Color(red: 0.98, green: 0.36, blue: 0.46), location: 0),
+                            .init(color: AIscendTheme.Colors.accentAmber, location: 0.5),
+                            .init(color: AIscendTheme.Colors.accentMint, location: 0.85),
+                            .init(color: Color.white, location: 1)
+                        ],
+                        center: .center
+                    ),
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                )
+                .shadow(color: head.opacity(0.65), radius: 10)
+
+            if clamped > 0.005 {
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: lineWidth + 3, height: lineWidth + 3)
+                    .shadow(color: head, radius: 8)
+                    .shadow(color: head.opacity(0.6), radius: 16)
+                    .offset(x: diameter / 2)
+                    .rotationEffect(.degrees(360 * clamped))
+            }
+        }
+        .rotationEffect(.degrees(-90))
+        .frame(width: diameter, height: diameter)
+    }
+}
+
+/// Fine tick marks around the gauge that light up as the score passes them.
+private struct LaunchScoreTicks: View, Animatable {
+    var progress: Double
+    let diameter: CGFloat
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private static let tickCount = 60
+
+    var body: some View {
+        Canvas { context, size in
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let outer = min(size.width, size.height) / 2
+            let lit = progress * Double(Self.tickCount)
+
+            for index in 0..<Self.tickCount {
+                let angle = Double(index) / Double(Self.tickCount) * 2 * .pi - .pi / 2
+                let isMajor = index % 5 == 0
+                let length: CGFloat = isMajor ? 6 : 3.5
+                let start = CGPoint(x: center.x + cos(angle) * (outer - length), y: center.y + sin(angle) * (outer - length))
+                let end = CGPoint(x: center.x + cos(angle) * outer, y: center.y + sin(angle) * outer)
+                var tick = Path()
+                tick.move(to: start)
+                tick.addLine(to: end)
+
+                let on = min(max(lit - Double(index), 0), 1)
+                let color = on > 0
+                    ? launchScoreColor(Double(index) / Double(Self.tickCount) * 100).opacity(0.35 + 0.6 * on)
+                    : Color.white.opacity(isMajor ? 0.14 : 0.07)
+                context.stroke(tick, with: .color(color), style: StrokeStyle(lineWidth: isMajor ? 1.6 : 1.1, lineCap: .round))
+            }
+        }
+        .frame(width: diameter, height: diameter)
+        .allowsHitTesting(false)
+    }
+}
+
+/// "SKIN SCORE 96" badge sitting on the bottom of the gauge, counting live.
+private struct LaunchScorePill: View, Animatable {
+    var score: Double
+    let isLocked: Bool
+
+    var animatableData: Double {
+        get { score }
+        set { score = newValue }
+    }
+
+    var body: some View {
+        let color = launchScoreColor(score)
+
+        HStack(spacing: 8) {
+            Text("SKIN SCORE")
+                .font(.system(size: 10, weight: .heavy, design: .rounded))
+                .tracking(1.2)
+                .foregroundStyle(Color.white.opacity(0.62))
+
+            Text("\(Int(score.rounded()))")
+                .font(.system(size: 22, weight: .black, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(
+                    LinearGradient(colors: [Color.white, color], startPoint: .top, endPoint: .bottom)
+                )
+                .frame(minWidth: 30, alignment: .leading)
+
+            if isLocked {
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 11, weight: .black))
+                    .foregroundStyle(AIscendTheme.Colors.accentMint)
+                    .transition(.scale(scale: 0.2).combined(with: .opacity))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color(red: 0.06, green: 0.03, blue: 0.12).opacity(0.92))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .stroke(color.opacity(0.75), lineWidth: 1.2)
+        )
+        .shadow(color: color.opacity(isLocked ? 0.75 : 0.4), radius: isLocked ? 16 : 10)
+        .scaleEffect(isLocked ? 1.08 : 1)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Skin metrics
+
+/// Three sub-scores that fill in a staggered wave while the breakouts clear.
+private struct LaunchSkinMetricsRow: View, Animatable {
+    var progress: Double
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    private static let metrics: [(label: String, from: Double, to: Double)] = [
+        ("Clarity", 31, 97),
+        ("Texture", 44, 94),
+        ("Glow", 36, 98)
+    ]
+
+    var body: some View {
+        HStack(spacing: 22) {
+            ForEach(Self.metrics.indices, id: \.self) { index in
+                let metric = Self.metrics[index]
+                let local = min(max((progress - Double(index) * 0.12) / 0.76, 0), 1)
+                let value = metric.from + (metric.to - metric.from) * local
+                let color = launchScoreColor(value)
+
+                VStack(spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(metric.label.uppercased())
+                            .font(.system(size: 9, weight: .heavy, design: .rounded))
+                            .tracking(0.8)
+                            .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        Text("\(Int(value.rounded()))")
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(color)
+                    }
+
+                    Capsule(style: .continuous)
+                        .fill(Color.white.opacity(0.08))
+                        .overlay(alignment: .leading) {
+                            GeometryReader { proxy in
+                                Capsule(style: .continuous)
+                                    .fill(LinearGradient(colors: [color.opacity(0.6), color], startPoint: .leading, endPoint: .trailing))
+                                    .frame(width: proxy.size.width * value / 100)
+                                    .shadow(color: color.opacity(0.6), radius: 4)
+                            }
+                        }
+                        .frame(width: 72, height: 4)
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Sparkle burst
+
+/// Four-point stars that shoot out from Cendi and twinkle away, once per trigger.
+private struct LaunchSparkleBurst: View {
+    let trigger: Int
+    let radius: CGFloat
+
+    private static let count = 10
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<Self.count, id: \.self) { index in
+                let angle = Double(index) / Double(Self.count) * 2 * .pi - .pi / 2
+                let reach = radius * (index.isMultiple(of: 2) ? 1 : 0.78)
+                let size: CGFloat = index.isMultiple(of: 3) ? 16 : 10
+                let color = index.isMultiple(of: 2) ? AIscendTheme.Colors.accentMint : AIscendTheme.Colors.accentGlow
+
+                LaunchSparkleShape()
+                    .fill(
+                        LinearGradient(colors: [Color.white, color], startPoint: .top, endPoint: .bottom)
+                    )
+                    .frame(width: size, height: size)
+                    .shadow(color: color.opacity(0.9), radius: 6)
+                    .keyframeAnimator(initialValue: LaunchSparkleFrame(), trigger: trigger) { content, frame in
+                        content
+                            .scaleEffect(frame.scale)
+                            .rotationEffect(.degrees(frame.spin))
+                            .offset(x: cos(angle) * reach * frame.travel, y: sin(angle) * reach * frame.travel)
+                            .opacity(frame.opacity)
+                    } keyframes: { _ in
+                        KeyframeTrack(\.travel) {
+                            LinearKeyframe(0.35, duration: 0.01)
+                            CubicKeyframe(1, duration: 0.55)
+                            CubicKeyframe(1.08, duration: 0.6)
+                        }
+                        KeyframeTrack(\.scale) {
+                            LinearKeyframe(0.2, duration: 0.01 + Double(index % 3) * 0.04)
+                            SpringKeyframe(1.15, duration: 0.35)
+                            CubicKeyframe(0.7, duration: 0.3)
+                            CubicKeyframe(1, duration: 0.2)
+                            CubicKeyframe(0, duration: 0.35)
+                        }
+                        KeyframeTrack(\.opacity) {
+                            LinearKeyframe(1, duration: 0.05)
+                            LinearKeyframe(1, duration: 0.6)
+                            CubicKeyframe(0.45, duration: 0.15)
+                            CubicKeyframe(1, duration: 0.15)
+                            CubicKeyframe(0, duration: 0.3)
+                        }
+                        KeyframeTrack(\.spin) {
+                            LinearKeyframe(0, duration: 0.01)
+                            CubicKeyframe(index.isMultiple(of: 2) ? 90 : -90, duration: 1.2)
+                        }
+                    }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct LaunchSparkleFrame {
+    var travel: CGFloat = 0
+    var scale: CGFloat = 0
+    var opacity: Double = 0
+    var spin: Double = 0
+}
+
+private struct LaunchSparkleShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let outer = min(rect.width, rect.height) / 2
+        let inner = outer * 0.28
+        var path = Path()
+        for point in 0..<8 {
+            let angle = Double(point) * .pi / 4 - .pi / 2
+            let r = point.isMultiple(of: 2) ? outer : inner
+            let p = CGPoint(x: center.x + cos(angle) * r, y: center.y + sin(angle) * r)
+            if point == 0 { path.move(to: p) } else { path.addLine(to: p) }
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+// MARK: - Wordmark
+
+private struct LaunchStaggeredWordmark: View {
+    let text: String
+    let isRevealed: Bool
+    /// Runs a light sweep across the letters on a loop.
+    var shines = false
+    let isAnimated: Bool
+
+    @State private var sweep = false
+
+    var body: some View {
+        letters
+            .overlay {
+                if shines && isAnimated {
+                    GeometryReader { proxy in
+                        LinearGradient(
+                            colors: [.clear, Color.white.opacity(0.9), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: proxy.size.width * 0.32)
+                        .rotationEffect(.degrees(14))
+                        .offset(x: sweep ? proxy.size.width * 1.1 : -proxy.size.width * 0.45)
+                    }
+                    .mask(letters)
+                    .allowsHitTesting(false)
+                    .onAppear {
+                        withAnimation(.easeInOut(duration: 1.15).delay(0.15).repeatForever(autoreverses: false)) {
+                            sweep = true
+                        }
+                    }
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(text)
+    }
+
+    private var letters: some View {
+        HStack(spacing: 0.5) {
+            ForEach(Array(text.enumerated()), id: \.offset) { index, character in
+                Text(String(character))
+                    .font(.system(size: 36, weight: .bold, design: .default))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [AIscendTheme.Colors.textPrimary, AIscendTheme.Colors.accentGlow],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .opacity(isRevealed ? 1 : 0)
+                    .offset(y: isRevealed || !isAnimated ? 0 : 14)
+                    .blur(radius: isRevealed || !isAnimated ? 0 : 6)
+                    .animation(
+                        isAnimated
+                            ? .spring(response: 0.42, dampingFraction: 0.78).delay(Double(index) * 0.04)
+                            : nil,
+                        value: isRevealed
+                    )
+            }
+        }
+    }
+}
+
+// MARK: - Steps
+
+private struct LaunchStepIndicator: View {
+    let steps: [InitialAppLoaderStep]
+    let currentIndex: Int
+    let completedCount: Int
+    let isAnimated: Bool
+
+    private var isComplete: Bool {
+        completedCount >= steps.count
+    }
+
+    var body: some View {
+        VStack(spacing: AIscendTheme.Spacing.small) {
+            HStack(spacing: AIscendTheme.Spacing.xSmall) {
+                statusGlyph
+                    .frame(width: 16, height: 16)
+
+                ZStack {
+                    Text(steps[min(currentIndex, steps.count - 1)].message)
+                        .id(currentIndex)
+                        .transition(
+                            .asymmetric(
+                                insertion: .offset(y: 12).combined(with: .opacity),
+                                removal: .offset(y: -12).combined(with: .opacity)
+                            )
+                        )
+                }
+                .font(.system(size: 14, weight: .medium, design: .default))
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(height: 20)
+                .clipped()
+            }
+
+            HStack(spacing: 6) {
+                ForEach(steps.indices, id: \.self) { index in
+                    Capsule(style: .continuous)
+                        .fill(Color.white.opacity(0.10))
+                        .overlay {
+                            Capsule(style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [
+                                            AIscendTheme.Colors.accentCyan,
+                                            AIscendTheme.Colors.accentGlow,
+                                            Color.white.opacity(0.9)
+                                        ],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .scaleEffect(x: index < completedCount ? 1 : 0.001, anchor: .leading)
+                        }
+                        .frame(width: index == currentIndex ? 34 : 18, height: 4)
+                        .clipShape(Capsule(style: .continuous))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statusGlyph: some View {
+        if isComplete {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(AIscendTheme.Colors.success)
+                .transition(.scale.combined(with: .opacity))
+        } else if isAnimated {
+            Circle()
+                .fill(AIscendTheme.Colors.accentGlow)
+                .frame(width: 6, height: 6)
+                .phaseAnimator([false, true]) { dot, pulsing in
+                    dot
+                        .scaleEffect(pulsing ? 1.5 : 0.8)
+                        .opacity(pulsing ? 1 : 0.5)
+                } animation: { _ in
+                    .easeInOut(duration: 0.45)
+                }
+        } else {
+            Circle()
+                .fill(AIscendTheme.Colors.accentGlow)
+                .frame(width: 6, height: 6)
+        }
     }
 }
 

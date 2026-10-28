@@ -5,12 +5,15 @@
 
 import SwiftUI
 
-struct ScanResultsPageHost: View {
+struct ScanResultsPageHost: View, Equatable {
     let page: ScanResultsPageID
     let pageIndex: Int
-    @ObservedObject var viewModel: ScanResultsViewModel
+    /// Deliberately not observed: `contentRevision` carries every change a page renders,
+    /// so page swipes (which publish `currentPageIndex`) do not re-render every page.
+    let viewModel: ScanResultsViewModel
     @ObservedObject var badgeManager: BadgeManager
     @ObservedObject var dailyCheckInStore: DailyCheckInStore
+    let onSave: (ScanResultsPageID) -> Void
     let onShare: (ScanResultsPageID) -> Void
     let onPresentPaywall: (PaywallVariant, Bool, String?, Bool) -> Void
     let allowsPostResultActions: Bool
@@ -22,6 +25,23 @@ struct ScanResultsPageHost: View {
     let onOpenStreakHub: () -> Void
     let onReturnHome: () -> Void
     let showsBackToOverviewAction: Bool
+    let contentRevision: Int
+
+    nonisolated static func == (lhs: ScanResultsPageHost, rhs: ScanResultsPageHost) -> Bool {
+        lhs.page == rhs.page
+            && lhs.pageIndex == rhs.pageIndex
+            && lhs.contentRevision == rhs.contentRevision
+            && lhs.isUserPremium == rhs.isUserPremium
+            && lhs.allowsPostResultActions == rhs.allowsPostResultActions
+            && lhs.showsBackToOverviewAction == rhs.showsBackToOverviewAction
+    }
+
+    /// Locked pages still lead on to the next page, so a free report never dead-ends.
+    private var nextPageShortTitle: String {
+        let pages = viewModel.pages
+        guard pages.indices.contains(pageIndex + 1) else { return "Continue" }
+        return "Next: " + pages[pageIndex + 1].shortTitle
+    }
 
     private var canViewPremiumResults: Bool {
         isUserPremium && viewModel.canViewSection(page)
@@ -30,16 +50,17 @@ struct ScanResultsPageHost: View {
     var body: some View {
         if viewModel.shouldBlurSection(page) {
             LockedPremiumSectionPage(
+                page: page,
                 title: viewModel.title(for: page),
                 subtitle: viewModel.subtitle(for: page),
+                lockedItems: LockedSectionTeaser.items(for: page, result: viewModel.result?.payload.result),
+                nextTitle: nextPageShortTitle,
                 step: pageIndex + 1,
                 total: viewModel.pageCount,
                 onUpgrade: {
                     onPresentPaywall(.deepReport, true, "locked-\(page.rawValue)", true)
                 },
-                onBackToOverview: {
-                    viewModel.goToPage(0)
-                }
+                onContinue: viewModel.advance
             )
         } else {
         switch page {
@@ -47,8 +68,13 @@ struct ScanResultsPageHost: View {
             OverviewResultsPage(
                 viewModel: viewModel,
                 pageIndex: pageIndex,
+                isPaid: isUserPremium,
+                onSave: { onSave(.overview) },
                 onShare: { onShare(.overview) },
-                onContinue: viewModel.advance
+                onContinue: viewModel.advance,
+                onUpgrade: {
+                    onPresentPaywall(.deepReport, true, "overview-scores-premium", true)
+                }
             )
 
         case .placement:
@@ -58,6 +84,7 @@ struct ScanResultsPageHost: View {
                 title: viewModel.title(for: .placement),
                 subtitle: viewModel.subtitle(for: .placement),
                 result: viewModel.result,
+                onSave: { onSave(.placement) },
                 onShare: { onShare(.placement) },
                 onContinue: viewModel.advance
             )
@@ -68,7 +95,12 @@ struct ScanResultsPageHost: View {
                 isPaid: isUserPremium,
                 step: pageIndex + 1,
                 total: viewModel.pageCount,
-                goNext: viewModel.advance
+                onSave: { onSave(.facialScoring) },
+                onShare: { onShare(.facialScoring) },
+                goNext: viewModel.advance,
+                onUpgrade: {
+                    onPresentPaywall(.deepReport, true, "four-pillars-premium", true)
+                }
             )
 
         case .harmony:
@@ -156,25 +188,15 @@ struct ScanResultsPageHost: View {
 
         case .done:
             DoneResultsPage(
-                pageIndex: pageIndex,
-                totalPages: viewModel.pageCount,
-                title: viewModel.title(for: .done),
-                subtitle: viewModel.subtitle(for: .done),
+                result: viewModel.result,
                 isPremium: isUserPremium,
-                cards: viewModel.completionCards,
-                primaryTitle: viewModel.primaryDoneTitle(isUserPremium: isUserPremium),
                 allowsPostResultActions: allowsPostResultActions,
                 onPrimary: {
                     guard allowsPostResultActions else {
                         return
                     }
 
-                    if isUserPremium, let result = viewModel.result {
-                        badgeManager.recordGlowUpOpened()
-                        onOpenGlowUpPlan(result)
-                    } else {
-                        onPresentPaywall(.glowUpGate, true, "glow-up-gate", true)
-                    }
+                    onOpenRoutine()
                 },
                 onOpenResults: {
                     guard allowsPostResultActions else {
@@ -198,7 +220,9 @@ struct ScanResultsPageHost: View {
                 badgeCount: badgeManager.earnedBadges.count,
                 onShare: { onShare(.done) },
                 onReturnHome: onReturnHome,
-                showsBackToOverviewAction: showsBackToOverviewAction
+                onUpgrade: {
+                    onPresentPaywall(.rewardLoop, true, "scan-complete-premium", true)
+                }
             )
         }
         }
@@ -208,21 +232,24 @@ struct ScanResultsPageHost: View {
 private extension ScanResultsPageID {
     var requiresPremiumAccess: Bool {
         switch self {
-        case .placement, .lips, .jaw, .sideProfile, .colourAnalysis:
+        case .placement, .lips, .sideProfile, .colourAnalysis:
             return true
-        case .overview, .facialScoring, .harmony, .eyes, .premiumPush, .done:
+        case .overview, .facialScoring, .harmony, .eyes, .jaw, .premiumPush, .done:
             return false
         }
     }
 }
 
 private struct LockedPremiumSectionPage: View {
+    let page: ScanResultsPageID
     let title: String
     let subtitle: String
+    let lockedItems: [String]
+    let nextTitle: String
     let step: Int
     let total: Int
     let onUpgrade: () -> Void
-    let onBackToOverview: () -> Void
+    let onContinue: () -> Void
 
     var body: some View {
         ResultsFullscreenShell(
@@ -234,29 +261,17 @@ private struct LockedPremiumSectionPage: View {
                 ScanResultsAccessPill(isPaid: false, onUpgrade: onUpgrade)
             },
             bottomCTA: {
-                ResultsNextButton(title: "Unlock Premium", systemImage: "lock.open.fill", action: onUpgrade)
+                ResultsNextButton(title: nextTitle, systemImage: "arrow.right", action: onContinue)
             },
             content: {
-                LockedPremiumPreviewSummary(title: title)
-
-                PremiumBlurContainer(
-                    onUnlock: onUpgrade,
-                    onStartTrial: onUpgrade
-                ) {
-                    LockedSectionPlaceholder(title: title)
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                    LockedSectionTeaserCard(
+                        page: page,
+                        items: lockedItems,
+                        onUpgrade: onUpgrade
+                    )
+                    .resultsCardEntrance(index: 0)
                 }
-                .resultsCardEntrance(index: 0)
-
-                LockedPremiumValueStack()
-                    .resultsCardEntrance(index: 1)
-
-                VStack(spacing: AIscendTheme.Spacing.small) {
-                    Button(action: onBackToOverview) {
-                        AIscendButtonLabel(title: "Back to Overview", leadingSymbol: "arrow.uturn.left")
-                    }
-                    .buttonStyle(AIscendButtonStyle(variant: .secondary))
-                }
-                .resultsCardEntrance(index: 2)
             }
         )
         .onAppear {
@@ -264,6 +279,167 @@ private struct LockedPremiumSectionPage: View {
                 "scan_results_premium_gate",
                 params: ["section": title]
             )
+        }
+    }
+}
+
+/// What a locked page holds, named from the real scan where the result carries it.
+enum LockedSectionTeaser {
+    static func items(for page: ScanResultsPageID, result: ScanResult?) -> [String] {
+        let measured = ScanResultPagePresentation.sections(for: page, result: result)
+            .flatMap { $0.metrics }
+            .map { $0.title }
+        var seen = Set<String>()
+        let unique = measured.filter { seen.insert($0.lowercased()).inserted }
+        if unique.count >= 3 {
+            return Array(unique.prefix(6))
+        }
+        return fallback(for: page)
+    }
+
+    private static func fallback(for page: ScanResultsPageID) -> [String] {
+        switch page {
+        case .placement:
+            ["Your percentile placement", "Score band for your age", "Strongest feature rank", "Feature holding you back"]
+        case .lips:
+            ["Lip fullness", "Upper-to-lower lip ratio", "Mouth width", "Philtrum length"]
+        case .sideProfile:
+            ["Facial convexity", "Nose projection", "Chin projection", "Jaw-to-neck angle"]
+        case .colourAnalysis:
+            ["Your colour season", "Skin undertone", "Contrast level", "Colours to wear near your face"]
+        default:
+            ["Feature measurements", "Ideal-range comparison", "What to work on first"]
+        }
+    }
+}
+
+private struct LockedSectionTeaserCard: View {
+    let page: ScanResultsPageID
+    let items: [String]
+    let onUpgrade: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var glow = false
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 30, style: .continuous) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+                ZStack {
+                    Circle()
+                        .fill(AIscendTheme.Colors.accentGlow.opacity(glow ? 0.30 : 0.16))
+                        .frame(width: 54, height: 54)
+                        .blur(radius: 8)
+                    AIscendMascot(mood: .curious, size: 40)
+                }
+                .frame(width: 54, height: 54)
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(items.count) reads ready on this page")
+                        .font(.system(size: 18, weight: .heavy, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Already measured from your photos. Premium shows the numbers.")
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            VStack(spacing: 8) {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    lockedLine(item, index: index)
+                }
+            }
+
+            Button(action: onUpgrade) {
+                AIscendButtonLabel(title: "Reveal my \(page.shortTitle.lowercased())", leadingSymbol: "lock.open.fill")
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .primary))
+            .accessibilityIdentifier("locked-section-unlock-button")
+
+            Label("Your free pages stay free either way", systemImage: "checkmark.shield.fill")
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                .frame(maxWidth: .infinity)
+        }
+        .padding(AIscendTheme.Spacing.mediumLarge)
+        .background(
+            ZStack {
+                shape.fill(AIscendTheme.Colors.surface)
+                RadialGradient(
+                    colors: [AIscendTheme.Colors.accentGlow.opacity(0.22), .clear],
+                    center: UnitPoint(x: 0.15, y: 0.0),
+                    startRadius: 4,
+                    endRadius: 260
+                )
+                .clipShape(shape)
+            }
+        )
+        .overlay(
+            shape.stroke(
+                LinearGradient(
+                    colors: [AIscendTheme.Colors.accentGlow.opacity(0.55), Color.white.opacity(0.06)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                lineWidth: 1
+            )
+        )
+        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.16), radius: 26, y: 12)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) { glow = true }
+        }
+    }
+
+    private func lockedLine(_ item: String, index: Int) -> some View {
+        HStack(spacing: AIscendTheme.Spacing.small) {
+            Text(item)
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+
+            Spacer(minLength: 8)
+
+            // A blurred stand-in, never the user's real value.
+            Text(["72.4", "Ideal", "1.08", "Strong", "61%", "Within"][index % 6])
+                .font(.system(size: 15, weight: .heavy, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                .blur(radius: 5)
+                .accessibilityHidden(true)
+
+            Image(systemName: "lock.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 46)
+        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.07), lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(item), locked")
+    }
+}
+
+extension ScanResultsPageID {
+    /// Short name for "Next:" buttons and unlock labels.
+    var shortTitle: String {
+        switch self {
+        case .overview: "Overview"
+        case .placement: "Placement"
+        case .facialScoring: "4 Pillars"
+        case .harmony: "Harmony"
+        case .eyes: "Eyes & brows"
+        case .lips: "Lips"
+        case .jaw: "Jaw & chin"
+        case .sideProfile: "Side profile"
+        case .colourAnalysis: "Colour analysis"
+        case .premiumPush: "Full report"
+        case .done: "Your plan"
         }
     }
 }
@@ -285,7 +461,7 @@ private struct HardPaywallResultsPage: View {
                 ScanResultsAccessPill(isPaid: false, onUpgrade: onUpgrade)
             },
             bottomCTA: {
-                ResultsNextButton(title: "Unlock Premium", systemImage: "lock.open.fill", action: onUpgrade)
+                ResultsNextButton(title: "Next: Your plan", systemImage: "arrow.right", action: onContinue)
             },
             content: {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
@@ -299,80 +475,9 @@ private struct HardPaywallResultsPage: View {
 
                     ResultsPremiumComparisonPanel()
                         .resultsCardEntrance(index: 1)
-
-                    Button(action: onContinue) {
-                        AIscendButtonLabel(title: "Preview locked sections", trailingSymbol: "arrow.right")
-                    }
-                    .buttonStyle(AIscendButtonStyle(variant: .secondary))
-                    .resultsCardEntrance(index: 2)
                 }
             }
         )
-    }
-}
-
-private struct LockedPremiumPreviewSummary: View {
-    let title: String
-
-    var body: some View {
-        ResultsAuroraPanel(intensity: .standard, cornerRadius: 26) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    AIscendIconOrb(symbol: "lock.fill", accent: .dawn, size: 42)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("\(title) is locked")
-                            .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-
-                        Text("Premium section")
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-                    }
-                }
-
-                Text("This page holds the deeper context: score placement, feature-specific notes, and what the result means for your routine. The preview keeps the report understandable without throwing a locked list at you.")
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                    .lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-}
-
-private struct LockedPremiumValueStack: View {
-    private let rows = [
-        ("Why it scored this way", "Feature notes, placement context, and signal confidence."),
-        ("What to do next", "Routine priorities that map back to the scan result."),
-        ("Progress comparison", "Use future scans to see whether the signal is moving.")
-    ]
-
-    var body: some View {
-        ResultsAuroraPanel(intensity: .quiet, cornerRadius: 26) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                Text("Premium adds the interpretation layer")
-                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-
-                VStack(spacing: AIscendTheme.Spacing.small) {
-                    ForEach(rows, id: \.0) { row in
-                        HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-                            Image(systemName: "checkmark.seal.fill")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                                .frame(width: 26, height: 26)
-                                .background(Circle().fill(AIscendTheme.Colors.accentGlow.opacity(0.13)))
-
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(row.0)
-                                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-
-                                Text(row.1)
-                                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -422,37 +527,3 @@ private struct ResultsPremiumComparisonPanel: View {
     }
 }
 
-private struct LockedSectionPlaceholder: View {
-    let title: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            ForEach(0..<4, id: \.self) { index in
-                ResultsAuroraPanel(intensity: index == 0 ? .hero : .quiet, cornerRadius: 26) {
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                        HStack {
-                            RoundedRectangle(cornerRadius: 999, style: .continuous)
-                                .fill(Color.white.opacity(0.16))
-                                .frame(width: index == 0 ? 180 : 132, height: 16)
-
-                            Spacer()
-
-                            Circle()
-                                .fill(AIscendTheme.Colors.accentGlow.opacity(0.18))
-                                .frame(width: 34, height: 34)
-                        }
-
-                        RoundedRectangle(cornerRadius: 999, style: .continuous)
-                            .fill(Color.white.opacity(0.10))
-                            .frame(height: 12)
-
-                        RoundedRectangle(cornerRadius: 999, style: .continuous)
-                            .fill(Color.white.opacity(0.08))
-                            .frame(width: index == 0 ? 220 : 170, height: 12)
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}

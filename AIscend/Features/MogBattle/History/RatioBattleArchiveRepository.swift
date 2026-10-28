@@ -11,8 +11,14 @@ import FirebaseFirestore
 #endif
 
 protocol RatioBattleArchiveRepositoryProtocol: Sendable {
+    /// Battles already stored on this device. Must not touch the network.
+    func loadCached(scopeID: String) async -> [ArchivedRatioBattleRecord]
     func load(scopeID: String) async throws -> [ArchivedRatioBattleRecord]
     func save(_ records: [ArchivedRatioBattleRecord], scopeID: String) async throws
+}
+
+extension RatioBattleArchiveRepositoryProtocol {
+    func loadCached(scopeID: String) async -> [ArchivedRatioBattleRecord] { [] }
 }
 
 enum MogBattlePersistenceSchema {
@@ -158,6 +164,10 @@ actor RatioBattleArchiveRepository: RatioBattleArchiveRepositoryProtocol {
         #endif
     }
 
+    func loadCached(scopeID: String) async -> [ArchivedRatioBattleRecord] {
+        (try? loadLocal(scopeID: scopeID)).map(PreviousBattlesSortMode.newest.sorted) ?? []
+    }
+
     func load(scopeID: String) async throws -> [ArchivedRatioBattleRecord] {
         let localRecords = try loadLocal(scopeID: scopeID)
 
@@ -256,19 +266,27 @@ private extension RatioBattleArchiveRepository {
         firestore: Firestore
     ) async throws -> [ArchivedRatioBattleRecord] {
         let collection = firestore.collection(MogBattlePersistenceSchema.collectionName)
-        let canonical = try await getDocuments(
-            collection.whereField("ownerUid", isEqualTo: scopeID)
-        )
-        var documentsByID = Dictionary(
-            uniqueKeysWithValues: canonical.documents.map { ($0.documentID, $0) }
-        )
-
-        for ownerField in ["uid", "userId", "userID", "ownerUID"] {
-            if let snapshot = try? await getDocuments(
-                collection.whereField(ownerField, isEqualTo: scopeID)
-            ) {
-                snapshot.documents.forEach { documentsByID[$0.documentID] = $0 }
+        // Older builds wrote the owner under several field names. Query them all at once
+        // rather than one after another, which cost five full round trips per load.
+        let snapshots = try await withThrowingTaskGroup(of: (Bool, QuerySnapshot?).self) { group in
+            group.addTask {
+                (true, try await self.getDocuments(collection.whereField("ownerUid", isEqualTo: scopeID)))
             }
+            for ownerField in ["uid", "userId", "userID", "ownerUID"] {
+                group.addTask {
+                    (false, try? await self.getDocuments(collection.whereField(ownerField, isEqualTo: scopeID)))
+                }
+            }
+            var canonical: QuerySnapshot?
+            var legacy: [QuerySnapshot] = []
+            for try await (isCanonical, snapshot) in group {
+                if isCanonical { canonical = snapshot } else if let snapshot { legacy.append(snapshot) }
+            }
+            return (canonical, legacy)
+        }
+        var documentsByID: [String: QueryDocumentSnapshot] = [:]
+        for snapshot in snapshots.1 + [snapshots.0].compactMap({ $0 }) {
+            snapshot.documents.forEach { documentsByID[$0.documentID] = $0 }
         }
 
         return documentsByID.values.compactMap { document in
@@ -344,7 +362,7 @@ private extension RatioBattleArchiveRepository {
         }
     }
 
-    func getDocuments(_ query: Query) async throws -> QuerySnapshot {
+    nonisolated func getDocuments(_ query: Query) async throws -> QuerySnapshot {
         try await withCheckedThrowingContinuation { continuation in
             query.getDocuments { snapshot, error in
                 if let error {

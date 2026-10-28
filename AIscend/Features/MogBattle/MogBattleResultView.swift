@@ -398,7 +398,7 @@ struct MogBattleResultView: View {
         let renderer = ImageRenderer(content: content)
         renderer.scale = 1
         guard let image = renderer.uiImage else { return }
-        shareItems = ["AIscend Mog Battle: \(viewModel.winnerTitle).", image]
+        shareItems = [AIscendShareLinks.caption("AIscend Mog Battle: \(viewModel.winnerTitle). Run yours and find out who mogs."), image]
         showsShareSheet = true
         AIscendHaptics.softImpact()
     }

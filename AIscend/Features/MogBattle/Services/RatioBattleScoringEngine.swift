@@ -10,9 +10,15 @@ enum RatioScoringUnit: String, Equatable, Sendable {
     case percentagePoints
     case ratio
     case normalizedValue
+    case unspecified
 
     static func normalize(_ rawUnit: String?) -> RatioScoringUnit? {
-        guard let rawUnit else { return nil }
+        // Current geometry-only Mog Battle responses omit units while still
+        // returning the same canonical metric for both participants. Preserve
+        // that distinction from an unknown, non-empty unit: the values can be
+        // displayed together, but they still need points, an ideal, or an
+        // explicit direction before they can affect a winner.
+        guard let rawUnit else { return .unspecified }
         let value = rawUnit.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         switch value {
         // The Mog Battle geometry response uses an empty unit for
@@ -715,11 +721,44 @@ private extension RatioBattleScoringEngine {
         personBLandmarkOverall: Double?
     ) -> OverallDecision {
         guard countedComparisons > 0 else {
+            if let personALandmarkOverall, let personBLandmarkOverall {
+                if abs(personALandmarkOverall - personBLandmarkOverall) > tolerances.percentages {
+                    let winner: RatioWinner = personALandmarkOverall > personBLandmarkOverall ? .personA : .personB
+                    return .init(
+                        winner: winner,
+                        method: .landmarkOverallScore,
+                        explanation: "Individual ratio scoring was unavailable, so the backend overall scores determined the winner.",
+                        debug: "countedComparisons=0; landmark overall A=\(personALandmarkOverall) B=\(personBLandmarkOverall)"
+                    )
+                }
+
+                return .init(
+                    winner: .tie,
+                    method: .finalTie,
+                    explanation: "Individual ratio scoring was unavailable and the backend overall scores were tied.",
+                    debug: "countedComparisons=0; tied landmark overall A=\(personALandmarkOverall) B=\(personBLandmarkOverall)"
+                )
+            }
+
             return .init(
                 winner: .inconclusive,
                 method: .noComparableRatios,
                 explanation: "No supported, conclusive ratio comparisons counted toward the overall battle.",
                 debug: "countedComparisons=0"
+            )
+        }
+
+        // The backend's overall score is the battle's declared result (it is
+        // what the scorecard, history and share card show), so it decides the
+        // headline whenever it separates the two faces. Ratio wins explain it.
+        if let personALandmarkOverall, let personBLandmarkOverall,
+           abs(personALandmarkOverall - personBLandmarkOverall) > tolerances.percentages {
+            let winner: RatioWinner = personALandmarkOverall > personBLandmarkOverall ? .personA : .personB
+            return .init(
+                winner: winner,
+                method: .landmarkOverallScore,
+                explanation: "The overall facial score decided the winner. The ratio breakdown shows where each face led.",
+                debug: "landmark overall A=\(personALandmarkOverall) B=\(personBLandmarkOverall); weighted A=\(personAWeighted) B=\(personBWeighted)"
             )
         }
 

@@ -11,7 +11,7 @@ struct EntrySleepOnboardingPage: View {
     var body: some View {
         EntryOnboardingPageContainer(
             title: "How long do you want to dedicate each day?",
-            subtitle: "Pick a daily commitment AIScend can turn into a realistic routine you can actually repeat.",
+            subtitle: "Pick a daily commitment AIscend can turn into a realistic routine you can actually repeat.",
             usesTypewriterSubtitle: false
         ) {
             VStack(spacing: 30) {

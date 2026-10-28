@@ -291,14 +291,23 @@ final class SkinFacePresentationPipeline: @unchecked Sendable {
     ) -> AsyncThrowingStream<ProcessedFacePresentation, Error> {
         AsyncThrowingStream { continuation in
             guard let url = scan.originalImageURL else {
+                SkinAnalysisDiagnostics.landmark("pipeline_source_missing", "scan_id=\(scan.scanID)")
                 continuation.finish(throwing: FacePresentationError.unreadableImage)
                 return
             }
             let task = Task {
                 do {
+                    SkinAnalysisDiagnostics.landmark(
+                        "pipeline_started",
+                        "scan_id=\(scan.scanID) source_scheme=\(url.scheme ?? "none")"
+                    )
                     let source = try await FacePresentationSourceLoader.load(
                         url: url,
                         maximumPixelDimension: options.maximumPixelDimension
+                    )
+                    SkinAnalysisDiagnostics.landmark(
+                        "pipeline_source_loaded",
+                        "scan_id=\(scan.scanID) pixels=\(source.image.width)x\(source.image.height) orientation=\(source.orientation.rawValue)"
                     )
                     let key = FacePresentationCacheKey(
                         scanID: scan.scanID,
@@ -308,10 +317,18 @@ final class SkinFacePresentationPipeline: @unchecked Sendable {
                         segmentationEnabled: options.enablesSegmentation
                     )
                     if let cached = await cache.value(for: key) {
+                        SkinAnalysisDiagnostics.landmark(
+                            "pipeline_cache_hit",
+                            "scan_id=\(scan.scanID) version=\(cached.processingVersion) anchors=\(cached.regionPoints.count)"
+                        )
                         continuation.yield(cached)
                         continuation.finish()
                         return
                     }
+                    SkinAnalysisDiagnostics.landmark(
+                        "pipeline_cache_miss",
+                        "scan_id=\(scan.scanID) version=\(VisionFacePresentationProcessor.processingVersion)"
+                    )
 
                     var latest: ProcessedFacePresentation?
                     for try await presentation in processor.processProgressively(
@@ -320,11 +337,24 @@ final class SkinFacePresentationPipeline: @unchecked Sendable {
                         options: options
                     ) {
                         latest = presentation
+                        SkinAnalysisDiagnostics.landmark(
+                            "pipeline_update",
+                            "scan_id=\(scan.scanID) mode=\(presentation.extractionMode.rawValue) anchors=\(presentation.regionPoints.count)"
+                        )
                         continuation.yield(presentation)
                     }
-                    if let latest { await cache.insert(latest, for: key) }
+                    if let latest {
+                        await cache.insert(latest, for: key)
+                        SkinAnalysisDiagnostics.landmark(
+                            "pipeline_cached",
+                            "scan_id=\(scan.scanID) mode=\(latest.extractionMode.rawValue) anchors=\(latest.regionPoints.count)"
+                        )
+                    } else {
+                        SkinAnalysisDiagnostics.landmark("pipeline_finished_without_presentation", "scan_id=\(scan.scanID)")
+                    }
                     continuation.finish()
                 } catch {
+                    SkinAnalysisDiagnostics.error("landmark_pipeline_failed", error: error, details: "scan_id=\(scan.scanID)")
                     continuation.finish(throwing: error)
                 }
             }

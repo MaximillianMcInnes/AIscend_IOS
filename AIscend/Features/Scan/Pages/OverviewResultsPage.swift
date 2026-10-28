@@ -6,10 +6,13 @@
 import SwiftUI
 
 struct OverviewResultsPage: View {
-    @ObservedObject var viewModel: ScanResultsViewModel
+    let viewModel: ScanResultsViewModel
     let pageIndex: Int
+    let isPaid: Bool
+    let onSave: () -> Void
     let onShare: () -> Void
     let onContinue: () -> Void
+    let onUpgrade: () -> Void
 
     var body: some View {
         RatingsResultsPage(
@@ -21,6 +24,9 @@ struct OverviewResultsPage: View {
             scoreCards: viewModel.scoreCards,
             showsOnlyOverallScore: false,
             continueTitle: "Continue to Placement",
+            isPaid: isPaid,
+            onUpgrade: onUpgrade,
+            onSave: onSave,
             onShare: onShare,
             onContinue: onContinue
         )

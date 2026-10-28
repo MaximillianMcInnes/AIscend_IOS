@@ -22,6 +22,16 @@ struct JawResultsPage: View {
         self.onUpgrade = onUpgrade
     }
 
+    private var sections: [(title: String, metrics: [PageOwnedMetric])] {
+        ScanResultPagePresentation.sections(for: .jaw, result: result)
+    }
+
+    /// Free accounts see the first half of the jaw page; the rest stays locked.
+    private var freeMetricIDs: Set<String> {
+        let ids = sections.flatMap { $0.metrics.map(\.id) }
+        return Set(ids.prefix((ids.count + 1) / 2))
+    }
+
     var body: some View {
         ResultsFullscreenShell(
             title: "Jaw & Chin",
@@ -37,12 +47,13 @@ struct JawResultsPage: View {
                     title: "Lower-face structure",
                     copy: "Chin shape and length are paired with their measurements, while the jaw outline stays clear and descriptive.",
                     systemImage: "viewfinder",
-                    score: result?.scores.jaw
+                    score: isPaid ? result?.scores.jaw : nil
                 )
 
                 ResultsOwnedMetricSections(
-                    sections: ScanResultPagePresentation.sections(for: .jaw, result: result),
+                    sections: sections,
                     isPaid: isPaid,
+                    freeMetricIDs: freeMetricIDs,
                     onUpgrade: onUpgrade
                 )
             }

@@ -63,9 +63,11 @@ struct MogBattleAnalysisLoadingPage: View {
     let person1: MogBattleImageSelection
     let person2: MogBattleImageSelection
     let reduceMotion: Bool
+    var onCancel: (() -> Void)? = nil
 
     @State private var pulse = false
     @State private var orbit = false
+    @State private var battleStartedAt = Date()
 
     private var progress: Double {
         switch stage {
@@ -119,9 +121,23 @@ struct MogBattleAnalysisLoadingPage: View {
 
                         progressPanel
 
-                        Label("Keep AIScend open while the matchup runs", systemImage: "lock.shield.fill")
+                        Label("You can switch apps and return to this progress screen", systemImage: "lock.shield.fill")
                             .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                             .multilineTextAlignment(.center)
+
+                        if let onCancel {
+                            Button(action: onCancel) {
+                                Label("Cancel battle", systemImage: "xmark.circle.fill")
+                                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, AIscendTheme.Spacing.medium)
+                                    .background(Capsule().fill(AIscendTheme.Colors.surfaceGlass.opacity(0.72)))
+                                    .overlay(Capsule().stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("mog-battle-cancel-button")
+                        }
                     }
                     .frame(width: contentWidth)
                     .frame(minHeight: minimumHeight, alignment: .center)
@@ -132,6 +148,7 @@ struct MogBattleAnalysisLoadingPage: View {
             }
         }
         .onAppear {
+            battleStartedAt = Date()
             guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
                 pulse = true
@@ -140,7 +157,11 @@ struct MogBattleAnalysisLoadingPage: View {
                 orbit = true
             }
         }
-        .accessibilityElement(children: .combine)
+        .onChange(of: stage) { _, _ in
+            battleStartedAt = Date()
+        }
+        // `.contain` (not `.combine`) so VoiceOver can still reach the cancel button.
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(stage.battleLoadingTitle)
         .accessibilityIdentifier("mog-battle-loading-page")
     }
@@ -258,16 +279,22 @@ struct MogBattleAnalysisLoadingPage: View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                    Text("Matchup queue")
+                    Text("Facial comparison")
                         .aiscendTextStyle(.cardTitle)
-                    Text("Person 1 versus Person 2")
+                    Text("Stage \((MogBattleRunStage.allCases.firstIndex(of: stage) ?? 0) + 1) of \(MogBattleRunStage.allCases.count)")
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
                 }
                 Spacer(minLength: AIscendTheme.Spacing.small)
-                Text("\(Int((progress * 100).rounded()))%")
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                TimelineView(.periodic(from: battleStartedAt, by: 1)) { context in
+                    Text(MogBattleAnalysisTiming.etaLabel(
+                        stage: stage,
+                        elapsed: context.date.timeIntervalSince(battleStartedAt)
+                    ))
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
                     .monospacedDigit()
+                    .accessibilityLabel("Estimated time remaining, \(MogBattleAnalysisTiming.etaLabel(stage: stage, elapsed: context.date.timeIntervalSince(battleStartedAt)))")
+                }
             }
 
             GeometryReader { proxy in
@@ -325,6 +352,25 @@ struct MogBattleAnalysisLoadingPage: View {
         .padding(.horizontal, AIscendTheme.Spacing.small)
         .padding(.vertical, 9)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(isActive ? tint.opacity(0.08) : Color.white.opacity(0.025)))
+    }
+}
+
+enum MogBattleAnalysisTiming {
+    static func etaLabel(stage: MogBattleRunStage, elapsed: TimeInterval) -> String {
+        let baseline: TimeInterval
+        switch stage {
+        case .preparing:
+            baseline = 55
+        case .uploading:
+            baseline = 45
+        case .comparing:
+            baseline = 30
+        case .revealing:
+            return "Almost ready"
+        }
+
+        let remaining = max(8, Int((baseline - min(elapsed, baseline * 0.72)).rounded()))
+        return remaining >= 60 ? "About 1 min" : "~\(remaining)s left"
     }
 }
 
@@ -654,7 +700,7 @@ private extension MogBattleRunStage {
         case .uploading:
             "Sending the matchup securely"
         case .comparing:
-            "Running the Mog model"
+            "Comparing facial structure"
         case .revealing:
             "Calculating the final edge"
         }
@@ -663,11 +709,11 @@ private extension MogBattleRunStage {
     var battleLoadingDetail: String {
         switch self {
         case .preparing:
-            "Re-checking Person 1 and Person 2 before the battle leaves your device."
+            "Re-checking face framing and image quality for both contenders before analysis."
         case .uploading:
             "Uploading the two confirmed portraits together as one protected matchup."
         case .comparing:
-            "Comparing facial structure, balance, definition, and overall model scores."
+            "Comparing facial landmarks, symmetry, proportions, definition, and overall model scores."
         case .revealing:
             "Turning the model output into a clear Person 1 versus Person 2 verdict."
         }

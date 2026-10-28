@@ -9,7 +9,10 @@ import SwiftUI
 struct AIscendStyleDashboardView: View {
     @StateObject private var viewModel: StyleRecommendationsViewModel
     @StateObject private var favorites: StyleFavoritesStore
+    @StateObject private var premiumAccessManager = PremiumAccessManager.shared
     @State private var selectedColor: StyleColorSwatch?
+    @State private var premiumPresentation: AIScendPremiumPaywallPresentation?
+    @State private var valuePreviewScan: PersistedScanRecord?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let onStartScan: () -> Void
     private let loadsOnAppear: Bool
@@ -42,11 +45,15 @@ struct AIscendStyleDashboardView: View {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                     AIscendLabCloseButton(label: "Close Style Profile")
                     header
-                    stateContent
+                    if premiumAccessManager.isPremium {
+                        stateContent
 
-                    if let recommendations = viewModel.recommendations {
-                        recommendationContent(recommendations)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        if let recommendations = viewModel.recommendations {
+                            recommendationContent(recommendations)
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        }
+                    } else {
+                        stylePreview
                     }
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
@@ -77,15 +84,41 @@ struct AIscendStyleDashboardView: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
         }
+        .fullScreenCover(item: $premiumPresentation) { presentation in
+            AIScendPremiumPaywallView(
+                presentation: presentation,
+                onDismiss: { premiumPresentation = nil },
+                onPurchase: { productID in
+                    await premiumAccessManager.purchase(productID: productID)
+                },
+                onRestore: {
+                    await premiumAccessManager.restorePurchases()
+                },
+                onActivation: { action, _ in
+                    premiumPresentation = nil
+                    switch action {
+                    case .continueToUnlockedFeature:
+                        Task { await viewModel.load() }
+                    case .openToday:
+                        PremiumPurchaseSuccessRouting.openToday()
+                    }
+                }
+            )
+        }
         .task {
             await favorites.load()
-            if loadsOnAppear {
+            valuePreviewScan = await ScanResultsRepository().loadLatestPersistedResult()
+            if loadsOnAppear, premiumAccessManager.isPremium {
                 await viewModel.load()
             }
             AnalyticsManager.logRaw(
                 "style_screen_opened",
                 parameters: ["state": analyticsState, "source_screen": "style"]
             )
+        }
+        .onChange(of: premiumAccessManager.isPremium) { _, isPremium in
+            guard isPremium, loadsOnAppear else { return }
+            Task { await viewModel.load() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .aiscendScanCompleted)) { _ in
             guard loadsOnAppear else { return }
@@ -152,21 +185,9 @@ struct AIscendStyleDashboardView: View {
         switch viewModel.state {
         case .idle where viewModel.recommendations == nil,
              .loading where viewModel.recommendations == nil:
-            AIscendLabStatusCard(
-                title: "Loading your colour profile",
-                detail: "Checking your latest completed face scan and saved recommendation.",
-                symbol: "arrow.triangle.2.circlepath",
-                accent: .sky,
-                isLoading: true
-            )
+            StyleDashboardSkeleton(label: "Loading your colour profile")
         case .generating where viewModel.recommendations == nil:
-            AIscendLabStatusCard(
-                title: "Calculating your palette",
-                detail: "Matching your undertone, depth, saturation and contrast with the clothing-colour catalogue.",
-                symbol: "sparkles",
-                accent: .dawn,
-                isLoading: true
-            )
+            StyleDashboardSkeleton(label: "Calculating your palette")
         case .empty:
             emptyState
         case .error:
@@ -209,6 +230,76 @@ struct AIscendStyleDashboardView: View {
                 .accessibilityHint("Opens the existing AIscend face scan flow")
             }
         }
+    }
+
+    private var stylePreview: some View {
+        DashboardGlassCard(tone: .premium) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+                    AIscendIconOrb(symbol: "swatchpalette.fill", accent: .dawn, size: 52)
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                        AIscendBadge(title: "Premium preview", symbol: "crown.fill", style: .accent)
+                        Text("Unlock Your Best Style")
+                            .aiscendTextStyle(.sectionTitle)
+                        Text("Premium uses your completed scan to reveal the real colour palette, contrast guidance, and outfit formulas already supported by Style.")
+                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                HStack(spacing: AIscendTheme.Spacing.small) {
+                    ForEach(["paintpalette.fill", "tshirt.fill", "bookmark.fill"], id: \.self) { symbol in
+                        Image(systemName: symbol)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                            .frame(maxWidth: .infinity, minHeight: 58)
+                            .background(AIscendTheme.Colors.surfaceHighlight, in: RoundedRectangle(cornerRadius: 16))
+                    }
+                }
+
+                Button(action: presentStylePaywall) {
+                    AIscendButtonLabel(title: "Unlock Style Analysis", leadingSymbol: "crown.fill")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .primary))
+                .accessibilityIdentifier("style-premium-cta")
+            }
+        }
+    }
+
+    private func presentStylePaywall() {
+        let signals: [PremiumValueSignal]
+        if let scan = valuePreviewScan {
+            signals = [
+                PremiumValueSignal(
+                    id: "style-saved-scan",
+                    title: "Analysis source",
+                    value: "Saved scan ready",
+                    detail: scan.savedAt.map { "Captured \($0.formatted(date: .abbreviated, time: .omitted))." }
+                        ?? "A completed scan is available for style mapping.",
+                    symbol: "checkmark.seal.fill"
+                ),
+                PremiumValueSignal(
+                    id: "style-honest-preview",
+                    title: "Profile status",
+                    value: "Ready to calculate",
+                    detail: "Season and confidence appear only after the real mapping runs.",
+                    symbol: "swatchpalette.fill"
+                )
+            ]
+        } else {
+            signals = []
+        }
+
+        premiumPresentation = PaywallRouter.shared.makePresentation(
+            feature: .styleAnalysis,
+            placement: .styleAnalysis,
+            source: "style_landing",
+            valueContext: PremiumValueContextFactory.contextual(
+                feature: .styleAnalysis,
+                realSignals: signals,
+                sourceKind: signals.isEmpty ? .featurePreview : .savedScan
+            )
+        )
     }
 
     private var failureState: some View {
@@ -339,4 +430,32 @@ struct AIscendStyleDashboardView: View {
         formatter.timeStyle = .none
         return formatter
     }()
+}
+
+private struct StyleDashboardSkeleton: View {
+    let label: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+            AIscendSkeletonCard {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                    AIscendSkeletonLine(width: 112, height: 11)
+                    AIscendSkeletonLine(width: 218, height: 24)
+                    AIscendSkeletonLine(height: 12)
+                    AIscendSkeletonLine(width: 246, height: 12)
+                    HStack(spacing: AIscendTheme.Spacing.small) {
+                        ForEach(0..<5, id: \.self) { _ in
+                            AIscendSkeletonBlock(cornerRadius: 22)
+                                .frame(maxWidth: .infinity)
+                                .aspectRatio(1, contentMode: .fit)
+                        }
+                    }
+                }
+            }
+
+            AIscendSkeletonRows(count: 3, rowHeight: 54)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+    }
 }

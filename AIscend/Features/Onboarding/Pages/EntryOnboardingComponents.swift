@@ -16,8 +16,12 @@ enum EntryOnboardingStyle {
     static let cyan = Color(hex: "56D7FF")
     static let mint = Color(hex: "61F0B6")
     static let panel = Color.white.opacity(0.075)
-    static let panelStrong = Color(hex: "171717")
+    static let panelStrong = Color(hex: "1D1436")
+    static let panelStroke = Color.white.opacity(0.06)
     static let mutedText = Color.white.opacity(0.58)
+    /// Selected answer fill and outline.
+    static let selectedFill = purple.opacity(0.18)
+    static let selectedStroke = purple.opacity(0.62)
 
     static let primaryGradient = LinearGradient(
         colors: [purple, purpleSoft],
@@ -32,13 +36,13 @@ enum EntryOnboardingStyle {
     )
 }
 
-enum EntryNotificationChoice: Equatable {
+enum EntryNotificationChoice: Codable, Equatable {
     case allowed
     case denied
     case skipped
 }
 
-enum EntryCelebrityPreference: String, CaseIterable, Identifiable, Hashable {
+enum EntryCelebrityPreference: String, CaseIterable, Codable, Identifiable, Hashable {
     case chico
     case jordanBarrett
     case zayn
@@ -110,42 +114,56 @@ enum EntryOnboardingHaptics {
         #if os(iOS) && !targetEnvironment(simulator)
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
         #endif
+        AIscendSound.tap.play()
     }
 
     static func advance() {
         #if os(iOS) && !targetEnvironment(simulator)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: 0.72)
         #endif
+        AIscendSound.advance.play()
     }
 
     static func stage() {
         #if os(iOS) && !targetEnvironment(simulator)
         UISelectionFeedbackGenerator().selectionChanged()
         #endif
+        AIscendSound.select.play()
     }
 
     static func selection() {
         #if os(iOS) && !targetEnvironment(simulator)
         UISelectionFeedbackGenerator().selectionChanged()
         #endif
+        AIscendSound.select.play()
     }
 
     static func typewriterTick() {
         #if os(iOS) && !targetEnvironment(simulator)
         UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.35)
         #endif
+        AIscendSound.type.play()
+    }
+
+    static func typewriterStrongTick() {
+        #if os(iOS) && !targetEnvironment(simulator)
+        UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.55)
+        #endif
+        AIscendSound.type.play()
     }
 
     static func success() {
         #if os(iOS) && !targetEnvironment(simulator)
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         #endif
+        AIscendSound.success.play()
     }
 
     static func warning() {
         #if os(iOS) && !targetEnvironment(simulator)
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
         #endif
+        AIscendSound.warning.play()
     }
 }
 
@@ -160,7 +178,7 @@ struct EntryOnboardingPrimaryButtonLabel: View {
     var body: some View {
         Text(title)
             .font(.system(size: 21, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
+            .foregroundStyle(isActive ? Color.white : Color.white.opacity(0.5))
             .frame(maxWidth: .infinity)
             .frame(height: 64)
             .background(
@@ -179,11 +197,7 @@ struct EntryOnboardingPrimaryButtonLabel: View {
                         Capsule(style: .continuous)
                             .fill(
                                 LinearGradient(
-                                    colors: [
-                                        .clear,
-                                        Color.white.opacity(0.34),
-                                        .clear
-                                    ],
+                                    colors: [.clear, Color.white.opacity(0.34), .clear],
                                     startPoint: .top,
                                     endPoint: .bottom
                                 )
@@ -245,11 +259,11 @@ struct EntryOnboardingBackdrop: View {
 
     var body: some View {
         ZStack {
-            Color.black
+            AIscendBackdrop()
 
             RadialGradient(
                 colors: [
-                    EntryOnboardingStyle.purple.opacity(0.18),
+                    EntryOnboardingStyle.purple.opacity(0.14),
                     .clear
                 ],
                 center: .bottom,
@@ -307,12 +321,14 @@ struct EntryOnboardingPageContainer<Content: View>: View {
     let subtitle: String?
     let usesTypewriterSubtitle: Bool
     @ViewBuilder let content: Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reveal = false
 
+    /// Subtitles blur in with the title by default; the typewriter is opt-in.
     init(
         title: String,
         subtitle: String?,
-        usesTypewriterSubtitle: Bool = true,
+        usesTypewriterSubtitle: Bool = false,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
@@ -331,21 +347,17 @@ struct EntryOnboardingPageContainer<Content: View>: View {
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                         .minimumScaleFactor(0.76)
-                        .opacity(reveal ? 1 : 0)
-                        .offset(y: reveal ? 0 : 16)
+                        .modifier(blurReveal(blur: 12, offsetY: 14, delay: 0.04))
 
                     if let subtitle {
                         subtitleText(subtitle)
-                        .opacity(reveal ? 1 : 0)
-                        .offset(y: reveal ? 0 : 18)
+                            .modifier(blurReveal(blur: 8, offsetY: 12, delay: 0.14))
                     }
                 }
                 .padding(.top, 14)
 
                 content
-                    .opacity(reveal ? 1 : 0)
-                    .offset(y: reveal ? 0 : 24)
-                    .scaleEffect(reveal ? 1 : 0.98, anchor: .top)
+                    .modifier(blurReveal(blur: 6, offsetY: 20, delay: 0.24))
             }
             .frame(maxWidth: 560, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
@@ -353,12 +365,33 @@ struct EntryOnboardingPageContainer<Content: View>: View {
             .padding(.bottom, 22)
         }
         .scrollBounceBehavior(.basedOnSize)
+        // Content fades out above the CTA instead of a hard cut.
+        .mask(
+            LinearGradient(
+                stops: [
+                    .init(color: .black, location: 0),
+                    .init(color: .black, location: 0.93),
+                    .init(color: .clear, location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
         .onAppear {
-            reveal = false
-            withAnimation(.spring(response: 0.54, dampingFraction: 0.86).delay(0.08)) {
-                reveal = true
-            }
+            reveal = true
         }
+    }
+
+    /// Staggered blur-in: title first, then subtitle, then the page content.
+    private func blurReveal(blur: CGFloat, offsetY: CGFloat, delay: Double) -> EntryOnboardingStaggeredReveal {
+        EntryOnboardingStaggeredReveal(
+            isVisible: reveal,
+            blur: reduceMotion ? 0 : blur,
+            offsetY: reduceMotion ? 0 : offsetY,
+            animation: reduceMotion
+                ? .easeOut(duration: 0.2)
+                : .spring(response: 0.62, dampingFraction: 0.88).delay(delay)
+        )
     }
 
     @ViewBuilder
@@ -377,6 +410,21 @@ struct EntryOnboardingPageContainer<Content: View>: View {
                 .lineSpacing(4)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+struct EntryOnboardingStaggeredReveal: ViewModifier {
+    let isVisible: Bool
+    let blur: CGFloat
+    let offsetY: CGFloat
+    let animation: Animation
+
+    func body(content: Content) -> some View {
+        content
+            .blur(radius: isVisible ? 0 : blur)
+            .opacity(isVisible ? 1 : 0)
+            .offset(y: isVisible ? 0 : offsetY)
+            .animation(animation, value: isVisible)
     }
 }
 
@@ -444,49 +492,154 @@ struct EntryTypewriterText: View {
     }
 }
 
+/// Multi-select grid tile in the same language as the answer rows: dark at
+/// rest, purple tint with a check once picked.
+struct EntryOnboardingChoiceTileLabel: View {
+    let symbol: String
+    let title: String
+    let detail: String
+    let isSelected: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(isSelected ? EntryOnboardingStyle.purpleSoft : .white.opacity(0.9))
+                    .frame(width: 38, height: 38)
+                    .background(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .fill(isSelected ? EntryOnboardingStyle.purple.opacity(0.22) : Color.white.opacity(0.08))
+                    )
+
+                Spacer(minLength: 8)
+
+                ZStack {
+                    Circle()
+                        .stroke(Color.white.opacity(0.34), lineWidth: 1.5)
+                        .opacity(isSelected ? 0 : 1)
+                    if isSelected {
+                        Circle()
+                            .fill(EntryOnboardingStyle.purpleSoft)
+                            .overlay(
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11, weight: .heavy))
+                                    .foregroundStyle(.white)
+                            )
+                            .transition(.scale(scale: 0.3).combined(with: .opacity))
+                    }
+                }
+                .frame(width: 22, height: 22)
+            }
+
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+
+            Text(detail)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(EntryOnboardingStyle.mutedText)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 140, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(isSelected ? EntryOnboardingStyle.selectedFill : EntryOnboardingStyle.panelStrong)
+                .shadow(color: EntryOnboardingStyle.purple.opacity(isSelected ? 0.25 : 0), radius: 14)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(isSelected ? EntryOnboardingStyle.selectedStroke : EntryOnboardingStyle.panelStroke, lineWidth: 1)
+        )
+    }
+}
+
+/// Answer row: icon tile, label, radio. Selecting tints it purple; once a
+/// choice is committed the other rows blur away.
 struct EntryOnboardingOptionRow: View {
     let title: String
+    var symbol: String?
     let isSelected: Bool
-    let action: () -> Void
+    /// True once another row has been picked on a single-choice page.
+    var isDismissed = false
+    /// Receives the row's frame in the flow's coordinate space, so the answer
+    /// chip can fly from here into the plan card.
+    let action: (CGRect) -> Void
+
+    @State private var frame: CGRect = .zero
 
     var body: some View {
         Button {
             EntryOnboardingHaptics.selection()
-            action()
+            action(frame)
         } label: {
-            HStack {
+            HStack(spacing: 14) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(isSelected ? EntryOnboardingStyle.purpleSoft : .white.opacity(0.9))
+                        .frame(width: 38, height: 38)
+                        .background(
+                            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                .fill(isSelected ? EntryOnboardingStyle.purple.opacity(0.22) : Color.white.opacity(0.08))
+                        )
+                }
+
                 Text(title)
-                    .font(.system(size: 24, weight: .semibold, design: .rounded))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
 
                 Spacer()
 
                 ZStack {
                     Circle()
-                        .stroke(isSelected ? EntryOnboardingStyle.purpleSoft : Color.white.opacity(0.34), lineWidth: 3)
-                        .frame(width: 28, height: 28)
+                        .stroke(Color.white.opacity(0.34), lineWidth: 1.5)
+                        .frame(width: 24, height: 24)
+                        .opacity(isSelected ? 0 : 1)
 
                     if isSelected {
                         Circle()
                             .fill(EntryOnboardingStyle.purpleSoft)
-                            .frame(width: 16, height: 16)
+                            .frame(width: 24, height: 24)
+                            .overlay(
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11, weight: .heavy))
+                                    .foregroundStyle(.white)
+                            )
+                            .transition(.scale(scale: 0.3).combined(with: .opacity))
                     }
                 }
             }
-            .padding(.horizontal, 30)
+            .padding(.leading, symbol == nil ? 20 : 12)
+            .padding(.trailing, 18)
             .frame(maxWidth: .infinity)
-            .frame(height: 76)
+            .frame(height: 64)
             .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(isSelected ? EntryOnboardingStyle.purple.opacity(0.18) : EntryOnboardingStyle.panelStrong)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(isSelected ? EntryOnboardingStyle.selectedFill : EntryOnboardingStyle.panelStrong)
+                    .shadow(color: EntryOnboardingStyle.purple.opacity(isSelected ? 0.25 : 0), radius: 18)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(isSelected ? EntryOnboardingStyle.purple.opacity(0.62) : Color.white.opacity(0.025), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(isSelected ? EntryOnboardingStyle.selectedStroke : EntryOnboardingStyle.panelStroke, lineWidth: 1)
             )
         }
         .buttonStyle(EntryOnboardingTactileButtonStyle())
-        .animation(.spring(response: 0.28, dampingFraction: 0.78), value: isSelected)
+        .blur(radius: isDismissed ? 8 : 0)
+        .opacity(isDismissed ? 0 : 1)
+        .offset(y: isDismissed ? 10 : 0)
+        .allowsHitTesting(!isDismissed)
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named(EntryOnboardingPlanFlight.coordinateSpace))
+        } action: { newFrame in
+            frame = newFrame
+        }
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: isSelected)
+        .animation(.smooth(duration: 0.35), value: isDismissed)
     }
 }
 

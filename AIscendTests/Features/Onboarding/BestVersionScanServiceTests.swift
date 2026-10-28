@@ -9,6 +9,28 @@ import Testing
 
 struct BestVersionScanServiceTests {
 
+    @Test func preauthUploadAttemptStaysStableUntilANewFaceIsSubmitted() throws {
+        let suiteName = "BestVersionScanServiceTests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let firstAttempt = PreauthImageUploadStore.beginNewUploadAttempt(defaults: defaults)
+        #expect(PreauthImageUploadStore.activeUploadAttemptID(defaults: defaults) == firstAttempt)
+
+        PreauthImageUploadStore.cacheUploadedPreview(
+            deviceID: firstAttempt,
+            imageURL: "https://cdn.example.com/first.jpg",
+            storagePath: "preauth/\(firstAttempt)/best-version/face.jpg",
+            defaults: defaults
+        )
+
+        let secondAttempt = PreauthImageUploadStore.beginNewUploadAttempt(defaults: defaults)
+
+        #expect(secondAttempt != firstAttempt)
+        #expect(PreauthImageUploadStore.activeUploadAttemptID(defaults: defaults) == secondAttempt)
+        #expect(PreauthImageUploadStore.cachedPreview(defaults: defaults) == nil)
+    }
+
     @Test func improvementRequestEncodesPreauthPayloadWithoutLegacyAuthKeys() throws {
         let request = BestVersionScanRequest(
             imageURL: "https://cdn.example.com/face.jpg",

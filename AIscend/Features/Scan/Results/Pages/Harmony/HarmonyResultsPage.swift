@@ -43,7 +43,7 @@ struct HarmonyResultsPage: View {
                 ResultsOwnedMetricSections(
                     sections: ScanResultPagePresentation.sections(for: .harmony, result: result),
                     isPaid: isPaid,
-                    freeMetricIDs: ["facial_thirds", "cheekbone_setness"],
+                    freeMetricIDs: ["face_shape", "facial_symmetry"],
                     onUpgrade: onUpgrade
                 )
             }

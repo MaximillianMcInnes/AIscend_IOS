@@ -60,6 +60,34 @@ enum ScanCaptureGuide: Equatable {
     #endif
 }
 
+enum ScanPhotoUploadEncoding: Sendable, Equatable {
+    case jpeg
+    case png
+
+    var fileExtension: String {
+        switch self {
+        case .jpeg: "jpg"
+        case .png: "png"
+        }
+    }
+
+    var contentType: String {
+        switch self {
+        case .jpeg: "image/jpeg"
+        case .png: "image/png"
+        }
+    }
+
+    func matches(_ data: Data) -> Bool {
+        switch self {
+        case .jpeg:
+            data.starts(with: [0xFF, 0xD8])
+        case .png:
+            data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        }
+    }
+}
+
 #if canImport(UIKit)
 private enum ScanGuideOverlayArtworkLoader {
     static func image(named name: String) -> UIImage? {
@@ -139,6 +167,18 @@ struct ScanPhotoSource {
             }
         }
 
+        // Captures are saved as absolute paths, but the app container path changes on
+        // every update/reinstall. Look the file up by name in today's container too.
+        if let storedFileName = candidates.first?.lastPathComponent,
+           !storedFileName.isEmpty,
+           let supportDirectory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
+            candidates.append(
+                supportDirectory
+                    .appendingPathComponent("ScanCaptures", isDirectory: true)
+                    .appendingPathComponent(storedFileName)
+            )
+        }
+
         if !rawValue.contains("://"), !rawValue.hasPrefix("/") {
             let directories = [
                 FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first,
@@ -189,7 +229,8 @@ extension UIImage {
         maxPixelDimension: CGFloat = 2_000,
         maxByteCount: Int = 3_500_000,
         compressionQuality: CGFloat = 0.86,
-        cropToPortrait: Bool = true
+        cropToPortrait: Bool = true,
+        encoding: ScanPhotoUploadEncoding = .jpeg
     ) async -> (image: UIImage, data: Data)? {
         await Task.detached(priority: .userInitiated) {
             guard let image = UIImage(data: data) else {
@@ -200,7 +241,8 @@ extension UIImage {
                 maxPixelDimension: maxPixelDimension,
                 maxByteCount: maxByteCount,
                 compressionQuality: compressionQuality,
-                cropToPortrait: cropToPortrait
+                cropToPortrait: cropToPortrait,
+                encoding: encoding
             )
         }.value
     }
@@ -209,7 +251,8 @@ extension UIImage {
         maxPixelDimension: CGFloat = 2_000,
         maxByteCount: Int = 3_500_000,
         compressionQuality: CGFloat = 0.86,
-        cropToPortrait: Bool = true
+        cropToPortrait: Bool = true,
+        encoding: ScanPhotoUploadEncoding = .jpeg
     ) -> (image: UIImage, data: Data)? {
         // Performance: normalize/crop/resize camera photos away from SwiftUI state updates.
         var currentMaxDimension = maxPixelDimension
@@ -219,21 +262,28 @@ extension UIImage {
         var bestImage = sourceImage.aiscendResizedForScanUpload(maxPixelDimension: currentMaxDimension)
         var bestData: Data?
 
-        let qualitySteps: [CGFloat] = [
-            compressionQuality,
-            0.82,
-            0.76,
-            0.70,
-            0.64,
-            0.58
-        ]
+        let qualitySteps: [CGFloat] = encoding == .jpeg
+            ? [compressionQuality, 0.82, 0.76, 0.70, 0.64, 0.58]
+            : [1]
 
-        for _ in 0..<3 {
+        // PNG is lossless and cannot be quality-compressed, so progressively
+        // reduce its pixel dimensions until it is safely below the upload cap.
+        // This also turns HEIC/HEIF and WebP library inputs into ordinary PNG
+        // bytes locally; the original container is never sent to Storage.
+        for _ in 0..<7 {
             let candidateImage = sourceImage.aiscendResizedForScanUpload(maxPixelDimension: currentMaxDimension)
             bestImage = candidateImage
 
             for quality in qualitySteps {
-                guard let data = candidateImage.jpegData(compressionQuality: quality) else {
+                let data: Data?
+                switch encoding {
+                case .jpeg:
+                    data = candidateImage.jpegData(compressionQuality: quality)
+                case .png:
+                    data = candidateImage.pngData()
+                }
+
+                guard let data else {
                     continue
                 }
 
@@ -241,13 +291,14 @@ extension UIImage {
 
                 if data.count <= maxByteCount {
                     #if DEBUG
-                    print("AIScend scan image prepared: \(Int(candidateImage.size.width))x\(Int(candidateImage.size.height)), \(data.count) bytes, quality \(quality)")
+                    print("AIscend scan image prepared: \(Int(candidateImage.size.width))x\(Int(candidateImage.size.height)), \(data.count) bytes, \(encoding.contentType)")
                     #endif
                     return (candidateImage, data)
                 }
             }
 
-            currentMaxDimension = max(1_200, currentMaxDimension * 0.82)
+            let minimumDimension: CGFloat = encoding == .png ? 720 : 1_200
+            currentMaxDimension = max(minimumDimension, currentMaxDimension * 0.80)
         }
 
         guard let bestData else {
@@ -255,7 +306,7 @@ extension UIImage {
         }
 
         #if DEBUG
-        print("AIScend scan image prepared above target size: \(Int(bestImage.size.width))x\(Int(bestImage.size.height)), \(bestData.count) bytes")
+        print("AIscend scan image prepared above target size: \(Int(bestImage.size.width))x\(Int(bestImage.size.height)), \(bestData.count) bytes")
         #endif
         return (bestImage, bestData)
     }

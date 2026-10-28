@@ -15,7 +15,7 @@ struct EntryCelebrityPreferenceOnboardingPage: View {
 
     var body: some View {
         EntryOnboardingPageContainer(
-            title: "Any reference style you like?",
+            title: "Which look is closest to your goal?",
             subtitle: "Optional. Pick references you like, or skip this and let your scan guide the plan.",
             usesTypewriterSubtitle: false
         ) {

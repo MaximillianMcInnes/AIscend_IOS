@@ -66,6 +66,46 @@ struct SkinLabsPresentationTests {
         ) == nil)
     }
 
+    @Test func faceMapKeepsPreciseAnchorsAndFillsMissingScoredRegions() throws {
+        let precise = SkinFaceRegionAnchor(region: .nose, normalizedX: 0.48, normalizedY: 0.52, confidence: 0.94)
+        let results = [
+            FaceRegionResult(region: .nose, primaryConcern: .pores, rawSeverityScore: 3, severity: .mild, confidence: 0.9),
+            FaceRegionResult(region: .forehead, primaryConcern: .texture, rawSeverityScore: 4, severity: .moderate, confidence: 0.8)
+        ]
+
+        let anchors = SkinFaceMapAnchorService.resolvedAnchors(detected: [precise], results: results)
+        let nose = try #require(anchors.first { $0.region == .nose })
+        let forehead = try #require(anchors.first { $0.region == .forehead })
+
+        #expect(nose.normalizedX == precise.normalizedX)
+        #expect(nose.confidence == precise.confidence)
+        #expect(forehead.isReliable)
+        #expect(anchors.count == 2)
+    }
+
+    @Test func faceMapDoesNotInventAnchorsForUnscoredRegions() {
+        let detected = SkinFaceRegionAnchor(region: .chin, normalizedX: 0.5, normalizedY: 0.75, confidence: 0.9)
+        #expect(SkinFaceMapAnchorService.resolvedAnchors(detected: [detected], results: []).isEmpty)
+    }
+
+    @Test func fallbackLandmarksPreserveAnatomicalLeftAndRight() throws {
+        let results = [
+            FaceRegionResult(region: .leftCheek, primaryConcern: .redness, rawSeverityScore: 3, severity: .mild, confidence: 0.8),
+            FaceRegionResult(region: .rightCheek, primaryConcern: .redness, rawSeverityScore: 3, severity: .mild, confidence: 0.8),
+            FaceRegionResult(region: .leftUnderEye, primaryConcern: .underEye, rawSeverityScore: 3, severity: .mild, confidence: 0.8),
+            FaceRegionResult(region: .rightUnderEye, primaryConcern: .underEye, rawSeverityScore: 3, severity: .mild, confidence: 0.8)
+        ]
+
+        let anchors = SkinFaceMapAnchorService.resolvedAnchors(detected: [], results: results)
+        let leftCheek = try #require(anchors.first { $0.region == .leftCheek })
+        let rightCheek = try #require(anchors.first { $0.region == .rightCheek })
+        let leftUnderEye = try #require(anchors.first { $0.region == .leftUnderEye })
+        let rightUnderEye = try #require(anchors.first { $0.region == .rightUnderEye })
+
+        #expect(leftCheek.normalizedX > rightCheek.normalizedX)
+        #expect(leftUnderEye.normalizedX > rightUnderEye.normalizedX)
+    }
+
     @Test func historyPresentationDoesNotInventPriorChange() {
         let scan = Self.makeScan(id: "only", date: Date(timeIntervalSince1970: 2_000), rawAcne: 4)
         let presentation = SkinLabsPresentationService.historyRow(scan: scan, previousScan: nil)

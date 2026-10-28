@@ -214,7 +214,7 @@ struct AIscendChatQuota: Equatable {
         remainingChats: Int? = nil,
         monthlyLimit: Int? = nil,
         usedChats: Int? = nil,
-        trialEligible: Bool = true,
+        trialEligible: Bool = false,
         sourceDescription: String? = nil
     ) {
         self.isPremium = isPremium
@@ -253,7 +253,7 @@ struct AIscendChatQuota: Equatable {
         }
 
         if isExhausted {
-            return trialEligible ? "Start your 7-day Premium trial" : "Unlock unlimited advisor conversations"
+            return "Unlock more advisor conversations with Premium"
         }
 
         if let remainingChats {
@@ -316,7 +316,7 @@ enum AIscendChatError: LocalizedError, Equatable {
         case .notAuthenticated:
             "Sign in to access your private advisor conversations."
         case .missingEmail:
-            "AIScend could not resolve a signed-in identity for chat."
+            "AIscend could not resolve a signed-in identity for chat."
         case .missingBackendBaseURL:
             "Add `AISCEND_CHATBOT_API_URL` to the app configuration before calling the advisor backend."
         case .invalidResponse:

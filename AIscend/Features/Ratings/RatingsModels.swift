@@ -39,7 +39,7 @@ enum RatingsVisibilityMode: String, Codable, CaseIterable, Identifiable, Sendabl
     }
     var detail: String {
         switch self {
-        case .public: "Eligible for public leaderboards and discovery."
+        case .public: "Eligible for public discovery."
         case .limited: "Shown in comparisons with reduced public details."
         case .privateResultsOnly: "Receive private results without public discovery."
         }
@@ -59,7 +59,7 @@ enum RatingConfidenceTier: String, Codable, CaseIterable, Identifiable, Sendable
         case .unrated: "No completed comparisons yet."
         case .provisional: "Your rating is based on fewer than 10 comparisons and may move considerably."
         case .developing: "Your rating has more comparison data but is still stabilising."
-        case .established: "Your rating is supported by enough comparisons to appear in eligible leaderboards."
+        case .established: "Your rating is supported by enough comparisons to be considered established."
         }
     }
 }

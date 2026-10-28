@@ -15,6 +15,10 @@ import FirebaseAnalytics
 import FirebaseAuth
 #endif
 
+#if canImport(PostHog)
+import PostHog
+#endif
+
 enum AnalyticsSchema {
     static let version = 1
     static let platform = "ios"
@@ -36,8 +40,12 @@ enum AnalyticsEventName: String, CaseIterable {
     case accountDeleted = "account_deleted"
     case signupCompleted = "signup_completed"
     case onboardingStarted = "onboarding_started"
+    case onboardingStepViewed = "onboarding_step_viewed"
     case onboardingStepCompleted = "onboarding_step_completed"
+    case onboardingStepBack = "onboarding_step_back"
     case onboardingCompleted = "onboarding_completed"
+    case onboardingIntroSlideViewed = "onboarding_intro_slide_viewed"
+    case onboardingIntroCompleted = "onboarding_intro_completed"
     case assessmentStarted = "assessment_started"
     case assessmentCompleted = "assessment_completed"
     case resultPreviewSeen = "result_preview_seen"
@@ -52,8 +60,12 @@ enum AnalyticsEventName: String, CaseIterable {
     case firstScanStarted = "first_scan_started"
     case firstScanCompleted = "first_scan_completed"
     case paywallViewed = "paywall_viewed"
+    case paywallEligible = "paywall_eligible"
     case paywallCtaClicked = "paywall_cta_clicked"
     case paywallDismissed = "paywall_dismissed"
+    case premiumValueMomentViewed = "premium_value_moment_viewed"
+    case premiumValueMomentCtaTapped = "premium_value_moment_cta_tapped"
+    case premiumValueMomentDismissed = "premium_value_moment_dismissed"
     case planSelected = "plan_selected"
     case pricingOptionSelected = "pricing_option_selected"
     case checkoutStarted = "checkout_started"
@@ -69,6 +81,41 @@ enum AnalyticsEventName: String, CaseIterable {
     case premiumFeatureAttempted = "premium_feature_attempted"
     case premiumFeatureUnlocked = "premium_feature_unlocked"
     case routineGenerated = "routine_generated"
+    case routineViewed = "routine_viewed"
+    case routineSectionSelected = "routine_section_selected"
+    case routineViewAllOpened = "routine_view_all_opened"
+    case routineQuickLogOpened = "routine_quick_log_opened"
+    case nextTaskViewed = "next_task_viewed"
+    case taskStarted = "task_started"
+    case taskCompleted = "task_completed"
+    case taskSkipped = "task_skipped"
+    case taskRemindLater = "task_remind_later"
+    case minimumRoutineOffered = "minimum_routine_offered"
+    case minimumRoutineStarted = "minimum_routine_started"
+    case minimumRoutineCompleted = "minimum_routine_completed"
+    case minimumRoutineExited = "minimum_routine_exited"
+    case routineStarted = "routine_started"
+    case routineStepFeedback = "routine_step_feedback"
+    case todayPlanCompleted = "today_plan_completed"
+    case routineCoachOpened = "routine_coach_opened"
+    case dailyRoutineCompleted = "daily_routine_completed"
+    case streakExtended = "streak_extended"
+    case streakBroken = "streak_broken"
+    case meaningfulActionCompleted = "meaningful_action_completed"
+    case weeklyReviewViewed = "weekly_review_viewed"
+    case weeklyReviewCompleted = "weekly_review_completed"
+    case routineAdaptationProposed = "routine_adaptation_proposed"
+    case routineAdaptationApplied = "routine_adaptation_applied"
+    case returnAfterInactivity = "return_after_inactivity"
+    case progressBaselineRefreshed = "progress_baseline_refreshed"
+    case nextBestActionViewed = "next_best_action_viewed"
+    case nextBestActionCompleted = "next_best_action_completed"
+    case notificationEffectivenessRecorded = "notification_effectiveness_recorded"
+    case notificationSuppressed = "notification_suppressed"
+    case d60RetentionSeen = "d60_retention_seen"
+    case d90RetentionSeen = "d90_retention_seen"
+    case sixMonthRetentionSeen = "six_month_retention_seen"
+    case oneYearRetentionSeen = "one_year_retention_seen"
     case aiCoachMessageSent = "ai_coach_message_sent"
     case progressComparisonViewed = "progress_comparison_viewed"
     case premiumChallengeViewed = "premium_challenge_viewed"
@@ -95,6 +142,7 @@ enum AnalyticsEventName: String, CaseIterable {
     case subscriptionExpired = "subscription_expired"
     case refundIssued = "refund_issued"
     case activationCompleted = "activation_completed"
+    case premiumValueActivated = "premium_value_activated"
 }
 
 typealias AnalyticsEvent = AnalyticsEventName
@@ -136,6 +184,7 @@ enum AnalyticsPropertyKey: String {
     case sessionsCount = "sessions_count"
     case scansCount = "scans_count"
     case routineCompletionCount = "routine_completion_count"
+    case meaningfulActionsCount = "meaningful_actions_count"
     case currentStreak = "current_streak"
     case entitlement
     case pushOptIn = "push_opt_in"
@@ -161,6 +210,20 @@ enum AnalyticsPropertyKey: String {
     case transactionID = "transaction_id"
     case originalTransactionID = "original_transaction_id"
     case failureReason = "failure_reason"
+    case surface
+    case sourceKind = "source_kind"
+    case hasRealData = "has_real_data"
+    case calibrationUsed = "calibration_used"
+    case onboardingStep = "onboarding_step"
+    case stepIndex = "step_index"
+    case totalSteps = "total_steps"
+    case stepDurationSeconds = "step_duration_seconds"
+    case secondsSinceOnboardingStart = "seconds_since_onboarding_start"
+    case onboardingDurationSeconds = "onboarding_duration_seconds"
+    case onboardingActiveSeconds = "onboarding_active_seconds"
+    case revenue
+    case isFirstPurchase = "is_first_purchase"
+    case isFirstScan = "is_first_scan"
 }
 
 protocol AnalyticsProvider {
@@ -204,12 +267,61 @@ private struct FirebaseAnalyticsProvider: AnalyticsProvider {
     }
 }
 
+private struct PostHogAnalyticsProvider: AnalyticsProvider {
+    var isEnabled: Bool {
+        PostHogBootstrapper.configure()
+        return PostHogBootstrapper.isReady && PostHogBootstrapper.shouldCollect
+    }
+
+    func identifyUser(_ userID: String?) {
+        #if canImport(PostHog)
+        if let userID, !userID.isEmpty {
+            // identify() merges the anonymous pre-signup events into this person.
+            PostHogSDK.shared.identify(
+                userID,
+                userProperties: nil,
+                userPropertiesSetOnce: ["first_seen_app_version": AnalyticsManager.appVersion]
+            )
+        } else if PostHogSDK.shared.getDistinctId() != PostHogSDK.shared.getAnonymousId() {
+            // Only reset after a real sign-out. The auth listener also reports "no user" on every
+            // signed-out launch, and resetting then would split one onboarding user into many.
+            PostHogSDK.shared.reset()
+        }
+        #else
+        _ = userID
+        #endif
+    }
+
+    func setUserProperty(name: String, value: String?) {
+        #if canImport(PostHog)
+        if let value {
+            PostHogSDK.shared.setPersonProperties(userPropertiesToSet: [name: value])
+        } else {
+            PostHogSDK.shared.capture("$set", properties: ["$unset": [name]])
+        }
+        #else
+        _ = name
+        _ = value
+        #endif
+    }
+
+    func logEvent(name: String, properties: [String: Any]) {
+        #if canImport(PostHog)
+        PostHogSDK.shared.capture(name, properties: properties)
+        #else
+        _ = name
+        _ = properties
+        #endif
+    }
+}
+
 enum AnalyticsUserProperty: String, CaseIterable {
     case entitlement
     case planDuration = "plan_duration"
     case onboardingGoal = "onboarding_goal"
     case acquisitionSource = "acquisition_source"
     case paywallVariant = "paywall_variant"
+    case onboardingVariant = "onboarding_variant"
     case trialEligible = "trial_eligible"
     case countryBucket = "country_bucket"
     case appEnvironment = "app_environment"
@@ -217,6 +329,7 @@ enum AnalyticsUserProperty: String, CaseIterable {
     case pushOptIn = "push_opt_in"
     case first24hCoreActionCount = "first_24h_core_action_count"
     case sevenDayStreakBucket = "seven_day_streak_bucket"
+    case isPremium = "is_premium"
 }
 
 @MainActor
@@ -226,7 +339,7 @@ final class AnalyticsManager {
     private static let anonymousIDDefaultsKey = "aiscend.analytics.anonymous_id"
     private static let sessionID = UUID().uuidString
     private static var identifiedUserID: String?
-    private static var providers: [AnalyticsProvider] = [FirebaseAnalyticsProvider()]
+    private static var providers: [AnalyticsProvider] = [FirebaseAnalyticsProvider(), PostHogAnalyticsProvider()]
 
     private init() {}
 
@@ -310,7 +423,7 @@ final class AnalyticsManager {
         identifiedUserID = nil
 
         #if DEBUG
-        print("AIScend analytics clear_user")
+        print("AIscend analytics clear_user")
         #endif
 
         enabledProviders.forEach { $0.identifyUser(nil) }
@@ -330,7 +443,7 @@ final class AnalyticsManager {
         identifiedUserID = normalizedUserID
 
         #if DEBUG
-        print("AIScend analytics user_id:", normalizedUserID ?? "nil")
+        print("AIscend analytics user_id:", normalizedUserID ?? "nil")
         #endif
 
         setUserProperty(.anonymousID, value: anonymousID)
@@ -350,7 +463,7 @@ final class AnalyticsManager {
         let safeValue = value.map(privacySafeString)
 
         #if DEBUG
-        print("AIScend analytics user_property:", normalizedName, safeValue ?? "nil")
+        print("AIscend analytics user_property:", normalizedName, safeValue ?? "nil")
         #endif
 
         enabledProviders.forEach { $0.setUserProperty(name: normalizedName, value: safeValue) }
@@ -361,11 +474,17 @@ final class AnalyticsManager {
         setUserProperty(.countryBucket, value: countryBucket)
         setUserProperty(.appEnvironment, value: appEnvironment)
         setUserProperty(.paywallVariant, value: RemoteConfigManager.shared.paywallVariant)
+        PostHogBootstrapper.register([
+            AnalyticsPropertyKey.paywallVariant.rawValue: RemoteConfigManager.shared.paywallVariant
+        ])
     }
 
     static func updateEntitlementProperties(entitlement: UserEntitlement, plan: SubscriptionPlan) {
         setUserProperty(.entitlement, value: entitlement.rawValue)
         setUserProperty(.planDuration, value: plan.analyticsValue)
+        PostHogBootstrapper.register([
+            AnalyticsPropertyKey.entitlement.rawValue: entitlement.rawValue
+        ])
     }
 
     static func log(_ event: AnalyticsEventName, parameters: [String: Any] = [:]) {
@@ -384,18 +503,80 @@ final class AnalyticsManager {
         ])
     }
 
+    /// `onboarding_step_viewed` starts the screen clock; `_completed` and `_back` stop it and
+    /// report `step_duration_seconds`, the foreground time spent on that screen.
+    static func trackOnboardingStep(_ event: AnalyticsEventName, step: String, index: Int, total: Int) {
+        var parameters: [String: Any] = [
+            AnalyticsPropertyKey.onboardingStep.rawValue: step,
+            AnalyticsPropertyKey.stepIndex.rawValue: index,
+            AnalyticsPropertyKey.totalSteps.rawValue: total,
+            AnalyticsPropertyKey.appArea.rawValue: "onboarding",
+            AnalyticsPropertyKey.sourceScreen.rawValue: "onboarding"
+        ]
+
+        let clock = OnboardingAnalyticsClock.shared
+        switch event {
+        case .onboardingStepViewed, .onboardingIntroSlideViewed:
+            clock.screenBegan(step)
+        case .onboardingStepCompleted, .onboardingStepBack:
+            if let seconds = clock.screenEnded(step) {
+                parameters[AnalyticsPropertyKey.stepDurationSeconds.rawValue] = seconds
+            }
+        default:
+            break
+        }
+        if let seconds = clock.secondsSinceStart() {
+            parameters[AnalyticsPropertyKey.secondsSinceOnboardingStart.rawValue] = seconds
+        }
+
+        log(event, parameters: parameters)
+    }
+
+    /// Fires once per install so resumed onboarding sessions don't restart the funnel.
     static func trackOnboardingStarted() {
-        logRaw("onboarding_started", parameters: [
+        OnboardingAnalyticsClock.shared.markStarted()
+
+        let key = "aiscend.analytics.onboarding_started_logged"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+
+        log(.onboardingStarted, parameters: [
             AnalyticsPropertyKey.appArea.rawValue: "onboarding",
             AnalyticsPropertyKey.sourceScreen.rawValue: "onboarding"
         ])
     }
 
-    static func trackOnboardingCompleted() {
-        logRaw("onboarding_completed", parameters: [
+    static func trackOnboardingIntroCompleted(totalSlides: Int) {
+        log(.onboardingIntroCompleted, parameters: onboardingTimingParameters().merging([
+            AnalyticsPropertyKey.totalSteps.rawValue: totalSlides,
             AnalyticsPropertyKey.appArea.rawValue: "onboarding",
-            AnalyticsPropertyKey.sourceScreen.rawValue: "onboarding"
-        ])
+            AnalyticsPropertyKey.sourceScreen.rawValue: "welcome"
+        ]) { _, new in new })
+    }
+
+    /// Carries `onboarding_duration_seconds` (wall clock since start, including time away) and
+    /// `onboarding_active_seconds` (foreground time on onboarding screens), then resets both.
+    static func trackOnboardingCompleted(totalSteps: Int? = nil) {
+        var parameters = onboardingTimingParameters()
+        parameters[AnalyticsPropertyKey.appArea.rawValue] = "onboarding"
+        parameters[AnalyticsPropertyKey.sourceScreen.rawValue] = "onboarding"
+        if let totalSteps {
+            parameters[AnalyticsPropertyKey.totalSteps.rawValue] = totalSteps
+        }
+
+        log(.onboardingCompleted, parameters: parameters)
+        OnboardingAnalyticsClock.shared.reset()
+    }
+
+    private static func onboardingTimingParameters() -> [String: Any] {
+        let clock = OnboardingAnalyticsClock.shared
+        var parameters: [String: Any] = [
+            AnalyticsPropertyKey.onboardingActiveSeconds.rawValue: clock.activeSeconds
+        ]
+        if let seconds = clock.secondsSinceStart() {
+            parameters[AnalyticsPropertyKey.onboardingDurationSeconds.rawValue] = seconds
+        }
+        return parameters
     }
 
     static func trackSignUp(method: String) {
@@ -477,10 +658,14 @@ final class AnalyticsManager {
     }
 
     private static func logEvent(named eventName: String, parameters: [String: Any]) {
-        let sanitized = eventParameters(parameters)
+        logEvent(named: eventName, parameters: parameters, includeIdentity: true)
+    }
+
+    private static func logEvent(named eventName: String, parameters: [String: Any], includeIdentity: Bool) {
+        let sanitized = eventParameters(parameters, includeIdentity: includeIdentity)
 
         #if DEBUG
-        print("AIScend analytics event:", eventName, sanitized)
+        print("AIscend analytics event:", eventName, sanitized)
         #endif
 
         enabledProviders.forEach { $0.logEvent(name: eventName, properties: sanitized) }
@@ -507,7 +692,7 @@ final class AnalyticsManager {
             currency: currency
         )
         params.merge(extra) { _, new in new }
-        log(event, parameters: params)
+        logEvent(named: event.rawValue, parameters: params, includeIdentity: false)
     }
 
     static func logSubscriptionFunnelEvent(
@@ -528,8 +713,66 @@ final class AnalyticsManager {
             sourceScreen: sourceScreen,
             experimentVariant: experimentVariant
         )
+        params.merge(revenueParameters(for: event, price: price)) { _, new in new }
         params.merge(extra) { _, new in new }
-        log(event, parameters: params)
+        logEvent(named: event.rawValue, parameters: params, includeIdentity: false)
+    }
+
+    /// Logs a StoreKit renewal or refund once per transaction; `Transaction.updates` can
+    /// redeliver the same transaction on later launches.
+    static func logSubscriptionLifecycleEvent(
+        _ event: AnalyticsEventName,
+        productID: String,
+        transactionID: String,
+        price: String?,
+        currency: String?
+    ) {
+        let defaults = UserDefaults.standard
+        var logged = defaults.stringArray(forKey: loggedLifecycleTransactionsKey) ?? []
+        let key = "\(event.rawValue):\(transactionID)"
+        guard !logged.contains(key) else { return }
+        logged.append(key)
+        defaults.set(Array(logged.suffix(100)), forKey: loggedLifecycleTransactionsKey)
+
+        logSubscriptionFunnelEvent(
+            event,
+            planID: productID,
+            price: price,
+            currency: currency,
+            billingPeriod: StoreProductID(rawValue: productID)?.plan.analyticsValue,
+            sourceScreen: "storekit_updates",
+            extra: [AnalyticsPropertyKey.transactionID.rawValue: transactionID]
+        )
+    }
+
+    /// Keys whose values always come from code enums (never user input), so a page named
+    /// `gender` is reported as-is instead of being redacted as free text.
+    private static let trustedCategoricalKeys: Set<String> = [
+        AnalyticsPropertyKey.onboardingStep.rawValue
+    ]
+
+    private static let loggedLifecycleTransactionsKey = "aiscend.analytics.logged_lifecycle_transactions"
+    private static let firstPurchaseLoggedKey = "aiscend.analytics.first_purchase_logged"
+
+    /// Numeric `revenue` for PostHog revenue analytics, only on events that represent money moving.
+    private static func revenueParameters(for event: AnalyticsEventName, price: String?) -> [String: Any] {
+        guard let price, let amount = Double(price) else { return [:] }
+
+        switch event {
+        case .purchaseCompleted:
+            let isFirstPurchase = !UserDefaults.standard.bool(forKey: firstPurchaseLoggedKey)
+            UserDefaults.standard.set(true, forKey: firstPurchaseLoggedKey)
+            return [
+                AnalyticsPropertyKey.revenue.rawValue: amount,
+                AnalyticsPropertyKey.isFirstPurchase.rawValue: isFirstPurchase
+            ]
+        case .subscriptionRenewed:
+            return [AnalyticsPropertyKey.revenue.rawValue: amount]
+        case .refundIssued:
+            return [AnalyticsPropertyKey.revenue.rawValue: -amount]
+        default:
+            return [:]
+        }
     }
 
     static func logSubscriptionFunnelEvent(
@@ -592,7 +835,7 @@ final class AnalyticsManager {
         if let source {
             params[AnalyticsPropertyKey.source.rawValue] = source
         }
-        log(.premiumFeatureAttempted, parameters: params)
+        logEvent(named: AnalyticsEventName.premiumFeatureAttempted.rawValue, parameters: params, includeIdentity: false)
     }
 
     static func logRetentionEvent(_ event: AnalyticsEventName, snapshot: RetentionAnalyticsSnapshot) {
@@ -634,14 +877,14 @@ final class AnalyticsManager {
         priceLocal: String? = nil,
         currency: String? = nil
     ) -> [String: Any] {
-        let entitlement = EntitlementManager.shared.currentEntitlement.rawValue
-        let plan = product?.plan.analyticsValue ?? EntitlementManager.shared.currentPlan.analyticsValue
+        let entitlement = PremiumAccessManager.shared.isPremium ? UserEntitlement.premium.rawValue : UserEntitlement.free.rawValue
+        let plan = product?.plan.analyticsValue ?? SubscriptionPlan.none.analyticsValue
 
         return [
             AnalyticsPropertyKey.placement.rawValue: placement.rawValue,
             AnalyticsPropertyKey.paywallVariant.rawValue: RemoteConfigManager.shared.paywallVariant,
             AnalyticsPropertyKey.trigger.rawValue: placement.trigger,
-            AnalyticsPropertyKey.trialEligible.rawValue: RemoteConfigManager.shared.trialLengthDays > 0,
+            AnalyticsPropertyKey.trialEligible.rawValue: false,
             AnalyticsPropertyKey.productID.rawValue: product?.rawValue ?? "",
             AnalyticsPropertyKey.priceLocal.rawValue: priceLocal ?? "",
             AnalyticsPropertyKey.currency.rawValue: currency ?? "",
@@ -661,7 +904,6 @@ final class AnalyticsManager {
         experimentVariant: String? = nil
     ) -> [String: Any] {
         [
-            AnalyticsPropertyKey.userID.rawValue: currentUserID ?? "",
             AnalyticsPropertyKey.planID.rawValue: planID ?? "",
             AnalyticsPropertyKey.price.rawValue: price ?? "",
             AnalyticsPropertyKey.currency.rawValue: currency ?? "",
@@ -678,18 +920,19 @@ final class AnalyticsManager {
             AnalyticsPropertyKey.sessionsCount.rawValue: snapshot.sessionCount,
             AnalyticsPropertyKey.scansCount.rawValue: snapshot.scanCompletions,
             AnalyticsPropertyKey.routineCompletionCount.rawValue: snapshot.routineCompletions,
+            AnalyticsPropertyKey.meaningfulActionsCount.rawValue: snapshot.meaningfulActions,
             AnalyticsPropertyKey.currentStreak.rawValue: snapshot.streakCount,
-            AnalyticsPropertyKey.entitlement.rawValue: EntitlementManager.shared.currentEntitlement.rawValue,
+            AnalyticsPropertyKey.entitlement.rawValue: PremiumAccessManager.shared.isPremium ? UserEntitlement.premium.rawValue : UserEntitlement.free.rawValue,
             AnalyticsPropertyKey.pushOptIn.rawValue: snapshot.pushOptIn,
             AnalyticsPropertyKey.onboardingGoal.rawValue: snapshot.onboardingGoal
         ]
     }
 
-    static var appVersion: String {
+    nonisolated static var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
     }
 
-    static var appBuild: String {
+    nonisolated static var appBuild: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
     }
 
@@ -720,10 +963,17 @@ final class AnalyticsManager {
         providers.filter { $0.isEnabled }
     }
 
-    private static func eventParameters(_ parameters: [String: Any]) -> [String: Any] {
-        var merged = sanitizedParameters(parameters)
+    static func privacySafePaywallParameters(_ parameters: [String: Any]) -> [String: Any] {
+        eventParameters(parameters, includeIdentity: false)
+    }
 
-        for pair in baseParameters() {
+    private static func eventParameters(_ parameters: [String: Any], includeIdentity: Bool = true) -> [String: Any] {
+        var merged = sanitizedParameters(parameters)
+        if !includeIdentity {
+            merged = merged.filter { !isProhibitedPaywallProperty($0.key) }
+        }
+
+        for pair in baseParameters(includeIdentity: includeIdentity) {
             if merged[pair.key] == nil {
                 merged[pair.key] = pair.value
             }
@@ -732,10 +982,22 @@ final class AnalyticsManager {
         return merged
     }
 
-    private static func baseParameters() -> [String: Any] {
+    private static func isProhibitedPaywallProperty(_ key: String) -> Bool {
+        let normalized = normalizedParameterKey(key)
+        return normalized == AnalyticsPropertyKey.userID.rawValue
+            || normalized == AnalyticsPropertyKey.anonymousID.rawValue
+            || normalized.contains("account_id")
+            || normalized.contains("email")
+            || normalized.contains("scan_id")
+            || normalized.contains("face_image")
+            || normalized.contains("measurement")
+            || normalized.contains("score")
+    }
+
+    private static func baseParameters(includeIdentity: Bool = true) -> [String: Any] {
         let timestamp = ISO8601DateFormatter().string(from: Date())
 
-        return [
+        let base: [String: Any] = [
             AnalyticsPropertyKey.analyticsSchemaVersion.rawValue: AnalyticsSchema.version,
             AnalyticsPropertyKey.clientEventID.rawValue: UUID().uuidString,
             AnalyticsPropertyKey.clientTimestamp.rawValue: timestamp,
@@ -751,7 +1013,8 @@ final class AnalyticsManager {
             AnalyticsPropertyKey.appEnvironment.rawValue: appEnvironment,
             AnalyticsPropertyKey.deviceType.rawValue: deviceType,
             "session_id": sessionID
-        ].merging(identityParameters) { _, new in new }
+        ]
+        return includeIdentity ? base.merging(identityParameters) { _, new in new } : base
     }
 
     private static var identityParameters: [String: Any] {
@@ -802,6 +1065,8 @@ final class AnalyticsManager {
             }
 
             switch pair.value {
+            case let value as String where trustedCategoricalKeys.contains(normalizedKey):
+                result[normalizedKey] = String(value.prefix(100))
             case let value as String:
                 result[normalizedKey] = privacySafeString(value)
             case let value as Bool:
@@ -844,51 +1109,58 @@ final class AnalyticsManager {
         return String((normalized.isEmpty ? "property" : normalized).prefix(40))
     }
 
-    private static func isAllowedParameterKey(_ key: String) -> Bool {
-        let blockedFragments = [
-            "address",
+    /// Blocks keys that could carry personal data. Multi-word entries match a key that contains
+    /// them; single words must match a whole `_`-separated token so `screen_name` or `page` pass.
+    static func isAllowedParameterKey(_ key: String) -> Bool {
+        let blockedPhrases = [
             "age_estimate",
             "appearance_label",
-            "authorization",
-            "birthdate",
-            "condition",
-            "conversation",
-            "diagnosis",
             "display_name",
-            "email",
-            "ethnicity",
             "face_image",
             "face_photo",
+            "first_name",
             "full_name",
-            "gender",
-            "health",
-            "image",
             "image_data",
             "image_url",
             "last_name",
+            "photo_url",
+            "raw_text",
+            "selfie_url",
+            "user_name",
+            "user_text"
+        ]
+        let blockedTokens: Set<String> = [
+            "address",
+            "authorization",
+            "birthdate",
+            "conversation",
+            "diagnosis",
+            "email",
+            "ethnicity",
+            "gender",
+            "health",
             "medical",
             "message",
-            "name",
             "nonce",
             "password",
             "phone",
-            "photo_url",
             "prompt",
             "race",
-            "raw_text",
             "selfie",
-            "selfie_url",
             "sensitive",
             "symptom",
             "token",
-            "transcript",
-            "user_text"
+            "transcript"
         ]
 
-        return !blockedFragments.contains { key.localizedCaseInsensitiveContains($0) }
+        let lowercased = key.lowercased()
+        if lowercased == "name" || blockedPhrases.contains(where: { lowercased.contains($0) }) {
+            return false
+        }
+        return tokens(in: lowercased).isDisjoint(with: blockedTokens)
     }
 
-    private static func privacySafeString(_ value: String) -> String {
+    static func privacySafeString(_ value: String) -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if looksLikeEmail(trimmed) || containsSensitiveFreeText(trimmed) {
             return "[redacted]"
@@ -936,10 +1208,10 @@ final class AnalyticsManager {
         ) != nil
     }
 
-    private static func containsSensitiveFreeText(_ value: String) -> Bool {
-        let sensitiveFragments = [
+    /// Whole-word match so category values such as `onboarding_page` or `usage` are not redacted.
+    static func containsSensitiveFreeText(_ value: String) -> Bool {
+        let sensitiveWords: Set<String> = [
             "acne",
-            "age",
             "asymmetry",
             "attractive",
             "birthmark",
@@ -947,7 +1219,6 @@ final class AnalyticsManager {
             "diagnosis",
             "disorder",
             "ethnicity",
-            "face shape",
             "gender",
             "health",
             "medical",
@@ -960,7 +1231,15 @@ final class AnalyticsManager {
             "wrinkle"
         ]
 
-        return sensitiveFragments.contains { value.localizedCaseInsensitiveContains($0) }
+        let lowercased = value.lowercased()
+        if lowercased.contains("face shape") {
+            return true
+        }
+        return !tokens(in: lowercased).isDisjoint(with: sensitiveWords)
+    }
+
+    private static func tokens(in value: String) -> Set<String> {
+        Set(value.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
     }
 }
 
@@ -999,4 +1278,121 @@ private final class ActivationState {
     }
 
     private let defaults = UserDefaults.standard
+}
+
+/// Times onboarding for analytics. Two totals are kept because they answer different questions:
+/// - wall-clock time since onboarding started, which includes days away from the app, and
+/// - active time, the sum of foreground time spent on each screen, which is the honest
+///   "how long does onboarding take" number.
+///
+/// Totals persist across launches so a user who resumes onboarding tomorrow still reports the
+/// whole journey. The per-screen clock lives in memory and pauses while the app is backgrounded.
+@MainActor
+final class OnboardingAnalyticsClock {
+    static let shared = OnboardingAnalyticsClock()
+
+    private enum Keys {
+        static let startedAt = "aiscend.analytics.onboarding_started_at"
+        static let activeSeconds = "aiscend.analytics.onboarding_active_seconds"
+    }
+
+    private let defaults: UserDefaults
+    private let isAppActive: () -> Bool
+    private var screen: String?
+    private var screenElapsed: TimeInterval = 0
+    private var screenResumedAt: Date?
+    private var observers: [NSObjectProtocol] = []
+
+    init(defaults: UserDefaults = .standard, isAppActive: (() -> Bool)? = nil) {
+        self.defaults = defaults
+        self.isAppActive = isAppActive ?? { Self.appIsActive() }
+        observeAppLifecycle()
+    }
+
+    /// Records the first moment of onboarding. Later calls keep the original start.
+    func markStarted(now: Date = Date()) {
+        guard defaults.object(forKey: Keys.startedAt) == nil else { return }
+        defaults.set(now.timeIntervalSince1970, forKey: Keys.startedAt)
+    }
+
+    func secondsSinceStart(now: Date = Date()) -> Double? {
+        guard let startedAt = defaults.object(forKey: Keys.startedAt) as? Double else { return nil }
+        return Self.rounded(max(now.timeIntervalSince1970 - startedAt, 0))
+    }
+
+    var activeSeconds: Double {
+        Self.rounded(defaults.double(forKey: Keys.activeSeconds))
+    }
+
+    /// Starts timing `name`. A different screen still being timed is ended first, so swiping
+    /// between intro slides still counts toward the active total.
+    func screenBegan(_ name: String, now: Date = Date()) {
+        guard screen != name else { return }
+        if let previous = screen {
+            screenEnded(previous, now: now)
+        }
+        screen = name
+        screenElapsed = 0
+        screenResumedAt = isAppActive() ? now : nil
+    }
+
+    /// Stops timing `name`, adds it to the active total and returns its foreground seconds.
+    /// Returns nil when `name` was not the screen being timed.
+    @discardableResult
+    func screenEnded(_ name: String, now: Date = Date()) -> Double? {
+        guard screen == name else { return nil }
+        let elapsed = screenElapsed + (screenResumedAt.map { now.timeIntervalSince($0) } ?? 0)
+        screen = nil
+        screenElapsed = 0
+        screenResumedAt = nil
+
+        defaults.set(defaults.double(forKey: Keys.activeSeconds) + elapsed, forKey: Keys.activeSeconds)
+        return Self.rounded(elapsed)
+    }
+
+    /// Clears the totals once onboarding has been reported as completed.
+    func reset() {
+        screen = nil
+        screenElapsed = 0
+        screenResumedAt = nil
+        defaults.removeObject(forKey: Keys.startedAt)
+        defaults.removeObject(forKey: Keys.activeSeconds)
+    }
+
+    func pause(now: Date = Date()) {
+        guard let resumedAt = screenResumedAt else { return }
+        screenElapsed += now.timeIntervalSince(resumedAt)
+        screenResumedAt = nil
+    }
+
+    func resume(now: Date = Date()) {
+        guard screen != nil, screenResumedAt == nil else { return }
+        screenResumedAt = now
+    }
+
+    private static func appIsActive() -> Bool {
+        #if canImport(UIKit)
+        UIApplication.shared.applicationState == .active
+        #else
+        true
+        #endif
+    }
+
+    private func observeAppLifecycle() {
+        #if canImport(UIKit)
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.pause() }
+            },
+            center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.resume() }
+            }
+        ]
+        #endif
+    }
+
+    private static func rounded(_ seconds: TimeInterval) -> Double {
+        (seconds * 10).rounded() / 10
+    }
 }

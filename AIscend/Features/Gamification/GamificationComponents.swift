@@ -128,61 +128,128 @@ private struct WeeklyRewardChip: View {
     }
 }
 
-struct StreakMilestoneOverlay: View {
-    let milestone: Int
-    var onDismiss: () -> Void = {}
+struct RewardUnlockedConfig: Equatable {
+    let eyebrow: String
+    let symbol: String
+    let accent: RoutineAccent
+    let title: String
+    let subtitle: String
+    let primaryCTATitle: String
+    let secondaryCTATitle: String?
+
+    init(
+        eyebrow: String = "Reward unlocked",
+        symbol: String,
+        accent: RoutineAccent,
+        title: String,
+        subtitle: String,
+        primaryCTATitle: String = "Okay",
+        secondaryCTATitle: String? = nil
+    ) {
+        self.eyebrow = eyebrow
+        self.symbol = symbol
+        self.accent = accent
+        self.title = title
+        self.subtitle = subtitle
+        self.primaryCTATitle = primaryCTATitle
+        self.secondaryCTATitle = secondaryCTATitle
+    }
+}
+
+struct RewardUnlockedOverlay: View {
+    let config: RewardUnlockedConfig
+    var onPrimary: () -> Void
+    var onSecondary: (() -> Void)? = nil
+    var onDismissBackdrop: () -> Void = {}
 
     @State private var appears = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.34)
+            // Opaque enough that the page underneath never reads through the card.
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(0.55))
                 .ignoresSafeArea()
-                .onTapGesture(perform: onDismiss)
+                .opacity(appears ? 1 : 0)
+                .onTapGesture(perform: onDismissBackdrop)
 
-            VStack(spacing: AIscendTheme.Spacing.medium) {
+            VStack(spacing: AIscendTheme.Spacing.small) {
                 ZStack {
-                    PremiumParticleBurst(isActive: appears, color: AIscendTheme.Colors.accentAmber)
-                    Image(systemName: "flame.fill")
-                        .font(.system(size: 60, weight: .black))
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [
-                                    AIscendTheme.Colors.accentAmber,
-                                    AIscendTheme.Colors.accentGlow
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
+                    PremiumParticleBurst(isActive: appears, color: config.accent.tint)
+                        .scaleEffect(0.62)
+                    Circle()
+                        .fill(config.accent.tint.opacity(0.16))
+                        .frame(width: 64, height: 64)
+                    Image(systemName: config.symbol)
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(config.accent.gradient)
                 }
-                .frame(width: 150, height: 130)
+                .frame(width: 96, height: 84)
 
-                Text("\(milestone)-day streak")
-                    .font(.system(size: 30, weight: .black, design: .rounded))
+                if config.eyebrow.caseInsensitiveCompare(config.title) != .orderedSame {
+                    Text(config.eyebrow)
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .tracking(1.2)
+                        .foregroundStyle(config.accent.tint)
+                        .textCase(.uppercase)
+                }
+
+                Text(config.title)
+                    .font(.system(size: 22, weight: .heavy, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
-
-                Text("Momentum upgraded. Keep the chain clean.")
-                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
                     .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+
+                Text(config.subtitle)
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button(action: onPrimary) {
+                    AIscendButtonLabel(title: config.primaryCTATitle)
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .primary))
+                .padding(.top, AIscendTheme.Spacing.small)
+
+                if let secondaryCTATitle = config.secondaryCTATitle, let onSecondary {
+                    Button(action: onSecondary) {
+                        Text(secondaryCTATitle)
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textMuted)
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
-            .padding(AIscendTheme.Spacing.xLarge)
-            .frame(maxWidth: 330)
+            .padding(.horizontal, AIscendTheme.Spacing.large)
+            .padding(.top, AIscendTheme.Spacing.medium)
+            .padding(.bottom, AIscendTheme.Spacing.large)
+            .frame(maxWidth: 300)
             .background(
-                RoundedRectangle(cornerRadius: 34, style: .continuous)
-                    .fill(AIscendPanelStyle.hero.fill)
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(AIscendTheme.Colors.secondaryBackground)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .fill(AIscendPanelStyle.hero.fill)
+                    )
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 34, style: .continuous)
-                    .stroke(AIscendTheme.Colors.accentAmber.opacity(0.34), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(config.accent.tint.opacity(0.3), lineWidth: 1)
             )
-            .shadow(color: AIscendTheme.Colors.accentAmber.opacity(0.24), radius: 30, x: 0, y: 16)
+            .shadow(color: Color.black.opacity(0.45), radius: 24, x: 0, y: 14)
+            .padding(.horizontal, AIscendTheme.Spacing.large)
             .opacity(appears ? 1 : 0)
-            .scaleEffect(appears ? 1 : 0.92)
+            .scaleEffect(appears ? 1 : 0.94)
         }
         .onAppear {
             AIscendHaptics.success()
-            withAnimation(AIscendTheme.Motion.reveal) {
+            let animation = reduceMotion ? AIscendTheme.Motion.soft : AIscendTheme.Motion.reveal
+            withAnimation(animation) {
                 appears = true
             }
         }

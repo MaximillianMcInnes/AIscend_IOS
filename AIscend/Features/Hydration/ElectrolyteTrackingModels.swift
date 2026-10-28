@@ -66,6 +66,21 @@ struct ElectrolyteEntry: Codable, Equatable, Hashable, Identifiable, Sendable {
     }
 }
 
+extension ElectrolyteEntry {
+    init(log: DrinkLogEntry) {
+        self.init(
+            id: UUID(uuidString: log.id) ?? UUID(),
+            date: log.loggedAt,
+            sourceName: log.drinkName,
+            sodiumMg: log.sodiumMg,
+            potassiumMg: log.potassiumMg,
+            magnesiumMg: log.magnesiumMg,
+            isManualEntry: log.electrolytePresetID == "manual",
+            note: log.note ?? ""
+        )
+    }
+}
+
 struct ElectrolytePreset: Codable, Equatable, Hashable, Identifiable, Sendable {
     let id: String
     let title: String
@@ -74,6 +89,25 @@ struct ElectrolytePreset: Codable, Equatable, Hashable, Identifiable, Sendable {
     let potassiumMg: Int
     let magnesiumMg: Int
     let iconName: String
+    /// Fluid the preset itself contains (e.g. a 500ml electrolyte drink). Zero for
+    /// salt, food and capsules, which are logged as electrolyte-only entries.
+    var fluidMl: Int = 0
+    var drinkCategory: DrinkCategory? = nil
+
+    func logEntry(loggedAt: Date = .now) -> DrinkLogEntry {
+        let hasFluid = fluidMl > 0
+        return DrinkLogEntry(
+            drinkId: hasFluid ? id : DrinkLogEntry.electrolyteSupplementPrefix + id,
+            drinkName: title,
+            amountMl: fluidMl,
+            loggedAt: loggedAt,
+            hydrationCreditMl: fluidMl,
+            sodiumMg: sodiumMg,
+            potassiumMg: potassiumMg,
+            magnesiumMg: magnesiumMg,
+            drinkCategory: hasFluid ? (drinkCategory ?? .electrolyteDrink) : nil
+        )
+    }
 }
 
 struct ElectrolyteDailySummary: Equatable, Sendable {
@@ -83,4 +117,76 @@ struct ElectrolyteDailySummary: Equatable, Sendable {
     let entries: [ElectrolyteEntry]
     let balanceState: ElectrolyteBalanceState
     let shortInsight: String
+    var targets: ElectrolyteTargets = .standard
+}
+
+enum ElectrolyteMineral: String, CaseIterable, Identifiable, Sendable {
+    case sodium
+    case potassium
+    case magnesium
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .sodium: "Sodium"
+        case .potassium: "Potassium"
+        case .magnesium: "Magnesium"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .sodium: "Na"
+        case .potassium: "K"
+        case .magnesium: "Mg"
+        }
+    }
+
+    /// One line on what the mineral does, shown under its meter.
+    var role: String {
+        switch self {
+        case .sodium: "Holds water in, replaces what you sweat"
+        case .potassium: "Muscle contraction and fluid balance"
+        case .magnesium: "Recovery, sleep and cramp prevention"
+        }
+    }
+
+    var bestSources: String {
+        switch self {
+        case .sodium: "Salt, broth, LMNT, pickle juice, tomato juice"
+        case .potassium: "Coconut water, potato, banana, avocado, OJ"
+        case .magnesium: "Leafy greens, nuts & seeds, mineral water"
+        }
+    }
+
+    func amount(in log: DrinkLogEntry) -> Int {
+        switch self {
+        case .sodium: log.sodiumMg
+        case .potassium: log.potassiumMg
+        case .magnesium: log.magnesiumMg
+        }
+    }
+
+    func amount(in summary: ElectrolyteDailySummary) -> Int {
+        switch self {
+        case .sodium: summary.totalSodiumMg
+        case .potassium: summary.totalPotassiumMg
+        case .magnesium: summary.totalMagnesiumMg
+        }
+    }
+
+    func target(in targets: ElectrolyteTargets) -> Int {
+        switch self {
+        case .sodium: targets.sodiumMg
+        case .potassium: targets.potassiumMg
+        case .magnesium: targets.magnesiumMg
+        }
+    }
+}
+
+struct ElectrolyteSourceShare: Identifiable, Equatable, Sendable {
+    let name: String
+    let mg: Int
+    var id: String { name }
 }

@@ -57,8 +57,8 @@ enum CelebrityLookalikeMapper {
         return CelebrityLookalikeSnapshot(
             scanTitle: record.savedAt.map { "Saved scan from \(shortDate.string(from: $0))" } ?? "Saved face scan",
             scanDetail: parsedMatches.isEmpty
-                ? "No backend lookalike payload was found yet, so AIScend ranked local style-reference mock data from the saved facial analysis."
-                : "AIScend mapped saved lookalike JSON into ranked celebrity-reference matches.",
+                ? "No backend lookalike payload was found yet, so AIscend ranked local style-reference mock data from the saved facial analysis."
+                : "AIscend mapped saved lookalike JSON into ranked celebrity-reference matches.",
             sourceLabel: parsedMatches.isEmpty ? "Local mock ranking" : "Saved scan matches",
             isPlaceholder: parsedMatches.isEmpty,
             matches: matches

@@ -102,7 +102,7 @@ struct ReferralDashboardView: View {
             colors: [
                 AIscendTheme.Colors.appBackground,
                 AIscendTheme.Colors.accentDeep.opacity(0.56),
-                Color.black
+                AIscendTheme.Colors.canvasBottom
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing

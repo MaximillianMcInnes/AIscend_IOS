@@ -101,6 +101,52 @@ struct AIscendBlurView: UIViewRepresentable {
     }
 }
 
+/// Strips the bits of a backend answer that shouldn't reach the user: source lists,
+/// citation markers, raw links and escaped newlines.
+enum AIscendChatAnswerCleaner {
+    static func clean(_ raw: String) -> String {
+        var text = raw
+        // Some answers arrive with escaped newlines, which render as one merged paragraph.
+        if !text.contains("\n"), text.contains("\\n") {
+            text = text.replacingOccurrences(of: "\\n", with: "\n")
+        }
+        text = text.replacingOccurrences(of: "\r\n", with: "\n")
+
+        // Drop a trailing "Sources:" / "References:" section and everything after it.
+        let lines = text.components(separatedBy: "\n")
+        if let cut = lines.firstIndex(where: isSourcesHeading) {
+            text = lines[..<cut].joined(separator: "\n")
+        }
+
+        let replacements: [(String, String)] = [
+            (#"【[^】]*】"#, ""),                                   // 【4:0†source】
+            (#"\[\^?\d+(?:\s*[,–-]\s*\d+)*\]"#, ""),                // [1], [^2], [1, 3]
+            (#"\(\s*(?:source|sources|via)\s*:[^)]*\)"#, ""),       // (Source: …)
+            (#"\[([^\]]+)\]\((?:https?://|www\.)[^)]*\)"#, "$1"),   // [text](url) → text
+            (#"\(\s*(?:https?://|www\.)[^)\s]*\s*\)"#, ""),         // (https://…)
+            (#"<?(?:https?://|www\.)[^\s>)]+>?"#, ""),              // bare links
+            (#"[ \t]+([.,;:!?])"#, "$1"),                           // space left before punctuation
+            (#"[ \t]{2,}"#, " "),
+            (#"\n{3,}"#, "\n\n")
+        ]
+        for (pattern, template) in replacements {
+            text = text.replacingOccurrences(of: pattern, with: template, options: [.regularExpression, .caseInsensitive])
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func isSourcesHeading(_ line: String) -> Bool {
+        let stripped = line
+            .trimmingCharacters(in: .whitespaces)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "#*_ :-"))
+            .lowercased()
+        return ["sources", "source", "references", "citations", "further reading", "sources used"].contains(stripped)
+    }
+}
+
+/// Renders a chat answer block by block. SwiftUI's `Text` drops markdown block structure,
+/// which ran headings, lists and paragraphs together, so each block gets its own view and
+/// only inline styling (bold, italics, code) goes through `AttributedString`.
 struct AIscendChatMarkdownText: View {
     let text: String
     let color: Color
@@ -110,30 +156,234 @@ struct AIscendChatMarkdownText: View {
         self.color = color
     }
 
-    private var renderedText: AttributedString? {
-        try? AttributedString(
-            markdown: text,
-            options: AttributedString.MarkdownParsingOptions(
-                interpretedSyntax: .full,
-                failurePolicy: .returnPartiallyParsedIfPossible
-            )
-        )
-    }
-
     var body: some View {
-        Group {
-            if let renderedText {
-                Text(renderedText)
-            } else {
-                Text(text)
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(Array(AIscendChatBlock.parse(text).enumerated()), id: \.offset) { _, block in
+                blockView(block)
             }
         }
-        .font(.system(size: 16, weight: .regular, design: .default))
         .foregroundStyle(color)
-        .lineSpacing(5)
         .multilineTextAlignment(.leading)
         .textSelection(.enabled)
         .tint(AIscendTheme.Colors.accentGlow)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func blockView(_ block: AIscendChatBlock) -> some View {
+        switch block {
+        case .heading(let level, let content):
+            inline(content)
+                .font(.system(size: level <= 2 ? 18 : 16, weight: .bold, design: .rounded))
+                .padding(.top, 2)
+        case .paragraph(let content):
+            inline(content)
+                .font(.system(size: 16))
+                .lineSpacing(4)
+        case .bullet(let content):
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Circle()
+                    .fill(AIscendTheme.Colors.accentGlow)
+                    .frame(width: 6, height: 6)
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+                inline(content)
+                    .font(.system(size: 16))
+                    .lineSpacing(4)
+            }
+            .padding(.leading, 2)
+        case .numbered(let number, let content):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(number).")
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .monospacedDigit()
+                    .frame(minWidth: 20, alignment: .trailing)
+                inline(content)
+                    .font(.system(size: 16))
+                    .lineSpacing(4)
+            }
+        case .code(let content):
+            Text(content)
+                .font(.system(size: 14, design: .monospaced))
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.black.opacity(0.3)))
+        case .divider:
+            Rectangle()
+                .fill(Color.white.opacity(0.1))
+                .frame(height: 1)
+                .padding(.vertical, 2)
+        }
+    }
+
+    private func inline(_ content: String) -> Text {
+        if let attributed = try? AttributedString(
+            markdown: content,
+            options: AttributedString.MarkdownParsingOptions(
+                interpretedSyntax: .inlineOnlyPreservingWhitespace,
+                failurePolicy: .returnPartiallyParsedIfPossible
+            )
+        ) {
+            return Text(attributed)
+        }
+        return Text(content)
+    }
+}
+
+enum AIscendChatBlock: Equatable {
+    case heading(level: Int, String)
+    case paragraph(String)
+    case bullet(String)
+    case numbered(Int, String)
+    case code(String)
+    case divider
+
+    static func parse(_ raw: String) -> [AIscendChatBlock] {
+        var blocks: [AIscendChatBlock] = []
+        var paragraph: [String] = []
+        var code: [String]?
+
+        func flushParagraph() {
+            let joined = paragraph.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !joined.isEmpty { blocks.append(.paragraph(joined)) }
+            paragraph = []
+        }
+
+        for rawLine in raw.components(separatedBy: "\n") {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+
+            if line.hasPrefix("```") {
+                if let open = code {
+                    blocks.append(.code(open.joined(separator: "\n")))
+                    code = nil
+                } else {
+                    flushParagraph()
+                    code = []
+                }
+                continue
+            }
+            if code != nil {
+                code?.append(rawLine)
+                continue
+            }
+
+            if line.isEmpty {
+                flushParagraph()
+            } else if let heading = headingMatch(line) {
+                flushParagraph()
+                blocks.append(heading)
+            } else if ["---", "***", "___"].contains(line) {
+                flushParagraph()
+                blocks.append(.divider)
+            } else if let bullet = bulletContent(line) {
+                flushParagraph()
+                blocks.append(.bullet(bullet))
+            } else if let (number, content) = numberedContent(line) {
+                flushParagraph()
+                blocks.append(.numbered(number, content))
+            } else {
+                paragraph.append(line)
+            }
+        }
+        if let open = code { blocks.append(.code(open.joined(separator: "\n"))) }
+        flushParagraph()
+        return blocks
+    }
+
+    private static func headingMatch(_ line: String) -> AIscendChatBlock? {
+        let hashes = line.prefix(while: { $0 == "#" }).count
+        if (1...6).contains(hashes), line.dropFirst(hashes).first == " " {
+            return .heading(level: hashes, String(line.dropFirst(hashes + 1)).trimmingCharacters(in: .whitespaces))
+        }
+        // A line that is only bold text reads as a section heading.
+        if line.hasPrefix("**"), line.hasSuffix("**"), line.count > 4,
+           !line.dropFirst(2).dropLast(2).contains("**") {
+            let inner = String(line.dropFirst(2).dropLast(2)).trimmingCharacters(in: CharacterSet(charactersIn: " :"))
+            return inner.count <= 60 ? .heading(level: 3, inner) : nil
+        }
+        return nil
+    }
+
+    private static func bulletContent(_ line: String) -> String? {
+        for marker in ["- ", "* ", "• ", "– "] where line.hasPrefix(marker) {
+            return String(line.dropFirst(marker.count)).trimmingCharacters(in: .whitespaces)
+        }
+        return nil
+    }
+
+    private static func numberedContent(_ line: String) -> (Int, String)? {
+        let digits = line.prefix(while: \.isNumber)
+        guard !digits.isEmpty, digits.count <= 3, let number = Int(digits) else { return nil }
+        let rest = line.dropFirst(digits.count)
+        guard let marker = rest.first, marker == "." || marker == ")", rest.dropFirst().first == " " else { return nil }
+        return (number, String(rest.dropFirst(2)).trimmingCharacters(in: .whitespaces))
+    }
+}
+
+/// Shown while a reply is coming: the coach searches the web first, which takes ~15s.
+struct AIscendChatSearchingIndicator: View {
+    let startedAt: Date
+    static let expectedSeconds: Double = 15
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { timeline in
+            let elapsed = max(0, timeline.date.timeIntervalSince(startedAt))
+            // Eases towards 95% so the bar never sits "full" while still waiting.
+            let progress = min(0.95, 1 - exp(-elapsed / (Self.expectedSeconds * 0.6)))
+            let remaining = Int((Self.expectedSeconds - elapsed).rounded(.up))
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "globe")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                        .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+                    Text(elapsed < 4 ? "Searching the web…" : elapsed < 10 ? "Reading sources…" : "Writing your answer…")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .contentTransition(.opacity)
+                    Spacer(minLength: 8)
+                    Text(remaining > 0 ? "~\(remaining)s" : "Almost done")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        .monospacedDigit()
+                }
+
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.08))
+                        Capsule()
+                            .fill(LinearGradient(
+                                colors: [AIscendTheme.Colors.accentPrimary, AIscendTheme.Colors.accentGlow],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ))
+                            .frame(width: proxy.size.width * progress)
+                    }
+                }
+                .frame(height: 4)
+                .animation(.linear(duration: 0.25), value: progress)
+
+                Text("We search the web for an up-to-date answer. This usually takes about 15 seconds — you can leave this screen and we'll save the reply.")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .frame(maxWidth: 300, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.84))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+            )
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Searching the web. This usually takes about 15 seconds.")
     }
 }
 
@@ -199,7 +449,7 @@ struct AIscendChatBootOverlay: View {
                     Text("Preparing your secure chat workspace")
                         .aiscendTextStyle(.sectionTitle)
 
-                    Text("AIScend is restoring recent conversations, validating quota, and loading the current advisor context.")
+                    Text("AIscend is restoring recent conversations, validating quota, and loading the current advisor context.")
                         .aiscendTextStyle(.body)
                 }
             }
@@ -249,59 +499,69 @@ struct AIscendChatEmptyState: View {
     let onStart: () -> Void
     let onPromptTap: (String) -> Void
 
-    private let prompts = [
-        "What should I focus on this week to improve fastest?",
-        "Give me a strategic plan for better presentation.",
-        "Review my habits and tell me what to tighten."
+    private let topics: [(title: String, symbol: String, prompt: String)] = [
+        ("Skin", "drop.fill", "Build me a simple skincare routine for clearer skin."),
+        ("Jawline", "face.smiling", "What actually helps define my jawline?"),
+        ("Style", "tshirt.fill", "What colours and haircut suit my face?"),
+        ("Routine", "checklist", "What should I focus on this week to improve fastest?"),
+        ("Hair", "comb.fill", "How do I get better hair texture and volume?"),
+        ("Confidence", "bolt.heart.fill", "How do I look more confident in photos?")
     ]
+
+    private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            AIscendBadge(
-                title: "Private advisor",
-                symbol: "lock.shield.fill",
-                style: .accent
-            )
+            HStack(spacing: AIscendTheme.Spacing.medium) {
+                AIscendCoachAvatar(size: 58, isThinking: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Hey, I’m your coach")
+                        .font(.system(size: 24, weight: .black, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    Text("Ask me anything about your glow-up. Your messages and scan context are sent to AIscend's servers to write answers, which can be wrong and aren't medical advice.")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
 
-            AIscendSectionHeader(
-                title: "No conversations yet",
-                subtitle: "Ask anything about improvement, aesthetics, strategy, or your next move. The first response should feel like a private briefing, not a generic chat bot."
-            )
+            Text("PICK A TOPIC")
+                .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
 
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                ForEach(prompts, id: \.self) { prompt in
-                    starterPrompt(prompt)
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(topics, id: \.title) { topic in
+                    Button {
+                        AIscendHaptics.selection()
+                        onPromptTap(topic.prompt)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Image(systemName: topic.symbol)
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                            Text(topic.title)
+                                .font(.system(size: 15, weight: .heavy, design: .rounded))
+                                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                            Text(topic.prompt)
+                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                                .lineLimit(2)
+                                .multilineTextAlignment(.leading)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72)))
+                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1))
+                    }
+                    .buttonStyle(PressableScaleButtonStyle())
                 }
             }
 
             Button(action: onStart) {
-                AIscendButtonLabel(title: "Start a new conversation", leadingSymbol: "plus")
+                AIscendButtonLabel(title: "Ask my own question", leadingSymbol: "square.and.pencil")
             }
-            .buttonStyle(AIscendButtonStyle(variant: .primary))
+            .buttonStyle(AIscendButtonStyle(variant: .secondary))
         }
-        .padding(AIscendTheme.Spacing.xLarge)
+        .padding(AIscendTheme.Spacing.large)
         .aiscendChatGlassCard(cornerRadius: 30, glowOpacity: 0.12)
-    }
-
-    private func starterPrompt(_ prompt: String) -> some View {
-        Button {
-            onPromptTap(prompt)
-        } label: {
-            Text(prompt)
-                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                .padding(.horizontal, AIscendTheme.Spacing.medium)
-                .padding(.vertical, AIscendTheme.Spacing.small)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -388,7 +648,7 @@ struct AIscendChatHistoryRecoveryState: View {
 
             AIscendSectionHeader(
                 title: "Your previous chats are available",
-                subtitle: "AIScend found conversation history, but the current thread is not loaded into the main chat view yet. Open history to jump back in, or start fresh."
+                subtitle: "AIscend found conversation history, but the current thread is not loaded into the main chat view yet. Open history to jump back in, or start fresh."
             )
 
             HStack(spacing: AIscendTheme.Spacing.small) {
@@ -411,27 +671,36 @@ struct AIscendChatHistoryRecoveryState: View {
 struct AIscendChatPremiumUpsellSheet: View {
     let premiumURL: URL?
     let onDismiss: () -> Void
-    var trialEligible: Bool = true
+    let trialEligible: Bool
+    private let presentation: AIScendPremiumPaywallPresentation
+
+    @MainActor
+    init(
+        premiumURL: URL?,
+        onDismiss: @escaping () -> Void,
+        trialEligible: Bool = false
+    ) {
+        self.premiumURL = premiumURL
+        self.onDismiss = onDismiss
+        self.trialEligible = trialEligible
+        self.presentation = PaywallRouter.shared.makePresentation(
+            feature: .chatQuota,
+            placement: .aiCoachLimit,
+            source: "chat_premium_upsell"
+        )
+    }
 
     var body: some View {
         AIScendPremiumPaywallView(
-            variant: .chat,
-            offer: trialEligible ? .threeDayTrial : .startNow,
+            presentation: presentation,
             onDismiss: onDismiss,
             onPurchase: { productID in
-                if await PremiumAccessManager.shared.purchase(productID: productID) {
-                    onDismiss()
-                    return true
-                }
-                return false
+                await PremiumAccessManager.shared.purchase(productID: productID)
             },
             onRestore: {
-                if await PremiumAccessManager.shared.restorePurchases() {
-                    onDismiss()
-                    return true
-                }
-                return false
+                await PremiumAccessManager.shared.restorePurchases()
             }
         )
+        .onAppear { _ = trialEligible }
     }
 }

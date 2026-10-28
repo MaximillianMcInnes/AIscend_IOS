@@ -942,25 +942,28 @@ struct DashboardPremiumCard: View {
 struct DashboardPremiumUpsellSheet: View {
     let premiumURL: URL?
     let onDismiss: () -> Void
+    private let presentation: AIScendPremiumPaywallPresentation
+
+    @MainActor
+    init(premiumURL: URL?, onDismiss: @escaping () -> Void) {
+        self.premiumURL = premiumURL
+        self.onDismiss = onDismiss
+        self.presentation = PaywallRouter.shared.makePresentation(
+            feature: .glowUpProgress,
+            placement: .progressComparison,
+            source: "dashboard_premium_upsell"
+        )
+    }
 
     var body: some View {
         AIScendPremiumPaywallView(
-            variant: .progress,
-            offer: .startNow,
+            presentation: presentation,
             onDismiss: onDismiss,
             onPurchase: { productID in
-                if await PremiumAccessManager.shared.purchase(productID: productID) {
-                    onDismiss()
-                    return true
-                }
-                return false
+                await PremiumAccessManager.shared.purchase(productID: productID)
             },
             onRestore: {
-                if await PremiumAccessManager.shared.restorePurchases() {
-                    onDismiss()
-                    return true
-                }
-                return false
+                await PremiumAccessManager.shared.restorePurchases()
             }
         )
     }

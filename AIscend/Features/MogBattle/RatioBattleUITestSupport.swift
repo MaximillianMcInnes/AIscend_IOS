@@ -50,8 +50,8 @@ struct RatioBattleUITestConfiguration: Identifiable {
 
     private static func slideID(for request: String?, result: RatioBattleResult) -> String? {
         switch request {
-        case "overall": return "overall"
-        case "complete": return "complete"
+        case "overall", "verdict": return RatioBattleFlowSlide.verdictID
+        case "pillars": return RatioBattleFlowSlide.pillarsID
         case "firstRatio": return result.comparisons.first.map { "ratio-\($0.id)" }
         case "firstCategory": return result.comparisons.first.map { "category-\($0.category.id)" }
         default: return nil

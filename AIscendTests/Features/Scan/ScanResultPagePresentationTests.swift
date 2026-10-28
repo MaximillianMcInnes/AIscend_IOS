@@ -430,6 +430,19 @@ struct ScanResultPagePresentationTests {
         #expect(abs(ScanPlacementDistribution.percentile(forScore: 50) - 50) < 0.001)
     }
 
+    @Test func placementCurveUsesTheSevenRequestedTiers() {
+        #expect(ScanPlacementTier.allCases.map(\.rawValue) == [
+            "Sub LTN", "LTN", "MTN", "HTN", "Chadlite", "Chad", "Adamlite"
+        ])
+        #expect(ScanPlacementTier.tier(for: 39.99) == .subLTN)
+        #expect(ScanPlacementTier.tier(for: 40) == .ltn)
+        #expect(ScanPlacementTier.tier(for: 50) == .mtn)
+        #expect(ScanPlacementTier.tier(for: 60) == .htn)
+        #expect(ScanPlacementTier.tier(for: 70) == .chadlite)
+        #expect(ScanPlacementTier.tier(for: 80) == .chad)
+        #expect(ScanPlacementTier.tier(for: 90) == .adamlite)
+    }
+
     @Test func colourAnalysisFollowsSideProfileAndPrecedesCompletion() {
         let record = ScanResultsPreviewFixtures.fullResponse
         let sequences = [

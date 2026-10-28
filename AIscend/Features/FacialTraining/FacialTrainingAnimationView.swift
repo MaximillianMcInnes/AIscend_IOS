@@ -13,9 +13,34 @@ struct ExerciseAnimationView: View {
     var parallax: CGFloat = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.aiscendIsScrolling) private var isScrolling
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: reduceMotion ? 0.6 : 1.0 / 60.0)) { timeline in
+        if animation.pattern == .tonguePosture {
+            mewingBody
+        } else {
+            guideBody
+        }
+    }
+
+    private var mewingBody: some View {
+        MewingTongueAnimationView(accent: animation.accent.tint)
+            .padding(.horizontal, AIscendTheme.Spacing.large)
+            .padding(.vertical, AIscendTheme.Spacing.small)
+            .frame(maxWidth: .infinity)
+            .frame(height: 300)
+            .background(
+                RoundedRectangle(cornerRadius: 32, style: .continuous)
+                    .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.48))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 32, style: .continuous)
+                    .stroke(animation.accent.tint.opacity(0.24), lineWidth: 1)
+            )
+    }
+
+    private var guideBody: some View {
+        TimelineView(.animation(minimumInterval: reduceMotion ? 0.6 : 1.0 / 60.0, paused: isScrolling)) { timeline in
             let time = timeline.date.timeIntervalSinceReferenceDate
             let phase = reduceMotion ? 0.5 : (sin(time * 1.8) + 1) / 2
 

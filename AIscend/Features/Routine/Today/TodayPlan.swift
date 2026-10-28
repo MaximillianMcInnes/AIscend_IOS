@@ -1,0 +1,739 @@
+//
+//  TodayPlan.swift
+//  AIscend
+//
+//  One view of the day across the three systems that feed it: the lifestyle
+//  routine, the glow-up plan and the skin care sessions. Each source keeps its
+//  own completion store; this layer only reads them, so the checklist and the
+//  guided flow always agree about what is done, skipped or still open.
+//
+
+import Foundation
+
+// MARK: - Period
+
+enum TodayPlanPeriod: String, CaseIterable, Identifiable, Codable, Sendable {
+    case morning
+    case daytime
+    case evening
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .morning: "Morning"
+        case .daytime: "Daytime"
+        case .evening: "Evening"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .morning: "sun.max.fill"
+        case .daytime: "sun.haze.fill"
+        case .evening: "moon.stars.fill"
+        }
+    }
+
+    var sortRank: Int {
+        switch self {
+        case .morning: 0
+        case .daytime: 1
+        case .evening: 2
+        }
+    }
+
+    /// Before 5am still counts as the previous evening's routine.
+    static func current(at date: Date, calendar: Calendar = .current) -> TodayPlanPeriod {
+        switch calendar.component(.hour, from: date) {
+        case 5..<12: .morning
+        case 12..<17: .daytime
+        default: .evening
+        }
+    }
+
+    init(_ window: RoutineTaskTimeWindow) {
+        switch window {
+        case .morning: self = .morning
+        case .evening: self = .evening
+        case .today, .flexible: self = .daytime
+        }
+    }
+}
+
+// MARK: - Item
+
+enum TodayStepKind: String, Sendable {
+    case routine
+    case glowPlan = "glow_plan"
+    case skinCare = "skin_care"
+
+    /// Skin care first, then glow-up habits, then the day's schedule anchors.
+    var sortRank: Int {
+        switch self {
+        case .skinCare: 0
+        case .glowPlan: 1
+        case .routine: 2
+        }
+    }
+}
+
+enum TodayStepStatus: String, Sendable {
+    case open
+    case done
+    case skipped
+}
+
+/// What a plan item is based on. Only the scan cases may say "scan".
+enum TodayPlanBasis: String, Sendable {
+    case scan
+    case scanAndPreference
+    case preference
+    case schedule
+    case general
+
+    var label: String {
+        switch self {
+        case .scan: "From your scan"
+        case .scanAndPreference: "Based on your scan"
+        case .preference: "Based on your goals"
+        case .schedule: "Fits your schedule"
+        case .general: "General habit"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .scan, .scanAndPreference: "viewfinder"
+        case .preference: "target"
+        case .schedule: "clock"
+        case .general: "circle.grid.2x2"
+        }
+    }
+}
+
+struct TodayPlanWhy: Equatable, Sendable {
+    let basis: TodayPlanBasis
+    let text: String
+    /// Plain readings that informed the item, each with its caveat.
+    var evidence: [String] = []
+    /// How the user can judge whether it is working. Never a promised result.
+    var review: String?
+}
+
+struct TodayStep: Identifiable, Equatable, Sendable {
+    let id: String
+    let kind: TodayStepKind
+    /// The id in the owning store.
+    let sourceID: String
+    let title: String
+    /// One line on what to do.
+    let summary: String
+    /// Concise steps; empty when the summary already says it all.
+    let instructions: [String]
+    let why: TodayPlanWhy
+    let period: TodayPlanPeriod
+    /// Authored order within the source.
+    let order: Int
+    let estimatedSeconds: Int
+    /// Only set when the source routine defines timed phases for the step.
+    let timerSeconds: Int?
+    let status: TodayStepStatus
+    let analyticsCategory: String
+    var groupTitle: String?
+    var timeLabel: String?
+    var amount: String?
+    /// Kept by the short version.
+    var isEssential = true
+    /// Treatments keep their schedule: the short version never drops them.
+    var isTreatment = false
+    var isOptional = false
+    var materials: [String] = []
+    var noPurchaseAlternative: String?
+    var safetyNote: String?
+    var hasEasierOption = false
+    var productKind: TodayProductKind?
+    /// A fixed time in the day (a meal, the work block) rather than a step to work through.
+    var isScheduleAnchor = false
+
+    var isOpen: Bool { status == .open }
+
+    var durationLabel: String {
+        if let timeLabel, isScheduleAnchor { return timeLabel }
+        let seconds = max(estimatedSeconds, 1)
+        if seconds < 60 { return "\(seconds) sec" }
+        return "\(Int((Double(seconds) / 60).rounded(.up))) min"
+    }
+
+    /// Kept in the short version: essentials, plus any treatment on its schedule.
+    var survivesShortVersion: Bool { isTreatment || (isEssential && !isOptional) }
+}
+
+// MARK: - Summary
+
+struct TodayPlanSummary: Equatable, Sendable {
+    /// Items shown today, in the order they should be done.
+    let items: [TodayStep]
+    /// Items the short version set aside for a fuller day.
+    let setAside: [TodayStep]
+    let isShortVersion: Bool
+    let currentPeriod: TodayPlanPeriod
+
+    static func make(
+        items: [TodayStep],
+        shortVersion: Bool,
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> TodayPlanSummary {
+        let ordered = items.sorted { lhs, rhs in
+            if lhs.period.sortRank != rhs.period.sortRank { return lhs.period.sortRank < rhs.period.sortRank }
+            if lhs.kind.sortRank != rhs.kind.sortRank { return lhs.kind.sortRank < rhs.kind.sortRank }
+            if lhs.order != rhs.order { return lhs.order < rhs.order }
+            return lhs.id < rhs.id
+        }
+        // Finished steps stay visible in the short version so the day's record is honest.
+        let kept = shortVersion ? ordered.filter { $0.survivesShortVersion || !$0.isOpen } : ordered
+        let setAside = shortVersion ? ordered.filter { !$0.survivesShortVersion && $0.isOpen } : []
+        return TodayPlanSummary(
+            items: kept,
+            setAside: setAside,
+            isShortVersion: shortVersion,
+            currentPeriod: .current(at: now, calendar: calendar)
+        )
+    }
+
+    var totalCount: Int { items.count }
+    var doneCount: Int { items.filter { $0.status == .done }.count }
+    var skippedCount: Int { items.filter { $0.status == .skipped }.count }
+    var openCount: Int { items.filter(\.isOpen).count }
+
+    /// Time left on hands-on steps. Schedule anchors (meals, the work block) aren't
+    /// routine time, so they never inflate the estimate.
+    var remainingSeconds: Int {
+        items.filter { $0.isOpen && !$0.isScheduleAnchor }.reduce(0) { $0 + $1.estimatedSeconds }
+    }
+
+    var hasStarted: Bool { doneCount + skippedCount > 0 }
+    /// Nothing left to do today.
+    var isClosed: Bool { totalCount > 0 && openCount == 0 }
+    /// Closed with at least one real completion; an all-skipped day isn't "done".
+    var isComplete: Bool { isClosed && doneCount > 0 }
+    /// Done share of the day. Skips never count as progress.
+    var progress: Double { totalCount == 0 ? 0 : Double(doneCount) / Double(totalCount) }
+
+    var periods: [TodayPlanPeriod] {
+        TodayPlanPeriod.allCases.filter { period in items.contains { $0.period == period } }
+    }
+
+    /// Periods for the checklist: the current one first, then later ones, then earlier.
+    var displayPeriods: [TodayPlanPeriod] {
+        periodRotation.filter { period in items.contains { $0.period == period } }
+    }
+
+    func remainingSeconds(in period: TodayPlanPeriod) -> Int {
+        items(in: period).filter { $0.isOpen && !$0.isScheduleAnchor }.reduce(0) { $0 + $1.estimatedSeconds }
+    }
+
+    func items(in period: TodayPlanPeriod) -> [TodayStep] {
+        items.filter { $0.period == period }
+    }
+
+    func item(id: String) -> TodayStep? {
+        items.first { $0.id == id }
+    }
+
+    /// The current period first, then later ones, then anything earlier still open.
+    private var periodRotation: [TodayPlanPeriod] {
+        let all = TodayPlanPeriod.allCases
+        let start = currentPeriod.sortRank
+        return all.filter { $0.sortRank >= start } + all.filter { $0.sortRank < start }
+    }
+
+    /// Open steps in the order the guided flow should take them.
+    var guidedQueue: [TodayStep] {
+        periodRotation.flatMap { period in items(in: period).filter(\.isOpen) }
+    }
+
+    var nextItem: TodayStep? { guidedQueue.first }
+
+    /// The open step after `itemID` in guided order, wrapping round, never `itemID` itself.
+    func nextOpen(after itemID: String?) -> TodayStep? {
+        let queue = guidedQueue
+        guard let itemID else { return queue.first }
+        let rotation = periodRotation.flatMap { items(in: $0) }
+        guard let index = rotation.firstIndex(where: { $0.id == itemID }) else {
+            return queue.first { $0.id != itemID }
+        }
+        let after = rotation[(index + 1)...] + rotation[..<index]
+        return after.first { $0.isOpen && $0.id != itemID }
+    }
+
+    /// Open steps left in a period, for the guided flow's "what's next" line.
+    func openCount(in period: TodayPlanPeriod) -> Int {
+        items(in: period).filter(\.isOpen).count
+    }
+
+    static func durationText(seconds: Int) -> String {
+        guard seconds > 0 else { return "nothing left" }
+        if seconds < 60 { return "under a minute" }
+        let minutes = Int((Double(seconds) / 60).rounded(.up))
+        return "about \(minutes) min"
+    }
+}
+
+// MARK: - Products
+
+/// Skin care products and grooming tools a step may need. Used only to point out a
+/// step the user said they have nothing for; it never swaps in another product.
+enum TodayProductKind: String, CaseIterable, Codable, Identifiable, Sendable {
+    case cleanser
+    case moisturiser
+    case sunscreen
+    case serum
+    case treatment
+    case eyeCream
+    case lipBalm
+    case razor
+    case trimmer
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .cleanser: "Cleanser"
+        case .moisturiser: "Moisturiser"
+        case .sunscreen: "Sunscreen (SPF)"
+        case .serum: "Serum"
+        case .treatment: "Retinoid or exfoliant"
+        case .eyeCream: "Eye cream"
+        case .lipBalm: "Lip balm"
+        case .razor: "Razor"
+        case .trimmer: "Trimmer"
+        }
+    }
+
+    /// Best-effort match from a step's wording. Nil when nothing clearly fits.
+    static func inferred(from text: String) -> TodayProductKind? {
+        let value = text.lowercased()
+        func has(_ words: String...) -> Bool { words.contains { value.contains($0) } }
+        if has("spf", "sunscreen", "sun screen") { return .sunscreen }
+        if has("retino", "exfoli", "aha", "bha", "benzoyl", "spot treatment", "azelaic") { return .treatment }
+        if has("cleanse", "face wash") { return .cleanser }
+        if has("moisturis", "moisturiz") { return .moisturiser }
+        if has("eye cream", "eye gel", "under-eye", "under eye") { return .eyeCream }
+        if has("lip balm", "lip care", "lips") { return .lipBalm }
+        if has("serum", "vitamin c", "niacinamide", "hyaluronic") { return .serum }
+        if has("trimmer", "trim ") { return .trimmer }
+        if has("razor", "shave") { return .razor }
+        return nil
+    }
+}
+
+// MARK: - Feedback
+
+enum TodayStepFeedbackReason: String, CaseIterable, Codable, Identifiable, Sendable {
+    case tooLong
+    case tooExpensive
+    case unclear
+    case unavailable
+    case discomfort
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .tooLong: "Takes too long"
+        case .tooExpensive: "Too expensive"
+        case .unclear: "Instructions are unclear"
+        case .unavailable: "Product unavailable"
+        case .discomfort: "Discomfort or irritation"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .tooLong: "clock.badge.exclamationmark"
+        case .tooExpensive: "sterlingsign.circle"
+        case .unclear: "questionmark.bubble"
+        case .unavailable: "bag.badge.questionmark"
+        case .discomfort: "exclamationmark.shield"
+        }
+    }
+}
+
+struct TodayStepFeedbackRecord: Codable, Hashable, Sendable {
+    let itemID: String
+    /// App-authored step title, kept on this device for the weekly review.
+    let title: String
+    let reason: TodayStepFeedbackReason
+    let dateKey: String
+}
+
+/// The weekly review's one question about what felt hard.
+enum TodayWeeklyDifficulty: String, CaseIterable, Codable, Identifiable, Sendable {
+    case time
+    case remembering
+    case cost
+    case unclear
+    case discomfort
+    case nothing
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .time: "Finding the time"
+        case .remembering: "Remembering to do it"
+        case .cost: "The cost"
+        case .unclear: "Knowing how to do a step"
+        case .discomfort: "Something felt uncomfortable"
+        case .nothing: "Nothing, it went fine"
+        }
+    }
+}
+
+// MARK: - Store
+
+/// Small per-account state the Today layer needs that no source store keeps:
+/// skin care skips, the short version, owned products, step feedback and the
+/// weekly question. Completions always live in the source stores.
+struct TodayPlanPersistedState: Codable, Equatable, Sendable {
+    var skippedByDate: [String: [String]] = [:]
+    var shortVersionDates: [String] = []
+    var routineStartedDates: [String] = []
+    var planCompletedDates: [String] = []
+    /// Nil until the user answers, so steps never claim "you don't own this" by default.
+    var ownedProducts: [TodayProductKind]?
+    var feedback: [TodayStepFeedbackRecord] = []
+    var weeklyDifficulty: [String: TodayWeeklyDifficulty] = [:]
+    /// Week keys whose proposed adjustment was accepted or dismissed.
+    var resolvedProposalWeeks: [String] = []
+
+    init() {}
+
+    // Every field decodes leniently so a future field never wipes saved state.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        skippedByDate = (try? container.decodeIfPresent([String: [String]].self, forKey: .skippedByDate)) ?? [:]
+        shortVersionDates = (try? container.decodeIfPresent([String].self, forKey: .shortVersionDates)) ?? []
+        routineStartedDates = (try? container.decodeIfPresent([String].self, forKey: .routineStartedDates)) ?? []
+        planCompletedDates = (try? container.decodeIfPresent([String].self, forKey: .planCompletedDates)) ?? []
+        ownedProducts = try? container.decodeIfPresent([TodayProductKind].self, forKey: .ownedProducts)
+        feedback = (try? container.decodeIfPresent([TodayStepFeedbackRecord].self, forKey: .feedback)) ?? []
+        weeklyDifficulty = (try? container.decodeIfPresent([String: TodayWeeklyDifficulty].self, forKey: .weeklyDifficulty)) ?? [:]
+        resolvedProposalWeeks = (try? container.decodeIfPresent([String].self, forKey: .resolvedProposalWeeks)) ?? []
+    }
+}
+
+@MainActor
+final class TodayPlanStore: ObservableObject {
+    @Published private(set) var state: TodayPlanPersistedState
+    /// Set when the last write could not be encoded; the UI offers a retry.
+    @Published private(set) var lastSaveFailed = false
+
+    private let defaults: UserDefaults
+    private var namespace: String
+    static let retentionDays = 60
+
+    init(defaults: UserDefaults = .standard, userID: String? = nil) {
+        self.defaults = defaults
+        namespace = Self.namespace(for: userID)
+        state = Self.load(defaults: defaults, namespace: namespace)
+    }
+
+    func applyAuthenticatedUserID(_ userID: String?) {
+        let next = Self.namespace(for: userID)
+        guard next != namespace else { return }
+        namespace = next
+        state = Self.load(defaults: defaults, namespace: next)
+        lastSaveFailed = false
+    }
+
+    // MARK: Skips (sources without their own skip record)
+
+    func isSkipped(_ itemID: String, on dateKey: String) -> Bool {
+        state.skippedByDate[dateKey]?.contains(itemID) == true
+    }
+
+    func skip(_ itemID: String, on dateKey: String) {
+        var skipped = state.skippedByDate[dateKey] ?? []
+        guard !skipped.contains(itemID) else { return }
+        skipped.append(itemID)
+        state.skippedByDate[dateKey] = skipped
+        save()
+    }
+
+    func unskip(_ itemID: String, on dateKey: String) {
+        guard var skipped = state.skippedByDate[dateKey], skipped.contains(itemID) else { return }
+        skipped.removeAll { $0 == itemID }
+        state.skippedByDate[dateKey] = skipped.isEmpty ? nil : skipped
+        save()
+    }
+
+    /// Skip counts per item id over the given dates.
+    func skipCounts(on dateKeys: Set<String>) -> [String: Int] {
+        var counts: [String: Int] = [:]
+        for (date, ids) in state.skippedByDate where dateKeys.contains(date) {
+            for id in ids { counts[id, default: 0] += 1 }
+        }
+        return counts
+    }
+
+    // MARK: Short version
+
+    func isShortVersion(on dateKey: String) -> Bool {
+        state.shortVersionDates.contains(dateKey)
+    }
+
+    func setShortVersion(_ enabled: Bool, on dateKey: String) {
+        let current = state.shortVersionDates.contains(dateKey)
+        guard current != enabled else { return }
+        if enabled {
+            state.shortVersionDates.append(dateKey)
+        } else {
+            state.shortVersionDates.removeAll { $0 == dateKey }
+        }
+        save()
+    }
+
+    // MARK: Once-a-day markers (analytics dedupe)
+
+    /// True the first time it's called for a date, so events fire once per day.
+    func claimRoutineStarted(on dateKey: String) -> Bool {
+        guard !state.routineStartedDates.contains(dateKey) else { return false }
+        state.routineStartedDates.append(dateKey)
+        save()
+        return true
+    }
+
+    func claimPlanCompleted(on dateKey: String) -> Bool {
+        guard !state.planCompletedDates.contains(dateKey) else { return false }
+        state.planCompletedDates.append(dateKey)
+        save()
+        return true
+    }
+
+    // MARK: Products
+
+    var ownedProducts: Set<TodayProductKind>? {
+        state.ownedProducts.map(Set.init)
+    }
+
+    func setOwnedProducts(_ products: Set<TodayProductKind>) {
+        state.ownedProducts = TodayProductKind.allCases.filter(products.contains)
+        save()
+    }
+
+    func markNotOwned(_ product: TodayProductKind) {
+        var owned = ownedProducts ?? Set(TodayProductKind.allCases)
+        owned.remove(product)
+        setOwnedProducts(owned)
+    }
+
+    /// Only true once the user has said what they own and this isn't on the list.
+    func isMissing(_ product: TodayProductKind?) -> Bool {
+        guard let product, let owned = ownedProducts else { return false }
+        return !owned.contains(product)
+    }
+
+    // MARK: Feedback
+
+    func recordFeedback(_ record: TodayStepFeedbackRecord) {
+        state.feedback.removeAll {
+            $0.itemID == record.itemID && $0.dateKey == record.dateKey && $0.reason == record.reason
+        }
+        state.feedback.append(record)
+        save()
+    }
+
+    func feedback(on dateKeys: Set<String>) -> [TodayStepFeedbackRecord] {
+        state.feedback.filter { dateKeys.contains($0.dateKey) }
+    }
+
+    // MARK: Weekly review
+
+    func weeklyDifficulty(for weekKey: String) -> TodayWeeklyDifficulty? {
+        state.weeklyDifficulty[weekKey]
+    }
+
+    func setWeeklyDifficulty(_ difficulty: TodayWeeklyDifficulty, for weekKey: String) {
+        state.weeklyDifficulty[weekKey] = difficulty
+        save()
+    }
+
+    func isProposalResolved(for weekKey: String) -> Bool {
+        state.resolvedProposalWeeks.contains(weekKey)
+    }
+
+    func resolveProposal(for weekKey: String) {
+        guard !state.resolvedProposalWeeks.contains(weekKey) else { return }
+        state.resolvedProposalWeeks.append(weekKey)
+        save()
+    }
+
+    // MARK: Persistence
+
+    func retrySave() {
+        save()
+    }
+
+    private func save(now: Date = .now) {
+        prune(now: now)
+        let encoder = JSONEncoder()
+        guard let data = try? encoder.encode(state) else {
+            lastSaveFailed = true
+            return
+        }
+        defaults.set(data, forKey: Self.storageKey(namespace))
+        lastSaveFailed = false
+    }
+
+    private func prune(now: Date) {
+        let calendar = Calendar.current
+        guard let cutoffDate = calendar.date(byAdding: .day, value: -Self.retentionDays, to: now) else { return }
+        let cutoff = RoutineDateKey.value(for: cutoffDate, calendar: calendar)
+        state.skippedByDate = state.skippedByDate.filter { $0.key >= cutoff }
+        state.shortVersionDates.removeAll { $0 < cutoff }
+        state.routineStartedDates.removeAll { $0 < cutoff }
+        state.planCompletedDates.removeAll { $0 < cutoff }
+        state.feedback.removeAll { $0.dateKey < cutoff }
+    }
+
+    private static func storageKey(_ namespace: String) -> String {
+        "aiscend.todayPlan.v1.\(namespace)"
+    }
+
+    private static func load(defaults: UserDefaults, namespace: String) -> TodayPlanPersistedState {
+        guard let data = defaults.data(forKey: storageKey(namespace)),
+              let state = try? JSONDecoder().decode(TodayPlanPersistedState.self, from: data) else {
+            return TodayPlanPersistedState()
+        }
+        return state
+    }
+
+    private static func namespace(for userID: String?) -> String {
+        let trimmed = userID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? "guest" : trimmed
+    }
+}
+
+// MARK: - Lifestyle rationale
+
+/// Why a schedule-based routine step is in the plan, from the answers that placed it.
+/// Unknown or older step ids get honest general wording instead of an invented reason.
+enum LifestyleRoutineRationale {
+    static func why(stepID: String, lifestyle: RoutineLifestyleProfile) -> TodayPlanWhy {
+        let scheduled = lifestyle.hasRequiredSchedule
+        func schedule(_ text: String) -> TodayPlanWhy {
+            TodayPlanWhy(
+                basis: .schedule,
+                text: text,
+                review: "Check in after a week: is this slot still realistic? You can move it in Preferences."
+            )
+        }
+
+        guard scheduled else {
+            return TodayPlanWhy(
+                basis: .general,
+                text: "A general starter habit. It isn't based on your scan or schedule yet. Add your wake, work and bed times in Preferences to fit it to your day."
+            )
+        }
+
+        switch stepID {
+        case "morning-hydration":
+            return schedule("Placed at your \(lifestyle.wakeLabel) wake-up from your schedule. Water and daylight early make the rest of the morning easier to start.")
+        case "morning-prime":
+            return schedule("A short block between waking at \(lifestyle.wakeLabel) and your \(lifestyle.workSchoolStartLabel) start, so grooming or planning happens before the day gets busy.")
+        case "work-school-block":
+            return schedule("Your \(lifestyle.workSchoolStartLabel)–\(lifestyle.workSchoolEndLabel) hours on \(lifestyle.activeDaysLabel.lowercased()), from your schedule. It's here so other steps fit around it.")
+        case "midday-meal":
+            return schedule("Timed about halfway through your work or school hours, so energy doesn't drop late in the day.")
+        case "hydration-check":
+            return schedule("About 90 minutes into your \(lifestyle.workSchoolStartLabel) start, a natural point to refill.")
+        case "movement-breaks":
+            return schedule("You said your day is mostly \(lifestyle.dayActivity.title.lowercased()), so short breaks break up long seated stretches.")
+        case "active-recovery":
+            return schedule("You said your day is \(lifestyle.dayActivity.title.lowercased()), so recovery after \(lifestyle.workSchoolEndLabel) matters more than extra movement.")
+        case "posture-reset":
+            return schedule("You said your day is \(lifestyle.dayActivity.title.lowercased()), so one reset mid-block keeps energy from going stale.")
+        case "workout-window":
+            return schedule("Picked from your \(lifestyle.workoutPreference.title.lowercased()) workout preference and your free time between work and bed.")
+        case "evening-meal":
+            return schedule("Set from your \(lifestyle.mealTimingPreference.title.lowercased()) meal timing and \(lifestyle.bedLabel) bedtime, so dinner isn't too close to sleep.")
+        case "wind-down":
+            return schedule("Starts 45 minutes before your \(lifestyle.bedLabel) bedtime from your schedule.")
+        default:
+            return TodayPlanWhy(
+                basis: .general,
+                text: "A general habit from your routine settings. It isn't based on your scan."
+            )
+        }
+    }
+
+    /// Steps that mark a time in the day rather than a task to work through.
+    static func isScheduleAnchor(stepID: String) -> Bool {
+        ["work-school-block", "midday-meal", "evening-meal", "workout-window"].contains(stepID)
+    }
+}
+
+// MARK: - Analytics
+
+/// Routine events for the Today plan. Properties are ids, counts and categories only:
+/// never photos, scan readings, step titles or anything the user typed.
+@MainActor
+enum TodayPlanAnalytics {
+    enum Mode: String {
+        case checklist
+        case guided
+    }
+
+    static func routineStarted(mode: Mode, summary: TodayPlanSummary) {
+        AnalyticsManager.log(.routineStarted, parameters: base(summary).merging([
+            "mode": mode.rawValue
+        ]) { _, new in new })
+    }
+
+    /// Lifestyle steps log through `RoutineTodayAnalytics`; this covers the other sources.
+    static func step(_ event: AnalyticsEventName, item: TodayStep, mode: Mode, summary: TodayPlanSummary) {
+        AnalyticsManager.log(event, parameters: base(summary).merging([
+            "mode": mode.rawValue,
+            "task_source": item.kind.rawValue,
+            "task_category": item.analyticsCategory,
+            "time_window": item.period.rawValue,
+            "estimated_duration": item.estimatedSeconds
+        ]) { _, new in new })
+    }
+
+    static func planCompleted(summary: TodayPlanSummary) {
+        AnalyticsManager.log(.todayPlanCompleted, parameters: base(summary).merging([
+            "done_count": summary.doneCount,
+            "skipped_count": summary.skippedCount
+        ]) { _, new in new })
+    }
+
+    static func shortVersion(enabled: Bool, summary: TodayPlanSummary) {
+        AnalyticsManager.log(enabled ? .minimumRoutineStarted : .minimumRoutineExited, parameters: base(summary).merging([
+            "scope": "today_plan",
+            "set_aside_count": summary.setAside.count
+        ]) { _, new in new })
+    }
+
+    static func feedback(_ reason: TodayStepFeedbackReason, item: TodayStep) {
+        AnalyticsManager.log(.routineStepFeedback, parameters: [
+            "reason": reason.rawValue,
+            "task_source": item.kind.rawValue,
+            "app_area": "routine",
+            "source_screen": "routine_today"
+        ])
+    }
+
+    private static func base(_ summary: TodayPlanSummary) -> [String: Any] {
+        [
+            "app_area": "routine",
+            "source_screen": "routine_today",
+            "total_steps": summary.totalCount,
+            "routine_completion_percentage": Int((summary.progress * 100).rounded()),
+            "is_short_version": summary.isShortVersion
+        ]
+    }
+}

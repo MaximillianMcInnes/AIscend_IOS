@@ -5,39 +5,58 @@
 
 import UIKit
 
-#if canImport(AudioToolbox)
-import AudioToolbox
-#endif
 
 enum AIscendHaptics {
+    // Each haptic carries its matching AIscend sound so audio feedback stays
+    // consistent across the app without touching every call site.
+
     static func lightTap() {
         impact(.light, intensity: 0.55)
+        AIscendSound.tap.play()
     }
 
     static func softImpact() {
         impact(.soft, intensity: 0.75)
+        AIscendSound.tap.play()
     }
 
     static func mediumImpact() {
         impact(.medium, intensity: 0.82)
+        AIscendSound.advance.play()
     }
 
     static func selection() {
         perform {
             UISelectionFeedbackGenerator().selectionChanged()
         }
+        AIscendSound.select.play()
     }
 
     static func success() {
         notification(.success)
+        AIscendSound.success.play()
+    }
+
+    /// The success buzz alone, for moments that play their own sound.
+    static func successHapticOnly() {
+        notification(.success)
+    }
+
+    /// The selection tick alone, for steps that should stay quiet.
+    static func selectionHapticOnly() {
+        perform {
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
     }
 
     static func warning() {
         notification(.warning)
+        AIscendSound.warning.play()
     }
 
     static func error() {
         notification(.error)
+        AIscendSound.warning.play()
     }
 
     private static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle, intensity: CGFloat? = nil) {
@@ -71,32 +90,28 @@ enum AIscendHaptics {
 
 enum AIscendRoutineFeedbackSound {
     case completion
+    case routineCompletion
     case undo
     case apply
     case selection
 
+    /// Routine cues use the shared AIscend palette instead of system clicks.
     func play(enabled: Bool) {
         guard enabled else {
             return
         }
 
-        #if canImport(AudioToolbox)
-        AudioServicesPlaySystemSound(soundID)
-        #endif
-    }
-
-    #if canImport(AudioToolbox)
-    private var soundID: SystemSoundID {
         switch self {
         case .completion:
-            1104
+            AIscendSound.success.play()
+        case .routineCompletion:
+            AIscendSound.unlock.play()
         case .undo:
-            1156
+            AIscendSound.select.play()
         case .apply:
-            1113
+            AIscendSound.advance.play()
         case .selection:
-            1105
+            AIscendSound.select.play()
         }
     }
-    #endif
 }

@@ -12,7 +12,7 @@ struct StreakHubView: View {
     @ObservedObject var badgeManager: BadgeManager
     @ObservedObject var notificationManager: NotificationManager
 
-    let onOpenCheckIn: () -> Void
+    let onCompleteAction: () -> Void
     let onDismiss: () -> Void
 
     var body: some View {
@@ -20,7 +20,7 @@ struct StreakHubView: View {
             dailyCheckInStore: dailyCheckInStore,
             badgeManager: badgeManager,
             notificationManager: notificationManager,
-            onOpenCheckIn: onOpenCheckIn,
+            onCompleteAction: onCompleteAction,
             onDismiss: onDismiss
         )
     }

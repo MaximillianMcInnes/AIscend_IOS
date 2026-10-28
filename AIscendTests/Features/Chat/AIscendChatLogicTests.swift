@@ -90,37 +90,6 @@ struct AIscendChatLogicTests {
         #expect(identity?.requestEmail == "user-123@private.aiscend.local")
     }
 
-    @Test func reviewBonusRequiresVerifiedFiveStarReviewConfirmation() {
-        let suiteName = "ReviewBonus-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let store = AIscendChatReviewRewardStore(defaults: defaults)
-
-        #expect(store.didClaimReviewBonus == false)
-        #expect(store.remainingBonusChats == 0)
-
-        let remaining = store.claimBonusAfterVerifiedFiveStarReviewIfNeeded()
-
-        #expect(remaining == AIscendChatReviewRewardStore.bonusChatCount)
-        #expect(store.didClaimReviewBonus)
-        #expect(store.remainingBonusChats == AIscendChatReviewRewardStore.bonusChatCount)
-    }
-
-    @Test func reviewBonusClearsLegacyUnconfirmedClaims() {
-        let suiteName = "ReviewBonusLegacy-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        defaults.set(true, forKey: "aiscend.chat.reviewBonus.claimed")
-        defaults.set(AIscendChatReviewRewardStore.bonusChatCount, forKey: "aiscend.chat.reviewBonus.remaining")
-
-        let store = AIscendChatReviewRewardStore(defaults: defaults)
-
-        #expect(store.didClaimReviewBonus == false)
-        #expect(store.remainingBonusChats == 0)
-    }
-
     private func makeThread(id: String, daysAgo: Int, calendar: Calendar, now: Date) -> AIscendChatThread {
         let updatedAt = calendar.date(byAdding: .day, value: -daysAgo, to: now) ?? now
 

@@ -8,12 +8,6 @@
 import Foundation
 import SwiftUI
 
-enum HydrationAIIntent: Sendable {
-    case askAI
-    case estimate
-    case explain
-}
-
 struct HydrationTrackingConfig: Equatable, Sendable {
     struct Thresholds: Equatable, Sendable {
         var lowProgress: Double = 0.18
@@ -24,12 +18,12 @@ struct HydrationTrackingConfig: Equatable, Sendable {
     }
 
     var quickAddAmountsMl: [Int]
-    var defaultTargetMl: Int
     var thresholds: Thresholds
 
+    var defaultTargetMl: Int { HydrationGoalProfile.defaultTargetMl }
+
     static let live = HydrationTrackingConfig(
-        quickAddAmountsMl: [250, 500, 750, 1_000],
-        defaultTargetMl: 2_800,
+        quickAddAmountsMl: [250, 330, 500, 750],
         thresholds: Thresholds()
     )
 }
@@ -49,7 +43,9 @@ struct HydrationGoalEngine {
     func daySummary(
         for date: Date,
         logs: [DrinkLogEntry],
-        targetHydrationMl: Int
+        targetHydrationMl: Int,
+        electrolyteTargets: ElectrolyteTargets = .standard,
+        isWorkoutDay: Bool = false
     ) -> HydrationDaySummary {
         let dayLogs = logs.sorted { $0.loggedAt > $1.loggedAt }
         let safeTarget = max(500, targetHydrationMl)
@@ -69,7 +65,8 @@ struct HydrationGoalEngine {
             sodiumMg: sodiumMg,
             potassiumMg: potassiumMg,
             magnesiumMg: magnesiumMg,
-            waterIntakeMl: hydrationCreditMl
+            waterIntakeMl: hydrationCreditMl,
+            targets: electrolyteTargets
         )
 
         return HydrationDaySummary(
@@ -100,15 +97,16 @@ struct HydrationGoalEngine {
                 caffeineMg: caffeineMg,
                 sugarG: sugarG,
                 balanceStatus: balanceStatus
-            )
+            ),
+            electrolyteTargets: electrolyteTargets,
+            isWorkoutDay: isWorkoutDay
         )
     }
 
     func weeklySummary(
         endingOn date: Date = .now,
         logsByDay: [String: [DrinkLogEntry]],
-        targetByDay: [String: Int],
-        defaultTargetMl: Int
+        profile: HydrationGoalProfile
     ) -> [HydrationDaySummary] {
         let calendar = Calendar.current
 
@@ -121,7 +119,9 @@ struct HydrationGoalEngine {
             return daySummary(
                 for: summaryDate,
                 logs: logsByDay[dayKey] ?? [],
-                targetHydrationMl: targetByDay[dayKey] ?? defaultTargetMl
+                targetHydrationMl: profile.targetMl(forDayKey: dayKey),
+                electrolyteTargets: profile.electrolyteTargets(forDayKey: dayKey),
+                isWorkoutDay: profile.isWorkoutDay(dayKey)
             )
         }
 
@@ -140,47 +140,43 @@ struct HydrationGoalEngine {
         sodiumMg: Int,
         potassiumMg: Int,
         magnesiumMg: Int,
-        waterIntakeMl: Int?
+        waterIntakeMl: Int?,
+        targets: ElectrolyteTargets = .standard
     ) -> ElectrolyteBalanceState {
         electrolyteEngine.evaluateBalanceState(
             sodiumMg: sodiumMg,
             potassiumMg: potassiumMg,
             magnesiumMg: magnesiumMg,
-            waterIntakeMl: waterIntakeMl
+            waterIntakeMl: waterIntakeMl,
+            targets: targets
         )
     }
 
-    func combinedElectrolyteSummary(
-        base: ElectrolyteDailySummary,
-        drinkSummary: HydrationDaySummary,
-        waterIntakeMl: Int?
-    ) -> ElectrolyteDailySummary {
-        let sodium = base.totalSodiumMg + drinkSummary.sodiumMg
-        let potassium = base.totalPotassiumMg + drinkSummary.potassiumMg
-        let magnesium = base.totalMagnesiumMg + drinkSummary.magnesiumMg
-        let balanceState = electrolyteBalanceStatus(
-            sodiumMg: sodium,
-            potassiumMg: potassium,
-            magnesiumMg: magnesium,
-            waterIntakeMl: waterIntakeMl
-        )
-
-        return ElectrolyteDailySummary(
-            totalSodiumMg: sodium,
-            totalPotassiumMg: potassium,
-            totalMagnesiumMg: magnesium,
-            entries: base.entries,
-            balanceState: balanceState,
+    /// Electrolyte view of a day summary. Drinks, supplements and presets all live in the
+    /// same log, so this is the single number every screen and the widget should show.
+    func electrolyteSummary(from summary: HydrationDaySummary) -> ElectrolyteDailySummary {
+        ElectrolyteDailySummary(
+            totalSodiumMg: summary.sodiumMg,
+            totalPotassiumMg: summary.potassiumMg,
+            totalMagnesiumMg: summary.magnesiumMg,
+            entries: summary.electrolyteLogs.map(ElectrolyteEntry.init(log:)),
+            balanceState: summary.electrolyteBalanceStatus,
             shortInsight: electrolyteEngine.shortInsight(
-                for: balanceState,
-                sodiumMg: sodium,
-                potassiumMg: potassium,
-                magnesiumMg: magnesium
-            )
+                for: summary.electrolyteBalanceStatus,
+                sodiumMg: summary.sodiumMg,
+                potassiumMg: summary.potassiumMg,
+                magnesiumMg: summary.magnesiumMg,
+                targets: summary.electrolyteTargets
+            ),
+            targets: summary.electrolyteTargets
         )
     }
 
     func isWaterLog(_ log: DrinkLogEntry) -> Bool {
+        if log.isElectrolyteSupplement {
+            return false
+        }
+
         if log.drinkCategory == .water {
             return true
         }
@@ -205,7 +201,13 @@ struct HydrationGoalEngine {
         let progress = progress(hydrationCreditMl: hydrationCreditMl, targetHydrationMl: targetHydrationMl)
 
         if totalFluidMl == 0 {
-            return "No drinks logged yet today."
+            return sodiumMg + potassiumMg + magnesiumMg > 0
+                ? "Electrolytes logged. Add water so they have something to work with."
+                : "No drinks logged yet today."
+        }
+
+        if balanceStatus == .lowSodiumHighWater {
+            return "Lots of plain water, little sodium. A pinch of salt or an electrolyte tab will help you hold onto it."
         }
 
         if sugarG >= 25 {
@@ -237,12 +239,7 @@ struct HydrationGoalEngine {
     }
 
     static func dayKey(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar.current
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .current
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
+        HydrationDayKey.value(for: date)
     }
 }
 
@@ -251,49 +248,6 @@ struct HydrationTrackingEngine {
 
     init(config: HydrationTrackingConfig = .live) {
         self.config = config
-    }
-
-    func makeEntry(
-        amountMl: Int,
-        sourceName: String? = nil,
-        date: Date = .now
-    ) -> WaterEntry? {
-        guard amountMl > 0 else {
-            return nil
-        }
-
-        return WaterEntry(
-            date: date,
-            amountMl: amountMl,
-            sourceName: sourceName
-        )
-    }
-
-    func dailySummary(
-        entries: [WaterEntry],
-        targetWaterMl: Int,
-        electrolyteSummary: ElectrolyteDailySummary? = nil
-    ) -> WaterDailySummary {
-        let sortedEntries = entries.sorted { $0.date > $1.date }
-        let totalWaterMl = sortedEntries.reduce(0) { $0 + max(0, $1.amountMl) }
-        let safeTarget = max(500, targetWaterMl)
-        let progress = Double(totalWaterMl) / Double(safeTarget)
-        let hydrationState = evaluateState(totalWaterMl: totalWaterMl, targetWaterMl: safeTarget)
-        let insight = makeInsight(
-            for: hydrationState,
-            totalWaterMl: totalWaterMl,
-            targetWaterMl: safeTarget,
-            electrolyteSummary: electrolyteSummary
-        )
-
-        return WaterDailySummary(
-            totalWaterMl: totalWaterMl,
-            targetWaterMl: safeTarget,
-            progress: progress,
-            entries: sortedEntries,
-            hydrationState: hydrationState,
-            insight: insight
-        )
     }
 
     func evaluateState(totalWaterMl: Int, targetWaterMl: Int) -> HydrationState {
@@ -356,39 +310,14 @@ struct HydrationTrackingEngine {
         return waterSummary.shortInsight
     }
 
-    func buildChatPrompt(
-        intent: HydrationAIIntent,
-        waterSummary: WaterDailySummary,
-        electrolyteSummary: ElectrolyteDailySummary,
-        lastSelectedPreset: ElectrolytePreset?
-    ) -> String {
-        let opener: String
-        let closer: String
-
-        switch intent {
-        case .askAI:
-            opener = "Please review my hydration and electrolyte picture for today."
-            closer = "Keep the explanation short, practical, and premium in tone."
-        case .estimate:
-            opener = "Please estimate whether my hydration and electrolyte intake look reasonable today."
-            closer = "Explain simply and suggest what I may be missing."
-        case .explain:
-            opener = "Please explain my hydration and electrolyte picture simply."
-            closer = "Tell me why it matters without turning this into a medical lecture."
-        }
-
-        var prompt = """
-        \(opener) Current totals: water \(waterSummary.totalWaterMl)ml of \(waterSummary.targetWaterMl)ml target, sodium \(electrolyteSummary.totalSodiumMg)mg, potassium \(electrolyteSummary.totalPotassiumMg)mg, magnesium \(electrolyteSummary.totalMagnesiumMg)mg.
-        Current hydration insight: "\(waterSummary.shortInsight)"
-        Current electrolyte insight: "\(electrolyteSummary.shortInsight)"
+    func buildChatPrompt(summary: HydrationDaySummary, electrolyteSummary: ElectrolyteDailySummary) -> String {
+        let targets = summary.electrolyteTargets
+        return """
+        Please review my hydration and electrolyte picture for today. Hydration credit \(summary.hydrationCreditMl)ml of a \(summary.targetHydrationMl)ml target (\(summary.totalFluidMl)ml total fluid, \(summary.waterOnlyMl)ml plain water, \(summary.caffeineMg)mg caffeine).
+        Electrolytes: sodium \(summary.sodiumMg)/\(targets.sodiumMg)mg, potassium \(summary.potassiumMg)/\(targets.potassiumMg)mg, magnesium \(summary.magnesiumMg)/\(targets.magnesiumMg)mg\(summary.isWorkoutDay ? " (training day)" : "").
+        Current insight: "\(electrolyteSummary.shortInsight)"
+        Keep it short and practical: what should I drink or add for the rest of today?
         """
-
-        if let lastSelectedPreset {
-            prompt += "\nThe last electrolyte preset I logged was \(lastSelectedPreset.title.lowercased())."
-        }
-
-        prompt += "\n\(closer)"
-        return prompt
     }
 
     func makeInsight(
@@ -440,47 +369,53 @@ struct HydrationTrackingEngine {
     }
 }
 
+
 @MainActor
 final class HydrationTrackingViewModel: ObservableObject {
     private enum Keys {
-        static let entries = "hydration.entries"
-        static let drinkLogs = "hydration.drinkLogs"
-        static let targets = "hydration.targets"
-        static let legacyImport = "hydration.legacyImport"
+        static let legacyEntries = "hydration.entries"
+        static let legacyDrinkLogs = "hydration.drinkLogs"
+        static let legacyTargets = "hydration.targets"
+        static let legacyElectrolyteEntries = "electrolytes.entries"
+        static let electrolyteMigration = "hydration.electrolyteMigration.v2"
     }
 
-    @Published private(set) var entriesByDay: [String: [WaterEntry]] = [:]
+    /// A deleted log kept briefly so the UI can offer undo.
+    struct PendingUndo: Equatable {
+        let entry: DrinkLogEntry
+        let deletedAt: Date
+    }
+
     @Published private(set) var drinkLogsByDay: [String: [DrinkLogEntry]] = [:]
-    @Published private(set) var targetByDay: [String: Int] = [:]
+    @Published private(set) var goalProfile: HydrationGoalProfile = .default
+    @Published private(set) var pendingUndo: PendingUndo?
 
     let engine: HydrationTrackingEngine
     let goalEngine: HydrationGoalEngine
+    private(set) lazy var electrolytes = ElectrolyteTrackingStore(hydrationStore: self)
 
     private let defaults: UserDefaults
-    private let encoder: JSONEncoder
     private let decoder: JSONDecoder
     private let drinkLogStore: HydrationDrinkLogStore
+    private let syncsExternally: Bool
     private var storageNamespace: String
-    private var authenticatedUserID: String?
+    private var undoClearTask: Task<Void, Never>?
 
     init(
         defaults: UserDefaults = .standard,
         userID: String? = nil,
         engine: HydrationTrackingEngine = HydrationTrackingEngine(),
         goalEngine: HydrationGoalEngine = HydrationGoalEngine(),
-        drinkLogStore: HydrationDrinkLogStore = HydrationDrinkLogStore()
+        drinkLogStore: HydrationDrinkLogStore = HydrationDrinkLogStore(),
+        syncsExternally: Bool = true
     ) {
         self.defaults = defaults
         self.engine = engine
         self.goalEngine = goalEngine
         self.drinkLogStore = drinkLogStore
-        self.authenticatedUserID = userID
-        self.storageNamespace = Self.namespace(for: userID)
+        self.syncsExternally = syncsExternally
+        self.storageNamespace = HydrationDayKey.namespace(for: userID)
         self.drinkLogStore.applyAuthenticatedUserID(userID)
-
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        self.encoder = encoder
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -493,57 +428,59 @@ final class HydrationTrackingViewModel: ObservableObject {
         engine.config.quickAddAmountsMl
     }
 
+    // MARK: - Identity & sync
+
     func applyAuthenticatedUserID(_ userID: String?) {
-        let newNamespace = Self.namespace(for: userID)
+        let newNamespace = HydrationDayKey.namespace(for: userID)
         guard newNamespace != storageNamespace else {
             return
         }
 
         storageNamespace = newNamespace
-        authenticatedUserID = userID
         drinkLogStore.applyAuthenticatedUserID(userID)
+        pendingUndo = nil
         restorePersistedState()
+        refreshWidgetSnapshot()
     }
 
-    func todaySummary(
-        electrolyteSummary: ElectrolyteDailySummary? = nil,
-        now: Date = .now
-    ) -> WaterDailySummary {
-        summary(for: now, electrolyteSummary: electrolyteSummary)
+    /// Merges Firestore logs and the goal profile into local state. Remote-only logs are
+    /// added; local logs are never removed so offline entries survive.
+    func refreshFromCloud() async {
+        guard syncsExternally else { return }
+        let namespace = storageNamespace
+
+        async let remoteLogs = drinkLogStore.fetchRemoteLogs()
+        async let remoteProfile = drinkLogStore.fetchRemoteGoalProfile()
+        let (logs, profile) = await (remoteLogs, remoteProfile)
+
+        guard namespace == storageNamespace else { return }
+
+        if let profile, drinkLogStore.loadGoalProfile(defaults: defaults) == nil {
+            goalProfile = profile
+            drinkLogStore.saveGoalProfile(profile, defaults: defaults)
+        }
+
+        let knownIDs = Set(drinkLogsByDay.values.flatMap { $0 }.map(\.id))
+        let missing = logs.filter { !knownIDs.contains($0.id) }
+        guard !missing.isEmpty else { return }
+
+        var merged = drinkLogsByDay
+        for entry in missing {
+            merged = drinkLogStore.logsByAdding(entry, to: merged)
+        }
+        drinkLogsByDay = merged
+        persist()
+        refreshWidgetSnapshot()
     }
 
-    func todaySummary(now: Date) -> HydrationDaySummary {
-        hydrationSummary(for: now)
-    }
+    // MARK: - Summaries
 
     var todayHydrationSummary: HydrationDaySummary {
         hydrationSummary(for: .now)
     }
 
-    func summary(
-        for date: Date,
-        electrolyteSummary: ElectrolyteDailySummary? = nil
-    ) -> WaterDailySummary {
-        let hydrationSummary = hydrationSummary(for: date)
-        let hydrationState = engine.evaluateState(
-            totalWaterMl: hydrationSummary.hydrationCreditMl,
-            targetWaterMl: hydrationSummary.targetHydrationMl
-        )
-        let insight = engine.makeInsight(
-            for: hydrationState,
-            totalWaterMl: hydrationSummary.hydrationCreditMl,
-            targetWaterMl: hydrationSummary.targetHydrationMl,
-            electrolyteSummary: electrolyteSummary
-        )
-
-        return WaterDailySummary(
-            totalWaterMl: hydrationSummary.hydrationCreditMl,
-            targetWaterMl: hydrationSummary.targetHydrationMl,
-            progress: hydrationSummary.dailyGoalProgress,
-            entries: recentEntries(limit: 20, on: date),
-            hydrationState: hydrationState,
-            insight: insight
-        )
+    var todayElectrolyteSummary: ElectrolyteDailySummary {
+        goalEngine.electrolyteSummary(from: todayHydrationSummary)
     }
 
     func hydrationSummary(for date: Date = .now) -> HydrationDaySummary {
@@ -551,7 +488,39 @@ final class HydrationTrackingViewModel: ObservableObject {
         return goalEngine.daySummary(
             for: date,
             logs: drinkLogsByDay[dayKey] ?? [],
-            targetHydrationMl: targetByDay[dayKey] ?? engine.config.defaultTargetMl
+            targetHydrationMl: goalProfile.targetMl(forDayKey: dayKey),
+            electrolyteTargets: goalProfile.electrolyteTargets(forDayKey: dayKey),
+            isWorkoutDay: goalProfile.isWorkoutDay(dayKey)
+        )
+    }
+
+    func electrolyteSummary(for date: Date = .now) -> ElectrolyteDailySummary {
+        goalEngine.electrolyteSummary(from: hydrationSummary(for: date))
+    }
+
+    func waterSummary(for date: Date = .now) -> WaterDailySummary {
+        let summary = hydrationSummary(for: date)
+        let hydrationState = hydrationState(for: summary)
+        let insight = engine.makeInsight(
+            for: hydrationState,
+            totalWaterMl: summary.hydrationCreditMl,
+            targetWaterMl: summary.targetHydrationMl,
+            electrolyteSummary: goalEngine.electrolyteSummary(from: summary)
+        )
+
+        return WaterDailySummary(
+            totalWaterMl: summary.hydrationCreditMl,
+            targetWaterMl: summary.targetHydrationMl,
+            progress: summary.dailyGoalProgress,
+            hydrationState: hydrationState,
+            insight: insight
+        )
+    }
+
+    func hydrationState(for summary: HydrationDaySummary) -> HydrationState {
+        engine.evaluateState(
+            totalWaterMl: summary.hydrationCreditMl,
+            targetWaterMl: summary.targetHydrationMl
         )
     }
 
@@ -559,17 +528,32 @@ final class HydrationTrackingViewModel: ObservableObject {
         goalEngine.weeklySummary(
             endingOn: date,
             logsByDay: drinkLogsByDay,
-            targetByDay: targetByDay,
-            defaultTargetMl: engine.config.defaultTargetMl
+            profile: goalProfile
         )
     }
 
-    func recentEntries(limit: Int = 5, on date: Date = .now) -> [WaterEntry] {
-        let dayKey = Self.dayKey(for: date)
-        return (entriesByDay[dayKey] ?? [])
-            .sorted { $0.date > $1.date }
-            .prefix(limit)
-            .map { $0 }
+    func combinedInsight(now: Date = .now) -> String {
+        engine.combinedDashboardInsight(
+            waterSummary: waterSummary(for: now),
+            electrolyteSummary: electrolyteSummary(for: now)
+        )
+    }
+
+    func chatPrompt(now: Date = .now) -> String {
+        let summary = hydrationSummary(for: now)
+        return engine.buildChatPrompt(
+            summary: summary,
+            electrolyteSummary: goalEngine.electrolyteSummary(from: summary)
+        )
+    }
+
+    func isBehindPace(now: Date = .now) -> Bool {
+        let summary = hydrationSummary(for: now)
+        return HydrationPace.isBehind(
+            creditMl: summary.hydrationCreditMl,
+            targetMl: summary.targetHydrationMl,
+            at: now
+        )
     }
 
     func todayDrinkLogs(now: Date = .now) -> [DrinkLogEntry] {
@@ -585,10 +569,13 @@ final class HydrationTrackingViewModel: ObservableObject {
         drinkLogsByDay
             .values
             .flatMap { $0 }
+            .filter { !$0.isElectrolyteSupplement }
             .sorted { $0.loggedAt > $1.loggedAt }
             .prefix(limit)
             .map { $0 }
     }
+
+    // MARK: - Logging
 
     func addWater(
         amountMl: Int,
@@ -628,47 +615,37 @@ final class HydrationTrackingViewModel: ObservableObject {
     }
 
     func logDrink(_ entry: DrinkLogEntry) {
-        let dayKey = Self.dayKey(for: entry.loggedAt)
-
         drinkLogsByDay = drinkLogStore.logsByAdding(entry, to: drinkLogsByDay)
-
-        if goalEngine.isWaterLog(entry),
-           let waterEntry = engine.makeEntry(
-            amountMl: entry.amountMl,
-            sourceName: entry.drinkName,
-            date: entry.loggedAt
-        ) {
-            var entries = entriesByDay[dayKey] ?? []
-            entries.append(waterEntry)
-            entriesByDay[dayKey] = entries.sorted { $0.date > $1.date }
-        }
-
         persist()
-        drinkLogStore.syncToFirebaseIfAvailable(entry)
-
-        if Calendar.current.isDateInToday(entry.loggedAt) {
-            NotificationCenter.default.post(name: .aiscendHydrationLogged, object: nil)
-        }
+        syncAdded(entry)
+        didChangeLogs(on: entry.loggedAt)
     }
 
     func deleteLog(_ entry: DrinkLogEntry) {
         let dayKey = Self.dayKey(for: entry.loggedAt)
-        guard drinkLogsByDay[dayKey] != nil else {
+        guard drinkLogsByDay[dayKey]?.contains(where: { $0.id == entry.id }) == true else {
             return
         }
 
         drinkLogsByDay = drinkLogStore.logsByDeleting(entry, from: drinkLogsByDay)
-
-        if goalEngine.isWaterLog(entry) {
-            removeMatchingWaterEntry(for: entry, on: dayKey)
-        }
-
         persist()
-        drinkLogStore.deleteFromFirebaseIfAvailable(entry)
+        syncDeleted(entry)
+        didChangeLogs(on: entry.loggedAt)
+        offerUndo(for: entry)
     }
 
-    func deleteLog(entry: DrinkLogEntry) {
-        deleteLog(entry)
+    func undoLastDelete() {
+        guard let pendingUndo else { return }
+        undoClearTask?.cancel()
+        self.pendingUndo = nil
+        var restored = pendingUndo.entry
+        restored.healthKitSampleIDs = nil
+        logDrink(restored)
+    }
+
+    func dismissUndo() {
+        undoClearTask?.cancel()
+        pendingUndo = nil
     }
 
     func updateLog(_ entry: DrinkLogEntry, amountMl: Int) {
@@ -678,130 +655,259 @@ final class HydrationTrackingViewModel: ObservableObject {
             return
         }
 
-        let updatedEntry = scaledEntry(entry, amountMl: safeAmount)
+        var updatedEntry = scaledEntry(entry, amountMl: safeAmount)
+        updatedEntry.healthKitSampleIDs = nil
         drinkLogsByDay = drinkLogStore.logsByUpdating(updatedEntry, in: drinkLogsByDay)
-
-        if goalEngine.isWaterLog(entry) {
-            removeMatchingWaterEntry(for: entry, on: dayKey)
-
-            if let waterEntry = engine.makeEntry(
-                amountMl: updatedEntry.amountMl,
-                sourceName: updatedEntry.drinkName,
-                date: updatedEntry.loggedAt
-            ) {
-                var entries = entriesByDay[dayKey] ?? []
-                entries.append(waterEntry)
-                entriesByDay[dayKey] = entries.sorted { $0.date > $1.date }
-            }
-        }
-
         persist()
-        drinkLogStore.syncToFirebaseIfAvailable(updatedEntry)
+        syncDeleted(entry, firestore: false)
+        syncAdded(updatedEntry)
+        didChangeLogs(on: updatedEntry.loggedAt)
     }
 
-    func removeLastEntry(now: Date = .now) {
-        let dayKey = Self.dayKey(for: now)
-        if var logs = drinkLogsByDay[dayKey],
-           let lastWaterLog = logs
-            .sorted(by: { $0.loggedAt > $1.loggedAt })
-            .first(where: goalEngine.isWaterLog) {
-            logs.removeAll { $0.id == lastWaterLog.id }
-            drinkLogsByDay[dayKey] = logs
-            removeMatchingWaterEntry(for: lastWaterLog, on: dayKey)
-            persist()
-            drinkLogStore.deleteFromFirebaseIfAvailable(lastWaterLog)
-            return
-        }
+    // MARK: - Electrolytes
 
-        guard var entries = entriesByDay[dayKey], !entries.isEmpty else {
-            return
-        }
-
-        entries.sort { $0.date > $1.date }
-        entries.removeFirst()
-        entriesByDay[dayKey] = entries
-        persist()
+    func logElectrolytePreset(_ preset: ElectrolytePreset, date: Date = .now) {
+        logDrink(preset.logEntry(loggedAt: date))
     }
 
-    func delete(_ entry: WaterEntry, on date: Date = .now) {
-        let dayKey = Self.dayKey(for: date)
-        guard var entries = entriesByDay[dayKey] else {
-            return
-        }
+    func logElectrolytes(
+        sourceName: String,
+        sodiumMg: Int,
+        potassiumMg: Int,
+        magnesiumMg: Int,
+        note: String? = nil,
+        date: Date = .now
+    ) {
+        let sodium = max(0, sodiumMg)
+        let potassium = max(0, potassiumMg)
+        let magnesium = max(0, magnesiumMg)
+        guard sodium + potassium + magnesium > 0 else { return }
 
-        if let deletedEntry = entries.first(where: { $0.id == entry.id }) {
-            removeMatchingDrinkLog(for: deletedEntry, on: dayKey)
-        }
-
-        entries.removeAll { $0.id == entry.id }
-        entriesByDay[dayKey] = entries
-        persist()
+        logDrink(
+            DrinkLogEntry(
+                drinkId: DrinkLogEntry.electrolyteSupplementPrefix + "manual",
+                drinkName: sourceName,
+                amountMl: 0,
+                loggedAt: date,
+                hydrationCreditMl: 0,
+                sodiumMg: sodium,
+                potassiumMg: potassium,
+                magnesiumMg: magnesium,
+                note: note
+            )
+        )
     }
 
-    func setTarget(_ targetMl: Int, for date: Date = .now) {
-        let dayKey = Self.dayKey(for: date)
-        targetByDay[dayKey] = max(500, targetMl)
-        persist()
+    // MARK: - Goal
+
+    func setTarget(_ targetMl: Int) {
+        updateGoalProfile { $0.manualTargetMl = HydrationGoalProfile.clamp(targetMl) }
+    }
+
+    func clearManualTarget() {
+        updateGoalProfile { $0.manualTargetMl = nil }
     }
 
     func target(for date: Date = .now) -> Int {
-        targetByDay[Self.dayKey(for: date)] ?? engine.config.defaultTargetMl
+        goalProfile.targetMl(forDayKey: Self.dayKey(for: date))
     }
 
-    func combinedInsight(
-        electrolyteSummary: ElectrolyteDailySummary,
-        now: Date = .now
-    ) -> String {
-        let waterSummary = summary(for: now, electrolyteSummary: electrolyteSummary)
-        return engine.combinedDashboardInsight(
-            waterSummary: waterSummary,
-            electrolyteSummary: electrolyteSummary
-        )
+    func isWorkoutDay(_ date: Date = .now) -> Bool {
+        goalProfile.isWorkoutDay(Self.dayKey(for: date))
     }
 
-    func combinedPrompt(
-        intent: HydrationAIIntent,
-        electrolyteSummary: ElectrolyteDailySummary,
-        lastSelectedPreset: ElectrolytePreset?,
-        now: Date = .now
-    ) -> String {
-        let waterSummary = summary(for: now, electrolyteSummary: electrolyteSummary)
-        return engine.buildChatPrompt(
-            intent: intent,
-            waterSummary: waterSummary,
-            electrolyteSummary: electrolyteSummary,
-            lastSelectedPreset: lastSelectedPreset
-        )
+    func setWorkoutDay(_ isWorkout: Bool, on date: Date = .now) {
+        let dayKey = Self.dayKey(for: date)
+        updateGoalProfile { profile in
+            if isWorkout {
+                profile.workoutDayKeys.insert(dayKey)
+            } else {
+                profile.workoutDayKeys.remove(dayKey)
+            }
+            profile.pruneWorkoutDays(now: date)
+        }
     }
 
-    func importLegacyIfNeeded(
-        waterCups: Int,
-        waterGoalCups: Int,
+    func updateGoalProfile(_ mutate: (inout HydrationGoalProfile) -> Void) {
+        var profile = goalProfile
+        mutate(&profile)
+        guard profile != goalProfile else { return }
+        goalProfile = profile
+        drinkLogStore.saveGoalProfile(profile, defaults: defaults)
+        refreshWidgetSnapshot()
+        NotificationCenter.default.post(name: .aiscendHydrationLogged, object: nil)
+    }
+
+    /// Feeds Apple Health readings into the goal: the latest weight replaces the stored one,
+    /// days with a recorded workout become training days (manual markers are kept), and
+    /// today's active energy raises the water and electrolyte targets.
+    func applyHealthData(
+        weightKg: Double?,
+        workoutDayKeys: Set<String>,
+        activeKcalToday: Double? = nil,
         now: Date = .now
     ) {
-        guard !defaults.bool(forKey: namespacedKey(Keys.legacyImport)) else {
+        updateGoalProfile { profile in
+            if let weightKg, weightKg > 0,
+               abs((profile.weightKg ?? 0) - weightKg) >= 0.1 {
+                profile.weightKg = (weightKg * 10).rounded() / 10
+            }
+            profile.workoutDayKeys.formUnion(workoutDayKeys)
+            if let activeKcalToday, activeKcalToday > 0 {
+                var byDay = profile.healthActiveKcalByDay ?? [:]
+                byDay[Self.dayKey(for: now)] = Int(activeKcalToday.rounded())
+                profile.healthActiveKcalByDay = byDay
+            }
+            profile.pruneWorkoutDays(now: now)
+        }
+    }
+
+    /// Seeds height and weight from onboarding. Values the user already set here win.
+    func applyBodyMetrics(heightCm: Double?, weightKg: Double?) {
+        updateGoalProfile { profile in
+            if profile.heightCm == nil, let heightCm, (120...230).contains(heightCm) {
+                profile.heightCm = heightCm.rounded()
+            }
+            if profile.weightKg == nil, let weightKg, (30...250).contains(weightKg) {
+                profile.weightKg = (weightKg * 10).rounded() / 10
+            }
+        }
+    }
+
+    // MARK: - Activity
+
+    func targetBreakdown(for date: Date = .now) -> HydrationTargetBreakdown {
+        goalProfile.targetBreakdown(forDayKey: Self.dayKey(for: date))
+    }
+
+    func exerciseLogs(on date: Date = .now) -> [HydrationExerciseLog] {
+        goalProfile.exerciseLogs(forDayKey: Self.dayKey(for: date))
+    }
+
+    func healthActiveKcal(on date: Date = .now) -> Int? {
+        goalProfile.healthActiveKcal(forDayKey: Self.dayKey(for: date))
+    }
+
+    func logExercise(kind: HydrationExerciseKind, minutes: Int, date: Date = .now) {
+        let safeMinutes = min(max(minutes, 1), 600)
+        let dayKey = Self.dayKey(for: date)
+        updateGoalProfile { profile in
+            var byDay = profile.exerciseLogsByDay ?? [:]
+            byDay[dayKey, default: []].append(HydrationExerciseLog(kind: kind, minutes: safeMinutes, loggedAt: date))
+            profile.exerciseLogsByDay = byDay
+            profile.pruneWorkoutDays(now: date)
+        }
+    }
+
+    func deleteExercise(_ log: HydrationExerciseLog) {
+        let dayKey = Self.dayKey(for: log.loggedAt)
+        updateGoalProfile { profile in
+            var byDay = profile.exerciseLogsByDay ?? [:]
+            byDay[dayKey]?.removeAll { $0.id == log.id }
+            if byDay[dayKey]?.isEmpty == true {
+                byDay[dayKey] = nil
+            }
+            profile.exerciseLogsByDay = byDay
+        }
+    }
+
+    /// Turns Apple Health sync on or off. Enabling asks for permission and back-fills today.
+    @discardableResult
+    func setHealthKitSyncEnabled(_ enabled: Bool) async -> Bool {
+        guard enabled else {
+            updateGoalProfile { $0.healthKitSyncEnabled = false }
+            return true
+        }
+
+        guard HealthKitHydrationSync.shared.isAvailable,
+              await HealthKitHydrationSync.shared.requestAuthorization() else {
+            return false
+        }
+
+        updateGoalProfile { $0.healthKitSyncEnabled = true }
+        for entry in todayDrinkLogs() where entry.healthKitSampleIDs == nil {
+            writeToHealthKit(entry)
+        }
+        return true
+    }
+
+    // MARK: - Widget
+
+    func refreshWidgetSnapshot(now: Date = .now) {
+        guard syncsExternally else { return }
+        let summary = hydrationSummary(for: now)
+        WidgetBridge.shared.updateHydration(
+            totalMl: summary.hydrationCreditMl,
+            targetMl: summary.targetHydrationMl
+        )
+        WidgetBridge.shared.updateElectrolytes(
+            sodiumMg: summary.sodiumMg,
+            potassiumMg: summary.potassiumMg,
+            magnesiumMg: summary.magnesiumMg,
+            defaultPreset: electrolytes.defaultPreset
+        )
+    }
+
+    // MARK: - Private
+
+    private func didChangeLogs(on date: Date) {
+        guard Calendar.current.isDateInToday(date) else { return }
+        refreshWidgetSnapshot()
+        NotificationCenter.default.post(name: .aiscendHydrationLogged, object: nil)
+    }
+
+    private func offerUndo(for entry: DrinkLogEntry) {
+        undoClearTask?.cancel()
+        let undo = PendingUndo(entry: entry, deletedAt: .now)
+        pendingUndo = undo
+        undoClearTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                if self?.pendingUndo == undo {
+                    self?.pendingUndo = nil
+                }
+            }
+        }
+    }
+
+    private func syncAdded(_ entry: DrinkLogEntry) {
+        guard syncsExternally else { return }
+        drinkLogStore.syncToFirebaseIfAvailable(entry)
+        writeToHealthKit(entry)
+    }
+
+    private func syncDeleted(_ entry: DrinkLogEntry, firestore: Bool = true) {
+        guard syncsExternally else { return }
+        if firestore {
+            drinkLogStore.deleteFromFirebaseIfAvailable(entry)
+        }
+        if let sampleIDs = entry.healthKitSampleIDs, !sampleIDs.isEmpty {
+            Task {
+                await HealthKitHydrationSync.shared.delete(sampleIDs: sampleIDs)
+            }
+        }
+    }
+
+    private func writeToHealthKit(_ entry: DrinkLogEntry) {
+        guard goalProfile.healthKitSyncEnabled else { return }
+        Task { [weak self] in
+            let sampleIDs = await HealthKitHydrationSync.shared.save(entry)
+            guard !sampleIDs.isEmpty else { return }
+            self?.attachHealthKitSampleIDs(sampleIDs, to: entry)
+        }
+    }
+
+    private func attachHealthKitSampleIDs(_ sampleIDs: [String], to entry: DrinkLogEntry) {
+        let dayKey = Self.dayKey(for: entry.loggedAt)
+        guard var current = drinkLogsByDay[dayKey]?.first(where: { $0.id == entry.id }) else {
+            // The log was deleted while the save was in flight.
+            Task { await HealthKitHydrationSync.shared.delete(sampleIDs: sampleIDs) }
             return
         }
-
-        defer {
-            defaults.set(true, forKey: namespacedKey(Keys.legacyImport))
-        }
-
-        let safeWaterCups = max(0, waterCups)
-        let safeGoalCups = max(0, waterGoalCups)
-        let todayKey = Self.dayKey(for: now)
-
-        if safeWaterCups > 0, (entriesByDay[todayKey] ?? []).isEmpty {
-            addWater(
-                amountMl: safeWaterCups * 250,
-                sourceName: "Imported water",
-                date: now
-            )
-        }
-
-        if safeGoalCups > 0 {
-            setTarget(safeGoalCups * 250, for: now)
-        }
+        current.healthKitSampleIDs = sampleIDs
+        drinkLogsByDay = drinkLogStore.logsByUpdating(current, in: drinkLogsByDay)
+        persist()
     }
 
     private func scaledEntry(_ entry: DrinkLogEntry, amountMl: Int) -> DrinkLogEntry {
@@ -823,50 +929,60 @@ final class HydrationTrackingViewModel: ObservableObject {
             sugarG: entry.sugarG * scale,
             drinkCategory: entry.drinkCategory,
             createdAt: entry.createdAt ?? entry.loggedAt,
-            updatedAt: .now
+            updatedAt: .now,
+            note: entry.note
         )
     }
 
-    private func removeMatchingWaterEntry(for log: DrinkLogEntry, on dayKey: String) {
-        guard var entries = entriesByDay[dayKey],
-              let index = entries.firstIndex(where: { entry in
-                  entry.amountMl == log.amountMl &&
-                  entry.sourceName == log.drinkName &&
-                  abs(entry.date.timeIntervalSince(log.loggedAt)) < 2
-              }) else {
-            return
-        }
-
-        entries.remove(at: index)
-        entriesByDay[dayKey] = entries
+    private func persist() {
+        drinkLogStore.saveLogsByDay(drinkLogsByDay)
     }
 
-    private func removeMatchingDrinkLog(for entry: WaterEntry, on dayKey: String) {
-        guard var logs = drinkLogsByDay[dayKey],
-              let index = logs.firstIndex(where: { log in
-                  goalEngine.isWaterLog(log) &&
-                  log.amountMl == entry.amountMl &&
-                  log.drinkName == (entry.sourceName ?? "Water") &&
-                  abs(log.loggedAt.timeIntervalSince(entry.date)) < 2
-              }) else {
-            return
-        }
-
-        let deletedLog = logs[index]
-        logs.remove(at: index)
-        drinkLogsByDay[dayKey] = logs
-        drinkLogStore.deleteFromFirebaseIfAvailable(deletedLog)
+    private func restorePersistedState() {
+        drinkLogsByDay = restoredDrinkLogs()
+        goalProfile = drinkLogStore.loadGoalProfile(defaults: defaults) ?? migratedGoalProfile()
+        migrateLegacyWaterEntriesIfNeeded()
+        migrateLegacyElectrolyteEntriesIfNeeded()
     }
 
-    private func migrateLegacyWaterEntriesToDrinkLogsIfNeeded() {
-        guard drinkLogsByDay.values.allSatisfy(\.isEmpty) else {
+    private func restoredDrinkLogs() -> [String: [DrinkLogEntry]] {
+        let fileBackedLogs = drinkLogStore.loadLogsByDay()
+        guard fileBackedLogs.values.allSatisfy(\.isEmpty) else {
+            return fileBackedLogs
+        }
+
+        guard let data = defaults.data(forKey: namespacedKey(Keys.legacyDrinkLogs)),
+              let decoded = try? decoder.decode([String: [DrinkLogEntry]].self, from: data) else {
+            return [:]
+        }
+
+        drinkLogStore.saveLogsByDay(decoded)
+        return decoded
+    }
+
+    /// Carries a user-edited target from the old per-day map over as a manual override.
+    private func migratedGoalProfile() -> HydrationGoalProfile {
+        var profile = HydrationGoalProfile.default
+        if let data = defaults.data(forKey: namespacedKey(Keys.legacyTargets)),
+           let targets = try? decoder.decode([String: Int].self, from: data),
+           let latest = targets.max(by: { $0.key < $1.key })?.value,
+           latest != HydrationGoalProfile.defaultTargetMl,
+           latest != 2_000 {
+            profile.manualTargetMl = HydrationGoalProfile.clamp(latest)
+        }
+        return profile
+    }
+
+    private func migrateLegacyWaterEntriesIfNeeded() {
+        guard drinkLogsByDay.values.allSatisfy(\.isEmpty),
+              let data = defaults.data(forKey: namespacedKey(Keys.legacyEntries)),
+              let entriesByDay = try? decoder.decode([String: [WaterEntry]].self, from: data),
+              !entriesByDay.isEmpty else {
             return
         }
 
-        var migratedLogsByDay: [String: [DrinkLogEntry]] = [:]
-
-        for (dayKey, entries) in entriesByDay {
-            let logs = entries.map { entry in
+        drinkLogsByDay = entriesByDay.mapValues { entries in
+            entries.map { entry in
                 DrinkLogEntry(
                     drinkId: "water",
                     drinkName: entry.sourceName ?? "Water",
@@ -876,75 +992,53 @@ final class HydrationTrackingViewModel: ObservableObject {
                     drinkCategory: .water
                 )
             }
-
-            migratedLogsByDay[dayKey] = logs.sorted { $0.loggedAt > $1.loggedAt }
+            .sorted { $0.loggedAt > $1.loggedAt }
         }
-
-        guard !migratedLogsByDay.isEmpty else {
-            return
-        }
-
-        drinkLogsByDay = migratedLogsByDay
+        defaults.removeObject(forKey: namespacedKey(Keys.legacyEntries))
         persist()
     }
 
-    private func persist() {
-        guard let encodedEntries = try? encoder.encode(entriesByDay),
-              let encodedTargets = try? encoder.encode(targetByDay) else {
+    /// Folds the old standalone electrolyte store into the unified drink log.
+    private func migrateLegacyElectrolyteEntriesIfNeeded() {
+        let migrationKey = namespacedKey(Keys.electrolyteMigration)
+        guard !defaults.bool(forKey: migrationKey) else { return }
+        defaults.set(true, forKey: migrationKey)
+
+        guard let data = defaults.data(forKey: namespacedKey(Keys.legacyElectrolyteEntries)),
+              let entriesByDay = try? decoder.decode([String: [ElectrolyteEntry]].self, from: data) else {
             return
         }
 
-        defaults.set(encodedEntries, forKey: namespacedKey(Keys.entries))
-        defaults.set(encodedTargets, forKey: namespacedKey(Keys.targets))
-        drinkLogStore.saveLogsByDay(drinkLogsByDay)
-    }
-
-    private func restorePersistedState() {
-        if let data = defaults.data(forKey: namespacedKey(Keys.entries)),
-           let decoded = try? decoder.decode([String: [WaterEntry]].self, from: data) {
-            entriesByDay = decoded
-        } else {
-            entriesByDay = [:]
+        var merged = drinkLogsByDay
+        for entry in entriesByDay.values.flatMap({ $0 }) {
+            let log = DrinkLogEntry(
+                id: entry.id.uuidString,
+                drinkId: DrinkLogEntry.electrolyteSupplementPrefix + (entry.isManualEntry ? "manual" : "legacy"),
+                drinkName: entry.sourceName,
+                amountMl: 0,
+                loggedAt: entry.date,
+                hydrationCreditMl: 0,
+                sodiumMg: entry.sodiumMg,
+                potassiumMg: entry.potassiumMg,
+                magnesiumMg: entry.magnesiumMg,
+                note: entry.note.isEmpty ? nil : entry.note
+            )
+            merged = drinkLogStore.logsByAdding(log, to: merged)
+            if syncsExternally {
+                drinkLogStore.syncToFirebaseIfAvailable(log)
+            }
         }
-
-        drinkLogsByDay = restoredDrinkLogs()
-
-        if let data = defaults.data(forKey: namespacedKey(Keys.targets)),
-           let decoded = try? decoder.decode([String: Int].self, from: data) {
-            targetByDay = decoded
-        } else {
-            targetByDay = [:]
-        }
-
-        migrateLegacyWaterEntriesToDrinkLogsIfNeeded()
-    }
-
-    private func restoredDrinkLogs() -> [String: [DrinkLogEntry]] {
-        let fileBackedLogs = drinkLogStore.loadLogsByDay()
-        guard fileBackedLogs.values.allSatisfy(\.isEmpty) else {
-            return fileBackedLogs
-        }
-
-        guard let data = defaults.data(forKey: namespacedKey(Keys.drinkLogs)),
-              let decoded = try? decoder.decode([String: [DrinkLogEntry]].self, from: data) else {
-            return [:]
-        }
-
-        drinkLogStore.saveLogsByDay(decoded)
-        return decoded
+        drinkLogsByDay = merged
+        defaults.removeObject(forKey: namespacedKey(Keys.legacyElectrolyteEntries))
+        persist()
     }
 
     private func namespacedKey(_ key: String) -> String {
         "\(key).\(storageNamespace)"
     }
 
-    private static func namespace(for userID: String?) -> String {
-        let trimmed = userID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? "guest" : trimmed
-    }
-
     private static func dayKey(for date: Date) -> String {
-        HydrationGoalEngine.dayKey(for: date)
+        HydrationDayKey.value(for: date)
     }
 }
 

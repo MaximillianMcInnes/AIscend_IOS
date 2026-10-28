@@ -5,7 +5,7 @@
 
 import SwiftUI
 
-enum EntryOnboardingGender: String, CaseIterable, Identifiable {
+enum EntryOnboardingGender: String, CaseIterable, Codable, Identifiable {
     case male = "Male"
     case female = "Female"
     case other = "Other"
@@ -13,7 +13,7 @@ enum EntryOnboardingGender: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-struct EntryOnboardingDraft: Equatable {
+struct EntryOnboardingDraft: Codable, Equatable {
     var gender: EntryOnboardingGender?
     var name = ""
     var referralCode = ""
@@ -24,14 +24,44 @@ struct EntryOnboardingDraft: Equatable {
     var usesMetricMeasurements = false
     var heightCentimeters = 170
     var weightKilograms = 68
+    var outcomeGoals: Set<EntryOutcomeGoal> = []
     var goals: [AnalysisGoal] = []
     var celebrityPreferences: Set<EntryCelebrityPreference> = []
     var skippedCelebrityPreferences = false
     var dailyDedicationMinutes: Double = 15
     var lifestyle = RoutineLifestyleProfile()
     var notificationChoice: EntryNotificationChoice?
-    var rating: Int = 0
-    var hasShownRatingPrompt = false
+    var behavioralContext = BehavioralContextPlan()
+    var compoundUses: Set<EntryCompoundUse> = []
+    var symmetryResult: SymmetryAnalysisResult?
+}
+
+extension EntryOnboardingDraft {
+    /// Starts the height and weight rulers near a typical value for the chosen
+    /// profile, in the units the person's region uses, so most people only nudge
+    /// them. Leaves anything the person has already changed alone.
+    mutating func applyTypicalBodyMetricsIfUntouched(usesMetric: Bool) {
+        let factory = EntryOnboardingDraft()
+        guard heightFeet == factory.heightFeet,
+              heightInches == factory.heightInches,
+              weightPounds == factory.weightPounds,
+              heightCentimeters == factory.heightCentimeters,
+              weightKilograms == factory.weightKilograms,
+              usesMetricMeasurements == factory.usesMetricMeasurements
+        else { return }
+
+        usesMetricMeasurements = usesMetric
+        switch gender {
+        case .male:
+            (heightFeet, heightInches, weightPounds) = (5, 10, 170)
+            (heightCentimeters, weightKilograms) = (178, 77)
+        case .female:
+            (heightFeet, heightInches, weightPounds) = (5, 4, 140)
+            (heightCentimeters, weightKilograms) = (163, 63)
+        case .other, nil:
+            break
+        }
+    }
 }
 
 enum EntryOnboardingNameValidator {
@@ -75,25 +105,58 @@ enum EntryOnboardingNameValidator {
 }
 
 enum EntryOnboardingPage: Int, CaseIterable, Identifiable {
+    case growthIntro = 100
+    case starterAction = 101
+    case starterProgress = 102
+    case outcomeGoals
+    case outcomePlan
     case gender
     case name
     case age
     case heightWeight
+    case skinLabsTour
+    case protocolTrackerTour
+    case ratingsTour
     case goals
     case celebrities
     case dedication
+    case routineOpportunity
+    case routineContextAnchor
+    case routineFallback
     case notifications
     case analysisAdvantage
     case results
     case confidence
     case blindspots
     case habits
-    case rating
-    case referral
-    case faceScan
-    case bestVersionScan
-    case lifestyle
+    case compoundUse
+    case routineWakeTime
+    case routineBedTime
+    case routineWorkStart
+    case routineWorkEnd
+    case routineActiveDays
+    case routineDayActivity
+    case routineWorkout
+    case routineMeals
     case routineBuild
+    case faceScan
+    case referral
+    case valueReveal
+    case symmetry = 1000
+    case yourScore = 1002
+    case yourPotential = 1003
+    case potentialProjection = 1004
+    case journeyStartsNow = 1005
+    case appReview = 1001
+    case firstSteps = 1006
+    case haloEffect = 1007
+    case everythingNeeded = 1008
+    case meetCendi = 1009
+    // Streamlined merges: one page each for gender/name/age, both goal pickers,
+    // and the four routine times.
+    case aboutYou = 1010
+    case focusGoals = 1011
+    case yourDay = 1012
 
     var id: Int { rawValue }
 
@@ -103,18 +166,252 @@ enum EntryOnboardingPage: Int, CaseIterable, Identifiable {
 }
 
 struct EntryOnboardingFlowView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: AppModel
     let session: AuthSessionStore
+    private let progressDefaults: UserDefaults
 
     @State private var pageIndex = 0
     @State private var pageDirection: EntryOnboardingPageDirection = .forward
+    @State private var isPageTransitioning = false
     @State private var draft = EntryOnboardingDraft()
-    @State private var showsRatingPrompt = false
     @State private var chromeAppeared = false
     @State private var routineBuildIsComplete = false
     @State private var faceScanCapture: EntryFaceScanCapture?
+    @State private var faceScanCanNavigateBackInternally = false
+    @State private var faceScanBackRequest = 0
+    @State private var showsTuningResults = false
+    @State private var showsAccountHandoff = false
+    /// Set when the scan photo is accepted; the tuning screen then finishes its run.
+    @State private var tuningFinished = false
+    @State private var starterAction: GrowthAction?
+    @State private var starterActionCompleted = false
+    @State private var analysisAdvantageReady = false
+    @State private var milestoneTransition: EntryOnboardingMilestone?
+    @State private var milestoneTask: Task<Void, Never>?
+    /// Moment pages lock Next until their typed copy and reveals have finished.
+    @State private var momentAnimationFinished = false
+    /// Bumped to make the current moment page finish its typing and reveals at once.
+    @State private var momentSkipRequest = 0
+    /// Answer chip flying from a tapped row into the plan card.
+    @State private var planFlight: EntryOnboardingPlanFlight?
+    @State private var nextPlanSlotFrame: CGRect = .zero
+    /// Chips that arrived by flight before their page was passed.
+    @State private var landedPlanChipIDs: Set<String> = []
 
-    private let pages = EntryOnboardingPage.allCases
+    /// Which journey this view runs, fixed for the life of the view.
+    private let variant: EntryOnboardingVariant
+
+    /// The full personalization journey ends with one concise value reveal.
+    /// Legacy first-action pages remain decodable for saved progress, but are
+    /// intentionally no longer part of the active signed-out experience.
+    static let classicPages: [EntryOnboardingPage] = [
+        // Cendi says hi before the first question.
+        .meetCendi,
+        .gender,
+        .name,
+        .age,
+        .heightWeight,
+        .outcomeGoals,
+        .outcomePlan,
+        .goals,
+        .celebrities,
+        .haloEffect,
+        .dedication,
+        // Celebrate the start right before the first photo upload.
+        .firstSteps,
+        .symmetry,
+        .yourScore,
+        .yourPotential,
+        .potentialProjection,
+        .starterAction,
+        .starterProgress,
+        .notifications,
+        .analysisAdvantage,
+        .compoundUse,
+        .routineWakeTime,
+        .routineBedTime,
+        .routineWorkStart,
+        .routineWorkEnd,
+        .everythingNeeded,
+        .routineBuild,
+        .referral,
+        .valueReveal,
+        // Final step: the face photo for the Best Self preview. It is pre-filled
+        // with the symmetry baseline photo so the user never picks it twice.
+        .faceScan
+    ]
+
+    /// Same questions and order as `classicPages`, with the short question pages
+    /// merged: About you, Goals and Your day each replace several screens.
+    static let streamlinedPages: [EntryOnboardingPage] = [
+        // Chapter 1: About you
+        .meetCendi,
+        .aboutYou,
+        .heightWeight,
+        // Chapter 2: Your goals
+        .focusGoals,
+        .outcomePlan,
+        .celebrities,
+        .haloEffect,
+        .dedication,
+        // Chapter 3: Your face
+        .firstSteps,
+        .symmetry,
+        .yourScore,
+        .yourPotential,
+        .potentialProjection,
+        // Chapter 4: Your plan
+        .starterAction,
+        .starterProgress,
+        .notifications,
+        .analysisAdvantage,
+        .compoundUse,
+        .yourDay,
+        .everythingNeeded,
+        .routineBuild,
+        .referral,
+        .valueReveal,
+        .faceScan
+    ]
+
+    static func pages(for variant: EntryOnboardingVariant) -> [EntryOnboardingPage] {
+        switch variant {
+        case .classic: classicPages
+        case .streamlined: streamlinedPages
+        }
+    }
+
+    @MainActor
+    static var activePages: [EntryOnboardingPage] {
+        pages(for: .current)
+    }
+
+    private var pages: [EntryOnboardingPage] {
+        Self.pages(for: variant)
+    }
+
+    private var isStreamlined: Bool {
+        variant == .streamlined
+    }
+
+    init(
+        model: AppModel,
+        session: AuthSessionStore,
+        progressDefaults: UserDefaults = .standard
+    ) {
+        self.model = model
+        self.session = session
+        self.progressDefaults = progressDefaults
+        let variant = EntryOnboardingVariant.current
+        self.variant = variant
+        let pages = Self.pages(for: variant)
+
+        if ProcessInfo.processInfo.arguments.contains("--uitest-entry-symmetry-result") {
+            var previewDraft = EntryOnboardingDraft()
+            previewDraft.symmetryResult = SymmetryAnalysisResult(
+                score: 84.5,
+                best_point: SymmetryAnalysisPoint(name: "Eye symmetry", score: 91),
+                weakest_point: SymmetryAnalysisPoint(name: "Jaw symmetry", score: 72)
+            )
+            _draft = State(initialValue: previewDraft)
+            _pageIndex = State(initialValue: pages.firstIndex(of: .symmetry) ?? 0)
+            return
+        }
+
+        if ProcessInfo.processInfo.arguments.contains("--uitest-entry-value-reveal") {
+            var previewDraft = EntryOnboardingDraft()
+            previewDraft.name = "Alex"
+            previewDraft.outcomeGoals = [.confidence, .appearance]
+            previewDraft.goals = [.skin, .jawline]
+            previewDraft.dailyDedicationMinutes = 15
+            _draft = State(initialValue: previewDraft)
+            _pageIndex = State(initialValue: pages.firstIndex(of: .valueReveal) ?? pages.count - 1)
+            return
+        }
+
+        if let pageArgument = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--uitest-entry-page=") }),
+           let pageIndex = pages.firstIndex(where: { "--uitest-entry-page=\($0)" == pageArgument }) {
+            var previewDraft = EntryOnboardingDraft()
+            previewDraft.name = "Alex"
+            previewDraft.outcomeGoals = [.confidence, .appearance]
+            previewDraft.goals = [.skin, .jawline]
+            previewDraft.lifestyle.wakeUpHour = 7
+            previewDraft.lifestyle.wakeUpMinute = 0
+            previewDraft.lifestyle.bedTimeHour = 23
+            previewDraft.lifestyle.bedTimeMinute = 0
+            _draft = State(initialValue: previewDraft)
+            _pageIndex = State(initialValue: pageIndex)
+            return
+        }
+
+        guard let snapshot = EntryOnboardingProgressStore.load(defaults: progressDefaults) else {
+            return
+        }
+
+        // Face capture now follows account creation. The former six-page
+        // first-action ending has also become a single value reveal, so saved
+        // journeys from either retired path resume without restarting.
+        let restoredPage = Self.resumePage(for: snapshot.page, in: variant)
+        let restoredIndex = restoredPage
+            .flatMap { pages.firstIndex(of: $0) } ?? 0
+        _pageIndex = State(initialValue: restoredIndex)
+        _draft = State(initialValue: snapshot.restoringDraft())
+        _starterAction = State(initialValue: snapshot.starterAction)
+        _starterActionCompleted = State(initialValue: snapshot.starterActionCompleted)
+        _routineBuildIsComplete = State(initialValue: snapshot.routineBuildIsComplete)
+    }
+
+    /// Maps a saved page onto the journey being run: retired pages move to their
+    /// replacement, and pages that only exist in the other variant move to the
+    /// page that asks the same question here.
+    static func resumePage(
+        for savedPage: EntryOnboardingPage?,
+        in variant: EntryOnboardingVariant = .classic
+    ) -> EntryOnboardingPage? {
+        let page = retiredPageReplacement(for: savedPage)
+        switch (variant, page) {
+        case (.streamlined, .gender), (.streamlined, .name), (.streamlined, .age):
+            return .aboutYou
+        case (.streamlined, .outcomeGoals), (.streamlined, .goals):
+            return .focusGoals
+        case (.streamlined, .routineWakeTime), (.streamlined, .routineBedTime),
+             (.streamlined, .routineWorkStart), (.streamlined, .routineWorkEnd):
+            return .yourDay
+        case (.classic, .aboutYou):
+            return .gender
+        case (.classic, .focusGoals):
+            return .outcomeGoals
+        case (.classic, .yourDay):
+            return .routineWakeTime
+        default:
+            return page
+        }
+    }
+
+    private static func retiredPageReplacement(for savedPage: EntryOnboardingPage?) -> EntryOnboardingPage? {
+        switch savedPage {
+        case .skinLabsTour, .protocolTrackerTour, .ratingsTour:
+            .symmetry
+        case .habits, .confidence, .blindspots:
+            .compoundUse
+        case .journeyStartsNow:
+            .starterAction
+        case .routineActiveDays, .routineDayActivity, .routineWorkout, .routineMeals:
+            .routineBuild
+        case .growthIntro, .routineOpportunity, .routineContextAnchor,
+             .routineFallback:
+            .valueReveal
+        case .appReview:
+            .notifications
+        default:
+            savedPage
+        }
+    }
+
+    private var flowProgress: Double {
+        Double(pageIndex + 1) / Double(max(pages.count, 1))
+    }
 
     private var currentPage: EntryOnboardingPage {
         pages[min(pageIndex, pages.count - 1)]
@@ -126,20 +423,60 @@ struct EntryOnboardingFlowView: View {
 
     private func canAdvance(from page: EntryOnboardingPage) -> Bool {
         switch page {
+        case .growthIntro:
+            true
+        case .starterAction:
+            starterActionCompleted
+        case .starterProgress:
+            starterActionCompleted
+        case .outcomeGoals:
+            !draft.outcomeGoals.isEmpty
+        case .outcomePlan:
+            !draft.outcomeGoals.isEmpty
         case .gender:
             draft.gender != nil
         case .name:
             EntryOnboardingNameValidator.isValid(draft.name)
+        case .aboutYou:
+            draft.gender != nil && EntryOnboardingNameValidator.isValid(draft.name)
+        case .focusGoals:
+            !draft.outcomeGoals.isEmpty && !draft.goals.isEmpty
+        case .yourDay:
+            EntryRoutineTimeQuestion.allCases.allSatisfy { question in
+                draft.lifestyle[keyPath: question.hourKeyPath] != nil
+                    && draft.lifestyle[keyPath: question.minuteKeyPath] != nil
+            }
         case .goals:
             !draft.goals.isEmpty
         case .celebrities:
             true
         case .notifications:
             true
-        case .lifestyle:
-            draft.lifestyle.hasRequiredSchedule
+        case .analysisAdvantage:
+            analysisAdvantageReady
+        case .routineOpportunity:
+            draft.behavioralContext.opportunity != nil
+                && (draft.behavioralContext.opportunity != .custom || !draft.behavioralContext.customOpportunity.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        case .routineContextAnchor:
+            draft.behavioralContext.anchor != nil
+                && (draft.behavioralContext.anchor != .custom || !draft.behavioralContext.customAnchor.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        case .routineFallback:
+            draft.behavioralContext.fallback != nil
+                && (draft.behavioralContext.fallback != .custom || !draft.behavioralContext.customFallback.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        case .routineWakeTime:
+            draft.lifestyle.wakeUpHour != nil && draft.lifestyle.wakeUpMinute != nil
+        case .routineBedTime:
+            draft.lifestyle.bedTimeHour != nil && draft.lifestyle.bedTimeMinute != nil
+        case .routineWorkStart:
+            draft.lifestyle.workSchoolStartHour != nil && draft.lifestyle.workSchoolStartMinute != nil
+        case .routineWorkEnd:
+            draft.lifestyle.workSchoolEndHour != nil && draft.lifestyle.workSchoolEndMinute != nil
+        case .routineActiveDays:
+            !draft.lifestyle.activeDays.isEmpty
         case .routineBuild:
             routineBuildIsComplete
+        case .firstSteps, .haloEffect, .everythingNeeded:
+            momentAnimationFinished
         default:
             true
         }
@@ -147,15 +484,21 @@ struct EntryOnboardingFlowView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let topInset: CGFloat = 18
-            let pageTopInset = topInset + 46
+            let topInset: CGFloat = 10
+            // Clear the progress row and the plan card so scrolled titles never slide under them.
+            let pageTopInset = topInset + topChromeHeight + 16
             let footerBottomInset = max(geometry.safeAreaInsets.bottom + 10, 18)
             let pageBottomInset = showsFooter
-                ? footerBottomInset + 112
+                ? footerBottomInset + 132
                 : max(geometry.safeAreaInsets.bottom + 18, 24)
 
             ZStack(alignment: .top) {
                 EntryOnboardingBackdrop()
+
+                if currentPage.showsMomentGlow {
+                    EntryMomentAmbientGlow()
+                        .transition(.opacity)
+                }
 
                 ZStack {
                     pageView(for: currentPage)
@@ -164,15 +507,30 @@ struct EntryOnboardingFlowView: View {
                         .padding(.bottom, pageBottomInset)
                         .transition(pageTransition)
                 }
-                .animation(.smooth(duration: 0.32), value: pageIndex)
+                // Any tap on a moment page shows the rest of it at once.
+                .simultaneousGesture(
+                    TapGesture().onEnded { skipMomentAnimation() },
+                    including: canSkipMoment ? .all : .subviews
+                )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                // Scrolled content fades out under the progress row instead of being
+                // sliced off by a hard edge.
+                .mask {
+                    VStack(spacing: 0) {
+                        Color.clear.frame(height: max(pageTopInset - 18, 0))
+                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 22)
+                        Color.black
+                    }
+                    .ignoresSafeArea(edges: .bottom)
+                }
 
                 topBar
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, 20)
                     .padding(.top, topInset)
                     .opacity(chromeAppeared ? 1 : 0)
                     .offset(y: chromeAppeared ? 0 : -14)
-                    .animation(.spring(response: 0.52, dampingFraction: 0.86), value: chromeAppeared)
+                    .animation(reduceMotion ? nil : .spring(response: 0.52, dampingFraction: 0.86), value: chromeAppeared)
 
                 if showsFooter {
                     footer
@@ -181,122 +539,467 @@ struct EntryOnboardingFlowView: View {
                         .frame(maxHeight: .infinity, alignment: .bottom)
                         .opacity(chromeAppeared ? 1 : 0)
                         .offset(y: chromeAppeared ? 0 : 18)
-                        .animation(.spring(response: 0.56, dampingFraction: 0.88).delay(0.08), value: chromeAppeared)
+                        .animation(reduceMotion ? nil : .spring(response: 0.56, dampingFraction: 0.88).delay(0.08), value: chromeAppeared)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                         .ignoresSafeArea(edges: .bottom)
                 }
 
-                if showsRatingPrompt {
-                    EntryRatingPrompt(
-                        rating: $draft.rating,
-                        onDismiss: {
-                            withAnimation(.smooth(duration: 0.22)) {
-                                showsRatingPrompt = false
+                if showsTuningResults {
+                    EntryTuningResultsOnboardingView(isFinished: tuningFinished) {
+                        guard currentPage == .faceScan, showsTuningResults else { return }
+                        // Pause on "your plan is tuned" so sign-in reads as the next step, not a wall.
+                        withAnimation(.smooth(duration: 0.28)) {
+                            showsAccountHandoff = true
+                            showsTuningResults = false
+                        }
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 1.02)))
+                        .zIndex(20)
+                }
+
+                if showsAccountHandoff {
+                    EntryAccountHandoffView(
+                        onContinue: {
+                            moveForward()
+                        },
+                        onRetakePhoto: {
+                            withAnimation(.smooth(duration: 0.24)) {
+                                showsAccountHandoff = false
                             }
                         }
                     )
-                    .transition(.scale(scale: 0.92).combined(with: .opacity))
-                    .zIndex(10)
+                    .transition(.opacity.combined(with: .scale(scale: 1.02)))
+                    .zIndex(25)
+                }
+
+                if let milestoneTransition {
+                    EntryOnboardingMilestoneTransition(milestone: milestoneTransition)
+                        .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 1.025)))
+                        .zIndex(30)
+                }
+
+                if let planFlight {
+                    EntryOnboardingFlyingChip(flight: planFlight)
+                        .zIndex(40)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .coordinateSpace(.named(EntryOnboardingPlanFlight.coordinateSpace))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(edges: .bottom)
         .preferredColorScheme(.dark)
         .onAppear {
-            withAnimation(.spring(response: 0.52, dampingFraction: 0.86)) {
+            if reduceMotion {
                 chromeAppeared = true
+            } else {
+                withAnimation(.spring(response: 0.52, dampingFraction: 0.86)) {
+                    chromeAppeared = true
+                }
             }
+            AnalyticsManager.trackOnboardingStarted()
+            logOnboardingStep(.onboardingStepViewed, page: currentPage)
+        }
+        .aiscendScreen("onboarding")
+        .onDisappear {
+            milestoneTask?.cancel()
+            milestoneTask = nil
+            milestoneTransition = nil
+            isPageTransitioning = false
+        }
+        .onChange(of: pageIndex) { _, _ in
+            momentAnimationFinished = false
+            saveProgress()
+            logOnboardingStep(.onboardingStepViewed, page: currentPage)
+        }
+        .onChange(of: draft) { _, _ in
+            saveProgress()
+        }
+        .onChange(of: starterAction) { _, _ in
+            saveProgress()
+        }
+        .onChange(of: starterActionCompleted) { _, _ in
+            saveProgress()
+        }
+        .onChange(of: routineBuildIsComplete) { _, _ in
+            saveProgress()
         }
     }
 
     private var pageTransition: AnyTransition {
-        let insertionEdge: Edge = pageDirection == .forward ? .trailing : .leading
-        let removalEdge: Edge = pageDirection == .forward ? .leading : .trailing
-
-        return .asymmetric(
-            insertion: .move(edge: insertionEdge).combined(with: .opacity),
-            removal: .move(edge: removalEdge).combined(with: .opacity)
-        )
+        guard !reduceMotion else { return .opacity }
+        return .entryOnboardingBlurRise(forward: pageDirection == .forward)
     }
 
     private var showsFooter: Bool {
-        currentPage != .gender && currentPage != .faceScan && currentPage != .bestVersionScan
+        currentPage != .gender
+            && currentPage != .faceScan
+            && currentPage != .symmetry
+            && currentPage != .starterProgress
+    }
+
+    /// Progress row (30), plus gap (10) and plan card (82) when the card shows.
+    private var topChromeHeight: CGFloat {
+        showsPlanCard ? 122 : 30
     }
 
     private var topBar: some View {
-        HStack(spacing: 20) {
-            Button {
-                EntryOnboardingHaptics.tap()
-                moveBack()
-            } label: {
-                Image(systemName: "arrow.left")
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 54, height: 54)
-                    .background(Circle().fill(Color.white.opacity(0.08)))
-                    .overlay(Circle().stroke(Color.white.opacity(0.08), lineWidth: 1))
-            }
-            .buttonStyle(EntryOnboardingTactileButtonStyle())
-            .accessibilityLabel(pageIndex == 0 ? "Back to intro" : "Previous page")
+        VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                Button {
+                    EntryOnboardingHaptics.tap()
+                    if currentPage == .faceScan, faceScanCanNavigateBackInternally {
+                        faceScanBackRequest += 1
+                    } else {
+                        moveBack()
+                    }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(EntryOnboardingTactileButtonStyle())
+                .accessibilityLabel(backButtonAccessibilityLabel)
 
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule(style: .continuous)
-                        .fill(Color.white.opacity(0.18))
+                EntryOnboardingSegmentedProgress(segments: stageProgress, label: chapterLabel)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Onboarding step \(pageIndex + 1) of \(max(pages.count, 1))")
+                    .accessibilityIdentifier("entry-onboarding-progress")
 
-                    Capsule(style: .continuous)
-                        .fill(EntryOnboardingStyle.primaryGradient)
-                        .frame(width: geometry.size.width * currentPage.progress)
-                        .shadow(
-                            color: EntryOnboardingStyle.purpleSoft.opacity(0.30 + 0.45 * currentPage.progress),
-                            radius: 8 + 18 * currentPage.progress,
-                            x: 0,
-                            y: 0
-                        )
-                        .animation(.smooth(duration: 0.28), value: currentPage.progress)
+                if currentPage == .faceScan {
+                    Button(action: skipFaceScan) {
+                        Text("Will do later")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.8))
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.12)))
+                    }
+                    .buttonStyle(EntryOnboardingTactileButtonStyle())
+                    .accessibilityHint("Skips the optional Best Self photo and finishes onboarding")
+                    .accessibilityIdentifier("entry-face-scan-skip")
                 }
             }
-            .frame(height: 7)
+            .frame(height: 30)
 
-            EntryOnboardingStagePill(
-                step: pageIndex + 1,
-                total: pages.count
-            )
+            if showsPlanCard, let section = currentSection {
+                EntryOnboardingPlanHeader(
+                    eyebrow: section.eyebrow,
+                    chips: visiblePlanChips,
+                    placeholderCount: planPlaceholderCount,
+                    onNextSlotFrame: { nextPlanSlotFrame = $0 }
+                )
+                .id(section.id)
+                .transition(.opacity.combined(with: .offset(y: -8)))
+            }
         }
-        .frame(height: 54)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: currentSection?.id)
+    }
+
+    /// Journey stages shown as progress segments, each starting at its marker page.
+    private static let classicStageMarkers: [EntryOnboardingPage] = [
+        .gender, .outcomeGoals, .firstSteps, .starterAction, .everythingNeeded
+    ]
+
+    /// The streamlined journey's four named chapters.
+    private static let streamlinedStageMarkers: [EntryOnboardingPage] = [
+        .meetCendi, .focusGoals, .firstSteps, .starterAction
+    ]
+
+    private var stageMarkers: [EntryOnboardingPage] {
+        isStreamlined ? Self.streamlinedStageMarkers : Self.classicStageMarkers
+    }
+
+    private var stageProgress: [Double] {
+        let starts = stageMarkers.compactMap { pages.firstIndex(of: $0) }.sorted()
+        return starts.enumerated().map { offset, start in
+            let end = offset + 1 < starts.count ? starts[offset + 1] : pages.count
+            guard pageIndex >= start else { return 0 }
+            guard pageIndex < end else { return 1 }
+            return Double(pageIndex - start + 1) / Double(max(end - start, 1))
+        }
+    }
+
+    /// The plan card only holds the answers from the stage the user is in, so it
+    /// resets at each new stage instead of piling every answer into one row.
+    private struct PlanSection {
+        let id: Int
+        let eyebrow: String
+        let range: Range<Int>
+        /// Pages in this stage that add a chip, in order.
+        let chipPages: [EntryOnboardingPage]
+    }
+
+    private static let classicSectionEyebrows = ["ABOUT YOU", "YOUR GOALS", "YOUR SCAN", "YOUR ROUTINE", "YOUR PLAN"]
+    private static let streamlinedSectionEyebrows = ["ABOUT YOU", "YOUR GOALS", "YOUR FACE", "YOUR PLAN"]
+
+    private var sectionEyebrows: [String] {
+        isStreamlined ? Self.streamlinedSectionEyebrows : Self.classicSectionEyebrows
+    }
+
+    private static let chipPages: [EntryOnboardingPage] = [
+        .gender, .name, .age, .aboutYou, .heightWeight, .outcomeGoals, .goals, .focusGoals, .celebrities,
+        .dedication, .symmetry, .notifications, .routineWakeTime, .routineBedTime, .routineWorkEnd, .yourDay
+    ]
+
+    /// "YOUR GOALS · 2 OF 4" under the bar, so the journey reads as four short chapters.
+    private var chapterLabel: String? {
+        guard isStreamlined, let currentSection else { return nil }
+        return "\(currentSection.eyebrow) · \(currentSection.id + 1) OF \(sectionEyebrows.count)"
+    }
+
+    private var currentSection: PlanSection? {
+        let starts = stageMarkers.compactMap { pages.firstIndex(of: $0) }.sorted()
+        guard let offset = starts.lastIndex(where: { $0 <= pageIndex }) else { return nil }
+        let start = starts[offset]
+        let end = offset + 1 < starts.count ? starts[offset + 1] : pages.count
+        return PlanSection(
+            id: offset,
+            eyebrow: sectionEyebrows[min(offset, sectionEyebrows.count - 1)],
+            range: start..<end,
+            chipPages: Array(pages[start..<end]).filter(Self.chipPages.contains)
+        )
+    }
+
+    /// Only the opening "About you" questions keep the card, where answers fly into
+    /// it. Info pages and every later stage get the full screen instead.
+    private var showsPlanCard: Bool {
+        guard let currentSection, currentSection.id == 0 else { return false }
+        return Self.chipPages.contains(currentPage)
+    }
+
+    /// One dashed slot while the stage still has questions that add a chip.
+    private var planPlaceholderCount: Int {
+        guard let currentSection else { return 0 }
+        let remaining = currentSection.chipPages.filter { page in
+            guard let index = pages.firstIndex(of: page) else { return false }
+            return index >= pageIndex
+        }
+        return remaining.isEmpty ? 0 : 1
+    }
+
+    /// The chip that is mid-flight stays out of the card until it lands.
+    private var visiblePlanChips: [EntryOnboardingPlanChip] {
+        guard let planFlight, !planFlight.landed else { return planChips }
+        return planChips.filter { $0.id != planFlight.chip.id }
+    }
+
+    /// Answers from the current stage, oldest first. A chip appears once its page
+    /// is passed, or immediately on selection for pages without a default value.
+    private var planChips: [EntryOnboardingPlanChip] {
+        let section = currentSection?.range ?? 0..<0
+        func reached(_ page: EntryOnboardingPage, live: Bool = false) -> Bool {
+            // A question asked on a merged page counts once that page is reached.
+            let host = Self.resumePage(for: page, in: variant) ?? page
+            guard let index = pages.firstIndex(of: host), section.contains(index) else { return false }
+            return index < pageIndex || (live && index == pageIndex)
+        }
+
+        var chips: [EntryOnboardingPlanChip] = []
+        let name = EntryOnboardingNameValidator.normalized(draft.name)
+
+        let genderIsLive = isStreamlined || landedPlanChipIDs.contains("gender")
+        if let gender = draft.gender, reached(.gender) || (reached(.gender, live: true) && genderIsLive) {
+            chips.append(.init(id: "gender", symbol: Self.symbol(for: gender), text: gender.rawValue))
+        }
+        if reached(.name, live: true), EntryOnboardingNameValidator.isValid(name) {
+            chips.append(.init(id: "name", symbol: "person.fill", text: name))
+        }
+        if reached(.age) {
+            chips.append(.init(id: "age", symbol: "calendar", text: "\(Int(draft.age.rounded())) yrs"))
+        }
+        if reached(.heightWeight) {
+            let text = draft.usesMetricMeasurements
+                ? "\(draft.heightCentimeters) cm · \(draft.weightKilograms) kg"
+                : "\(draft.heightFeet)'\(draft.heightInches)\" · \(draft.weightPounds) lb"
+            chips.append(.init(id: "body", symbol: "ruler.fill", text: text))
+        }
+        if reached(.outcomeGoals, live: true), let primary = draft.outcomeGoals.primary {
+            chips.append(.init(
+                id: "outcome",
+                symbol: "scope",
+                text: primary.shortTitle + Self.moreSuffix(draft.outcomeGoals.count)
+            ))
+        }
+        if reached(.goals, live: true), let first = draft.goals.first {
+            chips.append(.init(
+                id: "focus",
+                symbol: "sparkles",
+                text: first.shortTitle + Self.moreSuffix(draft.goals.count)
+            ))
+        }
+        if reached(.celebrities, live: true),
+           let look = EntryCelebrityPreference.allCases.first(where: draft.celebrityPreferences.contains) {
+            chips.append(.init(
+                id: "look",
+                symbol: "star.fill",
+                text: look.title + Self.moreSuffix(draft.celebrityPreferences.count)
+            ))
+        }
+        if reached(.dedication) {
+            chips.append(.init(id: "dedication", symbol: "timer", text: "\(Int(draft.dailyDedicationMinutes.rounded())) min/day"))
+        }
+        if reached(.symmetry, live: true), let result = draft.symmetryResult {
+            chips.append(.init(id: "score", symbol: "faceid", text: "Score \(Int(result.score.rounded()))"))
+        }
+        if reached(.notifications, live: true), draft.notificationChoice == .allowed {
+            chips.append(.init(id: "reminders", symbol: "bell.fill", text: "Reminders on"))
+        }
+        if reached(.routineWakeTime), draft.lifestyle.wakeUpHour != nil {
+            chips.append(.init(id: "wake", symbol: "sunrise.fill", text: draft.lifestyle.wakeLabel))
+        }
+        if reached(.routineBedTime), draft.lifestyle.bedTimeHour != nil {
+            chips.append(.init(id: "bed", symbol: "moon.fill", text: draft.lifestyle.bedLabel))
+        }
+        if reached(.routineWorkEnd), draft.lifestyle.workSchoolStartHour != nil, draft.lifestyle.workSchoolEndHour != nil {
+            chips.append(.init(
+                id: "work",
+                symbol: "briefcase.fill",
+                text: "\(draft.lifestyle.workSchoolStartLabel)–\(draft.lifestyle.workSchoolEndLabel)"
+            ))
+        }
+
+        return chips
+    }
+
+    static func symbol(for gender: EntryOnboardingGender) -> String {
+        switch gender {
+        case .male: "figure.stand"
+        case .female: "figure.stand.dress"
+        case .other: "person.fill"
+        }
+    }
+
+    private static func moreSuffix(_ count: Int) -> String {
+        count > 1 ? " +\(count - 1)" : ""
     }
 
     @ViewBuilder
     private func pageView(for page: EntryOnboardingPage) -> some View {
         switch page {
-        case .gender:
-            EntryGenderOnboardingPage(draft: $draft) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                    guard currentPage == .gender, draft.gender != nil else {
-                        return
-                    }
-
-                    moveForward()
+        case .meetCendi:
+            EntryMeetCendiOnboardingPage()
+        case .symmetry:
+            EntrySymmetryOnboardingPage(
+                result: $draft.symmetryResult,
+                onContinue: { moveForward() },
+                onSkip: { skipSymmetryBaseline() }
+            )
+        case .yourScore:
+            EntryYourScoreOnboardingPage(result: draft.symmetryResult)
+        case .yourPotential:
+            EntryYourPotentialOnboardingPage(result: draft.symmetryResult)
+        case .potentialProjection:
+            EntryPotentialProjectionOnboardingPage(result: draft.symmetryResult)
+        case .journeyStartsNow:
+            EntryJourneyStartsNowOnboardingPage()
+        case .firstSteps:
+            EntryFirstStepsOnboardingPage(name: draft.name, skipRequest: momentSkipRequest) {
+                finishMomentAnimation()
+            }
+        case .haloEffect:
+            EntryHaloEffectOnboardingPage(skipRequest: momentSkipRequest) {
+                finishMomentAnimation()
+            }
+        case .everythingNeeded:
+            EntryEverythingNeededOnboardingPage(
+                name: draft.name,
+                outcomes: draft.outcomeGoals,
+                goals: draft.goals,
+                dedicationMinutes: draft.dailyDedicationMinutes,
+                lifestyle: draft.lifestyle,
+                skipRequest: momentSkipRequest
+            ) {
+                finishMomentAnimation()
+            }
+        case .appReview:
+            // Kept only so older persisted page values remain decodable. Active
+            // journeys and restored sessions route directly to Notifications.
+            EmptyView()
+        case .growthIntro:
+            EntryGrowthIntroPage()
+        case .starterAction:
+            EntryStarterActionPage(
+                actions: StarterGrowthActionCatalog.actions(
+                    for: draft.outcomeGoals.primary,
+                    analysisGoal: draft.goals.first
+                ),
+                selectedAction: $starterAction,
+                isCompleted: $starterActionCompleted
+            )
+            .onAppear {
+                if starterAction == nil {
+                    starterAction = StarterGrowthActionCatalog.actions(
+                        for: draft.outcomeGoals.primary,
+                        analysisGoal: draft.goals.first
+                    ).first
                 }
+            }
+        case .starterProgress:
+            EntryStarterProgressPage(action: starterAction) {
+                guard currentPage == .starterProgress else { return }
+                moveForward()
+            }
+        case .valueReveal:
+            EntryPersonalizedValueRevealPage(
+                name: EntryOnboardingNameValidator.normalized(draft.name),
+                outcomeGoals: draft.outcomeGoals,
+                analysisGoals: draft.goals,
+                dedicationMinutes: Int(draft.dailyDedicationMinutes.rounded())
+            )
+        case .outcomeGoals:
+            EntryOutcomeGoalsOnboardingPage(selection: $draft.outcomeGoals)
+        case .outcomePlan:
+            EntryOutcomePlanOnboardingPage(selection: draft.outcomeGoals)
+        case .gender:
+            EntryGenderOnboardingPage(draft: $draft) { rowFrame in
+                guard let gender = draft.gender else { return }
+                flyAnswer(
+                    EntryOnboardingPlanChip(id: "gender", symbol: Self.symbol(for: gender), text: gender.rawValue),
+                    from: rowFrame,
+                    thenAdvanceFrom: .gender
+                )
             }
         case .name:
             EntryNameOnboardingPage(draft: $draft)
         case .age:
             EntryAgeOnboardingPage(draft: $draft)
+        case .aboutYou:
+            EntryAboutYouOnboardingPage(draft: $draft)
+        case .focusGoals:
+            EntryFocusGoalsOnboardingPage(draft: $draft)
+        case .yourDay:
+            EntryYourDayOnboardingPage(lifestyle: $draft.lifestyle)
         case .heightWeight:
             EntryHeightWeightOnboardingPage(draft: $draft)
+        case .skinLabsTour:
+            EntryFeatureTourOnboardingPage(feature: .skinLabs)
+        case .protocolTrackerTour:
+            EntryFeatureTourOnboardingPage(feature: .protocolTracker)
+        case .ratingsTour:
+            EntryFeatureTourOnboardingPage(feature: .ratingsAndMore)
         case .goals:
             EntryGoalsSelectionOnboardingPage(draft: $draft)
         case .celebrities:
             EntryCelebrityPreferenceOnboardingPage(draft: $draft)
         case .dedication:
             EntrySleepOnboardingPage(draft: $draft)
+        case .routineOpportunity:
+            EntryAscendOpportunityOnboardingPage(plan: $draft.behavioralContext)
+        case .routineContextAnchor:
+            EntryAscendAnchorOnboardingPage(plan: $draft.behavioralContext)
+        case .routineFallback:
+            EntryAscendFallbackOnboardingPage(plan: $draft.behavioralContext)
         case .notifications:
-            EntryNotificationsOnboardingPage(draft: $draft)
+            EntryNotificationsOnboardingPage(draft: $draft) {
+                autoAdvance(from: .notifications, after: 0.6)
+            }
         case .analysisAdvantage:
-            EntryAIAdvantageOnboardingPage()
+            EntryAIAdvantageOnboardingPage {
+                analysisAdvantageReady = true
+            }
         case .results:
             EntryLongTermResultsPage()
         case .confidence:
@@ -305,52 +1008,176 @@ struct EntryOnboardingFlowView: View {
             EntryBlindspotsOnboardingPage()
         case .habits:
             EntryHabitImpactOnboardingPage()
-        case .rating:
-            EntryRatingOnboardingPage(
-                rating: $draft.rating,
-                showsRatingPrompt: $showsRatingPrompt
-            )
+        case .compoundUse:
+            EntryCompoundUseOnboardingPage(draft: $draft)
         case .referral:
             EntryReferralOnboardingPage(draft: $draft)
         case .faceScan:
             EntryFaceScanOnboardingPage(
-                initialCapture: faceScanCapture,
+                initialCapture: faceScanCapture ?? baselineCapture,
+                backRequest: faceScanBackRequest,
+                onInternalBackAvailabilityChanged: { isAvailable in
+                    faceScanCanNavigateBackInternally = isAvailable
+                },
+                onSubmissionStarted: {
+                    beginFaceScanSubmission()
+                },
+                onSubmissionFailed: {
+                    cancelFaceScanSubmission()
+                },
+                reusedCaptureNote: faceScanCapture == nil && baselineCapture != nil
+                    ? "We saved the photo from your symmetry scan. Submit it for your Best Self preview, or pick a different one."
+                    : nil,
                 onComplete: { capture in
                     faceScanCapture = capture
-                    EntryOnboardingHaptics.success()
-                    moveForward()
+                    PendingBestVersionOnboardingStore.markSkippedDuringOnboarding(false)
+                    PreauthImageUploadStore.beginNewUploadAttempt()
+                    PendingBestVersionOnboardingStore.save(
+                        capture: capture,
+                        userImprovements: bestVersionImprovements,
+                        userGoals: bestVersionGoals,
+                        userLookmodels: bestVersionLookmodels
+                    )
+                    // No sound here: the tuning screen plays its finish when it really finishes.
+                    finishFaceScanSubmission()
                 }
             )
-        case .bestVersionScan:
-            EntryBestVersionScanOnboardingPage(
-                capture: faceScanCapture,
-                userImprovements: bestVersionImprovements,
-                userGoals: bestVersionGoals,
-                userLookmodels: bestVersionLookmodels,
-                session: session,
-                onComplete: { _ in
-                    moveForward()
-                },
-                onSkip: {
-                    moveForward()
-                },
-                onRetakePhoto: {
-                    moveBackToFaceScan()
-                },
-                onUploadDifferentImage: {
-                    moveBackToFaceScan()
-                }
+        case .routineWakeTime:
+            EntryRoutineTimeOnboardingPage(
+                lifestyle: $draft.lifestyle,
+                question: .wakeUp
             )
-        case .lifestyle:
-            EntryLifestyleOnboardingPage(lifestyle: $draft.lifestyle)
+        case .routineBedTime:
+            EntryRoutineTimeOnboardingPage(
+                lifestyle: $draft.lifestyle,
+                question: .bedTime
+            )
+        case .routineWorkStart:
+            EntryRoutineTimeOnboardingPage(
+                lifestyle: $draft.lifestyle,
+                question: .workStart
+            )
+        case .routineWorkEnd:
+            EntryRoutineTimeOnboardingPage(
+                lifestyle: $draft.lifestyle,
+                question: .workEnd
+            )
+        case .routineActiveDays:
+            EntryRoutineActiveDaysOnboardingPage(lifestyle: $draft.lifestyle)
+        case .routineDayActivity:
+            EntryRoutineDayActivityOnboardingPage(lifestyle: $draft.lifestyle)
+        case .routineWorkout:
+            EntryRoutineWorkoutOnboardingPage(lifestyle: $draft.lifestyle)
+        case .routineMeals:
+            EntryRoutineMealsOnboardingPage(lifestyle: $draft.lifestyle)
         case .routineBuild:
             EntryRoutineBuildOnboardingPage(
+                name: draft.name,
+                outcomes: draft.outcomeGoals,
                 dedicationMinutes: draft.dailyDedicationMinutes,
                 goals: draft.goals,
                 lifestyle: draft.lifestyle,
-                isComplete: $routineBuildIsComplete
+                isComplete: $routineBuildIsComplete,
+                onPlanReady: applyDraft
             )
         }
+    }
+
+    /// Single-choice pages move on by themselves once the check has had a beat to land.
+    private func autoAdvance(from page: EntryOnboardingPage, after delay: TimeInterval = 0.42) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            guard currentPage == page, canAdvance else { return }
+            moveForward()
+        }
+    }
+
+    /// The picked answer lifts off its row, lands in the next plan slot, then the
+    /// page moves on — the reference's "every answer shapes the plan" beat.
+    private func flyAnswer(
+        _ chip: EntryOnboardingPlanChip,
+        from rowFrame: CGRect,
+        thenAdvanceFrom page: EntryOnboardingPage
+    ) {
+        guard !reduceMotion, rowFrame != .zero, nextPlanSlotFrame != .zero else {
+            landedPlanChipIDs.insert(chip.id)
+            autoAdvance(from: page)
+            return
+        }
+
+        planFlight = EntryOnboardingPlanFlight(chip: chip, from: rowFrame, to: nextPlanSlotFrame)
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) {
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.8)) {
+                planFlight?.landed = true
+            }
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) {
+            // Swap the flying chip for the real one in the same frame, with no fade.
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                landedPlanChipIDs.insert(chip.id)
+                planFlight = nil
+            }
+            EntryOnboardingHaptics.selection()
+        }
+
+        autoAdvance(from: page, after: 1.05)
+    }
+
+    private func finishMomentAnimation() {
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+            momentAnimationFinished = true
+        }
+    }
+
+    /// Streamlined moment pages can be tapped through instead of waited out.
+    private var canSkipMoment: Bool {
+        isStreamlined && currentPage.showsMomentGlow && !momentAnimationFinished
+    }
+
+    private func skipMomentAnimation() {
+        guard canSkipMoment else { return }
+        EntryOnboardingHaptics.tap()
+        momentSkipRequest += 1
+        AnalyticsManager.logRaw("onboarding_moment_skipped", parameters: [
+            "onboarding_step": String(describing: currentPage),
+            "app_area": "onboarding"
+        ])
+    }
+
+    private var backButtonAccessibilityLabel: String {
+        if currentPage == .faceScan, faceScanCanNavigateBackInternally {
+            return "Back to face upload options"
+        }
+
+        return pageIndex == 0 ? "Back to intro" : "Previous page"
+    }
+
+    /// Without a baseline the score, potential and projection pages have
+    /// nothing to show, so jump straight past them.
+    private func skipSymmetryBaseline() {
+        guard currentPage == .symmetry, !isPageTransitioning,
+              let target = pages.firstIndex(of: .starterAction) else { return }
+        logOnboardingStep(.onboardingStepCompleted, page: currentPage)
+        beginPageTransition(duration: 0.34) {
+            pageDirection = .forward
+            pageIndex = target
+        }
+        EntryOnboardingHaptics.stage()
+    }
+
+    private var baselineCapture: EntryFaceScanCapture? {
+        EntrySymmetryOnboardingPage.savedBaselineCapture()
+    }
+
+    private func skipFaceScan() {
+        guard currentPage == .faceScan, !isPageTransitioning else { return }
+        EntryOnboardingHaptics.tap()
+        PendingBestVersionOnboardingStore.markSkippedDuringOnboarding(true)
+        AnalyticsManager.logRaw("best_version_upload_skipped", parameters: ["app_area": "onboarding"])
+        moveForward()
     }
 
     private var bestVersionImprovements: [String] {
@@ -373,65 +1200,95 @@ struct EntryOnboardingFlowView: View {
 
     private var footer: some View {
         VStack(spacing: 0) {
-            LinearGradient(
-                colors: [
-                    Color.black.opacity(0),
-                    Color.black.opacity(0.88),
-                    Color.black
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: 86)
-
             Button {
                 guard canAdvance else {
-                    EntryOnboardingHaptics.warning()
+                    if canSkipMoment {
+                        skipMomentAnimation()
+                    } else {
+                        EntryOnboardingHaptics.warning()
+                    }
                     return
                 }
 
-                if currentPage == .rating {
-                    EntryOnboardingHaptics.success()
-                } else {
-                    EntryOnboardingHaptics.advance()
-                }
+                EntryOnboardingHaptics.advance()
 
                 moveForward()
             } label: {
                 VStack(spacing: 10) {
-                    Text(footerHint)
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(canAdvance ? 0.66 : 0.42))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.78)
+                    HStack(spacing: 7) {
+                        // Cendi's face beside the hint, so the guidance reads as Cendi talking.
+                        if !currentPage.featuresCendi {
+                            AIscendMascot(mood: canAdvance ? .happy : .thinking, size: 24, showsHalo: false)
+                                .accessibilityHidden(true)
+                        }
+
+                        Text(footerHint)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(canAdvance ? 0.66 : 0.42))
+                            .multilineTextAlignment(currentPage.featuresCendi ? .center : .leading)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.78)
+                    }
 
                     EntryOnboardingPrimaryButtonLabel(
                         title: primaryButtonTitle,
-                        isActive: canAdvance,
-                        progress: currentPage.progress
+                        isActive: canAdvance || canSkipMoment,
+                        progress: flowProgress
                     )
                 }
             }
             .buttonStyle(EntryOnboardingTactileButtonStyle())
-            .accessibilityHint(canAdvance ? "Moves to the next onboarding stage" : "Choose an option to continue")
+            .accessibilityLabel(primaryButtonTitle)
+            .accessibilityHint(primaryButtonAccessibilityHint)
+            .accessibilityIdentifier("growth-onboarding-next")
         }
     }
 
+    private var primaryButtonAccessibilityHint: String {
+        if canAdvance { return "Moves to the next onboarding stage" }
+        if canSkipMoment { return "Shows the rest of this page now" }
+        return currentPage.showsMomentGlow ? "Unlocks when the page finishes" : "Choose an option to continue"
+    }
+
     private var primaryButtonTitle: String {
-        switch currentPage {
+        if canSkipMoment { return "Tap to skip" }
+        return switch currentPage {
+        case .meetCendi:
+            "Hey, Cendi"
+        case .growthIntro:
+            "Choose what you want"
+        case .outcomeGoals, .focusGoals:
+            "Build my path"
+        case .outcomePlan:
+            "Choose my focus areas"
+        case .starterAction:
+            starterActionCompleted ? "See my progress" : "Complete the action above"
+        case .starterProgress:
+            "Continue"
+        case .valueReveal:
+            "One last step"
         case .name:
             "Next"
         case .celebrities:
             draft.celebrityPreferences.isEmpty && !draft.skippedCelebrityPreferences ? "Skip references" : "Next"
         case .notifications:
             draft.notificationChoice == nil ? "Set later" : "Next"
-        case .lifestyle:
-            "Build routine"
+        case .compoundUse:
+            draft.compoundUses.isEmpty ? "Skip" : "Next"
+        case .routineMeals:
+            "Build my framework"
+        case .firstSteps:
+            momentAnimationFinished ? "Start my face scan" : "Keep reading…"
+        case .haloEffect:
+            momentAnimationFinished ? "Next" : "Keep reading…"
+        case .everythingNeeded:
+            momentAnimationFinished ? "Build my plan" : "Keep reading…"
         case .faceScan:
             "Submit head scan"
         case .routineBuild:
-            routineBuildIsComplete ? "Continue to sign in" : "Building your plan"
+            routineBuildIsComplete ? "Continue" : "Building your plan"
+        case .referral:
+            "Plan my first action"
         default:
             "Next"
         }
@@ -439,30 +1296,88 @@ struct EntryOnboardingFlowView: View {
 
     private var footerHint: String {
         switch currentPage {
+        case .meetCendi:
+            "No account needed yet. What you tell me stays private."
+        case .growthIntro:
+            "You will complete something useful before creating an account."
+        case .outcomeGoals:
+            canAdvance ? "Nice. I’ll shape every next step around this." : "Pick at least one, so I know what we’re aiming for."
+        case .outcomePlan:
+            "Your choices set direction—not guaranteed outcomes."
+        case .starterAction:
+            "One honest completion is enough to begin."
+        case .starterProgress:
+            "Create an account next, then AIscend will start your private facial scan."
+        case .valueReveal:
+            "Last step: add your face photo for your Best Self preview."
         case .gender:
-            "Used only to tune the scan and recommendations."
+            "I only use this to tune your scan and tips."
+        case .aboutYou:
+            canAdvance ? "Nice to meet you. I’ll tune your scan and tips to you." : "Pick a profile and tell me your first name."
+        case .focusGoals:
+            if canAdvance {
+                "Nice. I’ll shape every next step around this."
+            } else if draft.outcomeGoals.isEmpty {
+                "Pick at least one, so I know what we’re aiming for."
+            } else {
+                "Now pick at least one area to start with."
+            }
+        case .yourDay:
+            "Adjust anything that’s off. I’ll plan around your real day."
         case .name:
-            "Enter your name to continue."
+            "What should I call you?"
+        case .skinLabsTour:
+            "Cosmetic skin signals support progress tracking, not diagnosis."
+        case .protocolTrackerTour:
+            "Educational tracking only—medical decisions stay with qualified clinicians."
+        case .ratingsTour:
+            "Ratings are optional, subjective, and controlled by you."
         case .goals:
-            "Pick at least one priority so the plan has a direction."
+            "Pick at least one, so I know where to start."
         case .celebrities:
-            "Optional taste signal. AIScend will never try to copy anyone."
+            "Optional. It tells me your taste, I’ll never try to copy anyone."
         case .notifications:
-            "Optional. Smart reminders can be enabled later."
-        case .lifestyle:
-            canAdvance ? "Your routine will use these exact times." : "Set wake, bed, start, and end times to continue."
+            "Optional. I’ll only nudge you when it actually helps."
+        case .compoundUse:
+            "Optional and stored on this device after sign in."
+        case .routineWakeTime:
+            "I’ll start your morning routine around then."
+        case .routineBedTime:
+            "Sleep matters for your skin, so I’ll plan around it."
+        case .routineWorkStart, .routineWorkEnd:
+            "I’ll keep your routine clear of work or school."
+        case .routineActiveDays:
+            canAdvance ? "Your framework will follow these days." : "Choose at least one active day."
+        case .routineDayActivity:
+            "Movement suggestions will match your actual day."
+        case .routineWorkout:
+            "Choose the window you are most likely to keep."
+        case .routineMeals:
+            "Last routine question, then AIscend builds your framework."
         case .analysisAdvantage:
-            "A stronger model stack makes every future scan more useful."
+            analysisAdvantageReady
+                ? "Now you know how I read faces."
+                : "This unlocks after the model walkthrough."
         case .faceScan:
-            "One scan gives AIScend a starting point."
+            "One scan gives AIscend a starting point."
         case .routineBuild:
-            "Your starter routine is being assembled from your choices."
+            "I’m building this from your real answers, nothing generic."
+        case .firstSteps:
+            "Next up: one private photo, so I know your starting point."
+        case .haloEffect:
+            "Based on published research on first impressions."
+        case .everythingNeeded:
+            "Everything here comes from what you told me."
         default:
-            "A few quick signals make the first plan feel less generic."
+            "A few quick answers and your plan stops being generic."
         }
     }
 
     private func moveBack() {
+        guard !isPageTransitioning else { return }
+
+        logOnboardingStep(.onboardingStepBack, page: currentPage)
+
         guard pageIndex > 0 else {
             withAnimation(.smooth(duration: 0.3)) {
                 model.resetEntryIntro()
@@ -470,17 +1385,23 @@ struct EntryOnboardingFlowView: View {
             return
         }
 
-        withAnimation(.smooth(duration: 0.25)) {
+        beginPageTransition(duration: 0.34) {
             pageDirection = .backward
             pageIndex -= 1
-            showsRatingPrompt = false
         }
 
         EntryOnboardingHaptics.stage()
     }
 
     private func moveForward() {
-        guard currentPage != .routineBuild else {
+        guard !isPageTransitioning else { return }
+
+        logOnboardingStep(.onboardingStepCompleted, page: currentPage)
+
+        guard currentPage != pages.last else {
+            AnalyticsManager.trackOnboardingCompleted(totalSteps: pages.count)
+            // Cendi's intro reuses this answer instead of asking again.
+            CendiCompanionStore.rememberOnboardingFocus(draft.outcomeGoals.primary)
             withAnimation(.smooth(duration: 0.32)) {
                 applyDraft()
                 model.completeEntryOnboarding()
@@ -488,47 +1409,143 @@ struct EntryOnboardingFlowView: View {
             return
         }
 
-        withAnimation(.smooth(duration: 0.25)) {
+        if let milestone = milestone(after: currentPage) {
+            presentMilestone(milestone, after: currentPage)
+            return
+        }
+
+        beginPageTransition(duration: 0.34) {
             applyLowFrictionDefaultsIfNeeded()
             pageDirection = .forward
             pageIndex += 1
         }
 
         EntryOnboardingHaptics.stage()
-        showRatingPromptIfNeeded()
     }
 
-    private func moveBackToFaceScan() {
-        guard let faceScanIndex = pages.firstIndex(of: .faceScan) else {
-            moveBack()
-            return
-        }
+    private func logOnboardingStep(_ event: AnalyticsEventName, page: EntryOnboardingPage) {
+        AnalyticsManager.trackOnboardingStep(
+            event,
+            step: String(describing: page),
+            index: pages.firstIndex(of: page) ?? pageIndex,
+            total: pages.count
+        )
+    }
 
-        withAnimation(.smooth(duration: 0.25)) {
-            pageDirection = .backward
-            pageIndex = faceScanIndex
-            showsRatingPrompt = false
-        }
+    private func milestone(after page: EntryOnboardingPage) -> EntryOnboardingMilestone? {
+        let cleanName = EntryOnboardingNameValidator.normalized(draft.name)
+        let namedPrefix = cleanName.isEmpty ? "" : "\(cleanName), "
 
+        switch (variant, page) {
+        case (.streamlined, .heightWeight):
+            return EntryOnboardingMilestone(
+                id: "about-you",
+                eyebrow: "CHAPTER 1 DONE",
+                title: cleanName.isEmpty ? "Nice to meet you" : "Nice to meet you, \(cleanName)",
+                detail: "Next: what you want out of this, so the plan aims at the right things.",
+                symbol: "person.fill",
+                tint: EntryOnboardingStyle.mint
+            )
+        case (.classic, .outcomePlan), (.streamlined, .dedication):
+            return EntryOnboardingMilestone(
+                id: "direction",
+                eyebrow: "DIRECTION SET",
+                title: "\(namedPrefix)your path is taking shape",
+                detail: "Next, AIscend tunes the experience around the areas you care about most.",
+                symbol: "scope",
+                tint: EntryOnboardingStyle.cyan
+            )
+        case (_, .potentialProjection):
+            return EntryOnboardingMilestone(
+                id: "first-action",
+                eyebrow: "NEXT ACTION",
+                title: "\(namedPrefix)your first action is ready",
+                detail: "One small completion turns the analysis into momentum you can feel.",
+                symbol: "bolt.fill",
+                tint: EntryOnboardingStyle.purpleSoft
+            )
+        default:
+            return nil
+        }
+    }
+
+    private func presentMilestone(_ milestone: EntryOnboardingMilestone, after sourcePage: EntryOnboardingPage) {
+        milestoneTask?.cancel()
+        isPageTransitioning = true
         EntryOnboardingHaptics.stage()
-    }
 
-    private func showRatingPromptIfNeeded() {
-        guard currentPage == .rating, !draft.hasShownRatingPrompt else {
-            return
+        withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) {
+            milestoneTransition = milestone
         }
 
-        draft.hasShownRatingPrompt = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            guard currentPage == .rating else {
+        milestoneTask = Task { @MainActor in
+            let displayNanoseconds: UInt64 = reduceMotion ? 700_000_000 : 1_150_000_000
+            try? await Task.sleep(nanoseconds: displayNanoseconds)
+            guard !Task.isCancelled, currentPage == sourcePage else {
+                milestoneTransition = nil
+                isPageTransitioning = false
+                milestoneTask = nil
                 return
             }
 
-            EntryOnboardingHaptics.tap()
-            withAnimation(.spring(response: 0.34, dampingFraction: 0.86)) {
-                showsRatingPrompt = true
+            applyLowFrictionDefaultsIfNeeded()
+            pageDirection = .forward
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.30)) {
+                pageIndex += 1
+                milestoneTransition = nil
             }
+            EntryOnboardingHaptics.advance()
+
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled else { return }
+            isPageTransitioning = false
+            milestoneTask = nil
         }
+    }
+
+    private func beginPageTransition(duration: TimeInterval, _ changes: () -> Void) {
+        isPageTransitioning = true
+
+        withAnimation(.smooth(duration: duration)) {
+            changes()
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+            isPageTransitioning = false
+        }
+    }
+
+    private func beginFaceScanSubmission() {
+        guard currentPage == .faceScan else {
+            return
+        }
+
+        tuningFinished = false
+        withAnimation(.smooth(duration: 0.24)) {
+            showsTuningResults = true
+        }
+        EntryOnboardingHaptics.stage()
+    }
+
+    private func cancelFaceScanSubmission() {
+        tuningFinished = false
+        withAnimation(.smooth(duration: 0.24)) {
+            showsTuningResults = false
+        }
+    }
+
+    private func finishFaceScanSubmission() {
+        guard currentPage == .faceScan else {
+            cancelFaceScanSubmission()
+            return
+        }
+
+        if !showsTuningResults {
+            beginFaceScanSubmission()
+        }
+
+        // The tuning screen fills its ring, plays the finish and then shows the handoff.
+        tuningFinished = true
     }
 
     private func applyDraft() {
@@ -542,6 +1559,45 @@ struct EntryOnboardingFlowView: View {
         }
 
         model.profile.lifestyle = draft.lifestyle
+        if draft.usesMetricMeasurements {
+            model.profile.heightCm = Double(draft.heightCentimeters)
+            model.profile.weightKg = Double(draft.weightKilograms)
+        } else {
+            model.profile.heightCm = (Double(draft.heightFeet * 12 + draft.heightInches) * 2.54).rounded()
+            model.profile.weightKg = (Double(draft.weightPounds) * 0.453_592 * 10).rounded() / 10
+        }
+        if draft.behavioralContext.isComplete {
+            var context = draft.behavioralContext
+            context.activeRoutineWeekdays = draft.lifestyle.activeDays.map(\.rawValue).sorted()
+            context.createdAt = context.createdAt ?? .now
+            model.profile.behavioralContextPlan = context
+            AnalyticsManager.logRaw(
+                "context_anchor_created",
+                parameters: [
+                    "anchor": context.anchor?.rawValue ?? "custom",
+                    "opportunity": context.opportunity?.rawValue ?? "custom",
+                    "app_area": "onboarding"
+                ]
+            )
+            AnalyticsManager.logRaw(
+                "fallback_plan_created",
+                parameters: ["fallback": context.fallback?.rawValue ?? "custom", "app_area": "onboarding"]
+            )
+        }
+        if let starterAction {
+            let envelope = PendingGrowthOnboardingEnvelope(
+                anonymousID: UUID().uuidString.lowercased(),
+                selectedGoalID: draft.goals.first?.rawValue ?? "general_growth",
+                contextPlan: draft.behavioralContext,
+                starterAction: starterAction,
+                completedAt: starterActionCompleted ? .now : nil,
+                claimedUserID: nil,
+                createdAt: .now,
+                schemaVersion: PendingGrowthOnboardingEnvelope.schemaVersion
+            )
+            Task { try? await GrowthLifecycleLocalStore.shared.savePendingOnboardingEnvelope(envelope) }
+        }
+        EntryCompoundUsePreferenceStore.savePending(draft.compoundUses)
         if let wakeHour = draft.lifestyle.wakeUpHour, let wakeMinute = draft.lifestyle.wakeUpMinute {
             model.profile.wakeUpHour = wakeHour
             model.profile.wakeUpMinute = wakeMinute
@@ -550,6 +1606,8 @@ struct EntryOnboardingFlowView: View {
 
     private func applyLowFrictionDefaultsIfNeeded() {
         switch currentPage {
+        case .aboutYou:
+            draft.applyTypicalBodyMetricsIfUntouched(usesMetric: Locale.current.measurementSystem != .us)
         case .celebrities:
             if draft.celebrityPreferences.isEmpty {
                 draft.skippedCelebrityPreferences = true
@@ -562,11 +1620,129 @@ struct EntryOnboardingFlowView: View {
             break
         }
     }
+
+    private func saveProgress() {
+        let snapshot = EntryOnboardingProgressSnapshot(
+            page: currentPage,
+            draft: draft,
+            starterAction: starterAction,
+            starterActionCompleted: starterActionCompleted,
+            routineBuildIsComplete: routineBuildIsComplete
+        )
+        EntryOnboardingProgressStore.save(snapshot, defaults: progressDefaults)
+    }
+}
+
+private extension EntryOnboardingPage {
+    /// Pages where Cendi is already the centrepiece, so the footer skips the small face.
+    var featuresCendi: Bool {
+        switch self {
+        case .meetCendi, .firstSteps, .everythingNeeded, .analysisAdvantage:
+            true
+        default:
+            false
+        }
+    }
 }
 
 private enum EntryOnboardingPageDirection {
     case forward
     case backward
+}
+
+private struct EntryOnboardingMilestone: Identifiable {
+    let id: String
+    let eyebrow: String
+    let title: String
+    let detail: String
+    let symbol: String
+    let tint: Color
+}
+
+private struct EntryOnboardingMilestoneTransition: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let milestone: EntryOnboardingMilestone
+
+    @State private var revealsContent = false
+    @State private var progress: CGFloat = 0.08
+
+    var body: some View {
+        ZStack {
+            EntryOnboardingBackdrop()
+
+            VStack(spacing: 24) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.white.opacity(0.08), lineWidth: 9)
+                    Circle()
+                        .trim(from: 0, to: progress)
+                        .stroke(
+                            AngularGradient(
+                                colors: [milestone.tint.opacity(0.35), milestone.tint, .white, milestone.tint],
+                                center: .center
+                            ),
+                            style: StrokeStyle(lineWidth: 9, lineCap: .round)
+                        )
+                        .rotationEffect(.degrees(-90))
+                        .shadow(color: milestone.tint.opacity(0.48), radius: 18)
+
+                    CendiView(mood: .celebrating, size: 96, showsHalo: false, wavesOnAppear: true)
+                        .scaleEffect(revealsContent && !reduceMotion ? 1.06 : 1)
+
+                    Image(systemName: milestone.symbol)
+                        .font(.system(size: 14, weight: .black))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(milestone.tint))
+                        .overlay(Circle().stroke(Color.black.opacity(0.5), lineWidth: 3))
+                        .offset(x: 48, y: 48)
+                        .accessibilityHidden(true)
+                }
+                .frame(width: 132, height: 132)
+                .scaleEffect(revealsContent || reduceMotion ? 1 : 0.82)
+
+                VStack(spacing: 10) {
+                    Text(milestone.eyebrow)
+                        .font(.system(size: 11, weight: .black, design: .rounded))
+                        .tracking(1.8)
+                        .foregroundStyle(milestone.tint)
+
+                    Text(milestone.title)
+                        .font(.system(size: 30, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text(milestone.detail)
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.62))
+                        .multilineTextAlignment(.center)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .opacity(revealsContent || reduceMotion ? 1 : 0)
+                .offset(y: revealsContent || reduceMotion ? 0 : 14)
+            }
+            .frame(maxWidth: 420)
+            .padding(.horizontal, 30)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(milestone.title). \(milestone.detail)")
+        .accessibilityIdentifier("entry-milestone-\(milestone.id)")
+        .onAppear {
+            if reduceMotion {
+                revealsContent = true
+                progress = 1
+            } else {
+                withAnimation(.spring(response: 0.46, dampingFraction: 0.78)) {
+                    revealsContent = true
+                }
+                withAnimation(.easeOut(duration: 1.05)) {
+                    progress = 1
+                }
+            }
+        }
+    }
 }
 
 private extension AnalysisGoal {
@@ -600,29 +1776,6 @@ private extension AnalysisGoal {
         case .overallAttractiveness:
             "look like a high-fashion editorial version of myself"
         }
-    }
-}
-
-private struct EntryOnboardingStagePill: View {
-    let step: Int
-    let total: Int
-
-    var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(EntryOnboardingStyle.purpleSoft)
-                .frame(width: 13)
-
-            Text("\(step)/\(max(total, 1))")
-                .font(.system(size: 16, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
-                .monospacedDigit()
-        }
-        .frame(width: 90, height: 54)
-        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.08)))
-        .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
-        .accessibilityLabel("Onboarding step \(step) of \(max(total, 1))")
     }
 }
 

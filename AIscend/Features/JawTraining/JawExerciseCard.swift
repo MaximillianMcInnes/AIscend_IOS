@@ -72,9 +72,19 @@ private struct JawMotionIndicator: View {
     let accent: RoutineAccent
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var animate = false
 
     var body: some View {
+        // Clock-driven so the loop survives sheet presentation and list reuse,
+        // where an onAppear repeatForever animation is often dropped.
+        TimelineView(.periodic(from: .now, by: 1.25)) { context in
+            let animate = reduceMotion
+                || Int(context.date.timeIntervalSinceReferenceDate / 1.25) % 2 == 0
+            indicator(animate: animate)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 1.25), value: animate)
+        }
+    }
+
+    private func indicator(animate: Bool) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(
@@ -98,24 +108,19 @@ private struct JawMotionIndicator: View {
                 .blur(radius: 14)
                 .scaleEffect(animate ? 1.15 : 0.82)
 
-            movementShape
-                .foregroundStyle(accent.gradient)
-                .shadow(color: accent.glow, radius: 14, x: 0, y: 0)
-        }
-        .onAppear {
-            guard !reduceMotion else {
-                animate = true
-                return
-            }
-
-            withAnimation(.easeInOut(duration: 1.25).repeatForever(autoreverses: true)) {
-                animate = true
+            if pattern == .tongueHold {
+                MewingTongueAnimationView(accent: accent.tint, showsCaption: false)
+                    .padding(6)
+            } else {
+                movementShape(animate: animate)
+                    .foregroundStyle(accent.gradient)
+                    .shadow(color: accent.glow, radius: 14, x: 0, y: 0)
             }
         }
     }
 
     @ViewBuilder
-    private var movementShape: some View {
+    private func movementShape(animate: Bool) -> some View {
         switch pattern {
         case .chinTuck:
             VStack(spacing: 8) {

@@ -17,16 +17,30 @@ final class ScanResultsViewModel: ObservableObject {
         case ready
     }
 
+    enum RefreshState: Equatable {
+        case idle
+        case refreshing
+        case fresh
+        case offline
+    }
+
     @Published private(set) var loadState: LoadState = .loading
     @Published private(set) var result: PersistedScanRecord?
     @Published private(set) var pages: [ScanResultsPageID] = []
     @Published private(set) var autoSaveState: ScanAutoSaveState = .idle
+    @Published private(set) var refreshState: RefreshState = .idle
     @Published var currentPageIndex: Int = 0
+    /// Bumped whenever anything a results page renders changes (result, page list,
+    /// access). Pages compare on this instead of observing the whole view model, so
+    /// swiping between pages does not re-render all of them.
+    @Published private(set) var contentRevision: Int = 0
 
     private let session: AuthSessionStore
     private let repository: ScanResultsRepositoryProtocol
     private var accessController = ScanAccessController(isUserPremium: false)
     private var hasLoaded = false
+    private var refreshGeneration = 0
+    private var offlineBadgeTask: Task<Void, Never>?
     private var harmonyTraitsCache: [ScanTraitRowModel]?
     private var sectionTraitsCache: [ScanResultsPageID: [ScanTraitRowModel]] = [:]
 
@@ -36,6 +50,10 @@ final class ScanResultsViewModel: ObservableObject {
     ) {
         self.session = session
         self.repository = repository
+    }
+
+    deinit {
+        offlineBadgeTask?.cancel()
     }
 
     var pageCount: Int {
@@ -65,6 +83,14 @@ final class ScanResultsViewModel: ObservableObject {
 
     var syncStatusLine: String? {
         autoSaveState.statusLine
+    }
+
+    var showsOfflineBadge: Bool {
+        refreshState == .offline
+    }
+
+    var hasSavedResult: Bool {
+        result != nil
     }
 
     var scoreCards: [ResultsMetricCardModel] {
@@ -152,43 +178,6 @@ final class ScanResultsViewModel: ObservableObject {
         accessController.shouldShowPaywall(after: section)
     }
 
-    var completionCards: [ResultsCompletionCardModel] {
-        [
-            ResultsCompletionCardModel(
-                title: "Scan complete",
-                detail: "The scan finished and the result is ready to turn into a focused next step.",
-                symbol: "checkmark.seal.fill",
-                accent: .mint
-            ),
-            ResultsCompletionCardModel(
-                title: "Results saved",
-                detail: completionArchiveDetail,
-                symbol: "tray.full.fill",
-                accent: .sky
-            ),
-            ResultsCompletionCardModel(
-                title: "Results can be revisited",
-                detail: "Your archive keeps the scan available so future progress has a clean comparison point.",
-                symbol: "clock.arrow.circlepath",
-                accent: .dawn
-            ),
-            ResultsCompletionCardModel(
-                title: "Ask AI about scan",
-                detail: "Use the advisor to translate any scan field into a sharper action plan or priority list.",
-                symbol: "message.fill",
-                accent: .dawn
-            ),
-            ResultsCompletionCardModel(
-                title: "Go to Glow-Up plan",
-                detail: isPremium
-                    ? "Take this scan into a personalised routine generated from the actual result JSON."
-                    : "Premium unlocks the personalised routine generated from this scan.",
-                symbol: "scope",
-                accent: .mint
-            )
-        ]
-    }
-
     func load(initialResult: PersistedScanRecord? = nil) async {
         if hasLoaded && initialResult == nil {
             return
@@ -196,25 +185,75 @@ final class ScanResultsViewModel: ObservableObject {
 
         loadState = .loading
         autoSaveState = .idle
+        refreshState = .idle
         currentPageIndex = 0
 
         if let initialResult {
-            await repository.storeLatestPersistedResult(initialResult)
-        }
-
-        let resolvedResult: PersistedScanRecord?
-        if let initialResult {
-            resolvedResult = initialResult
-        } else {
-            resolvedResult = await repository.loadLatestPersistedResult()
-        }
-
-        guard let resolvedResult, resolvedResult.isDisplayable else {
-            result = nil
-            pages = []
-            resetDerivedCaches()
-            loadState = .empty
+            // Show the result immediately. Saving (Firestore + photo upload + routine
+            // generation) used to run before the page appeared, which held the skeleton
+            // on screen for the whole upload.
+            apply(initialResult)
+            refreshState = .fresh
             hasLoaded = true
+
+            guard initialResult.isFreshScanCandidate else {
+                // An archived scan is already saved; re-storing it re-encoded the whole
+                // archive and wrongly marked an old scan as the latest one.
+                return
+            }
+
+            autoSaveState = .syncing
+            let repository = repository
+            let sessionUser = session.user
+            Task { [weak self] in
+                await repository.storeLatestPersistedResult(initialResult)
+                let autoSave = await repository.autoSaveFreshResultIfNeeded(
+                    initialResult,
+                    sessionUser: sessionUser
+                )
+                guard let self else { return }
+                self.applySavedResult(autoSave.result)
+                self.autoSaveState = autoSave.state
+                await ScanWidgetPublisher.publishFromCache(repository: repository)
+            }
+            return
+        }
+
+        let cachedArchive = await repository.loadCachedPersistedArchive()
+        if let cached = LatestCompletedScanSelector.latest(in: cachedArchive) {
+            apply(cached)
+        } else {
+            clearResult(loadState: .loading)
+        }
+
+        let generation = beginRefreshDeadline()
+        do {
+            let refreshedArchive = try await repository.refreshPersistedArchive()
+            guard generation == refreshGeneration else { return }
+            finishRefreshSuccessfully()
+
+            if let refreshed = LatestCompletedScanSelector.latest(in: refreshedArchive) {
+                apply(refreshed)
+            } else if result == nil {
+                clearResult(loadState: .empty)
+            }
+        } catch {
+            guard generation == refreshGeneration else { return }
+            if result == nil {
+                clearResult(loadState: .empty)
+            }
+            // The 45-second deadline owns the offline presentation. Keeping the
+            // refresh pending here avoids flashing an error for brief outages.
+        }
+
+        hasLoaded = true
+    }
+
+    private func apply(_ resolvedResult: PersistedScanRecord) {
+        guard resolvedResult.isDisplayable else {
+            if result == nil {
+                clearResult(loadState: .empty)
+            }
             return
         }
 
@@ -224,28 +263,59 @@ final class ScanResultsViewModel: ObservableObject {
             scanAccess: resolvedResult.accessLevel
         )
         pages = accessController.pageSequence(for: resolvedResult)
+        currentPageIndex = min(currentPageIndex, max(pages.count - 1, 0))
         resetDerivedCaches()
         loadState = .ready
+    }
 
-        if resolvedResult.isFreshScanCandidate {
-            autoSaveState = .syncing
+    /// The saved copy carries the server scan ID and hosted photo URLs. Swap it in
+    /// without resetting the page the user is reading.
+    private func applySavedResult(_ saved: PersistedScanRecord) {
+        guard saved.isDisplayable else { return }
+        let index = currentPageIndex
+        apply(saved)
+        currentPageIndex = min(index, max(pages.count - 1, 0))
+    }
+
+    private func clearResult(loadState: LoadState) {
+        result = nil
+        pages = []
+        resetDerivedCaches()
+        self.loadState = loadState
+    }
+
+    private func beginRefreshDeadline() -> Int {
+        offlineBadgeTask?.cancel()
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        refreshState = .refreshing
+
+        offlineBadgeTask = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: 45_000_000_000)
+            } catch {
+                return
+            }
+
+            guard let self,
+                  !Task.isCancelled,
+                  generation == self.refreshGeneration,
+                  self.refreshState == .refreshing
+            else {
+                return
+            }
+
+            withAnimation(.easeOut(duration: 0.22)) {
+                self.refreshState = .offline
+            }
         }
+        return generation
+    }
 
-        let autoSave = await repository.autoSaveFreshResultIfNeeded(
-            resolvedResult,
-            sessionUser: session.user
-        )
-
-        result = autoSave.result
-        accessController = ScanAccessController(
-            isUserPremium: accessController.isPremiumAccount,
-            scanAccess: autoSave.result.accessLevel
-        )
-        pages = accessController.pageSequence(for: autoSave.result)
-        resetDerivedCaches()
-        autoSaveState = autoSave.state
-        loadState = .ready
-        hasLoaded = true
+    private func finishRefreshSuccessfully() {
+        offlineBadgeTask?.cancel()
+        offlineBadgeTask = nil
+        refreshState = .fresh
     }
 
     func advance() {
@@ -330,7 +400,7 @@ final class ScanResultsViewModel: ObservableObject {
         case .facialScoring:
             return "Landmark geometry and measured proportions are combined into separate computational scoring systems."
         case .harmony:
-            return "AIScend is reading how the face holds together as a whole, not just how isolated features score."
+            return "AIscend is reading how the face holds together as a whole, not just how isolated features score."
         case .eyes:
             return isPremium
             ? "This section focuses on eye-area structure, brow framing, and the details that shape alertness and intensity."
@@ -398,10 +468,6 @@ final class ScanResultsViewModel: ObservableObject {
         }
 
         return URL(string: raw)
-    }
-
-    func primaryDoneTitle(isUserPremium: Bool) -> String {
-        isUserPremium ? "Open Glow-Up Plan" : "Unlock Full Plan"
     }
 
     func sharePayload(for page: ScanResultsPageID) -> AIScendSharePayload? {
@@ -516,6 +582,7 @@ final class ScanResultsViewModel: ObservableObject {
         // Cache the flattened payload rows per result so body updates avoid repeated JSON walking.
         harmonyTraitsCache = nil
         sectionTraitsCache.removeAll(keepingCapacity: true)
+        contentRevision &+= 1
     }
 
     private var completionArchiveTitle: String {
@@ -528,19 +595,6 @@ final class ScanResultsViewModel: ObservableObject {
             "Result ready to revisit"
         case .idle, .skipped, .syncing:
             "Scan captured"
-        }
-    }
-
-    private var completionArchiveDetail: String {
-        switch autoSaveState {
-        case .saved:
-            "This scan now lives in your archive, so you can revisit it without losing the reveal."
-        case .localOnly:
-            "The scan is available on this device, even if archive sync is not active right now."
-        case .failed:
-            "The result is still available, and you can retry archive sync later from the app."
-        case .idle, .skipped, .syncing:
-            "Your result is ready to use now and can still be turned into a stronger plan."
         }
     }
 

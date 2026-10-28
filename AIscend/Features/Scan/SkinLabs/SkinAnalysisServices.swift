@@ -64,9 +64,10 @@ struct SkinScanComparisonService: Sendable {
             }
 
             let rawChange = currentRaw - previousRaw
-            let directionMultiplier = currentMetric.scoreDirection == .lowerIsBetter ? 1.0 : -1.0
-            let improvement = (previousRaw - currentRaw) * directionMultiplier
-            let percentage = previousRaw > 0 ? (improvement / previousRaw) * 100 : 0
+            let previousConcern = previousMetric.concernDisplayScore ?? 0
+            let currentConcern = currentMetric.concernDisplayScore ?? 0
+            let improvement = previousConcern - currentConcern
+            let percentage = previousConcern > 0 ? (improvement / previousConcern) * 100 : 0
             let status: SkinMetricComparisonStatus
             if abs(improvement) < configuration.unchangedThreshold {
                 status = .unchanged
@@ -107,12 +108,12 @@ struct SkinScanComparisonService: Sendable {
         let worstPrevious = previous.metrics
             .filter { metric in
                 metric.isReliable
-                    && (metric.rawSeverityScore ?? -.infinity) >= configuration.meaningfulPreviousSeverityThreshold
+                    && (metric.concernDisplayScore ?? -.infinity) >= configuration.meaningfulPreviousSeverityThreshold
             }
             .sorted { lhs, rhs in
-                let lhsRaw = lhs.rawSeverityScore ?? -.infinity
-                let rhsRaw = rhs.rawSeverityScore ?? -.infinity
-                if lhsRaw != rhsRaw { return lhsRaw > rhsRaw }
+                let lhsConcern = lhs.concernDisplayScore ?? -.infinity
+                let rhsConcern = rhs.concernDisplayScore ?? -.infinity
+                if lhsConcern != rhsConcern { return lhsConcern > rhsConcern }
                 return SkinMetricCatalog.configuration(for: lhs.type).ordering
                     < SkinMetricCatalog.configuration(for: rhs.type).ordering
             }
@@ -126,10 +127,11 @@ struct SkinScanComparisonService: Sendable {
                   let currentRaw = currentMetric.rawSeverityScore
             else { return nil }
 
-            let multiplier = previousMetric.scoreDirection == .lowerIsBetter ? 1.0 : -1.0
-            let improvement = (previousRaw - currentRaw) * multiplier
+            let previousConcern = previousMetric.concernDisplayScore ?? 0
+            let currentConcern = currentMetric.concernDisplayScore ?? 0
+            let improvement = previousConcern - currentConcern
             guard improvement >= configuration.unchangedThreshold else { return nil }
-            let percentage = previousRaw > 0 ? (improvement / previousRaw) * 100 : 0
+            let percentage = previousConcern > 0 ? (improvement / previousConcern) * 100 : 0
             return SkinMetricImprovement(
                 metricType: previousMetric.type,
                 previousRawSeverity: previousRaw,
@@ -157,9 +159,9 @@ struct SkinConcernRankingService: Sendable {
         scan.metrics
             .filter(\.isReliable)
             .sorted { lhs, rhs in
-                let lhsRaw = lhs.rawSeverityScore ?? -.infinity
-                let rhsRaw = rhs.rawSeverityScore ?? -.infinity
-                if lhsRaw != rhsRaw { return lhsRaw > rhsRaw }
+                let lhsConcern = lhs.concernDisplayScore ?? -.infinity
+                let rhsConcern = rhs.concernDisplayScore ?? -.infinity
+                if lhsConcern != rhsConcern { return lhsConcern > rhsConcern }
                 let lhsConfidence = lhs.confidence ?? 0
                 let rhsConfidence = rhs.confidence ?? 0
                 if lhsConfidence != rhsConfidence { return lhsConfidence > rhsConfidence }
@@ -256,7 +258,7 @@ enum SkinAnalysisResponseMapper {
         else { return nil }
 
         let createdAt = response.createdAt ?? fallbackDate ?? .now
-        let originalURL = response.originalImageURL ?? fallbackOriginalURL
+        let originalURL = preferredDisplayURL(response.originalImageURL, fallbackOriginalURL)
         let scanID = stableScanID(
             response.scanID ?? fallbackScanID,
             date: createdAt,
@@ -269,6 +271,7 @@ enum SkinAnalysisResponseMapper {
             originalImageURL: originalURL,
             improvedImageURL: response.improvedImageURL,
             metrics: response.metrics,
+            skinType: response.skinType,
             estimatedSkinAge: response.estimatedSkinAge,
             faceRegionResults: response.faceRegionResults,
             warnings: response.warnings,
@@ -279,6 +282,22 @@ enum SkinAnalysisResponseMapper {
             source: source,
             captureType: captureType
         )
+    }
+
+    private static func preferredDisplayURL(_ first: URL?, _ second: URL?) -> URL? {
+        [first, second]
+            .compactMap { $0 }
+            .max { displayURLPriority($0) < displayURLPriority($1) }
+    }
+
+    private static func displayURLPriority(_ url: URL) -> Int {
+        if url.isFileURL {
+            return FileManager.default.fileExists(atPath: url.path) ? 4 : 0
+        }
+        if ["https", "http"].contains(url.scheme?.lowercased()) {
+            return 3
+        }
+        return url.scheme == nil ? 1 : 2
     }
 
     private static func stableScanID(_ candidate: String?, date: Date, imageURL: URL?) -> String {

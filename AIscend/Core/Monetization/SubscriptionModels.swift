@@ -7,10 +7,27 @@ import Foundation
 import StoreKit
 
 enum StoreProductID: String, CaseIterable, Codable, Hashable, Sendable {
-    case weekly = "AIscend_Pro_Weekly"
+    case weekly = "AIscend_Weekly_Yearly"
     case monthly = "AIscend_Pro_Monthly"
     case yearly = "AIscend_Pro_Yearly"
     case singleReport = "aiscend_single_ai_report"
+
+    /// Display order everywhere: weekly is the default and "Most Popular" plan.
+    static let premiumSubscriptions: [StoreProductID] = [
+        .weekly,
+        .yearly,
+        .monthly
+    ]
+
+    static let defaultPaywallSelection: StoreProductID = .weekly
+
+    var paywallBadge: String? {
+        switch self {
+        case .weekly: "Most Popular"
+        case .yearly: "Best Value"
+        case .monthly, .singleReport: nil
+        }
+    }
 
     var plan: SubscriptionPlan {
         switch self {

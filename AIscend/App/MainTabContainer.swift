@@ -50,10 +50,8 @@ enum MainTabDestination: String, CaseIterable, Identifiable {
 
 struct MainTabContainer: View {
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("aiscend.dailyCheckIn.lastRoutineStreakPromptDay")
-    private var lastRoutineStreakPromptDay = ""
-    @AppStorage("aiscend.onboarding.didAutoOpenInitialScanUserID")
-    private var didAutoOpenInitialScanUserID = ""
+    @AppStorage("aiscend.streak.lastCelebratedDay")
+    private var lastStreakCelebrationDay = ""
 
     @Bindable var model: AppModel
     @Bindable var session: AuthSessionStore
@@ -64,74 +62,285 @@ struct MainTabContainer: View {
     @State private var showingDailyPhotoArchive = false
     @State private var showingDailyCheckIn = false
     @State private var showingStreaks = false
-    @State private var showingInitialWelcome = false
+    @State private var postSignInActivationStage: PostSignInActivationStage?
+    @State private var pendingActivationDestination: (() -> Void)?
     @State private var showingScanCapture = false
+    @State private var showingSkinAnalysis = false
     @State private var showingScanResults = false
     @State private var showingGlowUpTracker = false
     @State private var activeGlowUpRoutine: GlowupRoutinePresentation?
+    @State private var showingScheduleQuiz = false
+    /// Set when a scan hands off to the routine; run once the scan cover has
+    /// fully dismissed so the next screen is never presented mid-animation.
+    @State private var pendingPostScanRoutineHandoff = false
+    @State private var showsRoutineScheduleReveal = false
+    @State private var showingPostQuizSkinCareBuilder = false
+    @State private var postQuizSkinScan: SavedSkinScan?
+    @State private var pendingSkinCarePlanOpen = false
+    @State private var pendingSkinCareSession: SkinCareSessionPeriod?
     @State private var activePremiumPaywall: AIScendPremiumPaywallPresentation?
+    @State private var pendingPremiumAction: (() -> Void)?
     @State private var showingMogBattle = false
-    @State private var showingNutrition = false
     @State private var isProtocolTrackerPresented = false
     @State private var routineHydrationNavigationRequest = 0
     @State private var pendingChatPrompt: String?
     @State private var isKeyboardPresented = false
     @State private var usesQuickFadeSelection = false
     @State private var subscriptionQuota: AIscendChatQuota = .unknown
-    @State private var didPresentAppOpenPaywallThisSession = false
+    @State private var showingContextualNotificationChoice = false
+    @State private var contextualNotificationPrompt = ""
     @State private var ratioBattleUITestConfiguration = RatioBattleUITestConfiguration.current()
+    @State private var showingHealthConnect = false
+    @State private var showingWidgetGallery = false
+    @State private var showingPreferences = false
+    @State private var showingNotificationSettings = false
+    /// Covers the shell after launch until home has rendered and the main thread settles.
+    @State private var isSettingUpAfterLaunch = AppLaunchSetupGate.shouldShowOverlay
+    @State private var showingCendiIntro = false
+    @ObservedObject private var cendi = CendiCompanionStore.shared
     @StateObject private var premiumAccessManager = PremiumAccessManager.shared
     @StateObject private var badgeManager = BadgeManager()
     @StateObject private var gamificationStore = GamificationStore()
     @StateObject private var dailyCheckInStore = DailyCheckInStore()
     @StateObject private var dailyPhotoStore = DailyPhotoStore()
     @StateObject private var hydrationStore = HydrationTrackingStore()
-    @StateObject private var electrolyteStore = ElectrolyteTrackingStore()
-    @StateObject private var nutritionStore = NutritionStore()
     @StateObject private var routineIntelligenceStore = RoutineIntelligenceStore()
     @StateObject private var notificationManager = NotificationManager()
+    @StateObject private var growthJourneyCoordinator = GrowthJourneyCoordinator()
+    @StateObject private var glowPlanStore = GlowPlanStore()
+    private let growthSystemService = GrowthSystemService()
     @Namespace private var tabNamespace
 
+    init(model: AppModel, session: AuthSessionStore) {
+        let userID = session.user?.id
+        let presentsActivation = userID.map {
+            !$0.isEmpty
+                && model.hasCompletedEntryOnboarding
+                && PostSignInActivationProgressStore.requiresActivation(for: $0)
+        } ?? false
+
+        self.model = model
+        self.session = session
+        _selectedTab = State(initialValue: presentsActivation ? .scan : Self.resolveInitialSelectedTab())
+        let initialActivationStage = userID.flatMap { resolvedUserID in
+            presentsActivation
+                ? PostSignInActivationProgressStore.stage(for: resolvedUserID)
+                : nil
+        }
+        _postSignInActivationStage = State(initialValue: initialActivationStage)
+        if let placement = Self.resolvePaywallUITestPlacement() {
+            _activePremiumPaywall = State(
+                initialValue: PaywallRouter.shared.makePresentation(
+                    feature: placement.defaultFeature,
+                    placement: placement,
+                    source: "ui_test_contextual_gate"
+                )
+            )
+        }
+    }
+
     var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                selectedTabContent
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(Color.clear)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if shouldShowTabBar {
-                    GlassTabBar(
-                        selectedTab: selectedTab,
-                        usesQuickFadeSelection: usesQuickFadeSelection,
-                        namespace: tabNamespace,
-                        bottomInset: geometry.safeAreaInsets.bottom,
-                        onSelect: select
-                    )
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+        presentations(for: bodyCore)
+    }
+
+    @ViewBuilder
+    private var bodyCore: some View {
+        featureEventHandlers(for: eventHandlers(for: lifecycle(for: layoutCore)))
+    }
+
+    @ViewBuilder
+    private var layoutCore: some View {
+        ZStack {
+            if let postSignInActivationStage {
+                postSignInActivationContent(for: postSignInActivationStage)
+                    .transition(.opacity)
+                    .zIndex(10)
+            } else {
+                GeometryReader { geometry in
+                    ZStack {
+                        selectedTabContent
+
+                        if shouldShowTabBar {
+                            // Content scrolling under the floating tab bar fades into the
+                            // canvas instead of showing around and below it.
+                            LinearGradient(
+                                stops: [
+                                    .init(color: AIscendTheme.Colors.canvasBottom.opacity(0), location: 0),
+                                    .init(color: AIscendTheme.Colors.canvasBottom.opacity(0.94), location: 0.4),
+                                    .init(color: AIscendTheme.Colors.canvasBottom, location: 0.55)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .frame(height: 120)
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                            .ignoresSafeArea(edges: .bottom)
+                            .allowsHitTesting(false)
+                            .transition(.opacity)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .background(Color.clear)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if shouldShowTabBar {
+                            GlassTabBar(
+                                selectedTab: selectedTab,
+                                usesQuickFadeSelection: usesQuickFadeSelection,
+                                namespace: tabNamespace,
+                                bottomInset: geometry.safeAreaInsets.bottom,
+                                onSelect: select
+                            )
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
                 }
             }
+
+            if postSignInActivationStage == nil, showingContextualNotificationChoice {
+                AIscendCenteredDecisionPopup(
+                    eyebrow: "OPTIONAL REMINDER",
+                    symbol: "bell.badge.fill",
+                    title: "A reminder for your cue?",
+                    message: contextualNotificationPrompt,
+                    primaryTitle: "Allow contextual reminders",
+                    primarySymbol: "bell.fill",
+                    secondaryTitle: nil,
+                    secondarySymbol: nil,
+                    cancelTitle: "Not now",
+                    onPrimary: {
+                        dismissContextualNotificationPopup()
+                        Task { await notificationManager.requestPermissionAfterMeaningfulActionIfNeeded() }
+                    },
+                    onSecondary: {},
+                    onCancel: dismissContextualNotificationPopup
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.94)))
+                .zIndex(30)
+            }
+
+            if showingCendiIntro {
+                CendiIntroView(initialFocus: cendi.memory.focus, name: model.profile.name, onFinish: finishCendiIntro)
+                    .transition(.opacity)
+                    .zIndex(40)
+            } else if canShowCendiToast, let line = cendi.pendingToast() {
+                CendiToast(line: line) {
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.86)) { cendi.dismissToast() }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .id(line.text)
+                .zIndex(35)
+            }
+
+            if isSettingUpAfterLaunch {
+                AppSetupLoadingView()
+                    .transition(.opacity)
+                    .zIndex(50)
+                    .task {
+                        await AppLaunchSetupGate.waitUntilMainThreadSettles()
+                        withAnimation(.easeOut(duration: 0.4)) {
+                            isSettingUpAfterLaunch = false
+                        }
+                    }
+            }
         }
+    }
+
+    private func lifecycle<Content: View>(for content: Content) -> some View {
+        content
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color.clear)
         .animation(.easeOut(duration: 0.22), value: shouldShowTabBar)
+        .animation(.spring(response: 0.36, dampingFraction: 0.88), value: showingContextualNotificationChoice)
+        .animation(.spring(response: 0.42, dampingFraction: 0.86), value: cendi.pendingToast())
+        .animation(.easeInOut(duration: 0.3), value: showingCendiIntro)
+        .task(id: scenePhase) {
+            // Occasional Premium pop-up for free users (max twice a day), once they have
+            // settled on a tab with nothing else open.
+            guard scenePhase == .active, !hasPremiumAccess, PremiumNudgeScheduler.shouldShow() else { return }
+            try? await Task.sleep(for: PremiumNudgeScheduler.settleDelay)
+            guard !Task.isCancelled, scenePhase == .active, !hasPremiumAccess,
+                  !isPresentingBlockingModal, !isKeyboardPresented,
+                  PremiumNudgeScheduler.shouldShow() else { return }
+            let feature = PremiumNudgeScheduler.recordShown()
+            presentPremiumPaywall(for: feature, source: "daily_nudge", placement: .dailyNudge)
+        }
         .task(id: session.user?.id) {
+            guard session.user != nil else { return }
+            await resumeInterruptedScanFlow()
+        }
+        .task(id: glowPlanConfigurationKey) {
+            // Sign-in, entitlement and goals are separate inputs; the plan derives its state from all of them.
+            glowPlanStore.configure(
+                userID: session.user?.id,
+                isEntitled: hasPremiumAccess,
+                onboardingGoals: model.analysisGoals
+            )
+            await glowPlanStore.loadLatestScan()
+        }
+        .task(id: session.user?.id) {
+            // This container only exists while signed in. A nil user means sign-out
+            // or deletion is tearing it down, so reloading every store into the
+            // signed-out namespace here is wasted main-thread work mid-transition.
+            guard session.user != nil else { return }
+            if let userID = session.user?.id {
+                EntryCompoundUsePreferenceStore.claimPending(for: userID)
+            }
+            cendi.configure(userID: session.user?.id)
+            CendiCheckInStore.shared.configure(userID: session.user?.id)
             dailyPhotoStore.applyAuthenticatedUserID(session.user?.id)
             hydrationStore.applyAuthenticatedUserID(session.user?.id)
-            electrolyteStore.applyAuthenticatedUserID(session.user?.id)
-            nutritionStore.applyAuthenticatedUserID(session.user?.id)
+            hydrationStore.applyBodyMetrics(heightCm: model.profile.heightCm, weightKg: model.profile.weightKg)
+            CalorieReminderCleanup.removeLegacyReminders()
             routineIntelligenceStore.applyAuthenticatedUserID(session.user?.id)
             dailyCheckInStore.applyAuthenticatedUserID(session.user?.id)
             gamificationStore.applyAuthenticatedUserID(session.user?.id)
+            WidgetBridge.shared.drainPendingHydrationActions(hydrationStore: hydrationStore)
             model.refreshForCurrentDate()
             dailyCheckInStore.refreshForCurrentDate()
             gamificationStore.refreshForCurrentDate(streakSnapshot: dailyCheckInStore.snapshot)
-            hydrationStore.importLegacyIfNeeded(
-                waterCups: model.trackerState.waterIntake,
-                waterGoalCups: model.trackerState.waterGoal
-            )
-            electrolyteStore.importLegacyIfNeeded(servings: model.trackerState.electrolyteIntake)
-
+            Task { await hydrationStore.refreshFromCloud() }
+            refreshHealthAndScanWidgets()
+            if let userID = session.user?.id, userID != "ui-test-user" {
+                let legacyGrowthSnapshot = LegacyGrowthProfileSnapshot(
+                    userID: userID,
+                    analysisGoals: model.analysisGoals,
+                    routineProfile: model.profile,
+                    // Reaching the authenticated app shell means entry onboarding is complete.
+                    // The legacy `hasCompletedOnboarding` flag belongs to an older in-app flow
+                    // and must not incorrectly mark established users as growth-onboarding incomplete.
+                    onboardingComplete: model.hasCompletedEntryOnboarding,
+                    notificationPreferences: notificationManager.preferences,
+                    dailyCheckInRecords: Array(dailyCheckInStore.recordsByDay.values),
+                    streakSnapshot: dailyCheckInStore.snapshot,
+                    xpState: gamificationStore.xpState,
+                    daysSinceInstall: RetentionAnalyticsManager.shared.daysSinceInstall,
+                    timeZoneIdentifier: TimeZone.current.identifier
+                )
+                let growthProfile = GrowthLegacyProfileMigrator().makeProfile(from: legacyGrowthSnapshot)
+                // The bootstrap only fills fields that are missing, so once it has run for this
+                // schema it is a transaction read on every launch for nothing. Re-check daily.
+                let bootstrapKey = "aiscend.growth.bootstrapCheckedAt.\(userID).\(UserGrowthProfile.schemaVersion).\(UserGrowthProfile.migrationVersion)"
+                let lastBootstrap = UserDefaults.standard.double(forKey: bootstrapKey)
+                if lastBootstrap == 0 || Date().timeIntervalSince1970 - lastBootstrap > 24 * 60 * 60 {
+                    do {
+                        try await growthSystemService.bootstrapProfileIfNeeded(growthProfile)
+                        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: bootstrapKey)
+                    } catch {
+                        #if DEBUG
+                        print("AIscend growth profile bootstrap failed:", error.localizedDescription)
+                        #endif
+                    }
+                }
+                // Progress made before signing in always belongs to the signed-in account.
+                if let envelope = try? await GrowthLifecycleLocalStore.shared.pendingOnboardingEnvelope(),
+                   envelope.completedAt != nil,
+                   envelope.claimedUserID == nil {
+                    await attachPendingGrowthProgress()
+                }
+            }
             try? await Task.sleep(nanoseconds: 120_000_000)
             guard !Task.isCancelled else {
                 return
@@ -140,42 +349,109 @@ struct MainTabContainer: View {
             if session.user != nil {
                 await notificationManager.activateRemindersForSignedInUser()
                 await rescheduleNotificationsForCurrentContext()
+                if let userID = session.user?.id, userID != "ui-test-user" {
+                    await growthJourneyCoordinator.reconcile(
+                        trigger: .signIn,
+                        userID: userID,
+                        service: growthSystemService,
+                        notificationManager: notificationManager,
+                        gamificationStore: gamificationStore,
+                        timeZoneIdentifier: TimeZone.current.identifier
+                    )
+                }
             }
             await premiumAccessManager.start(userID: session.user?.id, email: session.user?.email)
+            WidgetBridge.shared.updatePremium(hasPremiumAccess)
             await refreshSubscriptionStatus()
-            if maybePresentAppOpenPaywallAfterSignIn() {
-                return
-            }
-
-            if !queueInitialScanFlowAfterSignUpIfNeeded() {
-                maybePresentDailyPhotoPrompt(.firstOpen)
-                maybePresentRoutineStreakPromptIfNeeded()
+            if !beginPostSignInActivationIfNeeded() {
+                if !maybePresentCendiIntro() {
+                    maybePresentDailyPhotoPrompt(.firstOpen)
+                }
+                maybePresentStreakCelebrationIfNeeded()
             }
         }
+    }
+
+    private func eventHandlers<Content: View>(for content: Content) -> some View {
+        content
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
+                cendi.noteVisit()
+                WidgetBridge.shared.drainPendingHydrationActions(hydrationStore: hydrationStore)
                 model.refreshForCurrentDate()
                 dailyCheckInStore.refreshForCurrentDate()
                 gamificationStore.refreshForCurrentDate(streakSnapshot: dailyCheckInStore.snapshot)
+                refreshHealthAndScanWidgets()
                 maybePresentDailyPhotoPrompt(.engagement)
-                maybePresentRoutineStreakPromptIfNeeded()
+                maybePresentStreakCelebrationIfNeeded()
                 Task {
                     await rescheduleNotificationsForCurrentContext()
+                    if let userID = session.user?.id, userID != "ui-test-user" {
+                        await growthJourneyCoordinator.reconcile(
+                            trigger: .foreground,
+                            userID: userID,
+                            service: growthSystemService,
+                            notificationManager: notificationManager,
+                            gamificationStore: gamificationStore,
+                            timeZoneIdentifier: TimeZone.current.identifier
+                        )
+                    }
                 }
             }
         }
         .onChange(of: selectedTab) { oldValue, newValue in
             if oldValue != newValue {
                 maybePresentDailyPhotoPrompt(.engagement)
-                if newValue == .routine {
-                    maybePresentRoutineStreakPromptIfNeeded()
+            }
+        }
+        .onReceive(dailyCheckInStore.$snapshot) { snapshot in
+            notificationManager.updateStreakStatus(snapshot)
+        }
+        .onChange(of: dailyCheckInStore.snapshot.checkedInToday) { _, lockedToday in
+            guard lockedToday else { return }
+            Task { await rescheduleNotificationsForCurrentContext() }
+            // Let the task-completion feedback (haptics / confetti) land before the streak screen rises.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                maybePresentStreakCelebrationIfNeeded()
+            }
+        }
+        .onChange(of: isPresentingBlockingModal) { _, isBlocked in
+            guard !isBlocked else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                if !maybePresentCendiIntro() {
+                    maybePresentStreakCelebrationIfNeeded()
                 }
             }
         }
+        .onChange(of: isSettingUpAfterLaunch) { _, isSettingUp in
+            guard !isSettingUp else { return }
+            maybePresentCendiIntro()
+        }
         .onChange(of: hasPremiumAccess) { _, isPremium in
             AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: isPremium)
+            WidgetBridge.shared.updatePremium(isPremium)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiscendHealthDataRefreshed)) { _ in
+            let health = HealthDataManager.shared
+            hydrationStore.applyHealthData(
+                weightKg: health.latestWeightKg,
+                workoutDayKeys: health.workoutDayKeys,
+                activeKcalToday: health.isConnected ? health.activeEnergyToday : nil
+            )
+            publishScanWidget()
         }
         .onOpenURL(perform: handleDeepLink)
+        .onReceive(NotificationCenter.default.publisher(for: .aiscendDeepLinkRequested)) { notification in
+            guard let url = notification.object as? URL else { return }
+            handleDeepLink(url)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: PremiumReminderHandoff.chosen)) { notification in
+            guard let time = PremiumReminderHandoff.time(from: notification) else { return }
+            Task {
+                _ = await notificationManager.requestAuthorizationIfNeeded()
+                await notificationManager.setPreferredReminderTime(hour: time.hour, minute: time.minute)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             withAnimation(.easeOut(duration: 0.22)) {
                 isKeyboardPresented = true
@@ -186,10 +462,45 @@ struct MainTabContainer: View {
                 isKeyboardPresented = false
             }
         }
+    }
+
+    // Second half of the event handlers, split so the type checker stays fast.
+    private func featureEventHandlers<Content: View>(for content: Content) -> some View {
+        content
         .onReceive(NotificationCenter.default.publisher(for: .aiscendRoutineStateChanged)) { _ in
             Task {
                 await handleRoutineNotificationChange()
             }
+        }
+        .onChange(of: selectedTab) { _, tab in
+            if tab == .chat { markPremiumPillarExplored(.aiCoach) }
+        }
+        .onChange(of: homePath) { _, path in
+            switch path.last {
+            case .skinLabs: markPremiumPillarExplored(.skinLabs)
+            case .style, .voiceMaxxing: markPremiumPillarExplored(.styleAndVoice)
+            default: break
+            }
+        }
+        .onChange(of: showingSkinAnalysis) { _, isShowing in
+            if isShowing { markPremiumPillarExplored(.skinLabs) }
+        }
+        .onChange(of: showingMogBattle) { _, isShowing in
+            if isShowing { markPremiumPillarExplored(.battlesAndRatings) }
+        }
+        .onChange(of: isProtocolTrackerPresented) { _, isShowing in
+            if isShowing { markPremiumPillarExplored(.protocols) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiscendScanCompleted)) { _ in
+            markPremiumPillarExplored(.scanReport)
+            cendi.record(.scanLogged)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiscendActionCompleted)) { _ in
+            cendi.record(.firstAction)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiscendDailyPhotoTaken)) { _ in
+            markPremiumPillarExplored(.progressTracking)
+            cendi.record(.firstProgressPhoto)
         }
         .onReceive(NotificationCenter.default.publisher(for: .aiscendHydrationLogged)) { _ in
             Task {
@@ -206,6 +517,18 @@ struct MainTabContainer: View {
                 await handleScanNotificationChange()
             }
         }
+        .onChange(of: model.profile.heightCm) { _, _ in
+            // Preferences can change these; water targets are sized from them.
+            hydrationStore.applyBodyMetrics(heightCm: model.profile.heightCm, weightKg: model.profile.weightKg)
+        }
+        .onChange(of: model.profile.weightKg) { _, _ in
+            hydrationStore.applyBodyMetrics(heightCm: model.profile.heightCm, weightKg: model.profile.weightKg)
+        }
+    }
+
+    // Split from `body` so the type checker can handle the long modifier chain.
+    private func presentations<Content: View>(for content: Content) -> some View {
+        content
         .fullScreenCover(isPresented: $showingDailyPhotoCapture) {
             DailyPhotoCaptureSheet(
                 store: dailyPhotoStore,
@@ -237,33 +560,50 @@ struct MainTabContainer: View {
             .presentationDetents([.height(520)])
             .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showingHealthConnect) {
+            HealthConnectView(onDismiss: { showingHealthConnect = false })
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showingWidgetGallery) {
+            WidgetGalleryView(
+                isPremium: hasPremiumAccess,
+                onUnlock: {
+                    showingWidgetGallery = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        presentPremiumPaywall(for: .glowUpProgress, source: "widget_gallery", placement: .widgetUnlock)
+                    }
+                },
+                onDismiss: { showingWidgetGallery = false }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showingPreferences) {
+            PreferencesView(model: model, notificationManager: notificationManager)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showingNotificationSettings) {
+            NotificationSettingsView(notificationManager: notificationManager)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
         .sheet(isPresented: $showingStreaks) {
             StreaksView(
                 dailyCheckInStore: dailyCheckInStore,
                 badgeManager: badgeManager,
                 notificationManager: notificationManager,
-                onOpenCheckIn: {
+                onCompleteAction: {
                     showingStreaks = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                        showingDailyCheckIn = true
-                    }
+                    select(.routine)
                 },
                 onDismiss: { showingStreaks = false }
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
-        .fullScreenCover(isPresented: $showingInitialWelcome) {
-            PostSignInWelcomeView {
-                showingInitialWelcome = false
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.24) {
-                    select(.scan)
-                    showingScanCapture = true
-                }
-            }
-            .interactiveDismissDisabled(true)
-        }
-        .fullScreenCover(isPresented: $showingScanCapture) {
+        .fullScreenCover(isPresented: $showingScanCapture, onDismiss: runPendingPostScanRoutineHandoff) {
             ScanCaptureFlowView(
                 session: session,
                 badgeManager: badgeManager,
@@ -271,6 +611,7 @@ struct MainTabContainer: View {
                 notificationManager: notificationManager,
                 isPremium: hasPremiumAccess,
                 onOpenRoutine: {
+                    pendingPostScanRoutineHandoff = true
                     select(.routine)
                     showingScanCapture = false
                 },
@@ -287,10 +628,24 @@ struct MainTabContainer: View {
                 },
                 onDismiss: {
                     showingScanCapture = false
+                },
+                onOpenSkinLabs: {
+                    showingScanCapture = false
+                    presentSkinLabsScanAfterCoverCloses()
                 }
             )
         }
-        .fullScreenCover(isPresented: $showingScanResults) {
+        .fullScreenCover(isPresented: $showingSkinAnalysis) {
+            SkinLabsScanEntryView(
+                userID: session.user?.id,
+                onOpenRoutine: {
+                    showingSkinAnalysis = false
+                    select(.routine)
+                },
+                onDismiss: { showingSkinAnalysis = false }
+            )
+        }
+        .fullScreenCover(isPresented: $showingScanResults, onDismiss: runPendingPostScanRoutineHandoff) {
             ScanResultsFlowView(
                 session: session,
                 badgeManager: badgeManager,
@@ -302,6 +657,7 @@ struct MainTabContainer: View {
                     showingScanResults = false
                 },
                 onOpenRoutine: {
+                    pendingPostScanRoutineHandoff = true
                     select(.routine)
                     showingScanResults = false
                 },
@@ -318,45 +674,84 @@ struct MainTabContainer: View {
                 },
                 onDismiss: {
                     showingScanResults = false
+                },
+                onOpenSkinLabs: {
+                    showingScanResults = false
+                    presentSkinLabsScanAfterCoverCloses()
                 }
             )
         }
         .fullScreenCover(isPresented: $showingGlowUpTracker) {
-            GlowUpTrackerView {
-                showingGlowUpTracker = false
-            }
-        }
-        .fullScreenCover(item: $activeGlowUpRoutine) { presentation in
-            GlowupRoutineFlowView(
-                scanResult: presentation.scanResult,
-                authenticatedUserID: session.user?.id,
-                onOpenChat: {
-                    activeGlowUpRoutine = nil
-                    select(.chat)
-                },
-                onFinish: {
-                    activeGlowUpRoutine = nil
+            GlowUpTrackerView(
+                userID: session.user?.id,
+                onNextMove: {
+                    showingGlowUpTracker = false
                     select(.home)
+                },
+                onDismiss: { showingGlowUpTracker = false }
+            )
+        }
+        .fullScreenCover(isPresented: $showingScheduleQuiz) {
+            RoutineScheduleQuizView(
+                initialLifestyle: model.profile.lifestyle,
+                fallbackWakeHour: model.profile.wakeUpHour,
+                fallbackWakeMinute: model.profile.wakeUpMinute,
+                onComplete: { lifestyle in
+                    model.profile.applySchedule(lifestyle)
+                    Task { await notificationManager.updateSleepAccountability(for: lifestyle) }
+                    select(.routine)
+                    showsRoutineScheduleReveal = true
+                    showingScheduleQuiz = false
                 },
                 onDismiss: {
+                    showingScheduleQuiz = false
+                    select(.routine)
+                }
+            )
+        }
+        .fullScreenCover(
+            isPresented: $showingPostQuizSkinCareBuilder,
+            onDismiss: { postQuizSkinScan = nil }
+        ) {
+            SkinCareRoutineBuilderFlowView(
+                scan: postQuizSkinScan,
+                userID: session.user?.id,
+                onContinue: {
+                    showingPostQuizSkinCareBuilder = false
+                    select(.routine)
+                    pendingSkinCarePlanOpen = true
+                },
+                onDismiss: { showingPostQuizSkinCareBuilder = false }
+            )
+        }
+        .fullScreenCover(item: $activeGlowUpRoutine) { _ in
+            GlowPlanScreen(
+                store: glowPlanStore,
+                onStartScan: {
                     activeGlowUpRoutine = nil
-                    select(.home)
+                    select(.scan)
+                },
+                onUnlock: {
+                    activeGlowUpRoutine = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        presentPremiumPaywall(for: .glowUpRoutine, source: "glow-plan-screen")
+                    }
+                },
+                onClose: {
+                    activeGlowUpRoutine = nil
                 }
             )
         }
         .fullScreenCover(item: $activePremiumPaywall) { presentation in
             AIScendPremiumPaywallView(
-                variant: presentation.variant,
-                offer: presentation.offer,
-                baseplate: presentation.baseplate,
-                isDismissable: presentation.isDismissable,
+                presentation: presentation,
                 onDismiss: {
                     activePremiumPaywall = nil
+                    pendingPremiumAction = nil
                 },
                 onPurchase: { productId in
                     if await premiumAccessManager.purchase(productID: productId) {
                         AIscendHaptics.success()
-                        activePremiumPaywall = nil
                         await refreshSubscriptionStatus()
                         return true
                     } else {
@@ -367,7 +762,6 @@ struct MainTabContainer: View {
                 onRestore: {
                     if await premiumAccessManager.restorePurchases() {
                         AIscendHaptics.success()
-                        activePremiumPaywall = nil
                         await refreshSubscriptionStatus()
                         return true
                     } else {
@@ -375,13 +769,20 @@ struct MainTabContainer: View {
                         await refreshSubscriptionStatus()
                         return false
                     }
+                },
+                onActivation: { action, _ in
+                    let pendingAction = pendingPremiumAction
+                    pendingPremiumAction = nil
+                    activePremiumPaywall = nil
+
+                    switch action {
+                    case .continueToUnlockedFeature:
+                        pendingAction?()
+                    case .openToday:
+                        select(.routine)
+                    }
                 }
             )
-        }
-        .fullScreenCover(isPresented: $showingNutrition) {
-            NutritionDashboardView(store: nutritionStore) {
-                showingNutrition = false
-            }
         }
         .fullScreenCover(isPresented: $showingMogBattle) {
             NavigationStack {
@@ -411,18 +812,112 @@ struct MainTabContainer: View {
     }
 
     @ViewBuilder
+    private func postSignInActivationContent(for stage: PostSignInActivationStage) -> some View {
+        switch stage {
+        case .featureTour:
+            PostSignInFeatureTourView(
+                firstName: activationFirstName,
+                goalTitles: model.analysisGoals.map(\.shortTitle),
+                generatedBestVersion: session.user.map {
+                    PostSignInBestVersionGateStore.didGeneratePreview(for: $0.id)
+                } ?? false,
+                onSkip: { advanceAfterFeatureTour() },
+                onComplete: { advanceAfterFeatureTour() }
+            )
+
+        case .premiumTour:
+            PostSignInPremiumTourView(
+                firstName: activationFirstName,
+                onSkip: { advanceToPremiumUpsellOrScan() },
+                onComplete: { advanceToPremiumUpsellOrScan() }
+            )
+
+        case .premiumUpsell:
+            ActivationPaywallFlowView(
+                firstName: activationFirstName,
+                goalTitles: model.analysisGoals.map(\.shortTitle),
+                onPurchased: { advancePostSignInActivation(to: .firstFaceScan) },
+                onDismiss: { advancePostSignInActivation(to: .firstFaceScan) }
+            )
+            .task {
+                if hasPremiumAccess { advancePostSignInActivation(to: .firstFaceScan) }
+            }
+            .accessibilityIdentifier("post-sign-in-premium-upsell")
+
+        case .reviewMoment, .paywall:
+            // Legacy persisted stages are normalized by the progress store. Keep a
+            // defensive in-memory bridge so neither retired interruption can flash.
+            ZStack {
+                AIscendBackdrop()
+                SwiftUI.ProgressView()
+                    .tint(EntryOnboardingStyle.purpleSoft)
+                    .controlSize(.large)
+            }
+            .ignoresSafeArea()
+            .task { advancePostSignInActivation(to: .firstFaceScan) }
+            .accessibilityIdentifier("post-sign-in-activation-legacy-bridge")
+
+        case .firstFaceScan:
+            ScanCaptureFlowView(
+                session: session,
+                badgeManager: badgeManager,
+                dailyCheckInStore: dailyCheckInStore,
+                notificationManager: notificationManager,
+                isPremium: hasPremiumAccess,
+                onOpenRoutine: {
+                    finishFirstScan { select(.routine) }
+                },
+                onOpenGlowUpPlan: { result in
+                    finishFirstScan { presentGlowUpRoutine(from: result, dismissing: .scanCapture) }
+                },
+                onOpenChat: {
+                    finishFirstScan { select(.chat) }
+                },
+                onReturnHome: {
+                    finishFirstScan { select(.home) }
+                },
+                onDismiss: { finishFirstScan(then: nil) },
+                onOpenSkinLabs: {
+                    finishFirstScan { presentSkinLabsScanAfterCoverCloses() }
+                }
+            )
+            .accessibilityIdentifier("post-sign-in-first-face-scan")
+
+        case .finalUpsell:
+            ActivationFinalUpsellView(
+                firstName: activationFirstName,
+                onPurchased: completeActivationAfterFinalUpsell,
+                onContinueFree: completeActivationAfterFinalUpsell
+            )
+            .task {
+                if hasPremiumAccess { completeActivationAfterFinalUpsell() }
+            }
+            .accessibilityIdentifier("post-sign-in-final-upsell")
+
+        case .completed:
+            ZStack {
+                AIscendBackdrop()
+                SwiftUI.ProgressView()
+                    .tint(EntryOnboardingStyle.purpleSoft)
+            }
+            .task { completePostSignInActivation() }
+            .accessibilityIdentifier("post-sign-in-activation-completing")
+        }
+    }
+
+    @ViewBuilder
     private var selectedTabContent: some View {
         switch selectedTab {
         case .home:
-            homeTab
+            homeTab.aiscendScreen("home")
         case .routine:
-            routineTab
+            routineTab.aiscendScreen("routine")
         case .scan:
-            scanTab
+            scanTab.aiscendScreen("scan")
         case .chat:
-            chatTab
+            chatTab.aiscendScreen("chat")
         case .more:
-            moreTab
+            moreTab.aiscendScreen("more")
         }
     }
 
@@ -433,16 +928,9 @@ struct MainTabContainer: View {
                 session: session,
                 dailyCheckInStore: dailyCheckInStore,
                 dailyPhotoStore: dailyPhotoStore,
-                hydrationStore: hydrationStore,
-                electrolyteStore: electrolyteStore,
-                badgeManager: badgeManager,
-                gamificationStore: gamificationStore,
-                routineIntelligenceStore: routineIntelligenceStore,
                 isPremium: hasPremiumAccess,
                 onOpenAdvisor: { select(.chat) },
-                onOpenHydrationChat: openHydrationChat,
                 onOpenRoutine: { select(.routine) },
-                onOpenCheckIn: { showingDailyCheckIn = true },
                 onOpenConsistency: { showingStreaks = true },
                 onOpenDailyPhoto: {
                     showingDailyPhotoArchive = true
@@ -472,16 +960,16 @@ struct MainTabContainer: View {
                 },
                 onOpenHydration: openRoutineHydration,
                 onOpenAccount: openHomeProfile,
-                onOpenReferrals: {
-                    homePath.append(.referrals)
-                },
                 onOpenProgress: {
                     homePath.append(.progress)
                 },
                 onRequestPremiumFeature: { feature, source in
                     presentPremiumPaywall(for: feature, source: source)
                 },
-                onRefine: { model.resetOnboarding() }
+                onOpenPremiumPillar: openPremiumPillar,
+                onOpenHealth: { showingHealthConnect = true },
+                onOpenWidgets: { showingWidgetGallery = true },
+                gamificationStore: gamificationStore
             )
             .navigationDestination(for: HomeDestination.self) { destination in
                 switch destination {
@@ -506,23 +994,44 @@ struct MainTabContainer: View {
                             }
                         }
                     )
+                case .growth:
+                    GrowthHubView(
+                        userID: session.user?.id ?? "local-user",
+                        journey: growthJourneyCoordinator,
+                        service: growthSystemService,
+                        notificationManager: notificationManager,
+                        onStartNextAction: { select(.routine) }
+                    )
                 case .referrals:
                     ReferralDashboardView()
                 case .skinLabs:
                     AIscendSkinLabsRouteView(
                         authenticatedUserUID: session.user?.id,
-                        onStartSkinScan: { showingScanCapture = true }
+                        onStartSkinScan: { showingSkinAnalysis = true },
+                        onBuildSkinCareRoutine: { select(.routine) }
                     )
                 case .lookalike:
                     CelebrityLookalikeView(onStartScan: {
                         showingScanCapture = true
                     })
                 case .style:
-                    AIscendStyleDashboardView(onStartScan: {
-                        showingScanCapture = true
-                    })
+                    PremiumFeatureLockGate(
+                        feature: .styleAnalysis,
+                        content: .style,
+                        onClose: { if !homePath.isEmpty { homePath.removeLast() } }
+                    ) {
+                        AIscendStyleDashboardView(onStartScan: {
+                            showingScanCapture = true
+                        })
+                    }
                 case .voiceMaxxing:
-                    VoiceMaxxingDashboardView(userId: session.user?.id ?? "local-user", notificationManager: notificationManager)
+                    PremiumFeatureLockGate(
+                        feature: .voiceMaxxing,
+                        content: .voiceMaxxing,
+                        onClose: { if !homePath.isEmpty { homePath.removeLast() } }
+                    ) {
+                        VoiceMaxxingDashboardView(userId: session.user?.id ?? "local-user", notificationManager: notificationManager)
+                    }
                 case .previousBattles(let initialBattleID):
                     PreviousBattlesRouteView(
                         session: session,
@@ -544,30 +1053,48 @@ struct MainTabContainer: View {
                 model: model,
                 dailyCheckInStore: dailyCheckInStore,
                 hydrationStore: hydrationStore,
-                electrolyteStore: electrolyteStore,
+                electrolyteStore: hydrationStore.electrolytes,
                 badgeManager: badgeManager,
                 gamificationStore: gamificationStore,
                 routineIntelligenceStore: routineIntelligenceStore,
                 notificationManager: notificationManager,
+                growthJourneyCoordinator: growthJourneyCoordinator,
+                growthSystemService: growthSystemService,
                 authenticatedUserID: session.user?.id,
                 isPremium: hasPremiumAccess,
                 isProtocolTrackerPresented: $isProtocolTrackerPresented,
+                pendingSkinCareSession: $pendingSkinCareSession,
                 onOpenCheckIn: { showingDailyCheckIn = true },
                 onOpenConsistency: { showingStreaks = true },
                 onOpenHydrationChat: openHydrationChat,
-                onOpenNutrition: {
-                    requirePremium(.nutritionStrategy, source: "routine-nutrition") {
-                        showingNutrition = true
-                    }
-                },
                 onOpenGlowUpRoutine: {
                     openSavedGlowUpRoutine()
                 },
+                onOpenScan: { select(.scan) },
                 hydrationNavigationRequest: routineHydrationNavigationRequest,
                 onRequestPremiumFeature: { feature, source in
                     presentPremiumPaywall(for: feature, source: source)
                 },
-                onRefine: { model.resetOnboarding() }
+                onRefine: { showingPreferences = true },
+                showsScheduleReveal: $showsRoutineScheduleReveal,
+                pendingSkinCarePlanOpen: $pendingSkinCarePlanOpen,
+                onBuildSkinCareRoutine: presentPostQuizSkinCareBuilder,
+                onRetakeScheduleQuiz: {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        showingScheduleQuiz = true
+                    }
+                },
+                onStartSkinScan: { showingSkinAnalysis = true },
+                glowPlanStore: glowPlanStore,
+                onOpenGlowPlan: { activeGlowUpRoutine = .saved },
+                onUnlockGlowPlan: {
+                    presentPremiumPaywall(for: .glowUpRoutine, source: "glow-plan-value-card")
+                },
+                // Opens the existing AI Coach with the step or finding prefilled for the user to review.
+                onAskCoach: openHydrationChat,
+                progressPhotoCount: dailyPhotoStore.entriesByDay.count,
+                onOpenProgressPhotos: { showingDailyPhotoArchive = true },
+                onCaptureProgressPhoto: { showingDailyPhotoCapture = true }
             )
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -584,6 +1111,7 @@ struct MainTabContainer: View {
                 isPremium: hasPremiumAccess,
                 onOpenChat: { select(.chat) },
                 onOpenRoutine: { select(.routine) },
+                onOpenRoutineAfterFaceScan: beginPostScanRoutineSetup,
                 onOpenGlowUpPlan: { result in
                     presentGlowUpRoutine(from: result, dismissing: .none)
                 },
@@ -621,14 +1149,27 @@ struct MainTabContainer: View {
                 dailyCheckInStore: dailyCheckInStore,
                 badgeManager: badgeManager,
                 notificationManager: notificationManager,
+                growthJourneyCoordinator: growthJourneyCoordinator,
+                growthSystemService: growthSystemService,
                 isPremium: hasPremiumAccess,
                 isProtocolTrackerPresented: $isProtocolTrackerPresented,
+                onStartFaceScan: {
+                    showingScanCapture = true
+                },
+                onStartSkinScan: {
+                    showingSkinAnalysis = true
+                },
                 onStartLookalikeScan: {
                     showingScanCapture = true
                 },
                 onStartStyleScan: {
                     showingScanCapture = true
-                }
+                },
+                onBuildSkinCareRoutine: { select(.routine) },
+                onStartGrowthAction: { select(.routine) },
+                onOpenPreferences: { showingPreferences = true },
+                onOpenNotifications: { showingNotificationSettings = true },
+                onOpenWidgets: { showingWidgetGallery = true }
             )
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -639,18 +1180,43 @@ struct MainTabContainer: View {
             || showingDailyPhotoArchive
             || showingDailyCheckIn
             || showingStreaks
-            || showingInitialWelcome
+            || postSignInActivationStage != nil
             || showingScanCapture
+            || showingSkinAnalysis
             || showingScanResults
             || showingGlowUpTracker
             || activeGlowUpRoutine != nil
             || activePremiumPaywall != nil
             || showingMogBattle
-            || showingNutrition
+            || showingPreferences
+            || showingNotificationSettings
+            || showingWidgetGallery
+            || showingContextualNotificationChoice
+            || isProtocolTrackerPresented
+            || showingCendiIntro
     }
 
     private var hasPremiumAccess: Bool {
         premiumAccessManager.isPremium
+    }
+
+    private var glowPlanConfigurationKey: String {
+        [session.user?.id ?? "", hasPremiumAccess ? "premium" : "free", model.analysisGoals.map(\.rawValue).joined(separator: ",")]
+            .joined(separator: "|")
+    }
+
+    private var activationFirstName: String? {
+        model.profile.name
+            .split(whereSeparator: { $0.isWhitespace })
+            .first
+            .map(String.init)
+    }
+
+    private func dismissContextualNotificationPopup() {
+        AIscendHaptics.softImpact()
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
+            showingContextualNotificationChoice = false
+        }
     }
 
     private var accessPlan: AIScendUserAccessPlan {
@@ -664,7 +1230,42 @@ struct MainTabContainer: View {
         case scanResults
     }
 
+    /// After a face scan: switch to Routine, then ask for the user's schedule before showing the routine.
+    private func runPendingPostScanRoutineHandoff() {
+        Task { await glowPlanStore.loadLatestScan() }
+        guard pendingPostScanRoutineHandoff else { return }
+        pendingPostScanRoutineHandoff = false
+        beginPostScanRoutineSetup()
+    }
+
+    /// Called once the scan screen is gone. The routine tab is already underneath,
+    /// so the user lands straight on it. Only ask for a schedule if onboarding
+    /// never captured one; otherwise reveal the refreshed routine immediately.
+    private func beginPostScanRoutineSetup() {
+        select(.routine)
+        AIscendHaptics.success()
+
+        if model.profile.lifestyle.hasRequiredSchedule {
+            withAnimation(AIscendTheme.Motion.reveal) {
+                showsRoutineScheduleReveal = true
+            }
+        } else {
+            showingScheduleQuiz = true
+        }
+    }
+
+    private func presentPostQuizSkinCareBuilder() {
+        Task { @MainActor in
+            postQuizSkinScan = session.user == nil
+                ? nil
+                : try? await FirestoreSkinScanRepository().fetchLatestScan()
+            showingPostQuizSkinCareBuilder = true
+        }
+    }
+
     private func presentGlowUpRoutine(from result: PersistedScanRecord, dismissing dismissal: GlowUpPresentationDismissal) {
+        // Generate and persist the plan from this exact scan before showing it.
+        glowPlanStore.ingest(result, isFreshScan: true)
         select(.routine)
 
         switch dismissal {
@@ -684,14 +1285,233 @@ struct MainTabContainer: View {
     }
 
     private func handleDeepLink(_ url: URL) {
-        guard let route = RatioBattleDeepLink.parse(url) else { return }
-        showingMogBattle = false
-        select(.home)
+        PendingNotificationDeepLink.markHandled(url)
+        if let route = RatioBattleDeepLink.parse(url) {
+            showingMogBattle = false
+            select(.home)
+            switch route {
+            case .history:
+                homePath = [.previousBattles(initialBattleID: nil)]
+            case .result(let id):
+                homePath = [.previousBattles(initialBattleID: id)]
+            }
+            return
+        }
+
+        guard url.scheme?.lowercased() == "aiscend" else { return }
+        let route = ([url.host].compactMap { $0 } + url.pathComponents.filter { $0 != "/" })
+            .map { $0.lowercased() }
+        guard !route.isEmpty else { return }
+
         switch route {
-        case .history:
-            homePath = [.previousBattles(initialBattleID: nil)]
-        case .result(let id):
-            homePath = [.previousBattles(initialBattleID: id)]
+        case ["growth", "next-move"], ["growth", "home"]:
+            select(.home)
+            homePath.removeAll()
+        case ["growth", "routine"], ["routine"]:
+            select(.routine)
+        case ["routine", "skincare", "am"]:
+            select(.routine)
+            pendingSkinCareSession = .morning
+        case ["routine", "skincare", "pm"]:
+            select(.routine)
+            pendingSkinCareSession = .evening
+        case ["routine", "water"]:
+            openRoutineHydration()
+        case let components where components.starts(with: ["growth", "weekly-report"]):
+            select(.home)
+            homePath = [.growth]
+        case let components where components.starts(with: ["growth", "progress"])
+            || components.starts(with: ["growth", "timeline"])
+            || components.starts(with: ["growth", "interventions"])
+            || components.starts(with: ["growth", "recheck"]):
+            select(.home)
+            homePath = [.growth]
+        case let components where components.starts(with: ["growth", "opportunity"]):
+            select(.routine)
+        case ["skin-labs", "resume"]:
+            openSkinLabsFlowForResume()
+        case ["scan", "resume"]:
+            openFaceScanFlowForResume()
+        case ["skin-labs"], ["growth", "skin-labs"]:
+            select(.home)
+            homePath = [.skinLabs]
+        case ["scan"], ["growth", "scan"]:
+            select(.scan)
+        case ["mog-battle"]:
+            // From the battle Live Activity or its "verdict is in" alert. The battle
+            // cover is usually still up with the result; only open it if it isn't.
+            if !showingMogBattle {
+                showingMogBattle = true
+            }
+        case ["premium"]:
+            // Locked widgets deep-link here; premium users just land in the app.
+            guard !hasPremiumAccess else { return }
+            let source = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first { $0.name == "source" }?.value ?? "widget"
+            presentPremiumPaywall(for: .glowUpProgress, source: source, placement: .widgetUnlock)
+        case ["chat"]:
+            select(.chat)
+        case ["nutrition"], ["health"]:
+            // Old calorie reminders still point at nutrition; calories now come from Apple Health.
+            showingHealthConnect = true
+        case ["widgets"]:
+            showingWidgetGallery = true
+        default:
+            AnalyticsManager.logRaw(
+                "deep_link_unhandled",
+                parameters: ["route": route.joined(separator: "/"), "app_area": "growth_system"]
+            )
+        }
+    }
+
+    /// Reopens a scan flow that iOS closed mid-way (or that a notification
+    /// tapped at launch points to) at the stage it had reached.
+    @MainActor
+    private func resumeInterruptedScanFlow() async {
+        // Present over a settled home screen, not the launch overlay.
+        while isSettingUpAfterLaunch {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+        }
+        if let url = PendingNotificationDeepLink.take() {
+            handleDeepLink(url)
+            return
+        }
+        let userID = session.user?.id
+        if ScanFlowResumeStore.faceStage(for: userID) != nil {
+            openFaceScanFlowForResume()
+        } else if ScanFlowResumeStore.skinLabsState(for: userID)?.isOnScreen == true {
+            openSkinLabsFlowForResume()
+        }
+    }
+
+    /// The face scan flow restores its own stage (photos, running analysis or
+    /// results page) when it opens, so this only has to put it on screen.
+    private func openFaceScanFlowForResume() {
+        // Already open (possibly under its results): it is showing the latest state.
+        guard !ScanFlowPresence.isOnScreen(.faceScan) else { return }
+        // First-scan activation hosts the flow itself and restores it the same way.
+        guard postSignInActivationStage == nil,
+              ScanFlowResumeStore.faceStage(for: session.user?.id) != nil,
+              !isPresentingBlockingModal
+        else {
+            select(.scan)
+            return
+        }
+        showingScanCapture = true
+    }
+
+    /// Opens Skin Labs with the analysis on top, which picks the server job
+    /// back up or shows the finished report.
+    private func openSkinLabsFlowForResume() {
+        guard !ScanFlowPresence.isOnScreen(.skinLabs) else { return }
+        select(.home)
+        homePath = [.skinLabs]
+        guard ScanFlowResumeStore.skinLabsState(for: session.user?.id) != nil,
+              postSignInActivationStage == nil,
+              !isPresentingBlockingModal
+        else { return }
+        Task { @MainActor in
+            // Premium status loads after launch; the free flow must not flash first.
+            for _ in 0..<25 where !hasPremiumAccess {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            guard hasPremiumAccess, !isPresentingBlockingModal,
+                  !ScanFlowPresence.isOnScreen(.skinLabs) else { return }
+            showingSkinAnalysis = true
+        }
+    }
+
+    @MainActor
+    private func attachPendingGrowthProgress() async {
+        guard let userID = session.user?.id,
+              let envelope = try? await GrowthLifecycleLocalStore.shared.claimPendingOnboarding(for: userID)
+        else { return }
+        var action = envelope.starterAction
+        action.userID = userID
+        let context = envelope.contextPlan
+        action.contextAnchor = GrowthContextAnchor(
+            id: context.anchor?.rawValue ?? "onboarding_custom_cue",
+            title: context.anchorPhrase,
+            detail: context.anchorPhrase,
+            source: "action_first_onboarding"
+        )
+        action.scheduledWindow = GrowthScheduledWindow(
+            start: context.approximateTime,
+            timeZoneIdentifier: TimeZone.current.identifier,
+            weekdayNumbers: context.activeRoutineWeekdays,
+            anchorID: action.contextAnchor?.id
+        )
+        let completedAt = envelope.completedAt ?? .now
+        let calendar = GrowthCalendar(timeZoneIdentifier: TimeZone.current.identifier)
+        let dateKey = calendar.dateKey(for: completedAt)
+        let plan = DailyGrowthPlan(
+            id: dateKey,
+            dateKey: dateKey,
+            userID: userID,
+            timeZoneIdentifier: TimeZone.current.identifier,
+            generatedActionIDs: [action.id],
+            coreActionIDs: [action.id],
+            recommendedActionIDs: [],
+            optionalActionIDs: [],
+            completedActionIDs: [],
+            completionState: .notStarted,
+            mode: .minimum,
+            generatedAt: completedAt,
+            generatedBy: "action_first_onboarding",
+            generationVersion: "growth-v2"
+        )
+        do {
+            try? await growthSystemService.persistGeneratedPlan(plan, actions: [action])
+            let request = GrowthCompletionRequest(
+                userID: userID,
+                action: action,
+                planID: dateKey,
+                plannedOpportunityID: "onboarding|\(envelope.anonymousID)",
+                timeZoneIdentifier: TimeZone.current.identifier,
+                timestamp: completedAt,
+                mode: .minimum,
+                initiatedFromPushNotification: false,
+                initiatedUnprompted: true,
+                appOpenedAt: nil,
+                sourceSurface: "action_first_onboarding_claim",
+                outcomeMetadata: ["context_anchor_id": action.contextAnchor?.id ?? "custom"],
+                xpGained: action.xpReward
+            )
+            let completionOutcome = try await GrowthCompletionCoordinator.shared.complete(
+                request,
+                service: growthSystemService
+            ) { _ in
+                let outcome = gamificationStore.completeRoutineItem(
+                    stepID: action.id,
+                    title: action.title,
+                    completedCount: 1,
+                    totalCount: 1,
+                    streakSnapshot: dailyCheckInStore.snapshot
+                )
+                return outcome.xpEvents.reduce(0) { $0 + $1.awardedXP }
+            }
+            if let canonicalTotalXP = completionOutcome.canonicalTotalXP {
+                gamificationStore.reconcileCanonicalGrowthXP(confirmedTotalXP: canonicalTotalXP)
+            }
+            try? await GrowthLifecycleLocalStore.shared.discardPendingOnboarding()
+            contextualNotificationPrompt = context.notificationPrompt
+            showingContextualNotificationChoice = true
+            await growthJourneyCoordinator.reconcile(
+                trigger: .completion,
+                userID: userID,
+                service: growthSystemService,
+                notificationManager: notificationManager,
+                gamificationStore: gamificationStore,
+                currentActions: [action],
+                now: .now,
+                timeZoneIdentifier: TimeZone.current.identifier
+            )
+        } catch {
+            // The claim is already account-scoped and the coordinator outbox is
+            // durable. Reconciliation will finish cloud writes after relaunch.
+            contextualNotificationPrompt = context.notificationPrompt
+            showingContextualNotificationChoice = true
         }
     }
 
@@ -711,7 +1531,7 @@ struct MainTabContainer: View {
 
     private func mergeQuota(repository: AIscendChatQuota, auth: AIscendChatQuota) -> AIscendChatQuota {
         var merged = repository
-        merged.isPremium = repository.isPremium || auth.isPremium
+        merged.isPremium = premiumAccessManager.isPremium
 
         if merged.remainingChats == nil {
             merged.remainingChats = auth.remainingChats
@@ -736,8 +1556,9 @@ struct MainTabContainer: View {
 
     private var shouldShowTabBar: Bool {
         !(selectedTab == .chat && isKeyboardPresented)
-            && !showingInitialWelcome
+            && postSignInActivationStage == nil
             && !isProtocolTrackerPresented
+            && !showingCendiIntro
     }
 
     private func tabIndex(for tab: MainTabDestination) -> Int {
@@ -761,76 +1582,133 @@ struct MainTabContainer: View {
             return
         }
 
-        showingDailyPhotoCapture = true
+        // A cover requested while the scene is still becoming active (or a tab
+        // switch is animating) can be dropped by SwiftUI, so settle first.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            guard !isPresentingBlockingModal, !dailyPhotoStore.hasPhotoToday else { return }
+            showingDailyPhotoCapture = true
+        }
+    }
+
+    private var canShowCendiToast: Bool {
+        postSignInActivationStage == nil && !isPresentingBlockingModal && !isSettingUpAfterLaunch
+    }
+
+    /// Meets Cendi once per account, in the app proper: after activation, the launch
+    /// loader and any open cover, so it never stacks on another screen.
+    @discardableResult
+    private func maybePresentCendiIntro() -> Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        let isUITest = arguments.contains { $0.hasPrefix("--uitest") }
+        guard !isUITest || arguments.contains("--uitest-cendi-intro") else { return false }
+        guard cendi.needsIntro, !showingCendiIntro, !isSettingUpAfterLaunch,
+              !isPresentingBlockingModal, model.hasCompletedEntryOnboarding else { return false }
+        withAnimation(.easeInOut(duration: 0.3)) { showingCendiIntro = true }
+        return true
+    }
+
+    private func finishCendiIntro(focus: EntryOutcomeGoal?, startsFirstAction: Bool) {
+        cendi.completeIntro(focus: focus)
+        AnalyticsManager.logEvent("cendi_intro_finished", parameters: [
+            "focus": focus?.rawValue ?? "none",
+            "skipped": !startsFirstAction
+        ])
+        // The first real action: today's routine, where every small win is tracked.
+        // Switch while the intro still covers the shell, so tab-change prompts stay quiet.
+        if startsFirstAction {
+            select(.routine)
+        }
+        withAnimation(.easeInOut(duration: 0.3)) { showingCendiIntro = false }
     }
 
     @discardableResult
-    private func maybePresentAppOpenPaywallAfterSignIn() -> Bool {
-        guard !Self.shouldDisableAppOpenPaywallForUITests() else {
+    private func beginPostSignInActivationIfNeeded() -> Bool {
+        guard let userID = session.user?.id, !userID.isEmpty,
+              model.hasCompletedEntryOnboarding,
+              PostSignInActivationProgressStore.requiresActivation(for: userID)
+        else {
             return false
         }
 
-        guard session.user != nil else {
-            didPresentAppOpenPaywallThisSession = false
-            return false
+        if postSignInActivationStage == nil {
+            postSignInActivationStage = PostSignInActivationProgressStore.stage(for: userID)
         }
 
-        guard !hasPremiumAccess else {
-            return false
-        }
-
-        guard !didPresentAppOpenPaywallThisSession else {
-            return false
-        }
-
-        guard !isPresentingBlockingModal else {
-            return false
-        }
-
-        didPresentAppOpenPaywallThisSession = true
-        let isPostOnboardingGate = model.hasCompletedEntryOnboarding && !model.hasCompletedOnboarding
-        let source = isPostOnboardingGate ? "post-onboarding-free-user" : "app-open-free-user"
-        let isDismissable = isPostOnboardingGate
-            ? !Self.isInPostOnboardingHardPaywallCohort(userID: session.user?.id)
-            : true
-
-        presentPremiumPaywall(for: .scanTransformation, source: source, isDismissable: isDismissable)
         return true
     }
 
-    private func queueInitialScanFlowAfterSignUpIfNeeded() -> Bool {
-        guard let userID = session.user?.id, !userID.isEmpty else {
-            return false
+    private func advancePostSignInActivation(to stage: PostSignInActivationStage) {
+        guard let userID = session.user?.id, !userID.isEmpty else { return }
+        if stage == .firstFaceScan, EntryOnboardingVariant.current == .streamlined {
+            FirstScanPhotoHandoff.seedIfNeeded(userID: userID)
         }
+        PostSignInActivationProgressStore.advance(to: stage, for: userID)
 
-        guard model.hasCompletedEntryOnboarding, !model.hasCompletedOnboarding else {
-            return false
+        withAnimation(.easeInOut(duration: 0.24)) {
+            postSignInActivationStage = stage
         }
+    }
 
-        guard didAutoOpenInitialScanUserID != userID else {
-            return false
+    private func advanceToPremiumUpsellOrScan() {
+        advancePostSignInActivation(to: hasPremiumAccess ? .firstFaceScan : .premiumUpsell)
+    }
+
+    /// The streamlined journey runs one tour: its last slide already leads into
+    /// Pro, so the separate gold Pro tour is skipped.
+    private func advanceAfterFeatureTour() {
+        if EntryOnboardingVariant.current == .streamlined {
+            advanceToPremiumUpsellOrScan()
+        } else {
+            advancePostSignInActivation(to: .premiumTour)
         }
+    }
 
-        didAutoOpenInitialScanUserID = userID
-
+    /// Routes every exit from the first scan through the final upsell for free
+    /// users, then runs the chosen destination once activation completes.
+    /// Skin Labs opens as its own cover, so wait for the scan cover to finish closing.
+    private func presentSkinLabsScanAfterCoverCloses() {
+        // The scan screens (and their nested results cover) can take longer than
+        // a fixed delay to close; presenting early is silently dropped by UIKit.
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 520_000_000)
-            guard session.user?.id == userID, !isPresentingBlockingModal else {
-                return
-            }
-
-            showingInitialWelcome = true
+            await AIscendPresentationGate.waitUntilIdle()
+            showingSkinAnalysis = true
         }
-
-        return true
     }
 
-    private func maybePresentRoutineStreakPromptIfNeeded(now: Date = .now) {
+    private func finishFirstScan(then destination: (() -> Void)?) {
+        guard !hasPremiumAccess else {
+            completePostSignInActivation()
+            destination?()
+            return
+        }
+        pendingActivationDestination = destination
+        advancePostSignInActivation(to: .finalUpsell)
+    }
+
+    private func completeActivationAfterFinalUpsell() {
+        guard postSignInActivationStage == .finalUpsell else { return }
+        let destination = pendingActivationDestination
+        pendingActivationDestination = nil
+        completePostSignInActivation()
+        destination?()
+    }
+
+    private func completePostSignInActivation() {
+        guard let userID = session.user?.id, !userID.isEmpty else { return }
+        PostSignInActivationProgressStore.complete(for: userID)
+        model.completeOnboarding()
+        withAnimation(.easeOut(duration: 0.20)) {
+            postSignInActivationStage = nil
+        }
+    }
+
+    /// Shows the streak screen once per day, right after the first completed action locks the streak.
+    private func maybePresentStreakCelebrationIfNeeded(now: Date = .now) {
         guard !Self.shouldDisableDailyStreakPromptsForUITests() else {
             return
         }
 
-        guard selectedTab == .routine else {
+        guard dailyCheckInStore.snapshot.checkedInToday else {
             return
         }
 
@@ -839,12 +1717,12 @@ struct MainTabContainer: View {
         }
 
         let todayKey = DailyCheckInStore.ymd(for: now)
-        guard lastRoutineStreakPromptDay != todayKey else {
+        guard lastStreakCelebrationDay != todayKey else {
             return
         }
 
-        lastRoutineStreakPromptDay = todayKey
-        showingDailyCheckIn = true
+        lastStreakCelebrationDay = todayKey
+        showingStreaks = true
     }
 
     private func select(_ tab: MainTabDestination) {
@@ -873,66 +1751,90 @@ struct MainTabContainer: View {
         homePath.append(.profile)
     }
 
+    /// Opens the planner for everyone: it shows the starter, a real preview or the full plan
+    /// depending on scan and access, so no paywall is needed just to see it.
     private func openSavedGlowUpRoutine() {
-        requirePremium(.glowUpRoutine, source: "saved-glowup-routine") {
-            activeGlowUpRoutine = .saved
+        if hasPremiumAccess {
+            markPremiumPillarExplored(.glowUpRoutine)
         }
+        activeGlowUpRoutine = .saved
+    }
+
+    /// Routes a Home premium checklist row to the feature it teaches.
+    private func openPremiumPillar(_ pillar: PremiumPillar) {
+        AIScendPaywallAnalytics.track("premium_checklist_opened_item", params: ["pillar": pillar.rawValue])
+        switch pillar {
+        case .scanReport:
+            showingScanCapture = true
+        case .skinLabs:
+            homePath.append(.skinLabs)
+        case .glowUpRoutine:
+            openSavedGlowUpRoutine()
+        case .progressTracking:
+            showingDailyPhotoCapture = true
+        case .aiCoach:
+            select(.chat)
+        case .battlesAndRatings:
+            showingMogBattle = true
+        case .styleAndVoice:
+            homePath.append(.style)
+        case .protocols:
+            select(.more)
+            isProtocolTrackerPresented = true
+        }
+    }
+
+    private func markPremiumPillarExplored(_ pillar: PremiumPillar) {
+        guard hasPremiumAccess else { return }
+        PremiumWelcomeStore.shared.markCompleted(pillar)
     }
 
     private func requirePremium(
         _ feature: AIScendPremiumFeature,
         source: String,
-        action: () -> Void
+        action: @escaping () -> Void
     ) {
         guard accessPlan.canOpen(feature) else {
             AIscendHaptics.warning()
+            pendingPremiumAction = action
             presentPremiumPaywall(for: feature, source: source)
             return
         }
 
+        pendingPremiumAction = nil
         action()
+    }
+
+    /// Pulls fresh Apple Health data (which republishes itself) and the scan snapshot.
+    private func refreshHealthAndScanWidgets() {
+        publishScanWidget()
+        Task { await HealthDataManager.shared.refresh() }
+    }
+
+    private func publishScanWidget() {
+        ScanWidgetPublisher.routineCompletionRate = Double(dailyCheckInStore.routineCompletionCount(days: 14)) / 14
+        Task { await ScanWidgetPublisher.publishFromCache() }
     }
 
     private func presentPremiumPaywall(
         for feature: AIScendPremiumFeature,
         source: String,
+        placement: PaywallPlacement? = nil,
         isDismissable: Bool = true
     ) {
+        _ = isDismissable
         print("Unlock Premium tapped")
-        AIScendPaywallAnalytics.trackPaywallRequest(
-            feature: feature,
-            accessPlan: accessPlan,
-            source: source
-        )
-        AIScendPaywallAnalytics.trackPlacementIfKnown(source, feature: feature, accessPlan: accessPlan)
 
-        activePremiumPaywall = AIScendPremiumPaywallPresentation(
-            variant: feature.paywallVariant,
-            offer: feature.paywallOffer,
-            isDismissable: isDismissable
+        activePremiumPaywall = PaywallRouter.shared.makePresentation(
+            feature: feature,
+            placement: placement,
+            source: source,
+            valueContext: PremiumValueContextFactory.contextual(
+                feature: feature,
+                goalTitles: model.analysisGoals.map(\.shortTitle)
+            )
         )
         AIscendHaptics.softImpact()
-    }
-
-    private static func isInPostOnboardingHardPaywallCohort(userID: String?) -> Bool {
-        let cohortID = userID.flatMap { $0.isEmpty ? nil : $0 } ?? "guest"
-        let key = "aiscend.onboarding.postPaywallHardCohort.\(cohortID)"
-        let defaults = UserDefaults.standard
-
-        if defaults.object(forKey: key) != nil {
-            return defaults.bool(forKey: key)
-        }
-
-        let seed = userID.flatMap { $0.isEmpty ? nil : $0 } ?? UUID().uuidString
-        let isHardCohort = stableParityHash(seed).isMultiple(of: 2)
-        defaults.set(isHardCohort, forKey: key)
-        return isHardCohort
-    }
-
-    private static func stableParityHash(_ value: String) -> UInt64 {
-        value.utf8.reduce(5_381) { hash, byte in
-            ((hash << 5) &+ hash) &+ UInt64(byte)
-        }
     }
 
     private func openHydrationChat(_ prompt: String) {
@@ -957,6 +1859,16 @@ struct MainTabContainer: View {
         let totalRoutineCount = max(model.totalRoutineCount, 1)
         let hasCompletedRoutine = model.completedRoutineCount >= totalRoutineCount
         let hasLoggedWater = hydrationStore.todayHydrationSummary.waterOnlyMl > 0
+        let latestRoutineActivity = routineIntelligenceStore.completionRecords
+            .compactMap(\.completedAt)
+            .max()
+        let inactiveDayCount = latestRoutineActivity.map {
+            max(Calendar.current.dateComponents(
+                [.day],
+                from: Calendar.current.startOfDay(for: $0),
+                to: Calendar.current.startOfDay(for: .now)
+            ).day ?? 0, 0)
+        } ?? 0
 
         return AIScendNotificationContext(
             currentStreak: dailyCheckInStore.snapshot.currentStreak,
@@ -968,8 +1880,8 @@ struct MainTabContainer: View {
             latestOverallScore: latestOverallScore,
             routineCompletionRate: model.progress,
             userGoal: model.profile.focusTrack.title,
-            missedYesterday: false,
-            inactiveDayCount: 0,
+            missedYesterday: inactiveDayCount >= 2,
+            inactiveDayCount: inactiveDayCount,
             oftenCompletesAtNight: true
         )
     }
@@ -980,7 +1892,11 @@ struct MainTabContainer: View {
 
     private func handleRoutineNotificationChange() async {
         let context = currentNotificationContext()
-        await notificationManager.requestPermissionAfterMeaningfulActionIfNeeded(context: context)
+        // Never interrupt a guided routine step with the system prompt; closing the
+        // guided flow posts another change, so the request happens then instead.
+        if !TodayGuidedPresence.isActive {
+            await notificationManager.requestPermissionAfterMeaningfulActionIfNeeded(context: context)
+        }
 
         if context.hasCompletedTodayRoutine {
             notificationManager.cancelSameDayRoutineAndStreakNotifications()
@@ -990,6 +1906,11 @@ struct MainTabContainer: View {
     }
 
     private func handleHydrationNotificationChange() async {
+        let summary = hydrationStore.todayHydrationSummary
+        model.syncHydrationHabits(
+            waterGoalMet: summary.hasReachedGoal,
+            electrolytesBalanced: summary.electrolyteBalanceStatus == .balanced
+        )
         let context = currentNotificationContext()
         await notificationManager.requestPermissionAfterMeaningfulActionIfNeeded(context: context)
         notificationManager.cancelHydrationReminder()
@@ -1034,14 +1955,20 @@ private extension MainTabContainer {
         arguments.contains("--uitest-disable-daily-streak-prompts")
     }
 
-    static func shouldDisableAppOpenPaywallForUITests(
+    static func resolvePaywallUITestPlacement(
         arguments: [String] = ProcessInfo.processInfo.arguments
-    ) -> Bool {
-        arguments.contains("--uitest-disable-app-open-paywall")
+    ) -> PaywallPlacement? {
+        guard let configuredPlacement = arguments.first(where: { $0.hasPrefix("--uitest-paywall=") }) else {
+            return nil
+        }
+
+        let rawValue = String(configuredPlacement.dropFirst("--uitest-paywall=".count))
+        return PaywallPlacement(rawValue: rawValue)
     }
 
     enum HomeDestination: Hashable {
         case profile
+        case growth
         case progress
         case referrals
         case skinLabs
@@ -1053,12 +1980,17 @@ private extension MainTabContainer {
 }
 
 private struct PostSignInWelcomeView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let isPremium: Bool
+    let onPremium: () -> Void
     let onContinue: () -> Void
 
     @State private var appeared = false
     @State private var scanLineMoves = false
     @State private var markBreathes = false
     @State private var currentPage = 0
+    @State private var visualProgress = 0.0
 
     private let pages = PostSignInWelcomePage.pages
 
@@ -1071,121 +2003,110 @@ private struct PostSignInWelcomeView: View {
     }
 
     var body: some View {
-        ZStack {
-            AIscendBackdrop()
+        GeometryReader { geometry in
+            let isCompact = geometry.size.height < 760
 
-            LinearGradient(
-                colors: [
-                    AIscendTheme.Colors.accentGlow.opacity(0.16),
-                    .clear,
-                    AIscendTheme.Colors.accentPrimary.opacity(0.10)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-            .ignoresSafeArea()
+            ZStack {
+                AIscendBackdrop()
 
-            VStack(spacing: 0) {
-                Spacer(minLength: 44)
+                LinearGradient(
+                    colors: [
+                        AIscendTheme.Colors.accentGlow.opacity(0.16),
+                        .clear,
+                        AIscendTheme.Colors.accentPrimary.opacity(0.10)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .ignoresSafeArea()
 
-                welcomeVisual
-                    .padding(.bottom, 34)
+                VStack(spacing: 0) {
+                    Spacer(minLength: isCompact ? 20 : 40)
 
-                VStack(spacing: 12) {
-                    Text(activePage.title)
-                        .font(.system(size: 39, weight: .heavy, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.82)
+                    welcomeVisual
+                        .frame(height: isCompact ? 232 : 284)
+                        .padding(.bottom, isCompact ? 18 : 28)
 
-                    Text(activePage.subtitle)
-                        .font(.system(size: 21, weight: .bold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .id(currentPage)
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-                .padding(.horizontal, 24)
+                    VStack(spacing: 10) {
+                        Text(activePage.eyebrow.uppercased())
+                            .font(.system(size: 12, weight: .black, design: .rounded))
+                            .tracking(1.8)
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow.opacity(0.86))
 
-                welcomeProgress
-                    .padding(.horizontal, 56)
-                    .padding(.top, 28)
+                        Text(activePage.title)
+                            .font(.system(size: isCompact ? 32 : 38, weight: .heavy, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.78)
 
-                Spacer(minLength: 34)
-
-                Button {
-                    AIscendHaptics.mediumImpact()
-                    if isLastPage {
-                        onContinue()
-                    } else {
-                        withAnimation(.spring(response: 0.46, dampingFraction: 0.86)) {
-                            currentPage += 1
-                        }
+                        Text(activePage.subtitle)
+                            .font(.system(size: isCompact ? 16 : 18, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                } label: {
-                    HStack(spacing: 12) {
-                        Text(isLastPage ? "Enter AIScend" : "Continue")
-                            .font(.system(size: 19, weight: .heavy, design: .rounded))
+                    .id(currentPage)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .padding(.horizontal, 24)
 
-                        Image(systemName: "arrow.right")
-                            .font(.system(size: 17, weight: .black))
-                    }
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 62)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(AIscendTheme.Colors.accentGlow)
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .stroke(Color.white.opacity(0.34), lineWidth: 1)
-                    )
-                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.32), radius: 24, y: 12)
+                    welcomeProgress
+                        .padding(.horizontal, 56)
+                        .padding(.top, isCompact ? 18 : 24)
+
+                    Spacer(minLength: isCompact ? 18 : 30)
+
+                    actionButtons
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, max(geometry.safeAreaInsets.bottom, 18))
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 24)
-                .padding(.bottom, 28)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .opacity(appeared ? 1 : 0)
+                .offset(y: appeared ? 0 : 18)
             }
-            .opacity(appeared ? 1 : 0)
-            .offset(y: appeared ? 0 : 18)
         }
         .preferredColorScheme(.dark)
         .onAppear {
-            withAnimation(.spring(response: 0.58, dampingFraction: 0.86)) {
-                appeared = true
-            }
-
-            withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
-                markBreathes = true
-            }
-
-            withAnimation(.easeInOut(duration: 1.35).repeatForever(autoreverses: true)) {
-                scanLineMoves = true
-            }
+            startMotion()
+        }
+        .onChange(of: currentPage) { _, _ in
+            animateActiveVisual()
         }
     }
 
     @ViewBuilder
     private var welcomeVisual: some View {
-        VStack(spacing: 34) {
+        VStack(spacing: 22) {
             AIscendBrandMark(size: 64, showsWordmark: false)
                 .scaleEffect(markBreathes ? 1.04 : 0.98)
                 .shadow(color: AIscendTheme.Colors.accentGlow.opacity(markBreathes ? 0.38 : 0.18), radius: 28, y: 12)
 
-            if currentPage == 0 {
+            switch activePage.visual {
+            case .welcome:
                 PostSignInFaceStage(scanLineMoves: scanLineMoves)
-                    .frame(width: 214, height: 214)
-                    .transition(.scale(scale: 0.96).combined(with: .opacity))
-            } else {
-                PostSignInFeatureStage(page: activePage)
-                    .frame(width: 214, height: 214)
-                    .transition(.scale(scale: 0.96).combined(with: .opacity))
+                    .frame(width: 196, height: 196)
+            case .projection:
+                PostSignInProjectionStage(progress: visualProgress)
+                    .frame(maxWidth: 350)
+                    .frame(height: 196)
+            case .impact:
+                PostSignInImpactStage(progress: visualProgress)
+                    .frame(maxWidth: 350)
+                    .frame(height: 196)
+            case .toolkit:
+                PostSignInToolkitStage(progress: visualProgress)
+                    .frame(maxWidth: 350)
+                    .frame(height: 196)
+            case .premium:
+                PostSignInPremiumStage(isPremium: isPremium, progress: visualProgress)
+                    .frame(maxWidth: 350)
+                    .frame(height: 196)
             }
         }
         .id("visual-\(currentPage)")
+        .transition(.scale(scale: 0.96).combined(with: .opacity))
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     private var welcomeProgress: some View {
@@ -1198,6 +2119,100 @@ private struct PostSignInWelcomeView: View {
             }
         }
         .accessibilityLabel("Intro page \(currentPage + 1) of \(pages.count)")
+    }
+
+    @ViewBuilder
+    private var actionButtons: some View {
+        if isLastPage && !isPremium {
+            VStack(spacing: 10) {
+                welcomeButton(title: "Unlock AIscend Premium", symbol: "crown.fill", action: onPremium)
+
+                Button {
+                    AIscendHaptics.softImpact()
+                    onContinue()
+                } label: {
+                    Text("Continue with free scan")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 42)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Skips Premium and opens the first scan")
+            }
+        } else {
+            welcomeButton(
+                title: isLastPage ? "Start My First Scan" : "Continue",
+                symbol: isLastPage ? "viewfinder" : "arrow.right",
+                action: advance
+            )
+        }
+    }
+
+    private func welcomeButton(title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button {
+            AIscendHaptics.mediumImpact()
+            action()
+        } label: {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(.system(size: 18, weight: .heavy, design: .rounded))
+
+                Image(systemName: symbol)
+                    .font(.system(size: 16, weight: .black))
+            }
+            .foregroundStyle(.black)
+            .frame(maxWidth: .infinity)
+            .frame(height: 60)
+            .background(Capsule(style: .continuous).fill(AIscendTheme.Colors.accentGlow))
+            .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.34), lineWidth: 1))
+            .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.30), radius: 22, y: 10)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func advance() {
+        if isLastPage {
+            onContinue()
+            return
+        }
+
+        withAnimation(.spring(response: 0.46, dampingFraction: 0.86)) {
+            currentPage += 1
+        }
+    }
+
+    private func startMotion() {
+        if reduceMotion {
+            appeared = true
+            markBreathes = true
+            scanLineMoves = true
+            visualProgress = 1
+            return
+        }
+
+        withAnimation(.spring(response: 0.58, dampingFraction: 0.86)) {
+            appeared = true
+        }
+        withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+            markBreathes = true
+        }
+        withAnimation(.easeInOut(duration: 1.35).repeatForever(autoreverses: true)) {
+            scanLineMoves = true
+        }
+        animateActiveVisual()
+    }
+
+    private func animateActiveVisual() {
+        guard !reduceMotion else {
+            visualProgress = 1
+            return
+        }
+
+        visualProgress = 0
+        withAnimation(.easeOut(duration: 0.9).delay(0.12)) {
+            visualProgress = 1
+        }
     }
 }
 
@@ -1240,79 +2255,434 @@ private struct PostSignInFaceStage: View {
     }
 }
 
-private struct PostSignInFeatureStage: View {
-    let page: PostSignInWelcomePage
+private struct PostSignInProjectionStage: View {
+    let progress: Double
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 44, style: .continuous)
-                .fill(Color.white.opacity(0.045))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 44, style: .continuous)
-                        .stroke(AIscendTheme.Colors.borderSubtle.opacity(0.78), lineWidth: 1)
-                )
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("YOUR MOMENTUM")
+                        .font(.system(size: 10, weight: .black, design: .rounded))
+                        .tracking(1.4)
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    Text("Baseline → best self")
+                        .font(.system(size: 17, weight: .heavy, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                }
 
-            VStack(spacing: 16) {
-                AIscendIconOrb(symbol: page.symbol, accent: page.accent, size: 76)
+                Spacer()
 
-                VStack(spacing: 8) {
-                    ForEach(page.cues, id: \.self) { cue in
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 11, weight: .black))
-                                .foregroundStyle(Color.black)
-                                .frame(width: 18, height: 18)
-                                .background(Circle().fill(AIscendTheme.Colors.accentGlow))
+                Text("+\(Int(22 * progress))")
+                    .font(.system(size: 23, weight: .black, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .contentTransition(.numericText())
+            }
 
-                            Text(cue)
-                                .font(.system(size: 13, weight: .bold, design: .rounded))
-                                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                                .lineLimit(1)
-
-                            Spacer(minLength: 0)
+            GeometryReader { proxy in
+                ZStack(alignment: .bottomLeading) {
+                    VStack(spacing: 0) {
+                        ForEach(0..<4, id: \.self) { _ in
+                            Divider().overlay(Color.white.opacity(0.08))
+                            Spacer()
                         }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .fill(Color.black.opacity(0.18))
-                        )
                     }
+
+                    PostSignInProjectionLine()
+                        .trim(from: 0, to: progress)
+                        .stroke(
+                            LinearGradient(
+                                colors: [AIscendTheme.Colors.accentPrimary, AIscendTheme.Colors.accentGlow],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)
+                        )
+                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.42), radius: 8)
+
+                    Circle()
+                        .fill(AIscendTheme.Colors.accentGlow)
+                        .frame(width: 10, height: 10)
+                        .shadow(color: AIscendTheme.Colors.accentGlow, radius: 8)
+                        .position(x: proxy.size.width * 0.94, y: proxy.size.height * 0.14)
+                        .opacity(progress > 0.9 ? 1 : 0)
                 }
             }
-            .padding(20)
+
+            HStack {
+                Text("TODAY")
+                Spacer()
+                Text("12 WEEKS")
+            }
+            .font(.system(size: 9, weight: .black, design: .rounded))
+            .tracking(1)
+            .foregroundStyle(AIscendTheme.Colors.textMuted)
         }
+        .padding(18)
+        .background(PostSignInCardBackground())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Example progress projection rising over twelve weeks")
     }
 }
 
+private struct PostSignInProjectionLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let points = [
+            CGPoint(x: rect.width * 0.02, y: rect.height * 0.84),
+            CGPoint(x: rect.width * 0.18, y: rect.height * 0.76),
+            CGPoint(x: rect.width * 0.34, y: rect.height * 0.66),
+            CGPoint(x: rect.width * 0.50, y: rect.height * 0.57),
+            CGPoint(x: rect.width * 0.65, y: rect.height * 0.39),
+            CGPoint(x: rect.width * 0.79, y: rect.height * 0.30),
+            CGPoint(x: rect.width * 0.94, y: rect.height * 0.14)
+        ]
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        points.dropFirst().forEach { path.addLine(to: $0) }
+        return path
+    }
+}
+
+private struct PostSignInImpactStage: View {
+    let progress: Double
+
+    private let metrics: [(String, String, Double)] = [
+        ("Dating profile", "heart.fill", 0.86),
+        ("First impression", "eye.fill", 0.74),
+        ("Career presence", "briefcase.fill", 0.62)
+    ]
+
+    var body: some View {
+        VStack(spacing: 12) {
+            ForEach(Array(metrics.enumerated()), id: \.offset) { index, metric in
+                HStack(spacing: 10) {
+                    Image(systemName: metric.1)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                        .frame(width: 28, height: 28)
+                        .background(Circle().fill(AIscendTheme.Colors.accentGlow.opacity(0.12)))
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(metric.0)
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+
+                        GeometryReader { geometry in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.08))
+                                Capsule()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [AIscendTheme.Colors.accentPrimary, AIscendTheme.Colors.accentGlow],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        )
+                                    )
+                                    .frame(width: geometry.size.width * metric.2 * progress)
+                            }
+                        }
+                        .frame(height: 7)
+                    }
+                }
+                .opacity(progress == 0 ? 0.38 : 1)
+                .offset(x: progress == 0 ? 12 : 0)
+                .animation(.easeOut(duration: 0.55).delay(Double(index) * 0.10), value: progress)
+            }
+
+            Text("Presentation is one input—not a guarantee of salary, matches, or how others respond.")
+                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(18)
+        .background(PostSignInCardBackground())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct PostSignInPremiumStage: View {
+    let isPremium: Bool
+    let progress: Double
+
+    private let features = [
+        ("Full scan analysis", "viewfinder"),
+        ("Personalized action plan", "list.bullet.clipboard.fill"),
+        ("Progress forecasts", "chart.line.uptrend.xyaxis")
+    ]
+
+    var body: some View {
+        HStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(AIscendTheme.Colors.accentGlow.opacity(0.12))
+                    .frame(width: 84, height: 84)
+                    .scaleEffect(0.82 + (0.18 * progress))
+                Circle()
+                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.42), lineWidth: 1)
+                    .frame(width: 66, height: 66)
+                Image(systemName: isPremium ? "checkmark.seal.fill" : "crown.fill")
+                    .font(.system(size: 31, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Text(isPremium ? "PREMIUM ACTIVE" : "UNLOCK THE FULL LOOP")
+                    .font(.system(size: 10, weight: .black, design: .rounded))
+                    .tracking(1.2)
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+
+                ForEach(Array(features.enumerated()), id: \.offset) { _, feature in
+                    HStack(spacing: 8) {
+                        Image(systemName: feature.1)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                            .frame(width: 18)
+                        Text(feature.0)
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(20)
+        .background(PostSignInCardBackground())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct PostSignInToolkitStage: View {
+    let progress: Double
+
+    private let features = [
+        ("Skin Labs", "Cosmetic skin signals—not a diagnosis", "sparkles", Color(red: 0.38, green: 0.88, blue: 0.78)),
+        ("Routine & timers", "Daily actions, mewing, and skincare timers", "timer", Color(red: 1.00, green: 0.72, blue: 0.35)),
+        ("Protocol Tracker", "Log peptides, supplements, and wellbeing", "waveform.path.ecg.rectangle.fill", AIscendTheme.Colors.accentGlow)
+    ]
+
+    var body: some View {
+        VStack(spacing: 9) {
+            ForEach(Array(features.enumerated()), id: \.offset) { index, feature in
+                HStack(spacing: 12) {
+                    Image(systemName: feature.2)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(feature.3)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(feature.3.opacity(0.13)))
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(feature.0)
+                            .font(.system(size: 14, weight: .heavy, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        Text(feature.1)
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textMuted)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    }
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 13)
+                .frame(maxWidth: .infinity, minHeight: 47, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.045)))
+                .opacity(progress == 0 ? 0 : 1)
+                .offset(y: progress == 0 ? 10 : 0)
+                .animation(.easeOut(duration: 0.48).delay(Double(index) * 0.09), value: progress)
+            }
+
+            Text("Tracking is educational only—AIscend never prescribes compounds.")
+                .font(.system(size: 9.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                .multilineTextAlignment(.center)
+        }
+        .padding(15)
+        .background(PostSignInCardBackground())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct PostSignInCardBackground: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 28, style: .continuous)
+            .fill(Color.white.opacity(0.055))
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.18), AIscendTheme.Colors.accentGlow.opacity(0.22)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1
+                    )
+            )
+    }
+}
+
+private struct AIscendCenteredDecisionPopup: View {
+    let eyebrow: String
+    let symbol: String
+    let title: String
+    let message: String
+    let primaryTitle: String
+    let primarySymbol: String
+    let secondaryTitle: String?
+    let secondarySymbol: String?
+    let cancelTitle: String
+    let onPrimary: () -> Void
+    let onSecondary: () -> Void
+    let onCancel: () -> Void
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.66)
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+
+            VStack(spacing: AIscendTheme.Spacing.mediumLarge) {
+                Image(systemName: symbol)
+                    .font(.system(size: 28, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .frame(width: 62, height: 62)
+                    .background(
+                        Circle()
+                            .fill(AIscendTheme.Colors.accentPrimary.opacity(0.20))
+                    )
+                    .overlay(
+                        Circle()
+                            .stroke(AIscendTheme.Colors.accentGlow.opacity(0.25), lineWidth: 1)
+                    )
+
+                VStack(spacing: AIscendTheme.Spacing.small) {
+                    Text(eyebrow)
+                        .font(.system(size: 11, weight: .black, design: .rounded))
+                        .tracking(1.5)
+                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+
+                    Text(title)
+                        .font(.system(size: 27, weight: .heavy, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text(message)
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                VStack(spacing: AIscendTheme.Spacing.small) {
+                    Button(action: onPrimary) {
+                        Label(primaryTitle, systemImage: primarySymbol)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(AIscendButtonStyle(variant: .primary))
+
+                    if let secondaryTitle, let secondarySymbol {
+                        Button(action: onSecondary) {
+                            Label(secondaryTitle, systemImage: secondarySymbol)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                    }
+
+                    Button(cancelTitle, action: onCancel)
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+            }
+            .padding(.horizontal, AIscendTheme.Spacing.large)
+            .padding(.vertical, AIscendTheme.Spacing.xLarge)
+            .frame(maxWidth: 410)
+            .background(
+                RoundedRectangle(cornerRadius: 32, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                AIscendTheme.Colors.elevatedSurface,
+                                AIscendTheme.Colors.secondaryBackground
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 32, style: .continuous)
+                            .stroke(
+                                LinearGradient(
+                                    colors: [
+                                        Color.white.opacity(0.22),
+                                        AIscendTheme.Colors.accentGlow.opacity(0.28),
+                                        Color.white.opacity(0.08)
+                                    ],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                ),
+                                lineWidth: 1
+                            )
+                    )
+            )
+            .shadow(color: AIscendTheme.Shadow.modal, radius: 38, x: 0, y: 24)
+            .padding(.horizontal, AIscendTheme.Spacing.mediumLarge)
+            .padding(.vertical, AIscendTheme.Spacing.xxLarge)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("aiscend-centered-decision-popup")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .ignoresSafeArea()
+    }
+}
+
+private enum PostSignInWelcomeVisual {
+    case welcome
+    case projection
+    case impact
+    case toolkit
+    case premium
+}
+
 private struct PostSignInWelcomePage {
+    let eyebrow: String
     let title: String
     let subtitle: String
-    let symbol: String
-    let accent: RoutineAccent
-    let cues: [String]
+    let visual: PostSignInWelcomeVisual
 
     static let pages = [
         PostSignInWelcomePage(
-            title: "Welcome to AIScend",
-            subtitle: "Your glowup starts here.",
-            symbol: "faceid",
-            accent: .sky,
-            cues: []
+            eyebrow: "You’re in",
+            title: "Welcome to AIscend",
+            subtitle: "Your journey begins today. One scan turns where you are now into a clear path forward.",
+            visual: .welcome
         ),
         PostSignInWelcomePage(
-            title: "Track the face",
-            subtitle: "Scan, save daily photos, and watch the progress graph move over time.",
-            symbol: "chart.line.uptrend.xyaxis",
-            accent: .mint,
-            cues: ["Face scans", "Daily photos", "Score trend"]
+            eyebrow: "Your potential",
+            title: "See where you can go",
+            subtitle: "AIscend maps your baseline, builds a focused routine, and tracks the signals that move over time.",
+            visual: .projection
         ),
         PostSignInWelcomePage(
-            title: "Follow the plan",
-            subtitle: "AIScend turns your scan into routines, Glow-Up actions, and coach prompts.",
-            symbol: "sparkles",
-            accent: .dawn,
-            cues: ["Glow-Up routine", "Daily actions", "AI coach"]
+            eyebrow: "Real-world signal",
+            title: "First impressions compound",
+            subtitle: "Stronger presentation can influence dating, social, and professional perception. You control the inputs.",
+            visual: .impact
+        ),
+        PostSignInWelcomePage(
+            eyebrow: "Your toolkit",
+            title: "Know what each tool does",
+            subtitle: "Explore cosmetic skin signals, guided routines, and educational protocol tracking—with the limits made clear.",
+            visual: .toolkit
+        ),
+        PostSignInWelcomePage(
+            eyebrow: "AIscend Premium",
+            title: "Make every scan count",
+            subtitle: "Go beyond a preview with deeper analysis, a personal plan, and progress you can actually follow.",
+            visual: .premium
         )
     ]
 }

@@ -84,7 +84,7 @@ struct StreakManagerTests {
         )
 
         #expect(firstClaim.claim.weekStart == "2026-05-18")
-        #expect(firstClaim.grantedFreezes == 0)
+        #expect(firstClaim.grantedFreezes == 1)
         #expect(firstClaim.state.weeklyRewardsClaimed.count == 1)
         #expect(duplicateClaim == nil)
         #expect(lockedClaim == nil)

@@ -139,10 +139,11 @@ actor BestVersionScanService: BestVersionScanServiceProtocol {
         self.uploadService = uploadService
     }
 
-    func uploadBestVersionImage(_ imageData: Data, deviceID: String) async throws -> String {
-        try await uploadService.uploadPreauthJPEGImage(
+    func uploadBestVersionImage(_ imageData: Data, deviceID _: String) async throws -> String {
+        let authContext = try await uploadService.authContext(fallbackEmail: nil)
+        return try await uploadService.uploadJPEGImage(
             imageData,
-            deviceID: deviceID,
+            userID: authContext.userID,
             folder: "best-version",
             kind: "face"
         )
@@ -155,13 +156,28 @@ actor BestVersionScanService: BestVersionScanServiceProtocol {
         userLookmodels: [String],
         deviceID: String?
     ) async throws -> BestVersionScanResponse {
-        try await apiClient.generateBestVersionScan(
+        let response = try await apiClient.generateBestVersionScan(
             imageURL: imageURL,
             userImprovements: userImprovements,
             userGoals: userGoals,
             userLookmodels: userLookmodels,
             deviceID: deviceID
         )
+
+        do {
+            let authContext = try await uploadService.authContext(fallbackEmail: nil)
+            try await AuthenticatedBestVersionPreviewStore.save(
+                response: response,
+                sourceImageURL: imageURL,
+                context: authContext
+            )
+        } catch {
+            #if DEBUG
+            print("AIscend could not attach the Best Version preview to the signed-in account:", error.localizedDescription)
+            #endif
+        }
+
+        return response
     }
 
     func generateBestVersionScan(
@@ -342,7 +358,7 @@ actor BestVersionAPIClient {
             )
         } catch {
             #if DEBUG
-            print("AIScend preauth preview generation record update failed:", error.localizedDescription)
+            print("AIscend preauth preview generation record update failed:", error.localizedDescription)
             #endif
         }
         #endif
@@ -450,6 +466,7 @@ private extension BestVersionAPIClient {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.timeoutInterval = 240
         request.httpBody = try JSONEncoder().encode(body)
+        await AppCheckRequestSigner.sign(&request)
 
         let startedAt = Date()
         Self.logger.info("Best Version request started: \(endpointURL.absoluteString, privacy: .public)")

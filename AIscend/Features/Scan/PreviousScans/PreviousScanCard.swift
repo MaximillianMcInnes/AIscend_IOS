@@ -102,7 +102,7 @@ struct PreviousScanCard: View {
                 .frame(width: 7, height: 7)
                 .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.90), radius: 8, x: 0, y: 0)
 
-            Text("AIScend")
+            Text("AIscend")
                 .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
 
             Spacer(minLength: AIscendTheme.Spacing.small)

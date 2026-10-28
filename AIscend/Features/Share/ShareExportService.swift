@@ -18,7 +18,7 @@ enum AIScendShareExportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .renderFailed:
-            "AIScend couldn't render this share card yet."
+            "AIscend couldn't render this share card yet."
         case .photoAccessDenied:
             "Photo access is needed to save the card to your library."
         case .encodingFailed:
@@ -31,17 +31,18 @@ enum AIScendShareExportError: LocalizedError {
 
 @MainActor
 final class ShareExportService {
-    private let canvasSize = CGSize(width: 1080, height: 1350)
-
     func renderImage(
         payload: AIScendSharePayload,
         template: AIScendShareTemplate,
-        privacyMode: AIScendSharePrivacyMode
+        privacyMode: AIScendSharePrivacyMode,
+        aspectRatio: AIScendShareAspectRatio = .feed
     ) throws -> UIImage {
+        let canvasSize = aspectRatio.canvasSize
         let content = AIScendShareCardView(
             payload: payload,
             template: template,
-            privacyMode: privacyMode
+            privacyMode: privacyMode,
+            aspectRatio: aspectRatio
         )
         .frame(width: canvasSize.width, height: canvasSize.height)
         .preferredColorScheme(.dark)
@@ -59,15 +60,17 @@ final class ShareExportService {
     func shareItems(
         payload: AIScendSharePayload,
         template: AIScendShareTemplate,
-        privacyMode: AIScendSharePrivacyMode
+        privacyMode: AIScendSharePrivacyMode,
+        aspectRatio: AIScendShareAspectRatio = .feed
     ) throws -> [Any] {
         let image = try renderImage(
             payload: payload,
             template: template,
-            privacyMode: privacyMode
+            privacyMode: privacyMode,
+            aspectRatio: aspectRatio
         )
 
-        return [payload.shareCaption, image]
+        return [AIscendShareLinks.caption(payload.shareCaption), image]
     }
 
     func saveToPhotos(_ image: UIImage) async throws {
@@ -96,7 +99,7 @@ final class ShareExportService {
                 if success {
                     continuation.resume()
                 } else {
-                    continuation.resume(throwing: AIScendShareExportError.saveFailed("AIScend could not save the image to Photos."))
+                    continuation.resume(throwing: AIScendShareExportError.saveFailed("AIscend could not save the image to Photos."))
                 }
             })
         }

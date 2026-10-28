@@ -61,6 +61,8 @@ struct MogBattleSubmissionServiceTests {
         #expect(MogBattleRunStage.allCases == [.preparing, .uploading, .comparing, .revealing])
         #expect(MogBattleRunStage.uploading.title == "Uploading contenders")
         #expect(MogBattleRunStage.comparing.detail == "AIScend is scoring the matchup.")
+        #expect(MogBattleAnalysisTiming.etaLabel(stage: .comparing, elapsed: 0) == "~30s left")
+        #expect(MogBattleAnalysisTiming.etaLabel(stage: .revealing, elapsed: 0) == "Almost ready")
     }
 
     @Test func mogBattleImportCanPreserveTheFullPhotoFrame() throws {
@@ -79,5 +81,66 @@ struct MogBattleSubmissionServiceTests {
 
         let aspectRatio = prepared.image.size.width / prepared.image.size.height
         #expect(abs(aspectRatio - 1.5) < 0.01)
+    }
+
+    @Test func diagnosticJSONRedactsSecretsAndRemoteURLs() throws {
+        let data = try #require(
+            """
+            {
+              "winner": "image_1",
+              "scores": {"image_1": 91, "image_2": 84},
+              "image_url": "https://storage.example.com/private/user/photo.jpg?token=secret",
+              "authToken": "raw-secret",
+              "nested": {"api-key": "key-secret"}
+            }
+            """.data(using: .utf8)
+        )
+
+        let output = MogBattleDiagnostics.sanitizedBody(from: data)
+
+        #expect(output.contains("\"winner\":\"image_1\""))
+        #expect(output.contains("\"image_url\":\"<redacted-url>\""))
+        #expect(output.contains("\"authToken\":\"<redacted>\""))
+        #expect(output.contains("\"api-key\":\"<redacted>\""))
+        #expect(!output.contains("storage.example.com"))
+        #expect(!output.contains("raw-secret"))
+    }
+
+    @Test func diagnosticChunksReconstructTheSanitizedPayload() {
+        let payload = String(repeating: "0123456789", count: 525)
+        let chunks = MogBattleDiagnostics.chunked(payload, maximumLength: 2_000)
+
+        #expect(chunks.count == 3)
+        #expect(chunks.joined() == payload)
+        #expect(chunks.allSatisfy { $0.count <= 2_000 })
+    }
+
+    @Test(arguments: [200, 422])
+    func diagnosticResponseCaptureIncludesStatusBytesAndNumberedChunks(statusCode: Int) throws {
+        let data = try #require("{\"scores\":{\"image_1\":91}}".data(using: .utf8))
+        let messages = MogBattleDiagnostics.responseLogMessages(
+            stage: "model_response_body",
+            statusCode: statusCode,
+            data: data
+        )
+
+        #expect(messages.first?.contains("status=\(statusCode)") == true)
+        #expect(messages.first?.contains("response_bytes=\(data.count)") == true)
+        #expect(messages.dropFirst().first?.contains("return_json_chunk=1/1") == true)
+        #expect(messages.dropFirst().joined().contains("\"scores\""))
+    }
+
+    @Test func decodingDiagnosticsIncludeCodingPathAndExpectedType() throws {
+        struct Envelope: Decodable { let scores: [String: Double] }
+        let data = try #require("{\"scores\":{\"image_1\":\"not-a-number\"}}".data(using: .utf8))
+
+        do {
+            _ = try JSONDecoder().decode(Envelope.self, from: data)
+            Issue.record("Expected decoding to fail")
+        } catch {
+            let description = MogBattleDiagnostics.decodingFailureDescription(error)
+            #expect(description.contains("scores.image_1"))
+            #expect(description.contains("Double"))
+        }
     }
 }

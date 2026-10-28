@@ -76,7 +76,7 @@ enum FirebaseBootstrapper {
         #if DEBUG
         AppCheck.setAppCheckProviderFactory(AppCheckDebugProviderFactory())
         #else
-        AppCheck.setAppCheckProviderFactory(AppAttestProviderFactory())
+        AppCheck.setAppCheckProviderFactory(DeviceCheckProviderFactory())
         #endif
         #endif
         FirebaseApp.configure()

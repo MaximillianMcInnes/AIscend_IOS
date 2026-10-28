@@ -15,8 +15,8 @@ enum ActiveLevelGraphRange: Int, CaseIterable, Identifiable, Sendable {
     var intervalHours: Int {
         switch self {
         case .sevenDays: 1
-        case .thirtyDays: 12
-        case .ninetyDays: 24
+        case .thirtyDays: 4
+        case .ninetyDays: 12
         }
     }
 
@@ -121,30 +121,33 @@ enum ActiveLevelCalculator {
             return []
         }
 
-        var points: [LevelModelPoint] = []
+        var times: [Date] = []
         var current = startDate
 
         while current <= endDate {
-            points.append(
-                LevelModelPoint(
-                    time: current,
-                    estimatedActiveAmount: calculateTotalActiveAmount(doses: doses, targetTime: current),
-                    relativeLevelPercent: 0
-                )
-            )
+            times.append(current)
             guard let next = Calendar.current.date(byAdding: .hour, value: intervalHours, to: current), next > current else {
                 break
             }
             current = next
         }
 
-        if points.last?.time != endDate {
-            points.append(
-                LevelModelPoint(
-                    time: endDate,
-                    estimatedActiveAmount: calculateTotalActiveAmount(doses: doses, targetTime: endDate),
-                    relativeLevelPercent: 0
-                )
+        if times.last != endDate {
+            times.append(endDate)
+        }
+
+        // A coarse grid steps over short half-life peaks entirely, so sample each dose
+        // exactly: just before it (the trough) and at it (the peak).
+        for dose in doses where dose.takenAt > startDate && dose.takenAt <= endDate {
+            times.append(dose.takenAt.addingTimeInterval(-60))
+            times.append(dose.takenAt)
+        }
+
+        let points = Array(Set(times)).sorted().map { time in
+            LevelModelPoint(
+                time: time,
+                estimatedActiveAmount: calculateTotalActiveAmount(doses: doses, targetTime: time),
+                relativeLevelPercent: 0
             )
         }
 

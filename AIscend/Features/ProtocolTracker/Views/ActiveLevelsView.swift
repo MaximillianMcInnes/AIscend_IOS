@@ -3,6 +3,7 @@
 //  AIscend
 //
 
+import Charts
 import SwiftUI
 
 struct ActiveLevelsView: View {
@@ -12,6 +13,7 @@ struct ActiveLevelsView: View {
     @State private var selectedProtocolID: String?
     @State private var showBloodTestOverlay = true
     @State private var displayMode: ActiveLevelDisplayMode = .individual
+    @State private var showsMoreStats = false
 
     private var trackedProtocols: [AIScendProtocol] {
         service.protocols
@@ -88,6 +90,11 @@ struct ActiveLevelsView: View {
                     protocolCards
                     bloodWorkCorrelation
                     levelsDisclaimer
+                    PeptideSourcesCard(
+                        sources: (selectedProtocol.map { PeptideSourceLibrary.sources(forName: $0.name) } ?? [])
+                            + PeptideSourceLibrary.pharmacokinetics,
+                        title: "Half-life & research sources"
+                    )
                 }
             }
             .padding(.horizontal, 22)
@@ -114,8 +121,8 @@ struct ActiveLevelsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Active Blood Levels")
-                            .font(.system(size: 31, weight: .black))
+                        Text("Blood Levels")
+                            .font(.system(size: 28, weight: .black))
                             .foregroundStyle(ProtocolTrackerTheme.textPrimary)
                         Text("Modelled exposure from logged doses and half-life assumptions.")
                             .font(.system(size: 13, weight: .bold))
@@ -137,94 +144,176 @@ struct ActiveLevelsView: View {
     }
 
     private var controlsCard: some View {
-        ProtocolTrackerGlassCard {
-            VStack(alignment: .leading, spacing: 14) {
-                BloodSectionHeader(title: "Model controls", detail: "Select compound, protocol, and graph horizon")
-
-                Picker("Protocol", selection: Binding(
-                    get: { selectedProtocol?.id ?? "" },
-                    set: { selectedProtocolID = $0 }
-                )) {
-                    ForEach(trackedProtocols) { protocolItem in
-                        Text(protocolItem.name).tag(protocolItem.id)
+        VStack(alignment: .leading, spacing: 12) {
+            if trackedProtocols.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(trackedProtocols) { protocolItem in
+                            compoundChip(protocolItem)
+                        }
                     }
                 }
-                .pickerStyle(.menu)
-                .tint(ProtocolTrackerTheme.textPrimary)
+            }
 
-                HStack(spacing: 8) {
-                    rangeButton("Week", .sevenDays)
-                    rangeButton("Month", .thirtyDays)
-                    rangeButton("Year", .ninetyDays)
-                }
+            ProtocolTrackerSegmentedControl(
+                options: [ActiveLevelGraphRange.sevenDays, .thirtyDays, .ninetyDays],
+                selection: $selectedRange,
+                title: \.title
+            )
 
-                HStack(spacing: 8) {
-                    displayModeButton(.individual)
-                    displayModeButton(.combined)
-                    displayModeButton(.overlay)
-                }
-
-                Toggle("Blood test markers overlay", isOn: $showBloodTestOverlay)
-                    .font(.system(size: 13, weight: .black))
-                    .foregroundStyle(ProtocolTrackerTheme.textPrimary)
-                    .tint(ProtocolTrackerTheme.accentBlue)
+            if trackedProtocols.filter({ ($0.halfLifeHours ?? 0) > 0 }).count > 1 {
+                ProtocolTrackerSegmentedControl(
+                    options: ActiveLevelDisplayMode.allCases,
+                    selection: $displayMode,
+                    title: \.title
+                )
             }
         }
+    }
+
+    private func compoundChip(_ protocolItem: AIScendProtocol) -> some View {
+        let isSelected = selectedProtocol?.id == protocolItem.id
+        let tint = tint(for: protocolItem)
+        return Button {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                selectedProtocolID = protocolItem.id
+                displayMode = .individual
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Circle().fill(tint).frame(width: 7, height: 7)
+                Text(protocolItem.name)
+                    .font(.system(size: 13, weight: .bold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isSelected ? ProtocolTrackerTheme.textPrimary : ProtocolTrackerTheme.textSecondary)
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(Capsule(style: .continuous).fill(isSelected ? tint.opacity(0.2) : Color.white.opacity(0.05)))
+            .overlay(Capsule(style: .continuous).stroke(isSelected ? tint.opacity(0.5) : ProtocolTrackerTheme.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var graphCard: some View {
         ProtocolTrackerHeroCard(accent: tintForSelected) {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(selectedProtocol?.name ?? "No protocol selected")
+                        Text(displayMode == .individual ? (selectedProtocol?.name ?? "No protocol selected") : displayMode.chartTitle)
                             .font(.system(size: 19, weight: .black))
                             .foregroundStyle(ProtocolTrackerTheme.textPrimary)
-                        Text(selectedProtocol?.halfLifeHours == nil ? "Cannot estimate level yet" : "Approximate trend")
+                            .lineLimit(1)
+                        Text(chartSubtitle)
                             .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(selectedProtocol?.halfLifeHours == nil ? ProtocolTrackerTheme.warning : ProtocolTrackerTheme.textSecondary)
+                            .foregroundStyle(selectedProtocol?.halfLifeHours == nil && displayMode == .individual ? ProtocolTrackerTheme.warning : ProtocolTrackerTheme.textSecondary)
                     }
                     Spacer()
-                    levelStateBadge
+                    if displayMode == .individual {
+                        levelStateBadge
+                    }
                 }
 
-                if chartSeries.isEmpty {
+                if chartSeries.isEmpty || chartSeries.allSatisfy({ $0.points.allSatisfy { $0.estimatedAmount <= 0 } }) {
                     unavailableCard
                 } else {
-                    ActiveCompoundLevelChart(series: chartSeries)
-                        .frame(height: 210)
-                        .animation(.easeInOut(duration: 0.28), value: selectedRange)
-                        .animation(.easeInOut(duration: 0.28), value: selectedProtocolID)
-                        .animation(.easeInOut(duration: 0.28), value: displayMode)
-                }
+                    ActiveCompoundLevelChart(
+                        series: chartSeries,
+                        usesPercent: displayMode != .individual,
+                        unit: selectedProtocol?.doseUnit ?? "",
+                        bloodTestDates: showBloodTestOverlay ? service.bloodTests.map(\.testDate) : []
+                    )
+                    .frame(height: 230)
+                    .animation(.easeInOut(duration: 0.28), value: selectedRange)
+                    .animation(.easeInOut(duration: 0.28), value: selectedProtocolID)
+                    .animation(.easeInOut(duration: 0.28), value: displayMode)
 
-                HStack {
-                    Text(rangeStartLabel)
-                    Spacer()
-                    if showBloodTestOverlay {
-                        badge("Blood test day", tint: ProtocolTrackerTheme.accentPurple)
-                    }
-                    if chartSeries.contains(where: { $0.points.contains(where: \.isFutureDose) }) {
-                        badge("Future dose", tint: ProtocolTrackerTheme.accentBlue)
-                    }
-                    Text("Now")
+                    chartLegend
                 }
-                .font(.system(size: 11, weight: .black))
-                .foregroundStyle(ProtocolTrackerTheme.textMuted)
             }
         }
     }
 
+    private var chartSubtitle: String {
+        if displayMode != .individual {
+            return "Each compound as % of its own peak"
+        }
+        guard let selectedProtocol, let halfLife = selectedProtocol.halfLifeHours, halfLife > 0 else {
+            return "Add a half-life to estimate levels"
+        }
+        let halfLifeText = halfLife < 48
+            ? "\(halfLife.formatted(.number.precision(.fractionLength(0...1))))h"
+            : "\((halfLife / 24).formatted(.number.precision(.fractionLength(0...1))))d"
+        return "Estimated · half-life \(halfLifeText) · tap and drag to inspect"
+    }
+
+    private var chartLegend: some View {
+        HStack(spacing: 14) {
+            if chartSeries.count > 1 {
+                ForEach(chartSeries) { item in
+                    legendItem(item.name, color: item.tint, dashed: false)
+                }
+            } else {
+                legendItem("Logged", color: tintForSelected, dashed: false)
+                legendItem("Projected", color: tintForSelected, dashed: true)
+                if showBloodTestOverlay && !service.bloodTests.isEmpty {
+                    legendItem("Blood test", color: ProtocolTrackerTheme.accentPurple, dashed: true)
+                }
+            }
+            Spacer(minLength: 0)
+            Button {
+                showBloodTestOverlay.toggle()
+            } label: {
+                Image(systemName: showBloodTestOverlay ? "drop.fill" : "drop")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(showBloodTestOverlay ? ProtocolTrackerTheme.accentPurple : ProtocolTrackerTheme.textMuted)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(Color.white.opacity(0.05)))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showBloodTestOverlay ? "Hide blood test markers" : "Show blood test markers")
+        }
+        .font(.system(size: 11, weight: .bold))
+        .foregroundStyle(ProtocolTrackerTheme.textMuted)
+    }
+
+    private func legendItem(_ title: String, color: Color, dashed: Bool) -> some View {
+        HStack(spacing: 5) {
+            Capsule()
+                .stroke(color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, dash: dashed ? [3, 3] : []))
+                .frame(width: 14, height: 2)
+            Text(title).lineLimit(1)
+        }
+    }
+
     private var modelStats: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-            statCard("Current Active", value: percentLabel(selectedSummary?.percentageRemaining), detail: "relative to modelled peak", tint: ProtocolTrackerTheme.accentBlue)
-            statCard("Peak", value: amountLabel(selectedSummary?.peakAmount), detail: "modelled peak", tint: ProtocolTrackerTheme.accentGreen)
-            statCard("Trough", value: amountLabel(selectedSummary?.troughAmount), detail: "modelled trough", tint: ProtocolTrackerTheme.warning)
-            statCard("Average", value: amountLabel(selectedSummary?.averageAmount), detail: "modelled average", tint: ProtocolTrackerTheme.accentPurple)
-            statCard("Steady state", value: steadyStateLabel, detail: "rough 5 half-lives", tint: ProtocolTrackerTheme.accentPurple)
-            statCard("Next decline", value: nextDeclineLabel, detail: "approximate trend", tint: ProtocolTrackerTheme.accentBlue)
-            statCard("Clearance", value: clearanceLabel, detail: "estimated from last dose", tint: ProtocolTrackerTheme.textSecondary)
-            statCard("Accumulation", value: accumulationLabel, detail: "peak vs single dose", tint: ProtocolTrackerTheme.accentGreen)
+        VStack(alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
+                statCard("Now", value: percentLabel(selectedSummary?.percentageRemaining), detail: "of modelled peak", tint: ProtocolTrackerTheme.accentBlue)
+                statCard("Steady state", value: steadyStateLabel, detail: "about 5 half-lives", tint: ProtocolTrackerTheme.accentPurple)
+                statCard("Peak", value: amountLabel(selectedSummary?.peakAmount), detail: "highest estimate", tint: ProtocolTrackerTheme.accentGreen)
+                statCard("Trough", value: amountLabel(selectedSummary?.troughAmount), detail: "lowest before a dose", tint: ProtocolTrackerTheme.warning)
+                if showsMoreStats {
+                    statCard("Average", value: amountLabel(selectedSummary?.averageAmount), detail: "modelled average", tint: ProtocolTrackerTheme.accentPurple)
+                    statCard("Next decline", value: nextDeclineLabel, detail: "approximate", tint: ProtocolTrackerTheme.accentBlue)
+                    statCard("Clearance", value: clearanceLabel, detail: "from last dose", tint: ProtocolTrackerTheme.textSecondary)
+                    statCard("Accumulation", value: accumulationLabel, detail: "peak vs single dose", tint: ProtocolTrackerTheme.accentGreen)
+                }
+            }
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.22)) { showsMoreStats.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(showsMoreStats ? "Fewer stats" : "More stats")
+                    Image(systemName: showsMoreStats ? "chevron.up" : "chevron.down")
+                }
+                .font(.system(size: 12, weight: .black))
+                .foregroundStyle(ProtocolTrackerTheme.textSecondary)
+                .frame(maxWidth: .infinity, minHeight: 36)
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -331,14 +420,6 @@ struct ActiveLevelsView: View {
         return tint(for: selectedProtocol)
     }
 
-    private var rangeStartLabel: String {
-        switch selectedRange {
-        case .sevenDays: "Past week + projection"
-        case .thirtyDays: "Past month + projection"
-        case .ninetyDays: "Past year + projection"
-        }
-    }
-
     private var steadyStateLabel: String {
         guard let summary = selectedSummary else {
             return "Insufficient data"
@@ -380,36 +461,6 @@ struct ActiveLevelsView: View {
         return "\(factor.formatted(.number.precision(.fractionLength(1))))x"
     }
 
-    private func rangeButton(_ title: String, _ range: ActiveLevelGraphRange) -> some View {
-        Button {
-            selectedRange = range
-        } label: {
-            Text(title)
-                .font(.system(size: 11, weight: .black))
-                .foregroundStyle(selectedRange == range ? ProtocolTrackerTheme.textPrimary : ProtocolTrackerTheme.textSecondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
-                .background(Capsule(style: .continuous).fill(selectedRange == range ? Color.white.opacity(0.10) : Color.white.opacity(0.04)))
-                .overlay(Capsule(style: .continuous).stroke(selectedRange == range ? ProtocolTrackerTheme.borderStrong : ProtocolTrackerTheme.border, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func displayModeButton(_ mode: ActiveLevelDisplayMode) -> some View {
-        Button {
-            displayMode = mode
-        } label: {
-            Text(mode.title)
-                .font(.system(size: 11, weight: .black))
-                .foregroundStyle(displayMode == mode ? ProtocolTrackerTheme.textPrimary : ProtocolTrackerTheme.textSecondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
-                .background(Capsule(style: .continuous).fill(displayMode == mode ? Color.white.opacity(0.10) : Color.white.opacity(0.04)))
-                .overlay(Capsule(style: .continuous).stroke(displayMode == mode ? ProtocolTrackerTheme.borderStrong : ProtocolTrackerTheme.border, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-    }
-
     private func statCard(_ title: String, value: String, detail: String, tint: Color) -> some View {
         ProtocolTrackerGlassCard(padding: 14) {
             VStack(alignment: .leading, spacing: 8) {
@@ -424,6 +475,7 @@ struct ActiveLevelsView: View {
                 Text(detail)
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(ProtocolTrackerTheme.textMuted)
+                    .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -615,32 +667,38 @@ struct ActiveLevelsView: View {
         }
     }
 
+    /// Average relative load across compounds. Each series samples its own dose times, so
+    /// values are looked up by time (last point at or before) rather than by index.
     private func combinedSeries(from protocols: [AIScendProtocol]) -> [ActiveLevelSeries] {
         let allSeries = protocols.map { overlayPoints(for: $0) }.filter { !$0.isEmpty }
-        guard let first = allSeries.first else { return [] }
+        guard !allSeries.isEmpty else { return [] }
 
-        let combined = first.indices.map { index -> ActiveLevelGraphPoint in
-            let pointsAtIndex = allSeries.compactMap { $0.indices.contains(index) ? $0[index] : nil }
-            let load = pointsAtIndex.map(\.relativeLevelPercent).reduce(0, +)
-            let averageLoad = pointsAtIndex.isEmpty ? 0 : load / Double(pointsAtIndex.count)
+        let times = Array(Set(allSeries.flatMap { $0.map(\.date) })).sorted()
+        var cursors = Array(repeating: 0, count: allSeries.count)
+        let combined = times.map { time -> ActiveLevelGraphPoint in
+            var values: [Double] = []
+            var isBloodTestDay = false
+            for (seriesIndex, points) in allSeries.enumerated() {
+                while cursors[seriesIndex] + 1 < points.count, points[cursors[seriesIndex] + 1].date <= time {
+                    cursors[seriesIndex] += 1
+                }
+                let point = points[cursors[seriesIndex]]
+                values.append(point.date <= time ? point.relativeLevelPercent : 0)
+                isBloodTestDay = isBloodTestDay || point.isBloodTestDay
+            }
+            let average = values.reduce(0, +) / Double(values.count)
             return ActiveLevelGraphPoint(
-                date: first[index].date,
-                estimatedAmount: averageLoad,
-                relativeLevelPercent: averageLoad,
-                isBloodTestDay: pointsAtIndex.contains(where: \.isBloodTestDay),
-                isDoseEvent: pointsAtIndex.contains(where: \.isDoseEvent),
-                isFutureDose: pointsAtIndex.contains(where: \.isFutureDose),
-                isMissedDose: pointsAtIndex.contains(where: \.isMissedDose),
-                isPeak: pointsAtIndex.contains(where: \.isPeak),
-                isTrough: pointsAtIndex.contains(where: \.isTrough),
-                isSteadyState: pointsAtIndex.contains(where: \.isSteadyState)
+                date: time,
+                estimatedAmount: average,
+                relativeLevelPercent: average,
+                isBloodTestDay: isBloodTestDay
             )
         }
 
         return [
             ActiveLevelSeries(
                 id: "combined-active-load",
-                name: "Combined Active Load",
+                name: "Combined",
                 tint: ProtocolTrackerTheme.accentBlue,
                 points: combined
             )
@@ -664,109 +722,206 @@ struct ActiveLevelsView: View {
     }
 }
 
+/// Estimated level over time: solid for what's logged, dashed for the projection, with a
+/// "Now" rule, dose markers, blood test days and a scrub-to-inspect readout.
 private struct ActiveCompoundLevelChart: View {
     let series: [ActiveLevelSeries]
+    let usesPercent: Bool
+    let unit: String
+    let bloodTestDates: [Date]
 
-    var body: some View {
-        GeometryReader { proxy in
-            let size = proxy.size
-            ZStack {
-                VStack(spacing: size.height / 5) {
-                    ForEach(0..<4, id: \.self) { _ in
-                        Rectangle()
-                            .fill(Color.white.opacity(0.05))
-                            .frame(height: 1)
-                    }
-                }
+    @State private var selectedDate: Date?
 
-                ForEach(series) { item in
-                    let chartPoints = plottedPoints(for: item.points, in: size)
-                    Path { path in
-                        guard let first = chartPoints.first else { return }
-                        path.move(to: first)
-                        for point in chartPoints.dropFirst() {
-                            path.addLine(to: point)
-                        }
-                    }
-                    .stroke(
-                        LinearGradient(colors: [item.tint.opacity(0.86), item.tint.opacity(0.45)], startPoint: .leading, endPoint: .trailing),
-                        style: StrokeStyle(lineWidth: series.count > 1 ? 2.2 : 3.2, lineCap: .round, lineJoin: .round)
-                    )
-                    .shadow(color: item.tint.opacity(0.28), radius: 10, x: 0, y: 6)
-                }
+    private struct Segment: Identifiable {
+        let id: String
+        let seriesID: String
+        let tint: Color
+        let isProjection: Bool
+        let points: [ActiveLevelGraphPoint]
+    }
 
-                ForEach(series) { item in
-                    ForEach(Array(plottedPoints(for: item.points, in: size).enumerated()), id: \.offset) { index, point in
-                        if item.points.indices.contains(index) {
-                            markerLayer(point: point, modelPoint: item.points[index], size: size, tint: item.tint)
-                        }
-                    }
-                }
+    private struct DoseMarker: Identifiable {
+        let id: String
+        let date: Date
+        let value: Double
+        let tint: Color
+        let isFuture: Bool
+    }
 
-                if let firstSeries = series.first,
-                   let last = plottedPoints(for: firstSeries.points, in: size).last {
-                    Circle().fill(ProtocolTrackerTheme.background)
-                        .frame(width: 13, height: 13)
-                        .overlay(Circle().stroke(firstSeries.tint, lineWidth: 3))
-                        .position(last)
-                }
+    private var now: Date { .now }
+
+    private func value(_ point: ActiveLevelGraphPoint) -> Double {
+        usesPercent ? point.relativeLevelPercent : point.estimatedAmount
+    }
+
+    /// Splits each series at "now" so the projection can be drawn dashed; both halves
+    /// share the boundary point so the line stays continuous.
+    private var segments: [Segment] {
+        series.flatMap { item -> [Segment] in
+            let past = item.points.filter { $0.date <= now }
+            let future = item.points.filter { $0.date >= now }
+            let bridge = past.last.map { [$0] } ?? []
+            return [
+                Segment(id: "\(item.id)-past", seriesID: item.id, tint: item.tint, isProjection: false, points: past),
+                Segment(id: "\(item.id)-future", seriesID: item.id, tint: item.tint, isProjection: true, points: bridge + future)
+            ].filter { $0.points.count > 1 }
+        }
+    }
+
+    /// Dose moments: where the level jumps up from the previous sample.
+    private var doseMarkers: [DoseMarker] {
+        series.flatMap { item in
+            zip(item.points, item.points.dropFirst()).compactMap { previous, point in
+                guard value(point) > value(previous) + 0.0001,
+                      point.date.timeIntervalSince(previous.date) <= 120 else { return nil }
+                return DoseMarker(id: "\(item.id)-\(point.date.timeIntervalSince1970)", date: point.date, value: value(point), tint: item.tint, isFuture: point.date > now)
             }
         }
     }
 
-    @ViewBuilder
-    private func markerLayer(point: CGPoint, modelPoint: ActiveLevelGraphPoint, size: CGSize, tint: Color) -> some View {
-        if modelPoint.isBloodTestDay {
-            verticalMarker(point: point, size: size, tint: ProtocolTrackerTheme.accentPurple, dash: [4, 4])
-        }
-        if modelPoint.isFutureDose {
-            verticalMarker(point: point, size: size, tint: ProtocolTrackerTheme.accentBlue, dash: [2, 5])
-        }
-        if modelPoint.isMissedDose {
-            Image(systemName: "xmark.circle.fill")
-                .font(.system(size: 10, weight: .black))
-                .foregroundStyle(ProtocolTrackerTheme.accentRed)
-                .position(x: point.x, y: size.height - 8)
-        }
-        if modelPoint.isDoseEvent {
-            Circle()
-                .fill(tint)
-                .frame(width: 6, height: 6)
-                .position(x: point.x, y: size.height - 8)
-        }
-        if modelPoint.isPeak {
-            Text("Peak")
-                .font(.system(size: 8, weight: .black))
-                .foregroundStyle(ProtocolTrackerTheme.accentGreen)
-                .position(x: point.x, y: max(point.y - 12, 8))
-        }
-        if modelPoint.isTrough {
-            Text("Trough")
-                .font(.system(size: 8, weight: .black))
-                .foregroundStyle(ProtocolTrackerTheme.warning)
-                .position(x: point.x, y: min(point.y + 14, size.height - 8))
-        }
-        if modelPoint.isSteadyState {
-            verticalMarker(point: point, size: size, tint: ProtocolTrackerTheme.accentGreen, dash: [6, 4])
-        }
+    private var maxValue: Double {
+        max(series.flatMap { $0.points.map(value) }.max() ?? 0, 0.001)
     }
 
-    private func verticalMarker(point: CGPoint, size: CGSize, tint: Color, dash: [CGFloat]) -> some View {
-        Path { path in
-            path.move(to: CGPoint(x: point.x, y: 6))
-            path.addLine(to: CGPoint(x: point.x, y: size.height - 8))
+    private var dateRange: ClosedRange<Date> {
+        let dates = series.flatMap { $0.points.map(\.date) }
+        guard let first = dates.min(), let last = dates.max(), first < last else {
+            return now.addingTimeInterval(-86_400)...now
         }
-        .stroke(tint.opacity(0.55), style: StrokeStyle(lineWidth: 1, dash: dash))
+        return first...last
     }
 
-    private func plottedPoints(for points: [ActiveLevelGraphPoint], in size: CGSize) -> [CGPoint] {
-        guard !points.isEmpty else { return [] }
-        let maxValue = max(series.flatMap { $0.points.map(\.estimatedAmount) }.max() ?? 0, 0.001)
-        return points.enumerated().map { index, point in
-            let x = points.count == 1 ? size.width / 2 : CGFloat(index) / CGFloat(points.count - 1) * max(size.width - 16, 1) + 8
-            let y = size.height - 10 - CGFloat(min(max(point.estimatedAmount / maxValue, 0), 1)) * max(size.height - 20, 1)
-            return CGPoint(x: x, y: y)
+    private var selectedPoint: ActiveLevelGraphPoint? {
+        guard let selectedDate, let first = series.first else { return nil }
+        return first.points.min { abs($0.date.timeIntervalSince(selectedDate)) < abs($1.date.timeIntervalSince(selectedDate)) }
+    }
+
+    var body: some View {
+        Chart {
+            ForEach(segments) { segment in
+                if series.count == 1 && !segment.isProjection {
+                    ForEach(segment.points) { point in
+                        AreaMark(
+                            x: .value("Time", point.date),
+                            y: .value("Level", value(point)),
+                            series: .value("Segment", segment.id)
+                        )
+                        .interpolationMethod(.monotone)
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [segment.tint.opacity(0.32), segment.tint.opacity(0.02)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                    }
+                }
+                ForEach(segment.points) { point in
+                    LineMark(
+                        x: .value("Time", point.date),
+                        y: .value("Level", value(point)),
+                        series: .value("Segment", segment.id)
+                    )
+                    .interpolationMethod(.monotone)
+                    .foregroundStyle(segment.tint.opacity(segment.isProjection ? 0.55 : 1))
+                    .lineStyle(StrokeStyle(
+                        lineWidth: series.count > 1 ? 2 : 2.6,
+                        lineCap: .round,
+                        lineJoin: .round,
+                        dash: segment.isProjection ? [4, 4] : []
+                    ))
+                }
+            }
+
+            ForEach(bloodTestDates.filter { dateRange.contains($0) }, id: \.self) { date in
+                RuleMark(x: .value("Blood test", date))
+                    .foregroundStyle(ProtocolTrackerTheme.accentPurple.opacity(0.6))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            }
+
+            if series.count == 1 {
+                ForEach(doseMarkers) { marker in
+                    PointMark(x: .value("Dose", marker.date), y: .value("Level", marker.value))
+                        .symbolSize(marker.isFuture ? 18 : 26)
+                        .foregroundStyle(marker.isFuture ? marker.tint.opacity(0.45) : marker.tint)
+                }
+            }
+
+            RuleMark(x: .value("Now", now))
+                .foregroundStyle(Color.white.opacity(0.35))
+                .lineStyle(StrokeStyle(lineWidth: 1))
+                .annotation(position: .top, alignment: .center, spacing: 2) {
+                    Text("Now")
+                        .font(.system(size: 9, weight: .black))
+                        .foregroundStyle(ProtocolTrackerTheme.textMuted)
+                }
+
+            if let selectedPoint {
+                RuleMark(x: .value("Selected", selectedPoint.date))
+                    .foregroundStyle(Color.white.opacity(0.6))
+                    .lineStyle(StrokeStyle(lineWidth: 1))
+                    .annotation(
+                        position: .top,
+                        alignment: .center,
+                        spacing: 4,
+                        overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
+                    ) {
+                        selectionReadout(selectedPoint)
+                    }
+                PointMark(x: .value("Selected", selectedPoint.date), y: .value("Level", value(selectedPoint)))
+                    .symbolSize(60)
+                    .foregroundStyle(series.first?.tint ?? .white)
+            }
         }
+        .chartXScale(domain: dateRange)
+        .chartYScale(domain: 0...(maxValue * 1.15))
+        .chartXSelection(value: $selectedDate)
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                    .foregroundStyle(Color.white.opacity(0.06))
+                AxisValueLabel(format: .dateTime.month(.abbreviated).day(), centered: false)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(ProtocolTrackerTheme.textMuted)
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { axisValue in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                    .foregroundStyle(Color.white.opacity(0.06))
+                AxisValueLabel {
+                    if let number = axisValue.as(Double.self) {
+                        Text(usesPercent ? "\(Int(number))%" : number.formatted(.number.precision(.fractionLength(0...1))))
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(ProtocolTrackerTheme.textMuted)
+                    }
+                }
+            }
+        }
+        .padding(.top, 14)
+        .accessibilityLabel("Estimated active level chart")
+    }
+
+    private func selectionReadout(_ point: ActiveLevelGraphPoint) -> some View {
+        VStack(spacing: 2) {
+            Text(usesPercent
+                 ? "\(Int(value(point).rounded()))%"
+                 : "\(value(point).formatted(.number.precision(.fractionLength(0...2)))) \(unit)")
+                .font(.system(size: 13, weight: .black, design: .rounded))
+                .foregroundStyle(ProtocolTrackerTheme.textPrimary)
+            Text(point.date.formatted(.dateTime.month(.abbreviated).day().hour().minute()))
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(ProtocolTrackerTheme.textSecondary)
+            if point.date > now {
+                Text("Projected")
+                    .font(.system(size: 9, weight: .black))
+                    .foregroundStyle(ProtocolTrackerTheme.accentBlue)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(ProtocolTrackerTheme.background.opacity(0.95)))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(ProtocolTrackerTheme.borderStrong, lineWidth: 1))
     }
 }
 
@@ -778,10 +933,50 @@ private enum ActiveLevelDisplayMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .individual: "Individual"
+        case .individual: "Single"
         case .combined: "Combined"
-        case .overlay: "Overlay"
+        case .overlay: "Compare"
         }
+    }
+
+    var chartTitle: String {
+        switch self {
+        case .individual: "Single compound"
+        case .combined: "Combined load"
+        case .overlay: "All compounds"
+        }
+    }
+}
+
+/// Pill-style segmented control matching the tracker's look.
+private struct ProtocolTrackerSegmentedControl<Option: Hashable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let title: KeyPath<Option, String>
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(options, id: \.self) { option in
+                let isSelected = option == selection
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { selection = option }
+                } label: {
+                    Text(option[keyPath: title])
+                        .font(.system(size: 12, weight: .black))
+                        .foregroundStyle(isSelected ? ProtocolTrackerTheme.textPrimary : ProtocolTrackerTheme.textSecondary)
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(isSelected ? Color.white.opacity(0.12) : Color.clear)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.04)))
+        .overlay(Capsule(style: .continuous).stroke(ProtocolTrackerTheme.border, lineWidth: 1))
     }
 }
 

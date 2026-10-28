@@ -12,6 +12,7 @@ struct AIScendShareCardView: View {
     let payload: AIScendSharePayload
     let template: AIScendShareTemplate
     let privacyMode: AIScendSharePrivacyMode
+    var aspectRatio: AIScendShareAspectRatio = .feed
 
     private var metrics: [AIScendShareMetric] {
         payload.displayedMetrics(for: privacyMode)
@@ -92,7 +93,7 @@ struct AIScendShareCardView: View {
             }
             .padding(28)
         }
-        .aspectRatio(4.0 / 5.0, contentMode: .fit)
+        .aspectRatio(aspectRatio.ratio, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 38, style: .continuous)
@@ -154,7 +155,7 @@ struct AIScendShareCardView: View {
             .padding(.top, 26)
             .padding(.bottom, 32)
         }
-        .aspectRatio(4.0 / 5.0, contentMode: .fit)
+        .aspectRatio(aspectRatio.ratio, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 38, style: .continuous)
@@ -254,6 +255,10 @@ struct AIScendShareCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            if let distribution = payload.distribution {
+                AIScendShareDistributionChart(distribution: distribution, accent: payload.accent)
+            }
+
             if let callout = payload.callout {
                 AIScendShareCallout(text: callout, accent: payload.accent)
             }
@@ -285,6 +290,10 @@ struct AIScendShareCardView: View {
                     accent: payload.accent
                 )
                 .frame(width: 160, height: 188)
+            }
+
+            if let distribution = payload.distribution {
+                AIScendShareDistributionChart(distribution: distribution, accent: payload.accent)
             }
 
             VStack(spacing: AIscendTheme.Spacing.small) {
@@ -345,25 +354,19 @@ struct AIScendShareCardView: View {
                 Text(payload.footer)
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
 
-                Text(payload.shareCaption)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                    .lineLimit(2)
+                // Every card tells the viewer how to get their own score.
+                Text("Get your score · AIscend on the App Store")
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
 
             Spacer(minLength: 0)
 
-            Image(systemName: payload.symbol)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(accentColor)
-                .frame(width: 38, height: 38)
-                .background(
-                    Circle()
-                        .fill(Color.white.opacity(0.04))
-                )
-                .overlay(
-                    Circle()
-                        .stroke(accentColor.opacity(0.28), lineWidth: 1)
-                )
+            // Static render: share cards go through ImageRenderer.
+            AIscendMascot(mood: .happy, size: 54, tint: accentColor, animated: false)
+                .accessibilityHidden(true)
         }
     }
 
@@ -400,20 +403,23 @@ struct AIScendShareCardView: View {
 
 struct AIScendShareEntryButton: View {
     let title: String
+    let symbol: String
     let action: () -> Void
 
     init(
         title: String = "Share",
+        symbol: String = "square.and.arrow.up",
         action: @escaping () -> Void
     ) {
         self.title = title
+        self.symbol = symbol
         self.action = action
     }
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                Image(systemName: "square.and.arrow.up")
+                Image(systemName: symbol)
                     .font(.system(size: 12, weight: .semibold))
 
                 Text(title)
@@ -432,6 +438,27 @@ struct AIScendShareEntryButton: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+}
+
+struct AIScendShareEntryActions: View {
+    let onSave: () -> Void
+    let onShare: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            AIScendShareEntryButton(
+                title: "Save",
+                symbol: "arrow.down.to.line",
+                action: onSave
+            )
+
+            AIScendShareEntryButton(
+                title: "Share",
+                action: onShare
+            )
+        }
     }
 }
 
@@ -519,9 +546,9 @@ private struct AIScendSharePhotoTile: View {
 private struct AIScendShareWatermarkPill: View {
     var body: some View {
         HStack(spacing: 14) {
-            AIscendBrandMark(size: 30, showsWordmark: false)
+            AIscendMascot(mood: .happy, size: 44, animated: false)
 
-            Text("AISCEND.CO.UK")
+            Text("GET YOUR SCORE · AISCEND")
                 .font(.system(size: 20, weight: .heavy, design: .rounded))
                 .foregroundStyle(Color.white)
                 .lineLimit(1)
@@ -592,6 +619,120 @@ private struct AIScendShareHeroPlate: View {
                 }
             }
         }
+    }
+}
+
+private struct AIScendShareDistributionChart: View {
+    let distribution: AIScendShareDistribution
+    let accent: RoutineAccent
+
+    private var markerProgress: CGFloat {
+        CGFloat(min(max(distribution.percentile / 100.0, 0.04), 0.96))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+            GeometryReader { geometry in
+                let size = geometry.size
+                let markerX = size.width * markerProgress
+
+                ZStack {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(hex: "20063E"),
+                                    Color(hex: "140126"),
+                                    Color(hex: "09030F")
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+
+                    AIScendShareDistributionFill()
+                        .fill(
+                            LinearGradient(
+                                colors: [accent.tint.opacity(0.36), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+
+                    AIScendShareDistributionLine()
+                        .stroke(
+                            LinearGradient(
+                                colors: [accent.tint, AIscendTheme.Colors.accentGlow],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            ),
+                            style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)
+                        )
+
+                    Rectangle()
+                        .fill(AIscendTheme.Colors.textPrimary.opacity(0.82))
+                        .frame(width: 2)
+                        .position(x: markerX, y: size.height / 2)
+
+                    Text(distribution.topPercentLabel)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                        .lineLimit(1)
+                        .padding(.horizontal, AIscendTheme.Spacing.xSmall)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(Color.black.opacity(0.44))
+                        )
+                        .position(
+                            x: min(max(markerX, 46), size.width - 46),
+                            y: 16
+                        )
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(accent.tint.opacity(0.24), lineWidth: 1)
+                )
+            }
+            .frame(height: 150)
+
+            Text("Illustrative distribution // \(distribution.tierLabel) band")
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "Illustrative distribution, simulated top \(distribution.topPercentLabel) placement in the \(distribution.tierLabel) band."
+        )
+    }
+}
+
+private struct AIScendShareDistributionLine: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            for index in 0...120 {
+                let t = CGFloat(index) / 120
+                let x = rect.minX + t * rect.width
+                let normalized = Double((t - 0.5) * 4.8)
+                let gaussian = CGFloat(exp(-0.5 * normalized * normalized))
+                let y = rect.maxY - rect.height * (0.08 + 0.80 * gaussian)
+
+                if index == 0 {
+                    path.move(to: CGPoint(x: x, y: y))
+                } else {
+                    path.addLine(to: CGPoint(x: x, y: y))
+                }
+            }
+        }
+    }
+}
+
+private struct AIScendShareDistributionFill: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = AIScendShareDistributionLine().path(in: rect)
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
     }
 }
 

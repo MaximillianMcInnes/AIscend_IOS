@@ -191,10 +191,11 @@ struct ScanScores: Codable, Hashable, Sendable {
         case side = "Side"
     }
 
+    /// Model scores arrive unclamped from the backend; keep them on the 0–100 scale.
     private static func number(for keys: [String], in object: [String: ScanJSONValue]) -> Double? {
         for key in keys {
-            if let value = object[key]?.numberValue {
-                return value
+            if let value = object[key]?.numberValue, value.isFinite {
+                return min(max(value, 0), 100)
             }
         }
 
@@ -486,7 +487,7 @@ struct PersistedScanRecord: Codable, Hashable, Sendable {
     var headline: String {
         switch overallScore {
         case ..<62:
-            "The base structure is in place. AIScend sees clear room for visible movement."
+            "The base structure is in place. AIscend sees clear room for visible movement."
         case ..<70:
             "Presentation is already reading stronger. The next gains come from cleaner precision."
         case ..<80:
@@ -497,7 +498,7 @@ struct PersistedScanRecord: Codable, Hashable, Sendable {
     }
 
     var placementNarrative: String {
-        "AIScend places this scan above roughly \(100 - percentile)% of comparable reads in the current band."
+        "AIscend places this scan above roughly \(100 - percentile)% of comparable reads in the current band."
     }
 
     var isDisplayable: Bool {

@@ -96,10 +96,17 @@ struct BattleParticipantDTO: Decodable, Equatable {
         case landmarkRatings = "landmark_ratings"
         case landmarkRatingsCamel = "landmarkRatings"
         case ratios
+        case analysis
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        // Top-level `image_N` wraps the participant in `analysis`.
+        if !container.contains(.metricGroups),
+           let analysis = try? container.decode(BattleParticipantDTO.self, forKey: .analysis) {
+            self = analysis
+            return
+        }
         genderProfile = try? container.decodeIfPresent(String.self, forKey: .genderProfile)
         scores = (try? container.decodeIfPresent(BattleScoresDTO.self, forKey: .scores))
             ?? (try? container.decodeIfPresent(BattleScoresDTO.self, forKey: .upperScores))
@@ -177,6 +184,9 @@ struct BattleMetricDTO: Decodable, Equatable {
     let unit: String?
     let value: Double?
     let details: MogBattleJSONValue?
+    /// The full metric object, so optional scoring metadata (`ideal_range`,
+    /// `scoring_direction`, …) reaches the ratio normalizer.
+    let rawFields: [String: MogBattleJSONValue]
 
     enum CodingKeys: String, CodingKey {
         case points
@@ -188,6 +198,11 @@ struct BattleMetricDTO: Decodable, Equatable {
     }
 
     init(from decoder: Decoder) throws {
+        if case .object(let object)? = try? MogBattleJSONValue(from: decoder) {
+            rawFields = object
+        } else {
+            rawFields = [:]
+        }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         points = container.flexibleDouble(forKey: .points)
         supported = container.flexibleBool(forKey: .supported)
@@ -339,7 +354,12 @@ struct MogBattleResult: Equatable, Sendable {
 }
 
 enum MogBattleResultNormalizer {
-    static func normalize(_ response: MogBattleAPIResponse) -> MogBattleResult? {
+    /// `requestedGenderProfiles` are the genders sent with the request; they
+    /// stand in when the backend does not echo `gender_profile`.
+    static func normalize(
+        _ response: MogBattleAPIResponse,
+        requestedGenderProfiles: (String?, String?) = (nil, nil)
+    ) -> MogBattleResult? {
         let chosenBreakdown = [
             response.breakdown,
             (response.image1 != nil || response.image2 != nil)
@@ -355,7 +375,8 @@ enum MogBattleResultNormalizer {
             let ratioBattleResult = RatioBattleResultNormalizer.normalize(
                 personA: chosenBreakdown.image1,
                 personB: chosenBreakdown.image2,
-                confidence: response.confidence
+                confidence: response.confidence,
+                fallbackGenderProfiles: requestedGenderProfiles
             )
             return MogBattleResult(
                 participant1: normalize(chosenBreakdown.image1),

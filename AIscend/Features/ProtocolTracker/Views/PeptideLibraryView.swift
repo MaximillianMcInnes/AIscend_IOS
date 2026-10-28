@@ -9,8 +9,40 @@ enum MedicalNoticeContext: Sendable { case catalogue, compound, stack, activatio
 
 struct MedicalInformationNotice: View {
     let context: MedicalNoticeContext
+    /// Compact notices start as a one-line chip and expand to the full text on tap.
+    var isCompact = false
+
+    @State private var isExpanded = false
 
     var body: some View {
+        if isCompact && !isExpanded {
+            Button {
+                withAnimation(ProtocolTrackerMotion.spring) { isExpanded = true }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle.fill")
+                    Text("Educational tracking only")
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .black))
+                }
+                .font(.system(size: 11, weight: .black))
+                .foregroundStyle(ProtocolTrackerTheme.warning)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(Capsule(style: .continuous).fill(ProtocolTrackerTheme.warning.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Medical information. Educational tracking only. Tap to read more.")
+        } else {
+            fullNotice
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topLeading)))
+                .onTapGesture {
+                    guard isCompact else { return }
+                    withAnimation(ProtocolTrackerMotion.spring) { isExpanded = false }
+                }
+        }
+    }
+
+    private var fullNotice: some View {
         ProtocolTrackerSafetyCard(
             title: context == .research ? "Research compound" : "Medical information",
             bodyText: "This catalogue is for tracking and educational organisation only. It does not provide medical advice, prescribing, dosing, diagnosis, or confirmation that a compound is safe or legal for you. Some entries are investigational, research-only, unapproved, or approved only for specific indications. Discuss medicines and experimental compounds with a qualified clinician."
@@ -35,10 +67,14 @@ struct PeptideLibraryView: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
                 header
-                MedicalInformationNotice(context: .catalogue)
+                    .staggeredAppear(index: 0)
+                MedicalInformationNotice(context: .catalogue, isCompact: true)
+                    .staggeredAppear(index: 1)
                 searchAndFilters
+                    .staggeredAppear(index: 2)
                 recentStrip
                 content
+                    .staggeredAppear(index: 3)
             }
             .padding(.horizontal, 22)
             .padding(.top, 20)
@@ -56,7 +92,7 @@ struct PeptideLibraryView: View {
             Text("Explore tracker templates")
                 .font(.system(size: 28, weight: .black))
                 .foregroundStyle(ProtocolTrackerTheme.textPrimary)
-            Text("Browse educational profiles, then enter every schedule and tracking value yourself.")
+            Text("Browse educational profiles, then enter every schedule and tracking value yourself. Every profile lists its sources.")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(ProtocolTrackerTheme.textSecondary)
         }
@@ -176,6 +212,7 @@ private struct CatalogueCompoundCard: View {
                     if !item.isPeptide { CatalogueBadge("Non-peptide", tint: ProtocolTrackerTheme.warning) }
                 }
                 Text(item.summary).font(.system(size: 13, weight: .semibold)).foregroundStyle(ProtocolTrackerTheme.textSecondary).lineLimit(3)
+                PeptideSourcesBadge(count: PeptideSourceLibrary.sources(forCatalogueID: item.id, name: item.name).count)
             }
         }
     }
@@ -197,6 +234,7 @@ private struct CatalogueStackCard: View {
                 }
                 HStack { CatalogueBadge(stack.evidenceLevel.title, tint: evidenceTint(stack.evidenceLevel)); if isActive { CatalogueBadge("Active", tint: ProtocolTrackerTheme.accentGreen) } }
                 Text(stack.summary).font(.system(size: 13, weight: .semibold)).foregroundStyle(ProtocolTrackerTheme.textSecondary).lineLimit(3)
+                PeptideSourcesBadge(count: PeptideSourceLibrary.sources(forCatalogueIDs: stack.compoundIds, names: [:]).count)
             }
         }
     }
@@ -221,6 +259,7 @@ struct PeptideCatalogueItemView: View {
                 detailCard("Overview") { Text(item.summary).detailText() }
                 detailCard("Evidence") { Text(item.evidenceNote).detailText() }
                 if let safety = item.safetyNote { detailCard("Safety") { Text(safety).detailText() } }
+                PeptideSourcesCard(sources: PeptideSourceLibrary.sources(forCatalogueID: item.id, name: item.name) + PeptideSourceLibrary.general)
                 detailCard("Tracked routes") { Text(item.supportedRoutes.map(\.title).joined(separator: " · ")).detailText() }
                 addButton("Add to tracker") { configuring = true }
             }.padding(22).padding(.bottom, 70)
@@ -260,6 +299,12 @@ struct PeptideStackDetailView: View {
                         }.tint(ProtocolTrackerTheme.accentBlue)
                     }
                 }
+                PeptideSourcesCard(
+                    sources: PeptideSourceLibrary.sources(
+                        forCatalogueIDs: resolvedIDs ?? stack.compoundIds,
+                        names: lookup.mapValues(\.name)
+                    ) + PeptideSourceLibrary.general
+                )
                 addButton("Configure each tracker") { configuring = true }.disabled(resolvedIDs == nil)
             }.padding(22).padding(.bottom, 70)
         }

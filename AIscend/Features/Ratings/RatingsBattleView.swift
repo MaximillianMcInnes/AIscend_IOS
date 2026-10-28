@@ -85,7 +85,7 @@ struct RatingsBattleView: View {
             Spacer()
             RatingsEmptyState(
                 title: "Voting is offline",
-                detail: "An active Firestore connection is required. Elo votes are never calculated or queued offline.",
+                detail: "An active connection is required. Ratings are never calculated or queued offline.",
                 symbol: "wifi.slash",
                 retry: model.loadNext
             )
@@ -167,7 +167,7 @@ struct RatingsBattleView: View {
             if inputLocked {
                 HStack(spacing: 9) {
                     SwiftUI.ProgressView().tint(AIscendTheme.Colors.accentGlow)
-                    Text("Confirming Elo transaction and preparing the next pair…")
+                    Text("Confirming your rating and preparing the next pair…")
                         .aiscendTextStyle(.caption)
                 }
                 .accessibilityLabel("Confirming vote with Firestore")
@@ -178,7 +178,7 @@ struct RatingsBattleView: View {
                 }
             }
 
-            Text("Placement is randomized. Your own Elo helps choose candidates but is never changed by votes you cast.")
+            Text("Pairings are selected to keep comparisons useful. Your own rating is never changed by votes you cast.")
                 .aiscendTextStyle(.caption)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 8)
@@ -302,7 +302,7 @@ struct RatingsBattleView: View {
     }
 
     private func rateLimitExplanation(_ signals: [RatingsAbuseSignal]) -> String {
-        "A temporary cooldown protects Ratings when activity looks unusually fast or repetitive. Your choice was still recorded, but suspicious activity does not influence Elo."
+        "A temporary cooldown protects Ratings when activity looks unusually fast or repetitive. Your choice was still recorded, but suspicious activity does not influence community ratings."
     }
 
     private static func durationText(_ interval: TimeInterval) -> String {

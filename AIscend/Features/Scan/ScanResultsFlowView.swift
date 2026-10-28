@@ -6,9 +6,18 @@
 //
 
 import SwiftUI
+import UIKit
 
 struct ScanResultsFlowView: View {
+    private enum PostScanExperience: Equatable {
+        case report
+        /// "Well done, you've taken another step" between the report and the routine builder.
+        case affirmation
+        case ascensionPlan
+    }
+
     let initialResult: PersistedScanRecord?
+    let authenticatedUserID: String?
     let isUserPremium: Bool
     let onOpenScan: () -> Void
     let onOpenRoutine: () -> Void
@@ -16,8 +25,13 @@ struct ScanResultsFlowView: View {
     let onOpenChat: () -> Void
     let onReturnHome: () -> Void
     let onDismiss: () -> Void
+    let onOpenSkinLabs: (() -> Void)?
+    let userFirstName: String
     let allowsPostResultActions: Bool
     let showsArchiveChrome: Bool
+    /// Page to open on, e.g. when a scan flow is restored after the app closed.
+    let initialPageIndex: Int?
+    let onPageChange: ((Int) -> Void)?
 
     @ObservedObject private var badgeManager: BadgeManager
     @ObservedObject private var dailyCheckInStore: DailyCheckInStore
@@ -30,6 +44,20 @@ struct ScanResultsFlowView: View {
     @State private var showingStreakHub = false
     @State private var didPlayResultsReadyHaptic = false
     @State private var didTrackAssessmentCompletion = false
+    @State private var isSavingShareCard = false
+    @State private var shareSaveAlert: ResultsShareSaveAlert?
+    @State private var shareSaveToast: String?
+    @State private var postScanExperience: PostScanExperience = .report
+    @State private var shouldOpenRoutineAfterPaywall = false
+    @State private var showsResultsReadyGate = false
+    /// A fresh scan always continues into "Well done" → routine builder once the report
+    /// is read, instead of leaving the user on the last page with only a close button.
+    @State private var didStartPostScanFlow = false
+    /// Runs once the current paywall closes (purchased or dismissed), so guided
+    /// flows continue where they left off.
+    @State private var afterPaywall: (() -> Void)?
+
+    private let shareExportService = ShareExportService()
 
     init(
         session: AuthSessionStore,
@@ -41,14 +69,22 @@ struct ScanResultsFlowView: View {
         isUserPremium: Bool = false,
         allowsPostResultActions: Bool = true,
         showsArchiveChrome: Bool = false,
+        initialPageIndex: Int? = nil,
+        onPageChange: ((Int) -> Void)? = nil,
         onOpenScan: @escaping () -> Void = {},
         onOpenRoutine: @escaping () -> Void = {},
         onOpenGlowUpPlan: @escaping (PersistedScanRecord) -> Void = { _ in },
         onOpenChat: @escaping () -> Void = {},
         onReturnHome: @escaping () -> Void = {},
-        onDismiss: @escaping () -> Void = {}
+        onDismiss: @escaping () -> Void = {},
+        onOpenSkinLabs: (() -> Void)? = nil
     ) {
         self.initialResult = initialResult
+        self.onOpenSkinLabs = onOpenSkinLabs
+        let displayName = session.user?.displayName ?? ""
+        let firstWord = displayName.split(separator: " ").first.map(String.init) ?? ""
+        self.userFirstName = firstWord.contains("@") ? "" : firstWord
+        self.authenticatedUserID = session.user?.id
         self.isUserPremium = isUserPremium
         self.onOpenScan = onOpenScan
         self.onOpenRoutine = onOpenRoutine
@@ -58,6 +94,8 @@ struct ScanResultsFlowView: View {
         self.onDismiss = onDismiss
         self.allowsPostResultActions = allowsPostResultActions
         self.showsArchiveChrome = showsArchiveChrome
+        self.initialPageIndex = initialPageIndex
+        self.onPageChange = onPageChange
         self._badgeManager = ObservedObject(wrappedValue: badgeManager)
         self._dailyCheckInStore = ObservedObject(wrappedValue: dailyCheckInStore)
         self._notificationManager = ObservedObject(wrappedValue: notificationManager)
@@ -70,15 +108,34 @@ struct ScanResultsFlowView: View {
     }
 
     var body: some View {
+        screenBody.aiscendScreen("scan_results")
+    }
+
+    @ViewBuilder
+    private var screenBody: some View {
         ZStack {
             AIscendBackdrop()
             ResultsAmbientLayer()
 
             content
         }
+        .background(AIscendTheme.Colors.appBackground.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if viewModel.loadState == .ready {
+            if viewModel.loadState == .ready, postScanExperience == .report, !showsResultsReadyGate {
                 bottomChrome
+            }
+        }
+        .overlay {
+            if showsResultsReadyGate, let record = viewModel.result {
+                ScanResultsReadyGateView(record: record) {
+                    // The carousel cannot be skipped; its last step opens the paywall.
+                    // Closing the paywall drops the user into the free report as usual.
+                    presentGuidedPaywall(.deepReport, sourceKey: "results-ready-carousel") {
+                        withAnimation(.easeOut(duration: 0.3)) { showsResultsReadyGate = false }
+                    }
+                }
+                .transition(.opacity)
+                .zIndex(40)
             }
         }
         .sheet(item: $shareCoordinator.activePayload) { payload in
@@ -89,21 +146,25 @@ struct ScanResultsFlowView: View {
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
+        .alert(item: $shareSaveAlert) { alert in
+            Alert(
+                title: Text(alert.title),
+                message: Text(alert.message),
+                dismissButton: .default(Text("Close"))
+            )
+        }
         .sheet(isPresented: $showingDailyCheckIn, content: dailyCheckInSheet)
         .sheet(isPresented: $showingStreakHub, content: streakHubSheet)
-        .fullScreenCover(item: $paywallCoordinator.activePresentation) { presentation in
+        .fullScreenCover(item: $paywallCoordinator.activePresentation, onDismiss: runAfterPaywall) { presentation in
             AIScendPremiumPaywallView(
-                variant: presentation.variant.aiscendPremiumVariant,
-                offer: .threeDayTrial,
-                baseplate: presentation.baseplate,
-                isDismissable: presentation.isDismissable,
+                presentation: presentation,
                 onDismiss: {
+                    shouldOpenRoutineAfterPaywall = false
                     paywallCoordinator.dismiss()
                 },
                 onPurchase: { productId in
                     if await premiumAccessManager.purchase(productID: productId) {
                         AIscendHaptics.success()
-                        paywallCoordinator.dismiss()
                         return true
                     } else {
                         AIscendHaptics.error()
@@ -113,11 +174,19 @@ struct ScanResultsFlowView: View {
                 onRestore: {
                     if await premiumAccessManager.restorePurchases() {
                         AIscendHaptics.success()
-                        paywallCoordinator.dismiss()
                         return true
                     } else {
                         AIscendHaptics.error()
                         return false
+                    }
+                },
+                onActivation: { action, _ in
+                    // A guided flow (results gate, routine builder) continues on its own.
+                    let opensRoutine = afterPaywall == nil && (action == .openToday || shouldOpenRoutineAfterPaywall)
+                    shouldOpenRoutineAfterPaywall = false
+                    paywallCoordinator.dismiss()
+                    if opensRoutine {
+                        onOpenRoutine()
                     }
                 }
             )
@@ -126,6 +195,13 @@ struct ScanResultsFlowView: View {
             viewModel.configureAccess(isUserPremium: effectivePremiumAccess)
             await viewModel.load(initialResult: initialResult)
             viewModel.configureAccess(isUserPremium: effectivePremiumAccess)
+            if let initialPageIndex, initialPageIndex > 0, viewModel.pageCount > 0 {
+                viewModel.currentPageIndex = min(initialPageIndex, viewModel.pageCount - 1)
+            }
+            if !effectivePremiumAccess, !showsArchiveChrome, allowsPostResultActions,
+               initialResult?.isFreshScanCandidate == true, viewModel.result != nil {
+                showsResultsReadyGate = true
+            }
             await notificationManager.refreshAuthorizationStatus()
 
             if allowsPostResultActions, let result = viewModel.result {
@@ -147,14 +223,16 @@ struct ScanResultsFlowView: View {
         }
         .onChange(of: viewModel.currentPageIndex) { oldValue, newValue in
             viewModel.handlePageChange(from: oldValue, to: newValue)
+            onPageChange?(newValue)
 
-            if allowsPostResultActions, !effectivePremiumAccess, viewModel.currentPageID == .premiumPush {
-                AIscendHaptics.softImpact()
-                paywallCoordinator.present(
-                    .rewardLoop,
-                    dismissable: true,
-                    sourceKey: "reward-loop-\(viewModel.result?.saveFingerprint ?? "latest")"
-                )
+            if runsGuidedPostScanFlow, !didStartPostScanFlow,
+               viewModel.pages.indices.contains(newValue), viewModel.pages[newValue] == .done {
+                // Let the swipe settle before the report hands over to the plan.
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 450_000_000)
+                    guard viewModel.currentPageIndex == newValue else { return }
+                    startPostScanFlow()
+                }
             }
         }
         .onChange(of: effectivePremiumAccess) { _, isPremium in
@@ -165,17 +243,6 @@ struct ScanResultsFlowView: View {
                 GeometryReader { geometry in
                     VStack {
                         HStack {
-                            Button {
-                                showingStreakHub = true
-                            } label: {
-                                ResultsMomentumCapsule(
-                                    streakDays: dailyCheckInStore.snapshot.currentStreak,
-                                    badgeCount: badgeManager.earnedBadges.count,
-                                    checkedInToday: dailyCheckInStore.hasCheckedInToday
-                                )
-                            }
-                            .buttonStyle(.plain)
-
                             Spacer(minLength: AIscendTheme.Spacing.small)
 
                             ResultsCloseButton(action: onDismiss)
@@ -189,14 +256,23 @@ struct ScanResultsFlowView: View {
                 .allowsHitTesting(true)
             }
         }
+        .overlay(alignment: .bottom) {
+            if let shareSaveToast {
+                ResultsShareSaveToast(message: shareSaveToast)
+                    .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                    .padding(.bottom, 76)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
         .overlay(alignment: .top) {
-            if allowsPostResultActions, let badge = badgeManager.latestUnlockedBadge {
-                ResultsBadgeUnlockBanner(badge: badge)
-                    .padding(.top, 106)
+            if viewModel.showsOfflineBadge {
+                ScanOfflineStatusBadge(isShowingSavedData: viewModel.hasSavedResult)
+                    .padding(.top, showsArchiveChrome ? 68 : 12)
                     .padding(.horizontal, AIscendTheme.Spacing.screenInset)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
+        .animation(.easeOut(duration: 0.22), value: viewModel.showsOfflineBadge)
         .preferredColorScheme(.dark)
     }
 
@@ -208,19 +284,106 @@ struct ScanResultsFlowView: View {
         case .empty:
             ScanResultsEmptyState(onOpenScan: onOpenScan)
         case .ready:
-            resultsPager
+            readyContent
         }
+    }
+
+    @ViewBuilder
+    private var readyContent: some View {
+        switch postScanExperience {
+        case .report:
+            resultsPager
+                .transition(Self.stepTransition)
+        case .affirmation:
+            ScanStepAffirmationView(
+                name: userFirstName,
+                onBuildRoutine: {
+                    withAnimation(Self.stepAnimation) {
+                        postScanExperience = .ascensionPlan
+                    }
+                }
+            )
+            .transition(Self.stepTransition)
+        case .ascensionPlan:
+            if let result = viewModel.result {
+                PostScanAscensionFlowView(
+                    result: result,
+                    userID: ascensionUserID,
+                    isPremium: effectivePremiumAccess,
+                    onViewReport: {
+                        withAnimation(Self.stepAnimation) {
+                            postScanExperience = .report
+                        }
+                    },
+                    onRequestPremium: { continuation in
+                        presentGuidedPaywall(.glowUpGate, sourceKey: "routine-builder-carousel", then: continuation)
+                    },
+                    onOpenSkinLabs: onOpenSkinLabs.map { open -> () -> Void in
+                        {
+                            // Skin Labs starts with this scan's front photo.
+                            SkinLabsFaceScanHandoff.requestHandoff(frontRawValue: result.meta.frontUrl)
+                            open()
+                        }
+                    },
+                    onEnterRoutine: onOpenRoutine
+                )
+                .transition(Self.stepTransition)
+            } else {
+                resultsPager
+            }
+        }
+    }
+
+    private var runsGuidedPostScanFlow: Bool {
+        allowsPostResultActions && !showsArchiveChrome && initialResult?.isFreshScanCandidate == true
+    }
+
+    private func startPostScanFlow() {
+        didStartPostScanFlow = true
+        AIscendHaptics.mediumImpact()
+        withAnimation(Self.stepAnimation) { postScanExperience = .affirmation }
+    }
+
+    /// Report → "Well done" → routine builder share one soft cross-fade.
+    private static let stepAnimation = Animation.easeInOut(duration: 0.5)
+    private static let stepTransition = AnyTransition.asymmetric(
+        insertion: .opacity.combined(with: .scale(scale: 0.97)),
+        removal: .opacity.combined(with: .scale(scale: 1.02))
+    )
+
+    /// Opens the paywall from a guided flow and continues it once the paywall closes.
+    /// If no paywall could be shown, the flow continues straight away instead of stalling.
+    private func presentGuidedPaywall(_ variant: PaywallVariant, sourceKey: String, then continuation: @escaping () -> Void) {
+        afterPaywall = continuation
+        presentPaywall(variant, dismissable: true, sourceKey: sourceKey, force: true)
+        if paywallCoordinator.activePresentation == nil {
+            runAfterPaywall()
+        }
+    }
+
+    private func runAfterPaywall() {
+        let action = afterPaywall
+        afterPaywall = nil
+        action?()
     }
 
     private var resultsPager: some View {
         TabView(selection: $viewModel.currentPageIndex) {
             ForEach(Array(viewModel.pages.enumerated()), id: \.element.id) { index, page in
+                // Only the current page and its neighbours are built at first (building all
+                // eleven heavy pages up front made opening results lag). Each page keeps the
+                // same identity and stays built once made: swapping a page between a
+                // placeholder and the real view mid-swipe made the pager jump under a finger.
+                ResultsLazyPage(isNear: abs(index - viewModel.currentPageIndex) <= 1) {
                 ScanResultsPageHost(
                     page: page,
                     pageIndex: index,
                     viewModel: viewModel,
                     badgeManager: badgeManager,
                     dailyCheckInStore: dailyCheckInStore,
+                    onSave: { page in
+                        saveShareCard(for: page)
+                    },
                     onShare: { page in
                         presentShare(for: page)
                     },
@@ -234,7 +397,7 @@ struct ScanResultsFlowView: View {
                     },
                     allowsPostResultActions: allowsPostResultActions,
                     isUserPremium: effectivePremiumAccess,
-                    onOpenRoutine: onOpenRoutine,
+                    onOpenRoutine: startPostScanFlow,
                     onOpenGlowUpPlan: onOpenGlowUpPlan,
                     onOpenChat: onOpenChat,
                     onOpenCheckIn: {
@@ -245,14 +408,23 @@ struct ScanResultsFlowView: View {
                         guard allowsPostResultActions else { return }
                         showingStreakHub = true
                     },
-                    onReturnHome: onReturnHome,
-                    showsBackToOverviewAction: showsArchiveChrome
+                    onReturnHome: {
+                        // Closing a fresh report still runs the plan step once.
+                        if runsGuidedPostScanFlow, !didStartPostScanFlow {
+                            startPostScanFlow()
+                        } else {
+                            onReturnHome()
+                        }
+                    },
+                    showsBackToOverviewAction: showsArchiveChrome,
+                    contentRevision: viewModel.contentRevision
                 )
-                    .resultsPageMotion(
-                        pageIndex: index,
-                        currentPage: viewModel.currentPageIndex
-                    )
-                    .tag(index)
+                // Performance: a page only re-renders when its content changes, not on
+                // every swipe. Without this, each page change rebuilt every page's
+                // presentation model on the main thread and fast swiping froze the pager.
+                .equatable()
+                }
+                .tag(index)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
@@ -278,10 +450,7 @@ struct ScanResultsFlowView: View {
         .padding(.horizontal, AIscendTheme.Spacing.screenInset)
         .padding(.top, 6)
         .padding(.bottom, 8)
-        .background(
-            AIscendTheme.Colors.appBackground.opacity(0.92)
-                .background(.ultraThinMaterial)
-        )
+        .background(AIscendTheme.Colors.appBackground.opacity(0.98).ignoresSafeArea(edges: .bottom))
     }
 
     private var syncWarningLine: String? {
@@ -303,25 +472,53 @@ struct ScanResultsFlowView: View {
 
         if !effectivePremiumAccess {
             print("Unlock Premium tapped")
-            AIScendPaywallAnalytics.trackPaywallRequest(
-                feature: variant.premiumFeature,
-                accessPlan: .free,
-                source: sourceKey
-            )
-            AIScendPaywallAnalytics.trackPlacementIfKnown(
-                sourceKey,
-                feature: variant.premiumFeature,
-                accessPlan: .free
-            )
         }
 
         paywallCoordinator.present(
             variant,
             dismissable: dismissable,
             sourceKey: sourceKey,
-            force: force
+            force: force,
+            valueContext: scanPremiumValueContext(for: variant)
         )
         AIscendHaptics.softImpact()
+    }
+
+    private func scanPremiumValueContext(for variant: PaywallVariant) -> PremiumValueContext? {
+        guard let result = viewModel.result, let overall = result.overallScoreValue else {
+            return PremiumValueContextFactory.contextual(feature: variant.premiumFeature)
+        }
+
+        let rounded = Int(overall.rounded())
+        var context = PremiumValueContextFactory.contextual(
+            feature: variant.premiumFeature,
+            realSignals: [
+                PremiumValueSignal(
+                    id: "scan-visible-score",
+                    title: "Your score today",
+                    value: "\(rounded)/100",
+                    detail: "Straight from your scan. Premium shows what's behind it.",
+                    symbol: "checkmark.seal.fill"
+                ),
+                PremiumValueSignal(
+                    id: "scan-free-preview",
+                    title: "Still locked",
+                    value: "Jaw, profile, lips + more",
+                    detail: "Already measured from your photos, waiting to be revealed.",
+                    symbol: "lock.open.fill"
+                )
+            ],
+            sourceKind: .savedScan
+        )
+        if let potential = result.potentialScoreValue, potential.isFinite, (0...100).contains(potential) {
+            context?.projection = PremiumScanProjection(baseline: overall, potential: potential)
+        }
+        return context
+    }
+
+    private var ascensionUserID: String {
+        let trimmed = authenticatedUserID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? "guest" : trimmed
     }
 
     private func presentShare(for page: ScanResultsPageID) {
@@ -331,6 +528,58 @@ struct ScanResultsFlowView: View {
 
         AIscendHaptics.softImpact()
         shareCoordinator.present(payload)
+    }
+
+    private func saveShareCard(for page: ScanResultsPageID) {
+        guard !isSavingShareCard else {
+            return
+        }
+
+        guard let payload = viewModel.sharePayload(for: page) else {
+            shareSaveAlert = ResultsShareSaveAlert(
+                title: "Save Unavailable",
+                message: "This result page does not have enough visible data to create a share card yet."
+            )
+            return
+        }
+
+        isSavingShareCard = true
+        AIscendHaptics.softImpact()
+
+        Task { @MainActor in
+            defer { isSavingShareCard = false }
+
+            do {
+                let image = try shareExportService.renderImage(
+                    payload: payload,
+                    template: payload.recommendedTemplate,
+                    privacyMode: .privateMode
+                )
+                try await shareExportService.saveToPhotos(image)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                showShareSaveToast("Result card saved to Photos")
+            } catch {
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                shareSaveAlert = ResultsShareSaveAlert(
+                    title: "Save Failed",
+                    message: error.localizedDescription
+                )
+            }
+        }
+    }
+
+    private func showShareSaveToast(_ message: String) {
+        withAnimation(.easeInOut(duration: 0.22)) {
+            shareSaveToast = message
+        }
+
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            guard shareSaveToast == message else { return }
+            withAnimation(.easeInOut(duration: 0.22)) {
+                shareSaveToast = nil
+            }
+        }
     }
 
     @ViewBuilder
@@ -359,7 +608,7 @@ struct ScanResultsFlowView: View {
                 dailyCheckInStore: dailyCheckInStore,
                 badgeManager: badgeManager,
                 notificationManager: notificationManager,
-                onOpenCheckIn: {
+                onCompleteAction: {
                     showingStreakHub = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
                         showingDailyCheckIn = true
@@ -370,6 +619,33 @@ struct ScanResultsFlowView: View {
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
+    }
+}
+
+private struct ResultsShareSaveAlert: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+}
+
+private struct ResultsShareSaveToast: View {
+    let message: String
+
+    var body: some View {
+        Label(message, systemImage: "checkmark.circle.fill")
+            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+            .padding(.horizontal, AIscendTheme.Spacing.medium)
+            .padding(.vertical, AIscendTheme.Spacing.small)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(AIscendTheme.Colors.appBackground.opacity(0.96))
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.34), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.32), radius: 14, x: 0, y: 8)
+            .accessibilityAddTraits(.isStaticText)
     }
 }
 
@@ -403,30 +679,6 @@ private extension ScanResultsFlowView {
         )
 
         await notificationManager.scheduleScanProgressReminder(context: context)
-    }
-}
-
-private extension PaywallVariant {
-    var aiscendPremiumVariant: AIScendPremiumPaywallVariant {
-        switch self {
-        case .lockedInsight, .deepReport:
-            .diagnostics
-        case .rewardLoop:
-            .transformation
-        case .glowUpGate:
-            .progress
-        }
-    }
-
-    var premiumFeature: AIScendPremiumFeature {
-        switch self {
-        case .lockedInsight, .deepReport:
-            .lockedScanDiagnostics
-        case .rewardLoop:
-            .scanTransformation
-        case .glowUpGate:
-            .glowUpRoutine
-        }
     }
 }
 
@@ -559,4 +811,25 @@ private extension PaywallVariant {
         notificationManager: NotificationManager(),
         isUserPremium: true
     )
+}
+
+/// Builds a results page the first time it is next to the visible one, then keeps it.
+private struct ResultsLazyPage<Content: View>: View {
+    let isNear: Bool
+    @ViewBuilder let content: () -> Content
+    @State private var hasBuilt = false
+
+    var body: some View {
+        ZStack {
+            if hasBuilt || isNear {
+                content()
+            } else {
+                Color.clear
+            }
+        }
+        .onAppear { if isNear { hasBuilt = true } }
+        .onChange(of: isNear) { _, near in
+            if near { hasBuilt = true }
+        }
+    }
 }

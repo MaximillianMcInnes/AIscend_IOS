@@ -332,27 +332,30 @@ struct DailyPhotoCaptureSheet: View {
         store.hasPhotoToday ? "Choose Different Photo" : "Choose Photo"
     }
 
+    /// The most recent earlier photo, ghosted in the frame so today lines up with it.
+    private var lastEntry: DailyPhotoEntry? {
+        store.sortedEntries().first { $0.ymd != store.todayEntry?.ymd }
+    }
+
     var body: some View {
-        GeometryReader { geometry in
+        GeometryReader { _ in
             ZStack {
                 AIscendBackdrop()
-                DashboardAmbientLayer()
 
                 ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                        topBar(topInset: geometry.safeAreaInsets.top)
-                        headerSection
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                        topBar
+                        DailyPhotoTipsRow()
+                        photoFrame
 
                         if let feedbackMessage {
                             feedbackBanner(feedbackMessage)
                         }
-
-                        previewCard
                     }
                     .frame(maxWidth: 560)
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, AIscendTheme.Spacing.mediumLarge)
-                    .padding(.bottom, 144 + geometry.safeAreaInsets.bottom)
+                    .padding(.bottom, AIscendTheme.Spacing.large)
                 }
                 .safeAreaInset(edge: .bottom) {
                     actionBar
@@ -416,196 +419,172 @@ struct DailyPhotoCaptureSheet: View {
         }
     }
 
-    private func topBar(topInset: CGFloat) -> some View {
-        HStack(spacing: AIscendTheme.Spacing.medium) {
-            AIscendBrandMark(size: 44, showsWordmark: true)
+    private var topBar: some View {
+        HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(todayLabel.uppercased())
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .tracking(1.2)
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                Text(store.hasPhotoToday ? "Today's photo" : "Daily photo")
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+            }
 
             Spacer(minLength: 0)
+
+            let streak = store.currentStreakDays()
+            if streak > 0 {
+                Label("\(streak)", systemImage: "flame.fill")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .padding(.horizontal, 12)
+                    .frame(height: 38)
+                    .background(Capsule().fill(AIscendTheme.Colors.surfaceGlass.opacity(0.88)))
+                    .accessibilityLabel("\(streak) day photo streak")
+            }
 
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .frame(width: 42, height: 42)
-                    .background(
-                        Circle()
-                            .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.88))
-                    )
-                    .overlay(
-                        Circle()
-                            .stroke(AIscendTheme.Colors.borderStrong, lineWidth: 1)
-                    )
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(AIscendTheme.Colors.surfaceGlass.opacity(0.88)))
             }
             .buttonStyle(.plain)
             .disabled(isSaving)
+            .accessibilityLabel("Close")
         }
-        .padding(.top, topInset + AIscendTheme.Spacing.small)
+        .padding(.top, AIscendTheme.Spacing.small)
     }
 
-    private var headerSection: some View {
-        AIscendSectionHeader(
-            eyebrow: todayLabel,
-            title: store.hasPhotoToday ? "Update today's photo" : "Take today's photo",
-            subtitle: store.hasPhotoToday
-                ? "Today's AIscend photo is saved. Keep it, retake it, or choose a better frame."
-                : "Save one clean daily frame in AIscend, either from the camera or your photo library.",
-            prominence: .standard
+    /// One big frame: today's photo once saved, otherwise a face guide over a ghost of
+    /// the last photo so the angle and distance match.
+    private var photoFrame: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .fill(AIscendTheme.Colors.deepPurpleBlack.opacity(0.9))
+
+            if let entry = store.todayEntry {
+                DailyPhotoHeroPreview(entry: entry, store: store)
+            } else {
+                if let lastEntry, let url = store.imageURL(for: lastEntry) {
+                    AIscendCachedImage(localURL: url, maxPixelDimension: 700) { Color.clear }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                        .opacity(0.22)
+                        .saturation(0)
+                        .accessibilityHidden(true)
+                }
+
+                Ellipse()
+                    .stroke(
+                        AIscendTheme.Colors.accentGlow.opacity(0.85),
+                        style: StrokeStyle(lineWidth: 2.5, dash: [9, 7])
+                    )
+                    .padding(.horizontal, 64)
+                    .padding(.vertical, 70)
+                    .accessibilityHidden(true)
+
+                VStack {
+                    Spacer()
+                    Text(lastEntry == nil ? "Fit your face in the oval" : "Line up with your last photo")
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(Color.black.opacity(0.45)))
+                        .padding(.bottom, AIscendTheme.Spacing.medium)
+                }
+            }
+        }
+        .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 30, style: .continuous)
+                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
         )
-    }
-
-    private var previewTitle: String {
-        store.hasPhotoToday ? "Today's Photo" : "Preview"
-    }
-
-    private var previewSubtitle: String {
-        store.hasPhotoToday
-            ? "Retake it if you want a better shot."
-            : "Use the in-app camera or pick one from Photos."
-    }
-
-    private var previewPlaceholder: some View {
-        VStack(spacing: AIscendTheme.Spacing.medium) {
-            AIscendBrandMark(size: 72, showsWordmark: false)
-
-            VStack(spacing: AIscendTheme.Spacing.xxSmall) {
-                Text("No photo yet")
-                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-
-                Text("Take a photo or select one to save today's entry.")
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                    .multilineTextAlignment(.center)
+        .overlay(alignment: .topTrailing) {
+            if store.hasPhotoToday {
+                Label("Saved", systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.success)
+                    .padding(.horizontal, AIscendTheme.Spacing.small)
+                    .padding(.vertical, AIscendTheme.Spacing.xSmall)
+                    .background(Capsule(style: .continuous).fill(Color.black.opacity(0.55)))
+                    .padding(AIscendTheme.Spacing.medium)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(AIscendTheme.Spacing.large)
-    }
-
-    private var savedBadge: some View {
-        Label("Saved", systemImage: "checkmark.circle.fill")
-            .font(.system(size: 12, weight: .semibold, design: .rounded))
-            .foregroundStyle(AIscendTheme.Colors.success)
-            .padding(.horizontal, AIscendTheme.Spacing.small)
-            .padding(.vertical, AIscendTheme.Spacing.xSmall)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(AIscendTheme.Colors.success.opacity(0.14))
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .stroke(AIscendTheme.Colors.success.opacity(0.30), lineWidth: 1)
-            )
-    }
-
-    private var previewCard: some View {
-        DailyPhotoSheetCard {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
-                    Text(previewTitle)
-                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-
-                    Spacer(minLength: 0)
-
-                    if store.hasPhotoToday {
-                        savedBadge
-                    }
-                }
-
-                Text(previewSubtitle)
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-
-                ZStack {
-                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    AIscendTheme.Colors.surfaceMuted.opacity(0.96),
-                                    AIscendTheme.Colors.deepPurpleBlack.opacity(0.98)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-
-                    if let entry = store.todayEntry {
-                        DailyPhotoHeroPreview(entry: entry, store: store)
-                    } else {
-                        previewPlaceholder
-                    }
-                }
-                .frame(maxWidth: 380)
-                .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                        .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                )
-                .frame(maxWidth: .infinity)
-            }
+        .frame(maxHeight: 460)
+        .frame(maxWidth: .infinity)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard !store.hasPhotoToday, !isSaving else { return }
+            if canUseCamera { startCameraCapture() } else { openPhotoLibrary() }
         }
     }
 
     private var actionBar: some View {
-        VStack(spacing: AIscendTheme.Spacing.small) {
+        VStack(spacing: AIscendTheme.Spacing.xSmall) {
             if isSaving {
                 SwiftUI.ProgressView("Saving today's photo...")
                     .frame(maxWidth: .infinity, alignment: .center)
             }
 
-            if canUseCamera {
-                VStack(spacing: AIscendTheme.Spacing.small) {
-                    cameraActionButton
-                    libraryActionButton
-                }
-            } else {
-                libraryActionButton
-            }
-
             if store.hasPhotoToday {
                 Button(action: onDismiss) {
-                    AIscendButtonLabel(title: "Done", leadingSymbol: "checkmark.circle.fill")
+                    AIscendButtonLabel(title: "Done", leadingSymbol: "checkmark")
                 }
-                .buttonStyle(AIscendButtonStyle(variant: .ghost))
+                .buttonStyle(AIscendButtonStyle(variant: .primary))
                 .disabled(isSaving)
+
+                HStack(spacing: AIscendTheme.Spacing.large) {
+                    if canUseCamera {
+                        quietButton("Retake", symbol: "camera.fill", action: startCameraCapture)
+                    }
+                    quietButton("Choose another", symbol: "photo", action: openPhotoLibrary)
+                }
+            } else {
+                Button(action: canUseCamera ? startCameraCapture : openPhotoLibrary) {
+                    AIscendButtonLabel(
+                        title: canUseCamera ? cameraButtonTitle : libraryButtonTitle,
+                        leadingSymbol: canUseCamera ? "camera.fill" : "photo.on.rectangle.angled"
+                    )
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .primary))
+                .disabled(isSaving)
+
+                if canUseCamera {
+                    quietButton("Choose from Photos", symbol: "photo", action: openPhotoLibrary)
+                }
             }
         }
         .padding(.horizontal, AIscendTheme.Spacing.mediumLarge)
         .padding(.top, AIscendTheme.Spacing.small)
-        .padding(.bottom, AIscendTheme.Spacing.mediumLarge)
+        .padding(.bottom, AIscendTheme.Spacing.small)
         .background(
             LinearGradient(
                 colors: [
-                    AIscendTheme.Colors.deepPurpleBlack.opacity(0.12),
+                    AIscendTheme.Colors.deepPurpleBlack.opacity(0),
                     AIscendTheme.Colors.deepPurpleBlack.opacity(0.96)
                 ],
                 startPoint: .top,
-                endPoint: .bottom
+                endPoint: .center
             )
             .ignoresSafeArea()
         )
     }
 
-    private var cameraActionButton: some View {
-        Button(action: startCameraCapture) {
-            AIscendButtonLabel(title: cameraButtonTitle, leadingSymbol: "camera.fill")
+    private func quietButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                .frame(minHeight: 44)
         }
-        .buttonStyle(AIscendButtonStyle(variant: .primary))
-        .disabled(isSaving)
-    }
-
-    private var libraryActionButton: some View {
-        Group {
-            if canUseCamera {
-                Button(action: openPhotoLibrary) {
-                    AIscendButtonLabel(title: libraryButtonTitle, leadingSymbol: "photo.on.rectangle.angled")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .secondary))
-            } else {
-                Button(action: openPhotoLibrary) {
-                    AIscendButtonLabel(title: libraryButtonTitle, leadingSymbol: "photo.on.rectangle.angled")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
-            }
-        }
+        .buttonStyle(.plain)
         .disabled(isSaving)
     }
 
@@ -730,6 +709,34 @@ struct DailyPhotoCaptureSheet: View {
     }
 }
 
+/// What makes two photos fair to compare, cut to three glanceable chips. Saved photos
+/// are only cropped and resized, never smoothed or filtered.
+private struct DailyPhotoTipsRow: View {
+    private let tips: [(symbol: String, text: String)] = [
+        ("sun.max.fill", "Window light"),
+        ("iphone", "Eye level"),
+        ("face.smiling", "Neutral face")
+    ]
+
+    var body: some View {
+        HStack(spacing: AIscendTheme.Spacing.xSmall) {
+            ForEach(tips, id: \.text) { tip in
+                Label(tip.text, systemImage: tip.symbol)
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .background(Capsule().fill(Color.white.opacity(0.06)))
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Tips: window light, phone at eye level, neutral face")
+        .accessibilityIdentifier("daily-photo-consistency-guide")
+    }
+}
+
 private struct DailyPhotoHeroPreview: View {
     let entry: DailyPhotoEntry
     @ObservedObject var store: DailyPhotoStore
@@ -754,10 +761,7 @@ private struct DailyPhotoHeroPreview: View {
             )
 
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                Text("Today's local capture")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                Text(entry.createdAt.formatted(date: .abbreviated, time: .shortened))
+                Text(entry.createdAt.formatted(date: .omitted, time: .shortened))
                     .aiscendTextStyle(.cardTitle)
             }
             .padding(AIscendTheme.Spacing.medium)
@@ -867,6 +871,8 @@ struct AIscendEditedCameraPicker: UIViewControllerRepresentable {
         picker.modalPresentationStyle = .fullScreen
         picker.allowsEditing = true
         picker.delegate = context.coordinator
+        // Keeps the live camera out of PostHog session replay.
+        picker.view.accessibilityIdentifier = "ph-no-capture"
 
         if UIImagePickerController.isCameraDeviceAvailable(preferredCameraDevice) {
             picker.cameraDevice = preferredCameraDevice

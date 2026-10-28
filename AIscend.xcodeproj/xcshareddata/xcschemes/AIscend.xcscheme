@@ -75,6 +75,9 @@
             ReferencedContainer = "container:AIscend.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
+      <StoreKitConfigurationFileReference
+         identifier = "../../../AIscend: AI Face &amp; Glow Up.storekit">
+      </StoreKitConfigurationFileReference>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"

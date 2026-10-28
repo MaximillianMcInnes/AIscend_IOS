@@ -65,7 +65,7 @@ struct JawTrainingView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            AIscendBadge(title: "AIScend routine layer", symbol: "waveform.path.ecg", style: .accent)
+            AIscendBadge(title: "AIscend routine layer", symbol: "waveform.path.ecg", style: .accent)
 
             Text("Jaw Training")
                 .font(.system(size: 40, weight: .bold, design: .rounded))

@@ -3,8 +3,362 @@
 //  AIscend
 //
 
+import Foundation
 import SwiftUI
 import UIKit
+
+struct PendingBestVersionOnboardingInput {
+    let capture: EntryFaceScanCapture
+    let userImprovements: [String]
+    let userGoals: [String]
+    let userLookmodels: [String]
+}
+
+@MainActor
+enum PendingBestVersionOnboardingStore {
+    private struct Metadata: Codable {
+        let userImprovements: [String]
+        let userGoals: [String]
+        let userLookmodels: [String]
+    }
+
+    private static let directoryName = "PendingBestVersionOnboarding"
+    private static let imageFilename = "face.jpg"
+    private static let metadataFilename = "metadata.json"
+
+    static func save(
+        capture: EntryFaceScanCapture,
+        userImprovements: [String],
+        userGoals: [String],
+        userLookmodels: [String]
+    ) {
+        guard let directoryURL else { return }
+
+        do {
+            try FileManager.default.createDirectory(
+                at: directoryURL,
+                withIntermediateDirectories: true
+            )
+            try capture.imageData.write(
+                to: directoryURL.appendingPathComponent(imageFilename),
+                options: .atomic
+            )
+
+            let metadata = Metadata(
+                userImprovements: userImprovements,
+                userGoals: userGoals,
+                userLookmodels: userLookmodels
+            )
+            let metadataData = try JSONEncoder().encode(metadata)
+            try metadataData.write(
+                to: directoryURL.appendingPathComponent(metadataFilename),
+                options: .atomic
+            )
+        } catch {
+            #if DEBUG
+            print("AIscend could not save the pending Best Version input:", error.localizedDescription)
+            #endif
+        }
+    }
+
+    static func load() -> PendingBestVersionOnboardingInput? {
+        guard let directoryURL else { return nil }
+
+        do {
+            let imageData = try Data(contentsOf: directoryURL.appendingPathComponent(imageFilename))
+            let metadataData = try Data(contentsOf: directoryURL.appendingPathComponent(metadataFilename))
+            let metadata = try JSONDecoder().decode(Metadata.self, from: metadataData)
+            guard let image = UIImage(data: imageData) else { return nil }
+
+            return PendingBestVersionOnboardingInput(
+                capture: EntryFaceScanCapture(image: image, imageData: imageData),
+                userImprovements: metadata.userImprovements,
+                userGoals: metadata.userGoals,
+                userLookmodels: metadata.userLookmodels
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    /// Cheap existence check for screens that only need to know a photo is waiting.
+    static func hasPendingInput() -> Bool {
+        guard let directoryURL else { return false }
+        return FileManager.default.fileExists(
+            atPath: directoryURL.appendingPathComponent(imageFilename).path
+        )
+    }
+
+    static func clear() {
+        guard let directoryURL else { return }
+        try? FileManager.default.removeItem(at: directoryURL)
+    }
+
+    private static let skippedKey = "aiscend.bestVersion.skippedDuringOnboarding.v1"
+
+    /// Records an explicit "Will do later" on the final onboarding step, so the
+    /// post-sign-in flow does not immediately re-ask for the same photo.
+    static func markSkippedDuringOnboarding(_ skipped: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(skipped, forKey: skippedKey)
+    }
+
+    static func wasSkippedDuringOnboarding(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: skippedKey)
+    }
+
+    private static var directoryURL: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("AIscend", isDirectory: true)
+            .appendingPathComponent(directoryName, isDirectory: true)
+    }
+}
+
+enum PostSignInBestVersionGateStore {
+    private static let completedKeyPrefix = "aiscend.bestVersion.postSignIn.completed.v1."
+    private static let generatedKeyPrefix = "aiscend.bestVersion.postSignIn.generated.v1."
+
+    static func isCompleted(for userID: String, defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: completedKeyPrefix + userID)
+    }
+
+    static func markCompleted(
+        for userID: String,
+        generatedPreview: Bool = false,
+        defaults: UserDefaults = .standard
+    ) {
+        defaults.set(true, forKey: completedKeyPrefix + userID)
+        defaults.set(generatedPreview, forKey: generatedKeyPrefix + userID)
+    }
+
+    static func didGeneratePreview(for userID: String, defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: generatedKeyPrefix + userID)
+    }
+}
+
+struct PostSignInBestVersionFlowView: View {
+    @Bindable var model: AppModel
+    let session: AuthSessionStore
+    let onFinished: (Bool) -> Void
+
+    @State private var stage: Stage
+    @State private var capture: EntryFaceScanCapture?
+    @State private var userImprovements: [String]
+    @State private var userGoals: [String]
+    @State private var userLookmodels: [String]
+    @State private var faceScanBackRequest = 0
+    @State private var faceScanCanNavigateBackInternally = false
+    @State private var showsTuningResults = false
+    @State private var tuningFinished = false
+    @State private var transitionTask: Task<Void, Never>?
+
+    init(model: AppModel, session: AuthSessionStore, onFinished: @escaping (Bool) -> Void) {
+        self.model = model
+        self.session = session
+        self.onFinished = onFinished
+
+        let pending = PendingBestVersionOnboardingStore.load()
+        let initialCapture = pending?.capture ?? EntrySymmetryOnboardingPage.savedBaselineCapture()
+        _stage = State(initialValue: initialCapture == nil ? .capture : .bestVersion)
+        _capture = State(initialValue: initialCapture)
+        _userImprovements = State(initialValue: pending?.userImprovements ?? [])
+        _userGoals = State(initialValue: pending?.userGoals ?? [])
+        _userLookmodels = State(initialValue: pending?.userLookmodels ?? [])
+    }
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            EntryOnboardingBackdrop()
+
+            switch stage {
+            case .capture:
+                EntryFaceScanOnboardingPage(
+                    initialCapture: capture,
+                    backRequest: faceScanBackRequest,
+                    onInternalBackAvailabilityChanged: { isAvailable in
+                        faceScanCanNavigateBackInternally = isAvailable
+                    },
+                    onSubmissionStarted: {
+                        tuningFinished = false
+                        withAnimation(.smooth(duration: 0.22)) {
+                            showsTuningResults = true
+                        }
+                    },
+                    onSubmissionFailed: {
+                        tuningFinished = false
+                        withAnimation(.smooth(duration: 0.22)) {
+                            showsTuningResults = false
+                        }
+                    },
+                    onComplete: handleCapturedPhoto
+                )
+                .padding(.top, 52)
+                .transition(.move(edge: .leading).combined(with: .opacity))
+
+                captureHeader
+            case .bestVersion:
+                EntryBestVersionScanOnboardingPage(
+                    capture: capture,
+                    userImprovements: resolvedImprovements,
+                    userGoals: resolvedGoals,
+                    userLookmodels: userLookmodels,
+                    session: session,
+                    onComplete: { _ in finish(generatedPreview: true) },
+                    onSkip: { finish(generatedPreview: false) },
+                    onRetakePhoto: startNewCapture,
+                    onUploadDifferentImage: startNewCapture
+                )
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+
+            if showsTuningResults {
+                EntryTuningResultsOnboardingView(isFinished: tuningFinished) {
+                    showBestVersionStage()
+                }
+                    .transition(.opacity)
+                    .zIndex(10)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea(edges: .bottom)
+        .preferredColorScheme(.dark)
+        .animation(.smooth(duration: 0.3), value: stage)
+        .aiscendScreen("best_version")
+        .onDisappear {
+            transitionTask?.cancel()
+            transitionTask = nil
+        }
+    }
+
+    private var captureHeader: some View {
+        HStack(spacing: 12) {
+            if faceScanCanNavigateBackInternally {
+                Button {
+                    EntryOnboardingHaptics.tap()
+                    faceScanBackRequest += 1
+                } label: {
+                    Image(systemName: "arrow.left")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 42, height: 42)
+                        .background(Circle().fill(Color.white.opacity(0.09)))
+                }
+                .buttonStyle(EntryOnboardingTactileButtonStyle())
+                .accessibilityLabel("Back to face upload options")
+            }
+
+            Spacer()
+
+            Button(action: { finish(generatedPreview: false) }) {
+                Text("Will do later")
+                    .font(.system(size: 14, weight: .black, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.78))
+                    .padding(.horizontal, 14)
+                    .frame(height: 42)
+                    .background(Capsule(style: .continuous).fill(Color.white.opacity(0.09)))
+                    .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.11), lineWidth: 1))
+            }
+            .buttonStyle(EntryOnboardingTactileButtonStyle())
+            .accessibilityHint("Skips the optional Best Self preview")
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
+        .zIndex(4)
+    }
+
+    private var resolvedImprovements: [String] {
+        userImprovements.isEmpty
+            ? model.analysisGoals.map(\.postSignInBestVersionImprovement)
+            : userImprovements
+    }
+
+    private var resolvedGoals: [String] {
+        userGoals.isEmpty
+            ? model.analysisGoals.map(\.postSignInBestVersionGoal)
+            : userGoals
+    }
+
+    private func handleCapturedPhoto(_ newCapture: EntryFaceScanCapture) {
+        capture = newCapture
+        if userImprovements.isEmpty {
+            userImprovements = model.analysisGoals.map(\.postSignInBestVersionImprovement)
+        }
+        if userGoals.isEmpty {
+            userGoals = model.analysisGoals.map(\.postSignInBestVersionGoal)
+        }
+
+        PendingBestVersionOnboardingStore.save(
+            capture: newCapture,
+            userImprovements: userImprovements,
+            userGoals: userGoals,
+            userLookmodels: userLookmodels
+        )
+
+        transitionTask?.cancel()
+        transitionTask = nil
+        // The tuning screen fills its ring, plays the finish, then moves on.
+        if showsTuningResults {
+            tuningFinished = true
+        } else {
+            showBestVersionStage()
+        }
+    }
+
+    private func showBestVersionStage() {
+        guard stage == .capture, capture != nil else { return }
+        withAnimation(.smooth(duration: 0.3)) {
+            showsTuningResults = false
+            stage = .bestVersion
+        }
+    }
+
+    private func startNewCapture() {
+        transitionTask?.cancel()
+        transitionTask = nil
+        showsTuningResults = false
+        tuningFinished = false
+        capture = nil
+        PendingBestVersionOnboardingStore.clear()
+        withAnimation(.smooth(duration: 0.3)) {
+            stage = .capture
+        }
+    }
+
+    private func finish(generatedPreview: Bool) {
+        transitionTask?.cancel()
+        transitionTask = nil
+        PendingBestVersionOnboardingStore.clear()
+        EntryOnboardingHaptics.success()
+        onFinished(generatedPreview)
+    }
+
+    private enum Stage: Equatable {
+        case capture
+        case bestVersion
+    }
+}
+
+private extension AnalysisGoal {
+    var postSignInBestVersionImprovement: String {
+        switch self {
+        case .jawline: "jawline"
+        case .skin: "skin clarity"
+        case .eyes: "eye area"
+        case .hair: "hair texture"
+        case .symmetry, .overallAttractiveness: "facial harmony"
+        }
+    }
+
+    var postSignInBestVersionGoal: String {
+        switch self {
+        case .jawline: "define lower-face structure while preserving my identity"
+        case .skin: "look healthier with clearer skin"
+        case .eyes: "look more rested and photogenic"
+        case .hair: "improve grooming, hair shape, and facial framing"
+        case .symmetry: "improve facial harmony"
+        case .overallAttractiveness: "look like a high-fashion editorial version of myself"
+        }
+    }
+}
 
 struct EntryBestVersionScanOnboardingPage: View {
     let capture: EntryFaceScanCapture?
@@ -25,7 +379,8 @@ struct EntryBestVersionScanOnboardingPage: View {
     @State private var startedAt = Date()
     @State private var shimmerOffset: CGFloat = -220
     @State private var requestTask: Task<Void, Never>?
-    @State private var activePaywall: AIScendPremiumPaywallPresentation?
+    @State private var isShowingAIConsent = false
+    @State private var isRecordingAIConsent = false
 
     init(
         capture: EntryFaceScanCapture?,
@@ -61,7 +416,9 @@ struct EntryBestVersionScanOnboardingPage: View {
                         header
 
                         switch phase {
-                        case .idle, .preparing, .uploading, .creating, .finalising:
+                        case .idle:
+                            optionalChoiceState
+                        case .preparing, .uploading, .creating, .finalising:
                             loadingState
                         case .success(let response):
                             successState(response)
@@ -85,7 +442,7 @@ struct EntryBestVersionScanOnboardingPage: View {
         }
         .preferredColorScheme(.dark)
         .onAppear {
-            startIfNeeded()
+            prepareChoice()
             startShimmer()
         }
         .onChange(of: networkMonitor.isOnline) { _, isOnline in
@@ -101,34 +458,22 @@ struct EntryBestVersionScanOnboardingPage: View {
             requestTask?.cancel()
             requestTask = nil
         }
-        .fullScreenCover(item: $activePaywall) { presentation in
-            AIScendPremiumPaywallView(
-                variant: presentation.variant,
-                offer: presentation.offer,
-                baseplate: presentation.baseplate,
-                isDismissable: presentation.isDismissable,
-                onDismiss: {
-                    activePaywall = nil
-                },
-                onPurchase: { productID in
-                    if await premiumAccessManager.purchase(productID: productID) {
-                        AIscendHaptics.success()
-                        activePaywall = nil
-                        return true
+        // The photo goes to AIscend's backend, so ask before uploading.
+        .fullScreenCover(isPresented: $isShowingAIConsent) {
+            ScanFaceDataConsentView(
+                isWorking: isRecordingAIConsent,
+                onAgree: {
+                    isRecordingAIConsent = true
+                    Task {
+                        await ScanFaceDataConsentStore.recordConsent(for: session.user)
+                        isRecordingAIConsent = false
+                        isShowingAIConsent = false
+                        startGeneration()
                     }
-
-                    AIscendHaptics.error()
-                    return false
                 },
-                onRestore: {
-                    if await premiumAccessManager.restorePurchases() {
-                        AIscendHaptics.success()
-                        activePaywall = nil
-                        return true
-                    }
-
-                    AIscendHaptics.error()
-                    return false
+                onCancel: {
+                    isShowingAIConsent = false
+                    skipPreview()
                 }
             )
         }
@@ -151,21 +496,23 @@ struct EntryBestVersionScanOnboardingPage: View {
 
                 Spacer()
 
-                Button(action: skipPreview) {
-                    Text("Skip for now")
-                        .font(.system(size: 14, weight: .black, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.76))
-                        .padding(.horizontal, 14)
-                        .frame(height: 38)
-                        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.08)))
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .stroke(Color.white.opacity(0.10), lineWidth: 1)
-                        )
+                if !showsInitialChoice {
+                    Button(action: skipPreview) {
+                        Text("Will do later")
+                            .font(.system(size: 14, weight: .black, design: .rounded))
+                            .foregroundStyle(Color.white.opacity(0.76))
+                            .padding(.horizontal, 14)
+                            .frame(height: 38)
+                            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.08)))
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(EntryOnboardingTactileButtonStyle())
+                    .accessibilityLabel("Will do later")
+                    .accessibilityHint("Continues onboarding without purchasing Premium")
                 }
-                .buttonStyle(EntryOnboardingTactileButtonStyle())
-                .accessibilityLabel("Skip Best Version preview for now")
-                .accessibilityHint("Continues onboarding without waiting for a preview")
             }
 
             Text(title)
@@ -184,6 +531,8 @@ struct EntryBestVersionScanOnboardingPage: View {
 
     private var title: String {
         switch phase {
+        case .idle:
+            "See yourself as a 10?"
         case .success:
             successIsLocked ? "Your best-version preview is ready." : "This could be you with AIscend Premium."
         case .error, .faceDetectionFailed, .missingImage:
@@ -196,32 +545,70 @@ struct EntryBestVersionScanOnboardingPage: View {
             "Creating your best-version preview..."
         case .finalising:
             "Finalising your result..."
-        default:
-            "Generating your best-version preview..."
         }
     }
 
     private var subtitle: String {
         switch phase {
+        case .idle:
+            "Your account is ready. Generate your optional Best Version preview now, or continue with AIscend Free—no purchase required."
         case .success:
             successIsLocked
-                ? "Unlock AIscend Premium to reveal what your glow-up could look like."
-                : "Unlock your full glow-up plan, progress scans, and personalised upgrades."
+                ? "Unlock AIscend Premium to reveal it, or continue with AIscend Free below."
+                : "Keep exploring Premium, or continue with AIscend Free—no purchase required."
         case .error, .faceDetectionFailed:
             "Your photo is still saved locally for this step, so retrying will not make you choose it again."
         case .missingImage:
             "Return to the previous step and capture or upload a clear front-facing photo."
         case .preparing:
-            "AIScend is preparing a temporary secure scan session before the preview runs."
+            "AIscend is preparing a temporary secure scan session before the preview runs."
         case .uploading:
-            "AIScend is securely uploading your photo to prepare the preview model."
+            "AIscend is securely uploading your photo to prepare the preview model."
         case .creating:
             "The preview model is running now. This can take up to a couple of minutes when demand is high."
         case .finalising:
-            "Your generated image is ready. AIScend is loading the before-and-after preview."
-        default:
-            "AIScend will keep this screen updated while your photo uploads and the preview model runs."
+            "Your generated image is ready. AIscend is loading the before-and-after preview."
         }
+    }
+
+    private var showsInitialChoice: Bool {
+        if case .idle = phase {
+            return true
+        }
+
+        return false
+    }
+
+    private var optionalChoiceState: some View {
+        VStack(spacing: 16) {
+            previewFrame
+                .frame(maxWidth: 280)
+                .frame(maxWidth: .infinity)
+
+            EntryScanCueRow(
+                symbol: "checkmark.shield.fill",
+                title: "Your free plan continues whether you generate this preview or skip it."
+            )
+
+            VStack(spacing: 10) {
+                Button(action: beginBestSelfPreview) {
+                    EntryOnboardingPrimaryButtonLabel(
+                        title: "See myself as a 10",
+                        isActive: true,
+                        progress: 0.88
+                    )
+                }
+                .buttonStyle(EntryOnboardingTactileButtonStyle())
+                .accessibilityHint("Starts generating your optional Best Self preview")
+
+                Button(action: skipPreview) {
+                    recoveryButtonLabel(title: "Will do later", symbol: "arrow.right.circle.fill")
+                }
+                .buttonStyle(EntryOnboardingTactileButtonStyle())
+                .accessibilityHint("Skips the optional preview and continues with the free plan")
+            }
+        }
+        .transition(.opacity.combined(with: .scale(scale: 0.98)))
     }
 
     private var loadingState: some View {
@@ -236,7 +623,7 @@ struct EntryBestVersionScanOnboardingPage: View {
             EntryScanCueRow(
                 symbol: networkMonitor.isOnline ? "clock.fill" : "wifi.slash",
                 title: networkMonitor.isOnline
-                    ? "Best Version generation can take up to a couple of minutes. Keep AIScend open."
+                    ? "Best Version generation can take up to a couple of minutes. Keep AIscend open."
                     : Self.offlineMessage
             )
         }
@@ -261,10 +648,8 @@ struct EntryBestVersionScanOnboardingPage: View {
             )
 
             EntryScanCueRow(
-                symbol: locked ? "lock.fill" : "checkmark.seal.fill",
-                title: locked
-                    ? "Premium keeps your reveal, full glow-up plan, progress scans, and personalised upgrades connected."
-                    : "Unlock your full glow-up plan, progress scans, and personalised upgrades."
+                symbol: "checkmark.seal.fill",
+                title: "You can continue with AIscend Free after this preview. Premium remains optional."
             )
         }
         .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -315,7 +700,7 @@ struct EntryBestVersionScanOnboardingPage: View {
 
             if state == .network {
                 Button(action: skipPreview) {
-                    recoveryButtonLabel(title: "Continue later", symbol: "clock.arrow.circlepath")
+                    recoveryButtonLabel(title: "Will do later", symbol: "arrow.right.circle.fill")
                 }
                 .buttonStyle(EntryOnboardingTactileButtonStyle())
             }
@@ -442,7 +827,7 @@ struct EntryBestVersionScanOnboardingPage: View {
 
             Button(action: skipPreview) {
                 EntryOnboardingPrimaryButtonLabel(
-                    title: "Skip for now",
+                    title: "Will do later",
                     isActive: true,
                     progress: 0.82
                 )
@@ -547,6 +932,20 @@ struct EntryBestVersionScanOnboardingPage: View {
         .allowsHitTesting(false)
     }
 
+    private func prepareChoice() {
+        guard case .idle = phase, capture == nil else { return }
+        phase = .missingImage
+    }
+
+    private func beginBestSelfPreview() {
+        AnalyticsManager.logRaw(
+            "best_version_opted_in",
+            parameters: ["source": "entry_onboarding_best_version"]
+        )
+        EntryOnboardingHaptics.advance()
+        startIfNeeded()
+    }
+
     private func startIfNeeded() {
         guard case .idle = phase else { return }
         guard capture != nil else {
@@ -583,6 +982,11 @@ struct EntryBestVersionScanOnboardingPage: View {
 
         guard let capture else {
             phase = .missingImage
+            return
+        }
+
+        guard ScanFaceDataConsentStore.hasValidConsent(for: session.user) else {
+            isShowingAIConsent = true
             return
         }
 
@@ -694,7 +1098,7 @@ struct EntryBestVersionScanOnboardingPage: View {
             }
         }
 
-        return "AIScend could not generate your Best Version preview. Try again in a moment."
+        return "AIscend could not generate your Best Version preview. Try again in a moment."
     }
 
     private static func phase(for error: Error) -> EntryBestVersionScanPhase {
@@ -717,7 +1121,7 @@ struct EntryBestVersionScanOnboardingPage: View {
     private static let offlineMessage = "You're offline. Reconnect to generate your preview."
 
     private static func bestVersionDeviceID() -> String {
-        PreauthImageUploadStore.currentDeviceID()
+        PreauthImageUploadStore.activeUploadAttemptID()
     }
 
     private static func bestVersionPreviewImage(from capture: EntryFaceScanCapture) -> UIImage {
@@ -742,7 +1146,7 @@ struct EntryBestVersionScanOnboardingPage: View {
             return .premium
         }
 
-        return Int.random(in: 0..<3) == 0 ? .freeTeaser : .paywalled
+        return .freeTeaser
     }
 
     private func handleUpgradeClick() {
@@ -751,10 +1155,8 @@ struct EntryBestVersionScanOnboardingPage: View {
             "best_version_upgrade_clicked",
             parameters: safeAnalyticsParameters(for: currentTeaserDecision)
         )
-        activePaywall = AIScendPremiumPaywallPresentation(
-            variant: .transformation,
-            offer: .threeDayTrial
-        )
+        guard case .success(let result) = phase else { return }
+        onComplete(result.response)
     }
 
     private func handleContinue(_ response: BestVersionScanResponse, locked: Bool) {
@@ -953,6 +1355,8 @@ private enum BestVersionFailureState: Equatable {
 }
 
 private struct BestVersionComparison: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let originalImage: UIImage?
     let originalImageURL: String?
     let generatedImageURL: String
@@ -961,27 +1365,13 @@ private struct BestVersionComparison: View {
     let onUpgradeClick: () -> Void
     let onContinue: () -> Void
 
-    @State private var revealIsSettled = false
-
-    private var shouldReveal: Bool {
-        !locked || teaserVisible
-    }
-
-    private var potentialOpacity: Double {
-        shouldReveal
-            ? (revealIsSettled ? 1.0 : 0.18)
-            : (revealIsSettled ? 0.58 : 0.20)
-    }
+    @State private var revealFraction = 0.5
+    @State private var isDraggingComparison = false
+    @State private var comparisonAnimationRevision = 0
 
     var body: some View {
         VStack(spacing: 14) {
-            ZStack {
-                if shouldReveal {
-                    revealedComparison
-                } else {
-                    lockedComparison
-                }
-            }
+            interactiveComparison
             .aspectRatio(3.0 / 4.0, contentMode: .fit)
             .frame(maxWidth: 320)
             .frame(maxWidth: .infinity)
@@ -1019,7 +1409,7 @@ private struct BestVersionComparison: View {
             VStack(spacing: 10) {
                 Button(action: onUpgradeClick) {
                     EntryOnboardingPrimaryButtonLabel(
-                        title: "Start now",
+                        title: "Continue",
                         isActive: true,
                         progress: 0.98
                     )
@@ -1027,7 +1417,7 @@ private struct BestVersionComparison: View {
                 .buttonStyle(EntryOnboardingTactileButtonStyle())
 
                 Button(action: onContinue) {
-                    Text(locked ? "Maybe later" : "Continue with free plan")
+                    Text("Will do later")
                         .font(.system(size: 16, weight: .black, design: .rounded))
                         .foregroundStyle(Color.white.opacity(0.74))
                         .frame(maxWidth: .infinity)
@@ -1042,107 +1432,145 @@ private struct BestVersionComparison: View {
                         )
                 }
                 .buttonStyle(EntryOnboardingTactileButtonStyle())
+                .accessibilityHint("Continues onboarding without purchasing Premium")
             }
         }
-        .onAppear {
-            settleReveal()
+        .task(id: comparisonAnimationRevision) {
+            await runAutomaticComparison()
         }
         .onChange(of: generatedImageURL) { _, _ in
-            settleReveal()
+            comparisonAnimationRevision += 1
         }
     }
 
-    private func settleReveal() {
-        revealIsSettled = false
-        withAnimation(.easeInOut(duration: 1.15)) {
-            revealIsSettled = true
+    @MainActor
+    private func runAutomaticComparison() async {
+        guard !reduceMotion else {
+            revealFraction = 0.5
+            return
+        }
+        guard !isDraggingComparison else { return }
+
+        var movesRight = revealFraction <= 0.5
+
+        while !Task.isCancelled {
+            let target: CGFloat = movesRight ? 0.86 : 0.14
+            let duration = max(1.2, Double(abs(target - revealFraction)) * 4.4)
+
+            withAnimation(.easeInOut(duration: duration)) {
+                revealFraction = target
+            }
+            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            movesRight.toggle()
         }
     }
 
-    private var revealedComparison: some View {
+    private var interactiveComparison: some View {
         GeometryReader { geometry in
-            ZStack {
-                originalImageView
-                    .frame(width: geometry.size.width, height: geometry.size.height)
+            let width = max(geometry.size.width, 1)
+            let handleX = min(max(width * revealFraction, 18), width - 18)
 
+            ZStack(alignment: .leading) {
                 generatedImageView
                     .frame(width: geometry.size.width, height: geometry.size.height)
-                    .opacity(potentialOpacity)
+                    .opacity(locked && !teaserVisible ? 0.62 : 1)
+
+                originalImageView
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .mask(alignment: .leading) {
+                        Rectangle()
+                            .frame(width: width * revealFraction)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
 
                 LinearGradient(
                     colors: [
                         Color.black.opacity(0.02),
-                        EntryOnboardingStyle.purple.opacity(0.14),
-                        Color.black.opacity(0.64)
+                        .clear,
+                        Color.black.opacity(0.60)
                     ],
                     startPoint: .center,
                     endPoint: .bottom
                 )
 
-                comparisonLabels
-            }
-        }
-    }
-
-    private var lockedComparison: some View {
-        GeometryReader { geometry in
-            ZStack {
-                originalImageView
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-
-                generatedImageView
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .opacity(potentialOpacity)
-
-                LinearGradient(
-                    colors: [
-                        Color.black.opacity(0.04),
-                        EntryOnboardingStyle.purple.opacity(0.18),
-                        Color.black.opacity(0.66)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-
                 VStack {
                     HStack {
-                        comparisonPill(title: "Current", symbol: "person.crop.square")
+                        comparisonPill(title: "Before", symbol: "person.crop.square")
                         Spacer()
-                        comparisonPill(title: "Potential", symbol: "sparkles")
+                        comparisonPill(title: "After", symbol: "sparkles")
                     }
 
                     Spacer()
+
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.left.and.right")
+                            .font(.system(size: 13, weight: .bold))
+                        Text("Drag to compare")
+                            .font(.system(size: 13, weight: .black, design: .rounded))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 13)
+                    .frame(height: 36)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(Color.black.opacity(0.48))
+                            .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+                    )
                 }
                 .padding(16)
-            }
-        }
-    }
 
-    private var comparisonLabels: some View {
-        VStack {
-            HStack {
-                comparisonPill(title: "Current", symbol: "person.crop.square")
-                Spacer()
-                comparisonPill(title: "Potential", symbol: "sparkles")
-            }
-            Spacer()
+                Rectangle()
+                    .fill(Color.white.opacity(0.92))
+                    .frame(width: 3, height: geometry.size.height)
+                    .shadow(color: Color.black.opacity(0.36), radius: 4)
+                    .position(x: handleX, y: geometry.size.height / 2)
 
-            HStack(spacing: 8) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 15, weight: .bold))
-                Text("Current / Potential")
-                    .font(.system(size: 14, weight: .black, design: .rounded))
+                Circle()
+                    .fill(EntryOnboardingStyle.primaryGradient)
+                    .frame(width: 46, height: 46)
+                    .overlay(
+                        Image(systemName: "arrow.left.and.right")
+                            .font(.system(size: 16, weight: .black))
+                            .foregroundStyle(.white)
+                    )
+                    .overlay(Circle().stroke(Color.white.opacity(0.76), lineWidth: 2))
+                    .shadow(color: Color.black.opacity(0.38), radius: 10, x: 0, y: 5)
+                    .position(x: handleX, y: geometry.size.height / 2)
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .frame(height: 40)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(Color.black.opacity(0.42))
-                    .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !isDraggingComparison {
+                            isDraggingComparison = true
+                            comparisonAnimationRevision += 1
+                        }
+                        revealFraction = min(max(value.location.x / width, 0.04), 0.96)
+                    }
+                    .onEnded { value in
+                        revealFraction = min(max(value.location.x / width, 0.04), 0.96)
+                        isDraggingComparison = false
+                        comparisonAnimationRevision += 1
+                    }
             )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Before and after Best Version comparison")
+            .accessibilityValue(
+                "Before (Int(revealFraction * 100)) percent, after (Int((1 - revealFraction) * 100)) percent"
+            )
+            .accessibilityHint("Swipe up or down to move the comparison bar")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment:
+                    revealFraction = min(revealFraction + 0.1, 0.96)
+                case .decrement:
+                    revealFraction = max(revealFraction - 0.1, 0.04)
+                @unknown default:
+                    break
+                }
+            }
         }
-        .padding(16)
     }
 
     private func comparisonPill(title: String, symbol: String) -> some View {
@@ -1246,7 +1674,7 @@ private struct BestVersionComparison: View {
     }
 
     private var secondaryCopy: String {
-        "Start your personalised glow-up plan with progress scans and upgrades built around this preview."
+        "Premium adds the full glow-up plan, progress scans, and personalised upgrades. You can continue with AIscend Free below."
     }
 }
 

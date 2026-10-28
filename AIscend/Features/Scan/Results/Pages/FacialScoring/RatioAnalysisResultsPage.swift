@@ -30,9 +30,11 @@ struct RatioAnalysisResultsPage: View {
                 bottomCTA: { EmptyView() },
                 content: {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xLarge) {
-                        analysisControls
+                        if isPaid {
+                            analysisControls
+                        }
 
-                        let visibleSections = sectionResults
+                        let visibleSections = isPaid ? sectionResults : freePreviewSections
                         if visibleSections.allSatisfy({ $0.items.isEmpty }) && filteredRawRatios.isEmpty {
                             noResultsState
                         } else {
@@ -42,10 +44,18 @@ struct RatioAnalysisResultsPage: View {
                                 }
                             }
 
-                            if !filteredRawRatios.isEmpty {
+                            if isPaid, !filteredRawRatios.isEmpty {
                                 RawRatiosDisclosure(
                                     ratios: filteredRawRatios,
                                     label: isPaid ? "Premium advanced data" : "Advanced data"
+                                )
+                            }
+
+                            if !isPaid {
+                                PremiumLockedCard(
+                                    feature: .advancedHarmony,
+                                    title: "Unlock all rankings and measurements",
+                                    detail: "Two representative ranking insights stay visible. Premium reveals every percentile, contribution, filter, and raw supported measurement."
                                 )
                             }
                         }
@@ -156,6 +166,21 @@ struct RatioAnalysisResultsPage: View {
                     sort: sortOption
                 )
             )
+        }
+    }
+
+    private var freePreviewSections: [RatioSectionResult] {
+        var remaining = AIScendPremiumAccessPolicy.freeRepresentativeRankingCount
+        return RatioSectionKind.allCases.map { section in
+            let source = presentation.ratios(
+                in: section,
+                category: nil,
+                searchText: "",
+                sort: .rank
+            )
+            let items = Array(source.prefix(remaining))
+            remaining -= items.count
+            return RatioSectionResult(section: section, items: items)
         }
     }
 

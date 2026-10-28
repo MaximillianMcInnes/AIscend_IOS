@@ -217,6 +217,7 @@ struct DailyCheckInView: View {
     private var compactNoteField: some View {
         if isPremium {
             TextField("Optional note", text: $note, axis: .vertical)
+                .aiscendReplayMask()
                 .lineLimit(2...4)
                 .font(.system(size: 15, weight: .regular))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
@@ -456,6 +457,7 @@ struct DailyCheckInView: View {
                             .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
 
                         TextEditor(text: $note)
+                            .aiscendReplayMask()
                             .scrollContentBackground(.hidden)
                             .foregroundStyle(AIscendTheme.Colors.textPrimary)
                             .font(.system(size: 15, weight: .regular, design: .default))

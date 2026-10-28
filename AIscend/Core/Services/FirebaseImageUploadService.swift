@@ -77,7 +77,7 @@ actor FirebaseImageUploadService: FirebaseImageUploadServiceProtocol {
 
         let metadata = StorageMetadata()
         metadata.contentType = "image/jpeg"
-        metadata.cacheControl = "public, max-age=31536000, immutable"
+        metadata.cacheControl = "private, max-age=3600"
         metadata.customMetadata = [
             "uid": safeUserID,
             "kind": safeKind,
@@ -106,7 +106,7 @@ actor FirebaseImageUploadService: FirebaseImageUploadServiceProtocol {
                     } else if let url {
                         continuation.resume(returning: url)
                     } else {
-                        continuation.resume(throwing: FirebaseImageUploadError.upload("AIScend could not create a download URL for your photo. Please try again."))
+                        continuation.resume(throwing: FirebaseImageUploadError.upload("AIscend could not create a download URL for your photo. Please try again."))
                     }
                 }
             }
@@ -123,7 +123,7 @@ actor FirebaseImageUploadService: FirebaseImageUploadServiceProtocol {
             if Self.isConnectivityError(error) {
                 throw FirebaseImageUploadError.offline
             }
-            throw FirebaseImageUploadError.upload("AIScend could not upload your photo. Check your connection and try again.")
+            throw FirebaseImageUploadError.upload("AIscend could not upload your photo. Check your connection and try again.")
         }
         #else
         throw FirebaseImageUploadError.upload("Image upload is not configured in this build. Add Firebase Storage before running Best Version scans.")
@@ -156,7 +156,7 @@ actor FirebaseImageUploadService: FirebaseImageUploadServiceProtocol {
 
         let metadata = StorageMetadata()
         metadata.contentType = "image/jpeg"
-        metadata.cacheControl = "public, max-age=3600"
+        metadata.cacheControl = "private, max-age=3600"
         metadata.customMetadata = [
             "device_id": safeDeviceID,
             "kind": safeKind,
@@ -284,6 +284,7 @@ struct PreauthBestVersionPreview: Codable, Equatable, Sendable {
 enum PreauthImageUploadStore {
     private static let cachedPreviewKey = "aiscend.bestVersion.preauthPreview.v1"
     private static let fallbackDeviceIDKey = "aiscend.bestVersion.deviceID.v1"
+    private static let activeUploadAttemptIDKey = "aiscend.bestVersion.activeUploadAttemptID.v1"
 
     static func currentDeviceID(defaults: UserDefaults = .standard) -> String {
         #if canImport(UIKit)
@@ -299,6 +300,22 @@ enum PreauthImageUploadStore {
         let created = UUID().uuidString
         defaults.set(created, forKey: fallbackDeviceIDKey)
         return created
+    }
+
+    static func activeUploadAttemptID(defaults: UserDefaults = .standard) -> String {
+        if let existing = defaults.string(forKey: activeUploadAttemptIDKey)?.trimmedNonEmpty {
+            return existing
+        }
+
+        return beginNewUploadAttempt(defaults: defaults)
+    }
+
+    @discardableResult
+    static func beginNewUploadAttempt(defaults: UserDefaults = .standard) -> String {
+        let attemptID = "\(currentDeviceID(defaults: defaults))-\(UUID().uuidString)"
+        defaults.set(attemptID, forKey: activeUploadAttemptIDKey)
+        defaults.removeObject(forKey: cachedPreviewKey)
+        return attemptID
     }
 
     static func cachedPreview(deviceID: String? = nil, defaults: UserDefaults = .standard) -> PreauthBestVersionPreview? {
@@ -495,6 +512,49 @@ enum PreauthImageUploadStore {
         }
     }
     #endif
+}
+
+enum AuthenticatedBestVersionPreviewStore {
+    static func save(
+        response: BestVersionScanResponse,
+        sourceImageURL: String,
+        context: FirebaseImageUploadContext
+    ) async throws {
+        UserDefaults.standard.set(response.generatedImageURL, forKey: "aiscend.bestVersion.previewURL.\(context.userID)")
+        #if canImport(FirebaseFirestore)
+        var preview: [String: Any] = [
+            "imageURL": sourceImageURL,
+            "originalImageURL": response.originalImageURL,
+            "generatedImageURL": response.generatedImageURL,
+            "scanID": response.scanID,
+            "sessionID": response.sessionID,
+            "source": "post_sign_in_best_version",
+            "authType": "authenticated",
+            "generatedAt": FieldValue.serverTimestamp()
+        ]
+
+        if let email = context.email?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty {
+            preview["email"] = email
+        }
+
+        let data: [String: Any] = [
+            "bestVersionPreview": preview,
+            "bestVersionPreviewUpdatedAt": FieldValue.serverTimestamp(),
+            "updatedAt": FieldValue.serverTimestamp()
+        ]
+        let reference = Firestore.firestore().collection("Users").document(context.userID)
+
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            reference.setData(data, merge: true) { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
+        #endif
+    }
 }
 
 private extension FirebaseImageUploadService {

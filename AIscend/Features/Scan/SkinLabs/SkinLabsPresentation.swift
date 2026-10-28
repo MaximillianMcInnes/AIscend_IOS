@@ -77,6 +77,48 @@ struct SkinFaceRegionAnchor: Identifiable, Hashable, Sendable {
     }
 }
 
+enum SkinFaceMapAnchorService {
+    /// Keeps precise Vision landmarks when possible, then fills only scored regions with
+    /// conservative positions so a transient Vision failure does not blank the face map.
+    static func resolvedAnchors(
+        detected: [SkinFaceRegionAnchor],
+        results: [FaceRegionResult]
+    ) -> [SkinFaceRegionAnchor] {
+        let resultRegions = Set(results.map(\.region))
+        var resolved: [FaceSkinRegion: SkinFaceRegionAnchor] = [:]
+        for anchor in detected where anchor.isReliable && resultRegions.contains(anchor.region) {
+            if anchor.confidence > (resolved[anchor.region]?.confidence ?? -.infinity) {
+                resolved[anchor.region] = anchor
+            }
+        }
+
+        for result in results where resolved[result.region] == nil {
+            guard let point = fallbackPoint(for: result.region) else { continue }
+            resolved[result.region] = SkinFaceRegionAnchor(
+                region: result.region,
+                normalizedX: point.x,
+                normalizedY: point.y,
+                confidence: 0.5
+            )
+        }
+
+        return resolved.values.sorted { $0.region.backendKey < $1.region.backendKey }
+    }
+
+    private static func fallbackPoint(for region: FaceSkinRegion) -> (x: Double, y: Double)? {
+        switch region {
+        case .forehead: (0.50, 0.20)
+        case .leftCheek: (0.67, 0.54)
+        case .rightCheek: (0.33, 0.54)
+        case .nose: (0.50, 0.50)
+        case .chin: (0.50, 0.77)
+        case .leftUnderEye: (0.61, 0.39)
+        case .rightUnderEye: (0.39, 0.39)
+        case .underEyes, .unknown: nil
+        }
+    }
+}
+
 enum SkinImageLayoutMode: Hashable, Sendable {
     case aspectFit
     case aspectFill

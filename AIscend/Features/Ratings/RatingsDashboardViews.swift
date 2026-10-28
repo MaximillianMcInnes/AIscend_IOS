@@ -61,17 +61,27 @@ struct MyRatingView: View {
     @Bindable var model: MyRatingViewModel
     let onManage: () -> Void
     @State private var showConfidence = false
+    @StateObject private var premiumAccessManager = PremiumAccessManager.shared
 
     var body: some View {
         ZStack {
             AIscendBackdrop()
             ScrollView {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                    if model.isLoading && model.submission == nil { SwiftUI.ProgressView().tint(AIscendTheme.Colors.accentGlow).frame(maxWidth: .infinity).padding(60) }
+                    if model.isLoading && model.submission == nil { RatingsDashboardSkeleton() }
                     else if let submission = model.submission {
                         ratingHero(submission)
-                        metrics(submission)
-                        historyCard
+                        if premiumAccessManager.isPremium {
+                            metrics(submission)
+                            historyCard
+                        } else {
+                            RatingsMetricTile(label: "Comparisons", value: "\(submission.completedComparisons)")
+                            PremiumLockedCard(
+                                feature: .advancedRatings,
+                                title: "Advanced rating analytics",
+                                detail: "Unlock win/loss context and your real rating history. Your primary rating and the voting loop remain free."
+                            )
+                        }
                         AIscendPreferenceCard(title: "How ratings move", subtitle: "Your rating can move as you receive more comparisons and as the system becomes more confident.", symbol: "waveform.path.ecg", accent: .sky) { Button("About confidence") { showConfidence = true }.foregroundStyle(AIscendTheme.Colors.accentGlow) }
                         Button(action: onManage) { AIscendButtonLabel(title: "Submission settings", leadingSymbol: "slider.horizontal.3", trailingSymbol: "arrow.right") }.buttonStyle(AIscendButtonStyle(variant: .secondary))
                     } else { RatingsEmptyState(title: "No active submission", detail: model.errorMessage ?? "Upload a photo from Ratings Home to see your private rating dashboard.", symbol: "chart.xyaxis.line") }
@@ -94,8 +104,6 @@ struct MyRatingView: View {
 
     private func metrics(_ submission: RatingSubmission) -> some View {
         LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 12) {
-            RatingsMetricTile(label: "Percentile", value: submission.percentile.map { "Top \(max(1, Int(100 - $0)))%" } ?? "—")
-            RatingsMetricTile(label: "Leaderboard", value: submission.leaderboardPosition.map { "#\($0)" } ?? "Not eligible")
             RatingsMetricTile(label: "Comparisons", value: "\(submission.completedComparisons)")
             RatingsMetricTile(label: "Wins / losses", value: "\(submission.wins) / \(submission.losses)")
         }
@@ -183,7 +191,6 @@ struct RatingsSubmissionSettingsView: View {
     private var privacy: some View {
         AIscendPreferenceCard(title: "Public projection", subtitle: "Hidden values are never filled in by the app.", symbol: "lock.shield.fill", accent: .mint) {
             RatingsPrivacyToggle(title: "Show exact rating", value: privacyBinding(\.showExactRating))
-            RatingsPrivacyToggle(title: "Show leaderboard position", value: privacyBinding(\.showLeaderboardPosition))
             RatingsPrivacyToggle(title: "Show comparison count", value: privacyBinding(\.showVoteCount))
             RatingsPrivacyToggle(title: "Allow profile discovery", value: privacyBinding(\.allowProfileDiscovery))
         }
@@ -212,7 +219,7 @@ private struct RatingsDeleteConfirmation: View {
             VStack(spacing: 20) {
                 Image(systemName: "trash.slash.fill").font(.system(size: 46)).foregroundStyle(AIscendTheme.Colors.error)
                 Text("Delete Ratings submission?").aiscendTextStyle(.sectionTitle).multilineTextAlignment(.center)
-                Text("Your image will be removed from future comparisons and current leaderboards. This action cannot be undone.").aiscendTextStyle(.body).multilineTextAlignment(.center)
+                Text("Your image will be removed from future comparisons. This action cannot be undone.").aiscendTextStyle(.body).multilineTextAlignment(.center)
                 Button { Task { await delete() } } label: { if isWorking { SwiftUI.ProgressView() } else { Text("Permanently delete") } }.buttonStyle(AIscendButtonStyle(variant: .destructive)).disabled(isWorking).accessibilityIdentifier("ratings-confirm-delete")
                 Button("Cancel") { dismiss() }.buttonStyle(AIscendButtonStyle(variant: .secondary))
             }.padding(28)

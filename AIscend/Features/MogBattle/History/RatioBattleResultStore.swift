@@ -31,17 +31,26 @@ final class RatioBattleResultStore: ObservableObject {
 
         scopeID = resolved
         records = []
-        isLoading = true
         errorMessage = nil
+        isLoading = true
+        defer { if scopeID == resolved { isLoading = false } }
+        // Show what is already on this device straight away; the cloud merge below can take
+        // several seconds on a slow connection and used to hold the whole archive hostage.
+        let cached = await repository.loadCached(scopeID: resolved)
+        guard scopeID == resolved else { return }
+        records = cached
+        let cachedIDs = Set(cached.map(\.id))
         do {
             let loaded = try await repository.load(scopeID: resolved)
             guard scopeID == resolved else { return }
-            records = PreviousBattlesSortMode.newest.sorted(loaded)
+            // Keep any battle finished while the sync was in flight.
+            let loadedIDs = Set(loaded.map(\.id))
+            let addedMeanwhile = records.filter { !cachedIDs.contains($0.id) && !loadedIDs.contains($0.id) }
+            records = PreviousBattlesSortMode.newest.sorted(loaded + addedMeanwhile)
         } catch {
-            guard scopeID == resolved else { return }
+            guard scopeID == resolved, records.isEmpty else { return }
             errorMessage = "Saved battles could not be loaded on this device."
         }
-        isLoading = false
     }
 
     @discardableResult

@@ -247,8 +247,6 @@ private extension RatingsPhotoFirebaseService {
         let profile = profileReference(userID: userID)
         let photo = database.collection("ratingsPhotos").document(photoID)
         let nextChange = authoritativeNow.addingTimeInterval(Self.cooldown)
-        let authDisplayName = Auth.auth().currentUser?.displayName?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             database.runTransaction({ transaction, errorPointer -> Any? in
@@ -331,11 +329,8 @@ private extension RatingsPhotoFirebaseService {
                         profilePayload["weeklyLosses"] = 0
                         profilePayload["weeklyEloChange"] = 0
                     }
-                    if latestData["displayName"] == nil,
-                       let authDisplayName,
-                       !authDisplayName.isEmpty {
-                        profilePayload["displayName"] = String(authDisplayName.prefix(80))
-                    }
+                    // ratingsProfiles are readable by every signed-in voter, so the
+                    // account's real (Apple/Google) name must never be copied here.
                     transaction.setData(
                         profilePayload,
                         forDocument: profile,

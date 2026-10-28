@@ -24,7 +24,7 @@ enum FaceExtractionMode: String, Codable, Hashable, Sendable {
 }
 
 struct FacePresentationOptions: Codable, Hashable, Sendable {
-    var targetAspectRatio: Double = 4.0 / 5.0
+    var targetAspectRatio: Double = 3.0 / 4.0
     var horizontalPadding: Double = 0.23
     var foreheadPadding: Double = 0.38
     var chinPadding: Double = 0.25
@@ -270,6 +270,23 @@ enum FaceCropGeometry {
 enum FaceLandmarkKind: Hashable, Sendable {
     case faceContour, leftEye, rightEye, leftEyebrow, rightEyebrow, nose, noseCrest, medianLine
     case outerLips, innerLips, leftPupil, rightPupil
+
+    var debugName: String {
+        switch self {
+        case .faceContour: "face_contour"
+        case .leftEye: "left_eye"
+        case .rightEye: "right_eye"
+        case .leftEyebrow: "left_eyebrow"
+        case .rightEyebrow: "right_eyebrow"
+        case .nose: "nose"
+        case .noseCrest: "nose_crest"
+        case .medianLine: "median_line"
+        case .outerLips: "outer_lips"
+        case .innerLips: "inner_lips"
+        case .leftPupil: "left_pupil"
+        case .rightPupil: "right_pupil"
+        }
+    }
 }
 
 struct FaceLandmarkMap: Sendable {
@@ -302,8 +319,10 @@ enum FaceRegionDeriver {
         let nose = directNose ?? crestNose ?? medianNose
             ?? CGPoint(x: faceRect.midX, y: faceRect.minY + faceRect.height * 0.48)
         let mouth = centroid(landmarks[.outerLips] + landmarks[.innerLips])
-        let eyeY = [leftEye?.y, rightEye?.y].compactMap { $0 }.reduce(0, +)
-            / CGFloat(max([leftEye, rightEye].compactMap { $0 }.count, 1))
+        let eyePoints = [leftEye, rightEye].compactMap { $0 }
+        let eyeY = eyePoints.isEmpty
+            ? faceRect.minY + faceRect.height * 0.38
+            : eyePoints.map(\.y).reduce(0, +) / CGFloat(eyePoints.count)
         let browY = [leftBrow?.y, rightBrow?.y].compactMap { $0 }.min() ?? eyeY - faceRect.height * 0.08
 
         var source: [FaceSkinRegion: (CGPoint, Double)] = [:]
@@ -316,6 +335,9 @@ enum FaceRegionDeriver {
 
         let cheekY = min((mouth?.y ?? faceRect.minY + faceRect.height * 0.72) - faceRect.height * 0.08,
                          eyeY + faceRect.height * 0.22)
+        // Vision's left/right landmarks are anatomical (the person's left appears on
+        // the viewer's right in an unmirrored photo). Preserve that contract so the
+        // dots match backend region names and result labels.
         source[.leftCheek] = (
             CGPoint(x: leftEye.map { ($0.x + faceRect.maxX) / 2 } ?? faceRect.minX + faceRect.width * 0.72, y: cheekY),
             leftEye == nil ? 0.56 : 0.84

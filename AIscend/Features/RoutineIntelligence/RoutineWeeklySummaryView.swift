@@ -190,7 +190,7 @@ struct RoutineWeeklySummaryView: View {
                     .font(.system(size: 22, weight: .bold, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
-                Text("Complete your first mission and AIScend will start showing completion rate, best habit, weakest area, and week-over-week movement.")
+                Text("Complete your first mission and AIscend will start showing completion rate, best habit, weakest area, and week-over-week movement.")
                     .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
             }
         }

@@ -11,7 +11,7 @@ import ImageIO
 import Vision
 
 final class VisionFacePresentationProcessor: ProgressiveFacePresentationProcessing, @unchecked Sendable {
-    static let processingVersion = "skin-face-presentation-v1"
+    static let processingVersion = "skin-face-presentation-v3"
     static let shared = VisionFacePresentationProcessor()
 
     private let context: CIContext
@@ -114,11 +114,22 @@ final class VisionFacePresentationProcessor: ProgressiveFacePresentationProcessi
         let sourceSize = CGSize(width: image.width, height: image.height)
         guard sourceSize.width > 0, sourceSize.height > 0 else { throw FacePresentationError.unreadableImage }
         let orientedSize = FaceCoordinateConverter.orientedPixelSize(for: sourceSize, orientation: orientation)
+        SkinAnalysisDiagnostics.landmark(
+            "vision_request_started",
+            "source=\(formatted(sourceSize)) oriented=\(formatted(orientedSize)) orientation=\(orientation.rawValue)"
+        )
 
         let request = VNDetectFaceLandmarksRequest()
         let handler = VNImageRequestHandler(cgImage: image, orientation: orientation, options: [:])
         try handler.perform([request])
         let observations = request.results ?? []
+        let candidateSummary = observations.enumerated().map { index, observation in
+            "#\(index){box=\(formatted(observation.boundingBox)),confidence=\(fixed(Double(observation.confidence))),has_landmarks=\(observation.landmarks != nil)}"
+        }.joined(separator: ",")
+        SkinAnalysisDiagnostics.landmark(
+            "vision_request_finished",
+            "face_count=\(observations.count) candidates=\(candidateSummary)"
+        )
         let selected = try FaceCandidateSelector.primary(
             from: observations.map {
                 FaceCandidate(
@@ -132,10 +143,18 @@ final class VisionFacePresentationProcessor: ProgressiveFacePresentationProcessi
         guard let observation = observations.first(where: {
             $0.boundingBox == selected.boundingBox && Double($0.confidence) == selected.confidence
         }) else { throw FacePresentationError.noFaceDetected }
+        SkinAnalysisDiagnostics.landmark(
+            "vision_face_selected",
+            "box=\(formatted(observation.boundingBox)) confidence=\(fixed(selected.confidence)) has_landmarks=\(observation.landmarks != nil)"
+        )
 
         let orientedImage = try renderUpright(image, orientation: orientation, context: context)
         let faceRect = FaceCoordinateConverter.visionRectToTopLeftPixels(observation.boundingBox, orientedSize: orientedSize)
         let cropRect = try FaceCropGeometry.cropRect(around: faceRect, imageSize: orientedSize, options: options)
+        SkinAnalysisDiagnostics.landmark(
+            "vision_geometry_ready",
+            "face_pixels=\(formatted(faceRect)) crop_pixels=\(formatted(cropRect)) rendered=\(orientedImage.width)x\(orientedImage.height)"
+        )
         guard let cropped = orientedImage.cropping(to: cropRect) else { throw FacePresentationError.cropFailed }
         let landmarks = landmarkMap(observation: observation, orientedSize: orientedSize)
         let regions = FaceRegionDeriver.derive(
@@ -143,6 +162,15 @@ final class VisionFacePresentationProcessor: ProgressiveFacePresentationProcessi
             cropRect: cropRect,
             landmarks: landmarks,
             minimumReliability: options.minimumRegionReliability
+        )
+        SkinAnalysisDiagnostics.info(
+            "landmarks_mapped",
+            "vision_landmark_groups=\(landmarks.points.count) region_anchors=\(regions.points.count) "
+                + "face_confidence=\(String(format: "%.3f", selected.confidence)) orientation=\(orientation.rawValue)"
+        )
+        SkinAnalysisDiagnostics.landmark(
+            "region_anchors_derived",
+            "minimum_reliability=\(fixed(options.minimumRegionReliability)) anchors=\(formatted(regions))"
         )
         return Prepared(
             orientedImage: orientedImage,
@@ -170,7 +198,10 @@ final class VisionFacePresentationProcessor: ProgressiveFacePresentationProcessi
     }
 
     private static func landmarkMap(observation: VNFaceObservation, orientedSize: CGSize) -> FaceLandmarkMap {
-        guard let landmarks = observation.landmarks else { return FaceLandmarkMap(points: [:]) }
+        guard let landmarks = observation.landmarks else {
+            SkinAnalysisDiagnostics.landmark("vision_landmarks_missing")
+            return FaceLandmarkMap(points: [:])
+        }
         let pairs: [(FaceLandmarkKind, VNFaceLandmarkRegion2D?)] = [
             (.faceContour, landmarks.faceContour),
             (.leftEye, landmarks.leftEye),
@@ -187,16 +218,54 @@ final class VisionFacePresentationProcessor: ProgressiveFacePresentationProcessi
         ]
         var mapped: [FaceLandmarkKind: [CGPoint]] = [:]
         for (kind, region) in pairs {
-            guard let region else { continue }
-            mapped[kind] = (0..<region.pointCount).map { index in
+            guard let region else {
+                SkinAnalysisDiagnostics.landmark("vision_landmark_group_missing", "group=\(kind.debugName)")
+                continue
+            }
+            let points = (0..<region.pointCount).map { index in
                 FaceCoordinateConverter.visionLandmarkToTopLeftPixels(
                     region.normalizedPoints[index],
                     faceBoundingBox: observation.boundingBox,
                     orientedSize: orientedSize
                 )
             }
+            mapped[kind] = points
+            SkinAnalysisDiagnostics.landmark(
+                "vision_landmark_group_mapped",
+                "group=\(kind.debugName) raw_count=\(region.pointCount) pixel_bounds=\(formattedBoundingBox(points))"
+            )
         }
         return FaceLandmarkMap(points: mapped)
+    }
+
+    private static func fixed(_ value: Double) -> String {
+        String(format: "%.4f", value)
+    }
+
+    private static func formatted(_ size: CGSize) -> String {
+        "\(fixed(size.width))x\(fixed(size.height))"
+    }
+
+    private static func formatted(_ rect: CGRect) -> String {
+        "(x:\(fixed(rect.minX)),y:\(fixed(rect.minY)),w:\(fixed(rect.width)),h:\(fixed(rect.height)))"
+    }
+
+    private static func formattedBoundingBox(_ points: [CGPoint]) -> String {
+        guard let first = points.first else { return "empty" }
+        let bounds = points.dropFirst().reduce(
+            CGRect(x: first.x, y: first.y, width: 0, height: 0)
+        ) { partial, point in
+            partial.union(CGRect(x: point.x, y: point.y, width: 0, height: 0))
+        }
+        return formatted(bounds)
+    }
+
+    private static func formatted(_ regions: DerivedFaceRegions) -> String {
+        regions.points.keys.sorted { $0.backendKey < $1.backendKey }.map { region in
+            guard let point = regions.points[region] else { return "\(region.backendKey){missing}" }
+            let reliability = regions.reliabilities[region] ?? 0
+            return "\(region.backendKey){x=\(fixed(point.x)),y=\(fixed(point.y)),confidence=\(fixed(reliability))}"
+        }.joined(separator: ",")
     }
 
     private static func segmentedPresentation(

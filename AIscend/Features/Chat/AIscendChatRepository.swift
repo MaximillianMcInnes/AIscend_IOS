@@ -272,7 +272,9 @@ private extension AIscendChatRepository {
                 return nil
             }
 
-            if let directDocument = try? await getDocument(collection.document(userID)),
+            // Premium and sign-in read this same Users doc at launch; quota is advisory, so a
+            // copy fetched in the last minute is fresh enough.
+            if let directDocument = try? await collection.document(userID).aiscendGetDocument(reusingServerReadWithin: 60),
                directDocument.exists,
                let quota = Self.normalizeQuota(from: directDocument, source: collectionName)
             {
@@ -381,7 +383,7 @@ private extension AIscendChatRepository {
         let remainingChats = intValue(for: ["remainingChats", "remaining", "chatLimitRemaining", "monthlyRemainingChats"], in: data)
         let monthlyLimit = intValue(for: ["monthlyLimit", "monthlyChatLimit", "chatLimit"], in: data)
         let usedChats = intValue(for: ["usedChats", "monthlyChatsUsed", "chatUsage", "chatCount"], in: data)
-        let trialEligible = boolValue(for: ["trialEligible", "trialAvailable", "eligibleForTrial"], in: data) ?? true
+        let trialEligible = boolValue(for: ["trialEligible", "trialAvailable", "eligibleForTrial"], in: data) ?? false
 
         if !isPremium && remainingChats == nil && monthlyLimit == nil && usedChats == nil && plan == nil {
             return nil

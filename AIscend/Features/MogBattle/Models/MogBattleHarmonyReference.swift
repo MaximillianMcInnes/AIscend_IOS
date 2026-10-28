@@ -134,6 +134,17 @@ enum MogBattleHarmonyReferenceCatalog {
         ],
         "cupids_bow_depth": [
             .all: .init(lower: 0.03, upper: 0.06, midpoint: 0.045, unit: "ratio")
+        ],
+        // Facial-thirds components as fractions of face height, matching the
+        // Mog Battle geometry response (same bands as `facialThirdsAssessment`).
+        "facial_thirds_upper": [
+            .all: .init(lower: 0.29, upper: 0.36, midpoint: 0.325, unit: "ratio")
+        ],
+        "facial_thirds_middle": [
+            .all: .init(lower: 0.31, upper: 0.35, midpoint: 0.33, unit: "ratio")
+        ],
+        "facial_thirds_lower": [
+            .all: .init(lower: 0.30, upper: 0.387, midpoint: 0.3435, unit: "ratio")
         ]
     ]
 
@@ -170,6 +181,15 @@ enum MogBattleHarmonyReferenceCatalog {
             method: .rubricTier,
             referenceLabel: "No two-sided midpoint · \(MogBattleTierConfiguration.label(for: tier))"
         )
+    }
+
+    /// Reference band for a canonical ratio-battle metric ID, resolved for the
+    /// given gender profile (or the averaged band when unknown).
+    static func idealReference(
+        forMetricID metricID: String,
+        genderProfile: String?
+    ) -> MogBattleMetricReference? {
+        reference(for: metricID, genderProfile: genderProfile)
     }
 
     private static let tierScores: [Int: Double] = [

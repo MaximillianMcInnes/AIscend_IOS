@@ -8,11 +8,11 @@ import UIKit
 
 struct RatioBattleProgressSegment: Identifiable, Equatable {
     enum Kind: Equatable {
-        case intro
+        case reveal
+        case pillars
         case ratio
         case categorySummary
-        case overall
-        case complete
+        case verdict
     }
 
     let id: String
@@ -78,9 +78,9 @@ struct RatioBattleProgress: View {
     private var progressLabel: String {
         switch currentSegment?.kind {
         case .categorySummary: "Category summary"
-        case .overall: "Overall result"
-        case .complete: "Complete"
-        case .intro, .ratio, nil: "Ratio Battle"
+        case .pillars: "The four pillars"
+        case .verdict: "The verdict"
+        case .reveal, .ratio, nil: "Ratio breakdown"
         }
     }
 
@@ -604,6 +604,7 @@ enum RatioBattlePresentation {
         case .lipsAndMouth: AIscendTheme.Colors.error
         case .facialProportions: AIscendTheme.Colors.accentSoft
         case .sideProfile: AIscendTheme.Colors.success
+        case .symmetry: AIscendTheme.Colors.accentPrimary
         case .unsupported: AIscendTheme.Colors.textMuted
         }
     }
@@ -721,7 +722,7 @@ enum RatioBattlePresentation {
         case .weightedRatioWins: "Weighted ratio wins"
         case .totalBackendPoints: "Backend points tie-break"
         case .clearOrDominantWins: "Decisive wins tie-break"
-        case .landmarkOverallScore: "Landmark score tie-break"
+        case .landmarkOverallScore: "Overall facial score"
         case .finalTie: "All tie-breakers level"
         case .noComparableRatios: "No comparable ratios"
         }

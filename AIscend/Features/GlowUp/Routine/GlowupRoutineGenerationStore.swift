@@ -118,7 +118,7 @@ final class GlowupRoutineGenerationStore: ObservableObject {
         } catch {
             sections = []
             state = .failed("Routine could not load right now.")
-            loadState = .error("AIScend could not load your saved Glow-Up routine. Please try again.")
+            loadState = .error("AIscend could not load your saved Glow-Up routine. Please try again.")
         }
     }
 

@@ -29,7 +29,9 @@ final class EntitlementManager: ObservableObject {
     private let cacheKey = "aiscend.entitlement.cache.v1"
 
     private init() {
-        snapshot = Self.loadCachedSnapshot(key: cacheKey) ?? .free
+        // Compatibility surface only. PremiumAccessManager is authoritative and
+        // a persisted legacy snapshot must never grant access at launch.
+        snapshot = .free
         AnalyticsManager.updateEntitlementProperties(entitlement: snapshot.entitlement, plan: snapshot.plan)
     }
 
@@ -63,69 +65,16 @@ final class EntitlementManager: ObservableObject {
     }
 
     func updateEntitlementAfterPurchase(productID: StoreProductID, transaction: StoreKit.Transaction? = nil) async {
-        let now = Date()
-        let entitlement: UserEntitlement = productID == .singleReport ? .free : .premium
-        let status: SubscriptionLifecycleStatus = productID == .singleReport ? .unknown : .active
-        let updated = EntitlementSnapshot(
-            entitlement: entitlement,
-            plan: productID.plan,
-            premiumUntil: transaction?.expirationDate,
-            subscriptionStatus: status,
-            updatedAt: now
-        )
-
-        apply(updated)
-        await syncEntitlementToFirestore(source: "storekit", transaction: transaction)
-    }
-
-    func syncEntitlementToFirestore(
-        userID: String? = nil,
-        source: String = "storekit",
-        transaction: StoreKit.Transaction? = nil
-    ) async {
-        guard let uid = resolvedUserID(userID) else {
-            return
-        }
-
-        #if canImport(FirebaseFirestore)
-        var data: [String: Any] = [
-            "subscription": snapshot.entitlement.rawValue,
-            "plan": snapshot.plan == .none ? NSNull() : snapshot.plan.rawValue,
-            "entitlementSource": source,
-            "subscriptionStatus": snapshot.subscriptionStatus.rawValue,
-            "updatedAt": FieldValue.serverTimestamp()
-        ]
-
-        if let premiumUntil = snapshot.premiumUntil {
-            data["premiumUntil"] = Timestamp(date: premiumUntil)
-        } else {
-            data["premiumUntil"] = NSNull()
-        }
-
-        if let transaction {
-            data["lastPurchaseAt"] = Timestamp(date: transaction.purchaseDate)
-            data["premiumProductID"] = transaction.productID
-            data["premiumTransactionID"] = String(transaction.id)
-            data["premiumOriginalTransactionID"] = String(transaction.originalID)
-        } else if snapshot.entitlement == .premium {
-            data["lastPurchaseAt"] = FieldValue.serverTimestamp()
-        }
-
-        do {
-            try await setData(data, on: Firestore.firestore().collection("Users").document(uid), merge: true)
-            lastErrorMessage = nil
-        } catch {
-            lastErrorMessage = error.localizedDescription
-        }
-        #else
-        _ = uid
-        _ = source
+        // Compatibility mirror only. StoreKit delivery and the server-owned
+        // Users/{uid} entitlement fields are managed by PremiumAccessManager.
+        // Never grant access or attempt a client write from this legacy type.
+        _ = productID
         _ = transaction
-        #endif
+        await refreshEntitlementFromFirestore()
     }
 
     func requirePremium(placement: PaywallPlacement) async -> Bool {
-        if isPremium || PremiumAccessManager.shared.isPremium {
+        if PremiumAccessManager.shared.isPremium {
             AnalyticsManager.log(.premiumFeatureUnlocked, parameters: AnalyticsManager.commonPaywallParameters(placement: placement))
             return true
         }
@@ -176,7 +125,7 @@ final class EntitlementManager: ObservableObject {
             UserDefaults.standard.set(data, forKey: cacheKey)
         } catch {
             #if DEBUG
-            print("AIScend entitlement cache failed:", error.localizedDescription)
+            print("AIscend entitlement cache failed:", error.localizedDescription)
             #endif
         }
     }
@@ -236,16 +185,5 @@ private extension EntitlementManager {
         }
     }
 
-    func setData(_ data: [String: Any], on reference: DocumentReference, merge: Bool) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            reference.setData(data, merge: merge) { error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: ())
-                }
-            }
-        }
-    }
 }
 #endif

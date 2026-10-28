@@ -21,10 +21,10 @@ private enum PremiumMockStrategyState {
 }
 
 enum PremiumOnboardingPalette {
-    static let background = Color(hex: "0C0A09")
-    static let backgroundSecondary = Color(hex: "16110F")
-    static let surface = Color(hex: "1B1613").opacity(0.86)
-    static let surfaceStrong = Color(hex: "211A16").opacity(0.96)
+    static let background = AIscendTheme.Colors.appBackground
+    static let backgroundSecondary = Color(hex: "1A0F33")
+    static let surface = Color(hex: "1E1538").opacity(0.86)
+    static let surfaceStrong = Color(hex: "251A42").opacity(0.96)
     static let border = Color.white.opacity(0.08)
     static let borderStrong = Color(hex: "E4C98A").opacity(0.26)
     static let gold = Color(hex: "CA8A04")
@@ -498,7 +498,7 @@ struct PremiumPhoneMockup: View {
     @ViewBuilder
     private var mock: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            Text("AIScend")
+            Text("AIscend")
                 .aiscendTextStyle(.cardTitle, color: PremiumOnboardingPalette.textPrimary)
             switch slide.kind {
             case .analysis:

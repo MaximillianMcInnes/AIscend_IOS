@@ -95,7 +95,7 @@ struct ProtocolTrackerEmptyStateCard: View {
 
 struct ProtocolTrackerSafetyCard: View {
     var title = "Safety Watch"
-    var bodyText = "Educational reference only - not medical advice. AIScend does not recommend, prescribe, or validate compound use. Speak to a qualified medical professional before using any compound."
+    var bodyText = "Educational reference only - not medical advice. AIscend does not recommend, prescribe, or validate compound use. Speak to a qualified medical professional before using any compound."
 
     var body: some View {
         ProtocolTrackerHeroCard(accent: ProtocolTrackerTheme.warning) {

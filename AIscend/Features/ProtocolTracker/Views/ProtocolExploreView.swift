@@ -24,26 +24,34 @@ private enum ProtocolExploreSegment: String, CaseIterable, Identifiable {
 struct ProtocolExploreView: View {
     @ObservedObject var service: ProtocolTrackerService
     @ObservedObject var stackStore: ProtocolStackPreferenceStore
-    @State private var selectedSegment: ProtocolExploreSegment = .peptides
+    @State private var selectedSegment: ProtocolExploreSegment = .stacks
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Explore", selection: $selectedSegment) {
-                ForEach(ProtocolExploreSegment.allCases) { segment in
-                    Text(segment.title).tag(segment)
-                }
-            }
-            .pickerStyle(.segmented)
+            ProtocolTrackerSlidingPill(
+                items: ProtocolExploreSegment.allCases,
+                selection: $selectedSegment,
+                title: \.title
+            )
+            .padding(4)
+            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.05)))
+            .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
             .padding(.horizontal, 22)
             .padding(.top, 18)
             .padding(.bottom, 8)
 
-            switch selectedSegment {
-            case .stacks:
-                ProtocolStackLibraryView(service: service, stackStore: stackStore)
-            case .peptides:
-                PeptideLibraryView(service: service)
+            ZStack {
+                switch selectedSegment {
+                case .stacks:
+                    ProtocolStackLibraryView(service: service, stackStore: stackStore)
+                        .transition(.opacity.combined(with: .offset(x: -24)))
+                case .peptides:
+                    PeptideLibraryView(service: service)
+                        .transition(.opacity.combined(with: .offset(x: 24)))
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .animation(ProtocolTrackerMotion.spring, value: selectedSegment)
         }
     }
 }
@@ -56,13 +64,15 @@ private struct ProtocolStackLibraryView: View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
                 header
+                    .staggeredAppear(index: 0)
 
                 if !stackStore.followedStacks.isEmpty {
                     followedStrip
+                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
                 }
 
                 LazyVStack(spacing: 12) {
-                    ForEach(ProtocolStackTemplate.all) { template in
+                    ForEach(Array(ProtocolStackTemplate.all.enumerated()), id: \.element.id) { index, template in
                         NavigationLink {
                             ProtocolStackDetailView(
                                 service: service,
@@ -72,9 +82,11 @@ private struct ProtocolStackLibraryView: View {
                         } label: {
                             stackCard(template)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.pressable)
+                        .staggeredAppear(index: index + 1)
                     }
                 }
+                .animation(ProtocolTrackerMotion.spring, value: stackStore.followedStackIDs)
 
                 ProtocolTrackerSafetyCard(
                     title: "Tracking Library",
@@ -149,6 +161,8 @@ private struct ProtocolStackLibraryView: View {
 
                     Image(systemName: stackStore.isFollowing(template) ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 18, weight: .black))
+                        .contentTransition(.symbolEffect(.replace))
+                        .symbolEffect(.bounce, value: stackStore.isFollowing(template))
                         .foregroundStyle(stackStore.isFollowing(template) ? stackTint(for: template) : ProtocolTrackerTheme.textMuted)
                 }
 
@@ -184,6 +198,15 @@ private struct ProtocolStackDetailView: View {
                 checklistSection
                 ideasSection
                 safetySection
+                PeptideSourcesCard(
+                    sources: template.protocolIdeaNames
+                        .filter { PeptideSourceLibrary.catalogueID(matching: $0) != nil }
+                        .flatMap { PeptideSourceLibrary.sources(forName: $0) }
+                        .reduce(into: [PeptideSource]()) { result, source in
+                            if !result.contains(source) { result.append(source) }
+                        }
+                        + PeptideSourceLibrary.general
+                )
             }
             .padding(.horizontal, 22)
             .padding(.top, 26)
@@ -217,7 +240,9 @@ private struct ProtocolStackDetailView: View {
             Spacer()
 
             Button {
-                stackStore.toggle(template)
+                withAnimation(ProtocolTrackerMotion.snappy) {
+                    stackStore.toggle(template)
+                }
             } label: {
                 Label(stackStore.isFollowing(template) ? "Following" : "Follow", systemImage: stackStore.isFollowing(template) ? "checkmark.circle.fill" : "plus.circle.fill")
                     .font(.system(size: 13, weight: .black))
@@ -225,8 +250,10 @@ private struct ProtocolStackDetailView: View {
                     .padding(.horizontal, 13)
                     .frame(height: 38)
                     .background(Capsule(style: .continuous).fill(stackTint(for: template).opacity(0.16)))
+                    .contentTransition(.symbolEffect(.replace))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.pressable)
+            .sensoryFeedback(.success, trigger: stackStore.isFollowing(template))
         }
     }
 
@@ -376,18 +403,7 @@ private struct FlowLayout<Content: View>: View {
 }
 
 private func stackTint(for template: ProtocolStackTemplate) -> Color {
-    switch template.accent {
-    case .blue:
-        ProtocolTrackerTheme.accentBlue
-    case .green:
-        ProtocolTrackerTheme.accentGreen
-    case .purple:
-        ProtocolTrackerTheme.accentPurple
-    case .amber:
-        ProtocolTrackerTheme.warning
-    case .red:
-        ProtocolTrackerTheme.accentRed
-    }
+    template.accent.tint
 }
 
 #Preview {

@@ -10,17 +10,20 @@ import UIKit
 
 enum AIscendTheme {
     enum Colors {
-        static let appBackground = Color(hex: "05000E")
-        static let secondaryBackground = Color(hex: "0A0614")
-        static let tertiaryBackground = Color(hex: "120A22")
-        static let deepPurpleBlack = Color(hex: "05000E")
-        static let surface = Color(hex: "151922").opacity(0.94)
-        static let surfaceGlass = Color(hex: "1B2030").opacity(0.74)
-        static let elevatedSurface = Color(hex: "1A1F2A").opacity(0.98)
-        static let surfaceInteractive = Color(hex: "202536").opacity(0.92)
-        static let surfaceMuted = Color(hex: "111522").opacity(0.90)
+        /// The one app canvas: a deep, dark purple (never pure black).
+        static let appBackground = Color(hex: "100822")
+        static let secondaryBackground = Color(hex: "140A2A")
+        static let tertiaryBackground = Color(hex: "1C1238")
+        static let deepPurpleBlack = Color(hex: "0B0619")
+        /// Top and bottom stops of the canvas gradient, so every screen shares one backdrop.
+        static let canvasTop = Color(hex: "170D31")
+        static let canvasBottom = Color(hex: "0B0619")
+        static let surface = Color(hex: "1A1132").opacity(0.94)
+        static let surfaceGlass = Color(hex: "22183D").opacity(0.74)
+        static let elevatedSurface = Color(hex: "1D1436").opacity(0.98)
+        static let surfaceInteractive = Color(hex: "271C45").opacity(0.92)
+        static let surfaceMuted = Color(hex: "150D2A").opacity(0.90)
         static let surfaceHighlight = Color.white.opacity(0.075)
-        static let surfaceGloss = Color.white.opacity(0.12)
         static let borderSubtle = Color.white.opacity(0.08)
         static let borderStrong = Color.white.opacity(0.18)
         static let textPrimary = Color(hex: "F7F4FF")
@@ -37,14 +40,13 @@ enum AIscendTheme {
         static let warning = accentAmber
         static let error = Color(hex: "EF6A8A")
         static let overlayDark = Color.black.opacity(0.52)
-        static let cardGradientStart = Color(hex: "1A1D2B")
-        static let cardGradientEnd = Color(hex: "111320")
-        static let fieldFill = Color(hex: "111623").opacity(0.98)
+        static let cardGradientStart = Color(hex: "1F1638")
+        static let cardGradientEnd = Color(hex: "160E2C")
+        static let fieldFill = Color(hex: "170F2E").opacity(0.98)
         static let divider = Color.white.opacity(0.08)
         static let iconSoft = Color.white.opacity(0.82)
         static let mediaScrimTop = Color.black.opacity(0.14)
         static let mediaScrimBottom = Color.black.opacity(0.62)
-        static let heroAura = accentGlow.opacity(0.22)
     }
 
     enum Spacing {
@@ -56,6 +58,7 @@ enum AIscendTheme {
         static let large: CGFloat = 24
         static let xLarge: CGFloat = 32
         static let xxLarge: CGFloat = 40
+        static let extraLarge: CGFloat = 48
         static let screenInset: CGFloat = 24
     }
 
@@ -103,7 +106,7 @@ enum AIscendTheme {
     }
 
     enum Layout {
-        static let floatingTabBarClearance: CGFloat = 118
+        static let floatingTabBarClearance: CGFloat = 84
     }
 
     static func configureSystemAppearance() {
@@ -186,8 +189,9 @@ enum AIscendTextStyle {
 
     var tracking: CGFloat {
         switch self {
+        // Labels stay untracked: letter-spaced capitals read as template UI.
         case .eyebrow:
-            1.6
+            0
         case .caption:
             0.18
         default:
@@ -263,98 +267,24 @@ struct AIscendBackdrop: View {
         ZStack {
             LinearGradient(
                 colors: [
+                    AIscendTheme.Colors.canvasTop,
                     AIscendTheme.Colors.appBackground,
-                    AIscendTheme.Colors.secondaryBackground,
-                    AIscendTheme.Colors.appBackground
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            RadialGradient(
-                colors: [
-                    AIscendTheme.Colors.accentGlow.opacity(0.32),
-                    AIscendTheme.Colors.accentPrimary.opacity(0.14),
-                    .clear
-                ],
-                center: .topTrailing,
-                startRadius: 12,
-                endRadius: 420
-            )
-            .offset(x: 140, y: -160)
-
-            RadialGradient(
-                colors: [
-                    AIscendTheme.Colors.accentCyan.opacity(0.13),
-                    .clear
-                ],
-                center: .topLeading,
-                startRadius: 0,
-                endRadius: 260
-            )
-            .offset(x: -160, y: -140)
-
-            RadialGradient(
-                colors: [
-                    AIscendTheme.Colors.accentMint.opacity(0.16),
-                    .clear
-                ],
-                center: .bottomLeading,
-                startRadius: 0,
-                endRadius: 300
-            )
-            .offset(x: -180, y: 280)
-
-            RadialGradient(
-                colors: [
-                    AIscendTheme.Colors.accentSoft.opacity(0.10),
-                    .clear
-                ],
-                center: .bottomTrailing,
-                startRadius: 0,
-                endRadius: 280
-            )
-            .offset(x: 160, y: 260)
-
-            LinearGradient(
-                colors: [
-                    .clear,
-                    AIscendTheme.Colors.overlayDark.opacity(0.25),
-                    AIscendTheme.Colors.overlayDark.opacity(0.62)
+                    AIscendTheme.Colors.canvasBottom
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
 
-            Rectangle()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.025),
-                            .clear,
-                            AIscendTheme.Colors.accentGlow.opacity(0.03)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .blendMode(.screen)
-
-            Rectangle()
-                .strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.03),
-                            .clear,
-                            AIscendTheme.Colors.accentGlow.opacity(0.02)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    lineWidth: 1
-                )
-                .blendMode(.screen)
-                .ignoresSafeArea()
+            RadialGradient(
+                colors: [
+                    AIscendTheme.Colors.accentPrimary.opacity(0.20),
+                    AIscendTheme.Colors.accentPrimary.opacity(0.06),
+                    .clear
+                ],
+                center: .topTrailing,
+                startRadius: 12,
+                endRadius: 440
+            )
         }
         .ignoresSafeArea()
     }

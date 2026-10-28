@@ -7,6 +7,22 @@
 
 import SwiftUI
 
+/// Pink "on fire" palette for the streak screen.
+private enum StreakPalette {
+    static let flameTop = Color(hex: "FFA6F6")
+    static let flame = Color(hex: "F272EA")
+    static let flameDeep = Color(hex: "D94FD6")
+    static let flameCore = Color(hex: "FFC8FA")
+    static let text = Color(hex: "EE82EC")
+    static let run = Color(hex: "4A2448")
+    static let background = AIscendTheme.Colors.appBackground
+    static let card = Color(hex: "1D1436")
+    static let cardStroke = Color.white.opacity(0.08)
+    static let idleCircle = Color(hex: "2A2045")
+    static let muted = Color.white.opacity(0.42)
+    static let ink = Color(hex: "1A0C19")
+}
+
 struct StreaksView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -14,7 +30,7 @@ struct StreaksView: View {
     @ObservedObject var badgeManager: BadgeManager
     @ObservedObject var notificationManager: NotificationManager
 
-    let onOpenCheckIn: () -> Void
+    let onCompleteAction: () -> Void
     let onDismiss: () -> Void
 
     @StateObject private var shareCoordinator = ShareCoordinator()
@@ -22,60 +38,76 @@ struct StreaksView: View {
     @State private var streakPulse = false
     @State private var sparkBurstID = 0
     @State private var showsSparkBurst = false
-    @State private var claimedRewardOutcome: WeeklyRewardClaimOutcome?
-
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 7)
+    @State private var claimedGift: StreakOpenedGift?
+    @ObservedObject private var premiumAccess = PremiumAccessManager.shared
 
     private var snapshot: StreakSnapshot {
         dailyCheckInStore.snapshot
     }
 
-    private var todayRecord: DailyCheckInRecord? {
-        dailyCheckInStore.record(for: .now)
+    private var isLit: Bool {
+        snapshot.checkedInToday
     }
 
-    private var earnedHighlights: [AIScendBadge] {
-        Array(badgeManager.earnedBadges.prefix(4))
+    private var isPremium: Bool {
+        premiumAccess.isPremium
     }
 
-    private var nextLockedHighlights: [AIScendBadge] {
-        badgeManager.nextLockedBadges
-    }
+    private var weekMessage: String {
+        let streak = snapshot.currentStreak
 
-    private var nextMilestoneDistance: Int {
-        max(snapshot.nextMilestone - snapshot.currentStreak, 0)
-    }
-
-    private var heroWeek: [StreakDayModel] {
-        snapshot.weeklyProgress.days
-    }
-
-    private var visualState: StreakVisualState {
         if snapshot.checkedInToday {
-            return .completed
+            if snapshot.weeklyProgress.claimableReward != nil {
+                return "you earned a gift 🎁 – open it below"
+            }
+            if streak >= 3 {
+                return "you're on fire! 🔥 – today's action is locked in, see you tomorrow"
+            }
+            return "streak locked 🔒 – complete an action tomorrow to keep it burning"
         }
 
-        if snapshot.currentStreak > 0 {
-            return .atRisk
+        if snapshot.usedFreezeRecently {
+            return "a freeze saved your streak 🧊 – complete an action today to keep it going"
         }
 
-        return .waiting
+        if streak > 0 {
+            return "complete one action today to keep your \(streak)-day streak alive 🔥"
+        }
+
+        return "complete any action today to light your first flame 🔥"
     }
 
     var body: some View {
         ZStack {
-            AIscendBackdrop()
-            DashboardAmbientLayer()
+            background
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xLarge) {
+                VStack(spacing: 0) {
                     topBar
-                    heroCard
-                    streakSummaryCard
-                    StreakWeeklyRewardsPanel(
-                        progress: snapshot.weeklyProgress,
-                        onClaim: claimWeeklyReward
+
+                    StreakFlameHero(isLit: isLit, pulses: streakPulse)
+                        .frame(width: 220, height: 190)
+                        .padding(.top, AIscendTheme.Spacing.small)
+
+                    streakCount
+
+                    StreakWeekCard(
+                        days: snapshot.weeklyProgress.days,
+                        message: weekMessage
                     )
+                    .padding(.top, AIscendTheme.Spacing.large)
+
+                    primaryAction
+                        .padding(.top, AIscendTheme.Spacing.large)
+
+                    StreakGiftTrack(
+                        progress: snapshot.weeklyProgress,
+                        isPremium: isPremium
+                    )
+                    .padding(.top, AIscendTheme.Spacing.large)
+
+                    statsLine
+                        .padding(.top, AIscendTheme.Spacing.medium)
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
                 .padding(.top, AIscendTheme.Spacing.large)
@@ -88,7 +120,7 @@ struct StreaksView: View {
         }
         .onChange(of: snapshot.checkedInToday) { _, checkedInToday in
             guard checkedInToday else { return }
-            triggerMomentumMoment(for: snapshot.currentStreak)
+            triggerMomentumMoment()
         }
         .onChange(of: snapshot.currentStreak) { oldValue, newValue in
             guard newValue > max(oldValue, lastRenderedStreak) else {
@@ -97,7 +129,7 @@ struct StreaksView: View {
             }
 
             lastRenderedStreak = newValue
-            triggerMomentumMoment(for: newValue)
+            triggerMomentumMoment()
         }
         .sheet(item: $shareCoordinator.activePayload) { payload in
             SharePreviewView(
@@ -108,7 +140,7 @@ struct StreaksView: View {
             .presentationDragIndicator(.visible)
         }
         .overlay(alignment: .top) {
-            if let badge = badgeManager.latestUnlockedBadge {
+            if let badge = badgeManager.latestUnlockedBadge, claimedGift == nil {
                 StreaksBadgeUnlockBanner(badge: badge)
                     .padding(.horizontal, AIscendTheme.Spacing.screenInset)
                     .padding(.top, 92)
@@ -122,258 +154,126 @@ struct StreaksView: View {
                     .allowsHitTesting(false)
             }
         }
-        .overlay(alignment: .center) {
-            if let claimedRewardOutcome {
-                StreakWeeklyRewardCelebration(
-                    outcome: claimedRewardOutcome,
-                    onDismiss: { self.claimedRewardOutcome = nil }
+        .overlay {
+            if let claimedGift {
+                StreakGiftReveal(
+                    gift: claimedGift,
+                    onDismiss: {
+                        withAnimation(.easeOut(duration: 0.2)) { self.claimedGift = nil }
+                    }
                 )
-                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                .transition(.scale(scale: 0.96).combined(with: .opacity))
+                .transition(.opacity)
             }
         }
         .preferredColorScheme(.dark)
     }
 
+    private var background: some View {
+        ZStack {
+            StreakPalette.background
+
+            RadialGradient(
+                colors: [
+                    StreakPalette.flameDeep.opacity(isLit ? 0.34 : 0.14),
+                    StreakPalette.flameDeep.opacity(isLit ? 0.08 : 0.03),
+                    .clear
+                ],
+                center: UnitPoint(x: 0.5, y: 0.16),
+                startRadius: 0,
+                endRadius: 360
+            )
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.6), value: isLit)
+    }
+
     private var topBar: some View {
         HStack {
-            AIscendBadge(
-                title: "Daily streak",
-                symbol: "flame.fill",
-                style: .accent
-            )
-
             Spacer()
 
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .frame(width: 38, height: 38)
-                    .background(
-                        Circle()
-                            .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.88))
-                    )
-                    .overlay(
-                        Circle()
-                            .stroke(AIscendTheme.Colors.borderStrong, lineWidth: 1)
-                    )
-            }
-            .buttonStyle(.plain)
+            StreakCircleButton(symbol: "xmark", accessibilityLabel: "Close", action: onDismiss)
         }
     }
 
-    private var heroCard: some View {
-        DashboardGlassCard(tone: .hero) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                        StreakStatePill(state: visualState)
-
-                        Text(visualState.heroTitle)
-                            .aiscendTextStyle(.sectionTitle)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.86)
-
-                        Text(snapshot.motivationalLine)
-                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer(minLength: AIscendTheme.Spacing.small)
-
-                    StreakFlameNumber(
-                        streakDays: snapshot.currentStreak,
-                        state: visualState,
-                        pulses: streakPulse
+    private var streakCount: some View {
+        VStack(spacing: 0) {
+            Text("\(snapshot.currentStreak)")
+                .font(.system(size: 96, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [StreakPalette.flameTop, StreakPalette.flame],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-                    .frame(width: 148, height: 148)
-                }
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        StreakHeroMetricTile(
-                            title: "Current streak",
-                            value: "\(snapshot.currentStreak)d",
-                            detail: snapshot.checkedInToday ? "Protected today" : "Needs today",
-                            state: visualState,
-                            isPrimary: true
-                        )
-                        StreakHeroMetricTile(
-                            title: "Best streak",
-                            value: "\(snapshot.bestStreak)d",
-                            detail: "\(snapshot.totalCheckIns) total check-ins",
-                            state: .neutral
-                        )
-                        StreakHeroMetricTile(
-                            title: "Today",
-                            value: visualState.todayValue,
-                            detail: visualState.todayDetail,
-                            state: visualState
-                        )
-                    }
-
-                    VStack(spacing: AIscendTheme.Spacing.small) {
-                        StreakHeroMetricTile(
-                            title: "Current streak",
-                            value: "\(snapshot.currentStreak)d",
-                            detail: snapshot.checkedInToday ? "Protected today" : "Needs today",
-                            state: visualState,
-                            isPrimary: true
-                        )
-                        HStack(spacing: AIscendTheme.Spacing.small) {
-                            StreakHeroMetricTile(
-                                title: "Best streak",
-                                value: "\(snapshot.bestStreak)d",
-                                detail: "\(snapshot.totalCheckIns) total",
-                                state: .neutral
-                            )
-                            StreakHeroMetricTile(
-                                title: "Today",
-                                value: visualState.todayValue,
-                                detail: visualState.todayDetail,
-                                state: visualState
-                            )
-                        }
-                    }
-                }
-
-                StreakHeroWeekRow(
-                    days: heroWeek,
-                    completedCount: snapshot.weeklyProgress.completedDays,
-                    state: visualState
                 )
+                .contentTransition(.numericText(value: Double(snapshot.currentStreak)))
+                .scaleEffect(streakPulse && !reduceMotion ? 1.08 : 1)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
 
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        Button(action: onOpenCheckIn) {
-                            AIscendButtonLabel(
-                                title: snapshot.checkedInToday ? "Review Check-In" : "Check In",
-                                leadingSymbol: "calendar.badge.checkmark"
-                            )
-                        }
-                        .buttonStyle(AIscendButtonStyle(variant: .primary))
+            Text(snapshot.currentStreak == 1 ? "day streak" : "days streak")
+                .font(.system(size: 30, weight: .bold, design: .rounded))
+                .foregroundStyle(StreakPalette.text)
+                .offset(y: -10)
+        }
+        .opacity(isLit || snapshot.currentStreak > 0 ? 1 : 0.7)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            isLit
+            ? "\(snapshot.currentStreak) day streak, locked today"
+            : "\(snapshot.currentStreak) day streak, complete an action today to keep it"
+        )
+    }
 
-                        Button {
-                            shareCoordinator.present(
-                                .streakMilestone(snapshot: snapshot)
-                            )
-                        } label: {
-                            AIscendButtonLabel(title: "Share", leadingSymbol: "square.and.arrow.up")
-                        }
-                        .buttonStyle(AIscendButtonStyle(variant: .secondary))
-                    }
-
-                    VStack(spacing: AIscendTheme.Spacing.small) {
-                        Button(action: onOpenCheckIn) {
-                            AIscendButtonLabel(
-                                title: snapshot.checkedInToday ? "Review Check-In" : "Check In",
-                                leadingSymbol: "calendar.badge.checkmark"
-                            )
-                        }
-                        .buttonStyle(AIscendButtonStyle(variant: .primary))
-
-                        Button {
-                            shareCoordinator.present(
-                                .streakMilestone(snapshot: snapshot)
-                            )
-                        } label: {
-                            AIscendButtonLabel(title: "Share", leadingSymbol: "square.and.arrow.up")
-                        }
-                        .buttonStyle(AIscendButtonStyle(variant: .secondary))
-                    }
-                }
+    @ViewBuilder
+    private var primaryAction: some View {
+        if isLit, snapshot.weeklyProgress.claimableReward != nil {
+            StreakPrimaryButton(title: "Open your gift", symbol: "gift.fill", glows: true, action: openGifts)
+        } else if !isLit {
+            StreakPrimaryButton(title: "Complete an action", symbol: "bolt.fill", action: onCompleteAction)
+        } else {
+            StreakPrimaryButton(title: "Share my streak", symbol: "square.and.arrow.up") {
+                shareCoordinator.present(.streakMilestone(snapshot: snapshot))
             }
         }
     }
 
-    private var streakSummaryCard: some View {
-        DashboardGlassCard {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
-                AIscendSectionHeader(
-                    eyebrow: "Check-in status",
-                    title: snapshot.checkedInToday ? "Today's check-in is locked" : "Protect today's chain",
-                    subtitle: snapshot.checkedInToday
-                    ? "Your daily streak is protected. Refresh the note only if you want a cleaner reflection."
-                    : "A quick check-in keeps the streak alive and makes the progress feel real."
-                )
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        StreaksMetricChip(title: "Current", value: "\(snapshot.currentStreak)d", state: visualState, highlighted: true)
-                        StreaksMetricChip(title: "Best", value: "\(snapshot.bestStreak)d")
-                        StreaksMetricChip(title: "Freezes", value: "\(snapshot.freezesRemaining)")
-                        StreaksMetricChip(title: "Today", value: visualState.todayValue, state: visualState)
-                    }
-
-                    VStack(spacing: AIscendTheme.Spacing.small) {
-                        StreaksMetricChip(title: "Current", value: "\(snapshot.currentStreak)d", state: visualState, highlighted: true)
-                        HStack(spacing: AIscendTheme.Spacing.small) {
-                            StreaksMetricChip(title: "Best", value: "\(snapshot.bestStreak)d")
-                            StreaksMetricChip(title: "Freezes", value: "\(snapshot.freezesRemaining)")
-                            StreaksMetricChip(title: "Today", value: visualState.todayValue, state: visualState)
-                        }
-                    }
-                }
-
-                StreakFreezeStatusPanel(snapshot: snapshot, state: visualState)
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    HStack {
-                        Text(snapshot.milestoneLabel)
-                            .aiscendTextStyle(.cardTitle)
-
-                        Spacer()
-
-                        Text(nextMilestoneDistance == 0 ? "Ready now" : "\(nextMilestoneDistance)d left")
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-                    }
-
-                    StreakMilestoneProgressBar(progress: snapshot.progressToNextMilestone)
-                }
-
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    StreaksMetricChip(title: "Next goal", value: "\(snapshot.nextMilestone)d")
-                    StreaksMetricChip(title: "Badges", value: "\(badgeManager.earnedCount)")
-                    StreaksMetricChip(title: "7-day rate", value: "\(Int((snapshot.recentCompletionRate * 100).rounded()))%")
-                }
-
-                if snapshot.usedFreezeRecently {
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        Image(systemName: "shield.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
-
-                        Text("A freeze protected the streak recently. \(snapshot.freezesRemaining) remaining.")
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                    }
-                    .padding(AIscendTheme.Spacing.medium)
-                    .background(
-                        RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                            .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                            .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                    )
-                }
-            }
+    private var statsLine: some View {
+        HStack(spacing: AIscendTheme.Spacing.medium) {
+            Label("Best \(snapshot.bestStreak)d", systemImage: "trophy.fill")
+            Label(
+                snapshot.freezesRemaining == 1 ? "1 freeze" : "\(snapshot.freezesRemaining) freezes",
+                systemImage: "snowflake"
+            )
         }
+        .font(.system(size: 13, weight: .semibold, design: .rounded))
+        .foregroundStyle(StreakPalette.muted)
+        .labelStyle(StreakStatLabelStyle())
     }
 
-    private func claimWeeklyReward(_ tier: WeeklyStreakRewardTier) {
-        guard let outcome = dailyCheckInStore.claimWeeklyReward(tier) else {
+    /// Opens every gift this week has unlocked at once, so there's only ever one reveal.
+    private func openGifts() {
+        let tiers = snapshot.weeklyProgress.availableRewards.map(\.tier).sorted { $0.rawValue < $1.rawValue }
+        let outcomes = tiers.compactMap { dailyCheckInStore.claimWeeklyReward($0, isPremium: isPremium) }
+        guard let top = outcomes.last else {
             AIscendHaptics.warning()
             return
         }
 
-        badgeManager.recordWeeklyRewardClaim(outcome.claim)
+        outcomes.forEach { badgeManager.recordWeeklyRewardClaim($0.claim) }
         AIscendHaptics.success()
-        claimedRewardOutcome = outcome
-        triggerRewardMoment()
+        withAnimation(.easeOut(duration: 0.2)) {
+            claimedGift = StreakOpenedGift(
+                tier: top.claim.tier,
+                freezes: outcomes.reduce(0) { $0 + $1.grantedFreezes },
+                bonusScans: outcomes.reduce(0) { $0 + $1.grantedBonusScans }
+            )
+        }
+        triggerSparkBurst()
     }
 
-    private func triggerRewardMoment() {
+    private func triggerSparkBurst() {
         guard !reduceMotion else { return }
 
         sparkBurstID += 1
@@ -384,7 +284,7 @@ struct StreaksView: View {
         }
     }
 
-    private func triggerMomentumMoment(for streak: Int) {
+    private func triggerMomentumMoment() {
         guard !reduceMotion else { return }
 
         withAnimation(.spring(response: 0.24, dampingFraction: 0.62)) {
@@ -397,867 +297,585 @@ struct StreaksView: View {
             }
         }
 
-        if snapshot.checkedInToday || [3, 7].contains(streak) {
-            sparkBurstID += 1
-            showsSparkBurst = true
-
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) {
-                showsSparkBurst = false
-            }
-        }
-    }
-
-    private func streakCountBlock(numberSize: CGFloat, labelSize: CGFloat) -> some View {
-        VStack(spacing: AIscendTheme.Spacing.xxSmall) {
-            Text("\(snapshot.currentStreak)")
-                .font(.system(size: numberSize, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(AIscendTheme.Colors.accentAmber)
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-
-            Text(snapshot.currentStreak == 1 ? "day streak" : "days streak")
-                .font(.system(size: labelSize, weight: .medium, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.accentAmber)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-    }
-
-    private var todayStatusCard: some View {
-        DashboardGlassCard {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
-                AIscendSectionHeader(
-                    eyebrow: "Today",
-                    title: snapshot.checkedInToday ? "Today's chain is protected" : "Today's chain is still open",
-                    subtitle: snapshot.checkedInToday
-                    ? "Your consistency loop is live for today. Refresh it if you want a cleaner note."
-                    : "A fast check-in closes the day and keeps the run psychologically intact."
-                )
-
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    StreaksMetricChip(title: "Check-ins", value: "\(snapshot.totalCheckIns)")
-                    StreaksMetricChip(title: "Badges", value: "\(badgeManager.earnedCount)")
-                    StreaksMetricChip(title: "Next", value: "\(snapshot.nextMilestone)d")
-                }
-
-                if snapshot.usedFreezeRecently {
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        Image(systemName: "shield.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
-
-                        Text("A streak freeze was used automatically. \(snapshot.freezesRemaining) remaining.")
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                    }
-                    .padding(AIscendTheme.Spacing.medium)
-                    .background(
-                        RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                            .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                            .stroke(AIscendTheme.Colors.accentGlow.opacity(0.18), lineWidth: 1)
-                    )
-                }
-
-                if let todayRecord {
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                        Text(todayRecord.mood.title)
-                            .aiscendTextStyle(.cardTitle)
-
-                        Text(todayRecord.note.isEmpty ? "No note logged. Clean signal, minimal noise." : todayRecord.note)
-                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-
-                        HStack(spacing: AIscendTheme.Spacing.small) {
-                            StreakStatusPill(
-                                title: todayRecord.routineCompleted ? "Routine handled" : "Routine not marked",
-                                symbol: todayRecord.routineCompleted ? "checkmark.seal.fill" : "circle",
-                                accent: todayRecord.routineCompleted ? .sky : .dawn
-                            )
-                            StreakStatusPill(
-                                title: todayRecord.selfCareCompleted ? "Self-care handled" : "Self-care not marked",
-                                symbol: todayRecord.selfCareCompleted ? "sparkles" : "circle",
-                                accent: todayRecord.selfCareCompleted ? .mint : .dawn
-                            )
-                        }
-                    }
-                    .padding(AIscendTheme.Spacing.medium)
-                    .background(
-                        RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                            .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                            .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                    )
-                }
-
-                Button(action: onOpenCheckIn) {
-                    AIscendButtonLabel(
-                        title: snapshot.checkedInToday ? "Review Today's Check-In" : "Complete Daily Check-In",
-                        leadingSymbol: "calendar.badge.checkmark"
-                    )
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
-            }
-        }
-    }
-
-    private var streakHistoryCard: some View {
-        DashboardGlassCard {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
-                AIscendSectionHeader(
-                    eyebrow: "History",
-                    title: "Don't break the chain",
-                    subtitle: "AIScend keeps recent check-ins visible so discipline feels real and dropping the run feels expensive."
-                )
-
-                LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(snapshot.recentDays) { day in
-                        StreakHistoryTile(day: day)
-                    }
-                }
-
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    StreakLegendDot(color: AIscendTheme.Colors.accentPrimary.opacity(0.88), title: "Checked in")
-                    StreakLegendDot(color: AIscendTheme.Colors.surfaceHighlight.opacity(0.88), title: "Open")
-                    StreakLegendDot(color: Color(hex: "181218"), title: "Missed")
-                }
-            }
-        }
-    }
-
-    private var achievementCard: some View {
-        DashboardGlassCard {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
-                AIscendSectionHeader(
-                    eyebrow: "Badges",
-                    title: "Status markers",
-                    subtitle: "Earned markers reinforce follow-through without turning AIScend into cheap gamification."
-                )
-
-                if earnedHighlights.isEmpty {
-                    Text("Run your first check-in and first scan result to start populating the badge vault.")
-                        .aiscendTextStyle(.body)
-                } else {
-                    LazyVStack(spacing: AIscendTheme.Spacing.small) {
-                        ForEach(earnedHighlights) { badge in
-                            StreakBadgeRow(
-                                badge: badge,
-                                buttonTitle: "Share",
-                                onTap: {
-                                    shareCoordinator.present(
-                                        .badgeUnlock(
-                                            badge: badge,
-                                            totalBadges: badgeManager.earnedCount,
-                                            currentStreak: snapshot.currentStreak
-                                        )
-                                    )
-                                }
-                            )
-                        }
-                    }
-                }
-
-                if !nextLockedHighlights.isEmpty {
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                        Text("Coming next")
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                        ForEach(nextLockedHighlights) { badge in
-                            StreakBadgeRow(
-                                badge: badge,
-                                buttonTitle: "Target",
-                                onTap: {}
-                            )
-                            .opacity(0.84)
-                        }
-                    }
-                    .padding(.top, AIscendTheme.Spacing.small)
-                }
-            }
-        }
-    }
-
-    private var reminderCard: some View {
-        DashboardGlassCard(tone: .premium) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
-                AIscendSectionHeader(
-                    eyebrow: "Retention reminders",
-                    title: "Keep the system quietly active",
-                    subtitle: notificationManager.authorizationState.detail
-                )
-
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    AIscendBadge(
-                        title: notificationManager.authorizationState.badgeTitle,
-                        symbol: "bell.badge.fill",
-                        style: notificationManager.authorizationState == .enabled ? .success : .neutral
-                    )
-
-                    StreaksMetricChip(title: "Live", value: "\(notificationManager.preferences.enabledCount)")
-                }
-
-                VStack(spacing: AIscendTheme.Spacing.small) {
-                    ForEach(AIScendReminderKind.allCases) { kind in
-                        StreakReminderToggleRow(
-                            kind: kind,
-                            isEnabled: notificationManager.isEnabled(kind)
-                        ) { isEnabled in
-                            Task {
-                                await notificationManager.setReminderEnabled(isEnabled, for: kind)
-                            }
-                        }
-                    }
-                }
-
-                if notificationManager.authorizationState != .enabled {
-                    Button {
-                        Task {
-                            if notificationManager.preferences.anyEnabled {
-                                await notificationManager.scheduleDefaultAIScendReminders()
-                            } else {
-                                await notificationManager.enableAllReminders()
-                            }
-                        }
-                    } label: {
-                        AIscendButtonLabel(title: "Enable Notifications", leadingSymbol: "bell.badge.fill")
-                    }
-                    .buttonStyle(AIscendButtonStyle(variant: .secondary))
-                }
-            }
-        }
+        triggerSparkBurst()
     }
 }
 
-private enum StreakVisualState: Equatable {
-    case completed
-    case atRisk
-    case waiting
-    case neutral
+// MARK: - Flame
 
-    var accent: Color {
-        switch self {
-        case .completed:
-            AIscendTheme.Colors.success
-        case .atRisk:
-            AIscendTheme.Colors.accentAmber
-        case .waiting:
-            AIscendTheme.Colors.accentGlow
-        case .neutral:
-            AIscendTheme.Colors.accentCyan
-        }
-    }
-
-    var glow: Color {
-        switch self {
-        case .completed:
-            AIscendTheme.Colors.success.opacity(0.28)
-        case .atRisk:
-            AIscendTheme.Colors.accentAmber.opacity(0.30)
-        case .waiting:
-            AIscendTheme.Colors.accentGlow.opacity(0.20)
-        case .neutral:
-            AIscendTheme.Colors.accentCyan.opacity(0.16)
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .completed:
-            "checkmark.seal.fill"
-        case .atRisk:
-            "exclamationmark.triangle.fill"
-        case .waiting:
-            "flame"
-        case .neutral:
-            "scope"
-        }
-    }
-
-    var pillTitle: String {
-        switch self {
-        case .completed:
-            "Protected today"
-        case .atRisk:
-            "Streak at risk"
-        case .waiting:
-            "Ready to start"
-        case .neutral:
-            "Streak"
-        }
-    }
-
-    var heroTitle: String {
-        switch self {
-        case .completed:
-            "Today's momentum is locked"
-        case .atRisk:
-            "Protect the chain before today closes"
-        case .waiting:
-            "Start the next clean run"
-        case .neutral:
-            "Consistency"
-        }
-    }
-
-    var todayValue: String {
-        switch self {
-        case .completed:
-            "Done"
-        case .atRisk:
-            "Open"
-        case .waiting:
-            "Ready"
-        case .neutral:
-            "--"
-        }
-    }
-
-    var todayDetail: String {
-        switch self {
-        case .completed:
-            "Check-in complete"
-        case .atRisk:
-            "Complete check-in"
-        case .waiting:
-            "No active run yet"
-        case .neutral:
-            "Tracked daily"
-        }
-    }
-}
-
-private struct StreakStatePill: View {
-    let state: StreakVisualState
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.xSmall) {
-            Image(systemName: state.symbol)
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(state.accent)
-
-            Text(state.pillTitle)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-        }
-        .padding(.horizontal, AIscendTheme.Spacing.small)
-        .padding(.vertical, AIscendTheme.Spacing.xSmall)
-        .background(
-            Capsule(style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.86))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(state.accent.opacity(0.34), lineWidth: 1)
-        )
-        .shadow(color: state.glow, radius: 12, x: 0, y: 0)
-    }
-}
-
-private struct StreakFlameNumber: View {
+private struct StreakFlameHero: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    let streakDays: Int
-    let state: StreakVisualState
+    let isLit: Bool
     let pulses: Bool
 
     @State private var breathes = false
 
+    private let embers: [(x: CGFloat, y: CGFloat, size: CGFloat, delay: Double)] = [
+        (-18, -92, 9, 0.0),
+        (26, -104, 7, 0.6),
+        (-66, -24, 8, 0.3),
+        (70, -8, 9, 0.9),
+        (-40, -70, 6, 1.2)
+    ]
+
     var body: some View {
         ZStack {
-            Circle()
+            Ellipse()
                 .fill(
                     RadialGradient(
-                        colors: [
-                            state.accent.opacity(breathes && !reduceMotion ? 0.36 : 0.22),
-                            AIscendTheme.Colors.accentDeep.opacity(0.18),
-                            .clear
-                        ],
+                        colors: [StreakPalette.flame.opacity(isLit ? 0.55 : 0.12), .clear],
                         center: .center,
-                        startRadius: 8,
-                        endRadius: 78
+                        startRadius: 0,
+                        endRadius: 90
                     )
                 )
-                .scaleEffect(breathes && !reduceMotion ? 1.08 : 0.96)
+                .frame(width: 200, height: 70)
+                .offset(y: 62)
+                .blur(radius: 10)
 
-            Circle()
-                .stroke(state.accent.opacity(0.22), lineWidth: 1)
-                .padding(13)
-
-            Image(systemName: state == .completed ? "flame.fill" : "flame")
-                .font(.system(size: 76, weight: .bold))
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [
-                            AIscendTheme.Colors.accentAmber,
-                            state.accent
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .opacity(state == .waiting ? 0.34 : 0.52)
-                .scaleEffect(breathes && !reduceMotion ? 1.03 : 0.97)
-                .shadow(color: state.glow, radius: breathes && !reduceMotion ? 26 : 16, x: 0, y: 0)
-
-            VStack(spacing: 0) {
-                Text("\(streakDays)")
-                    .font(.system(size: 48, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.68)
-
-                Text(streakDays == 1 ? "day" : "days")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+            if isLit {
+                ForEach(embers.indices, id: \.self) { index in
+                    StreakEmber(size: embers[index].size, delay: embers[index].delay)
+                        .offset(x: embers[index].x, y: embers[index].y)
+                }
             }
-            .scaleEffect(pulses && !reduceMotion ? 1.08 : 1)
+
+            ZStack {
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 118, weight: .regular))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [StreakPalette.flameTop, StreakPalette.flame, StreakPalette.flameDeep],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+
+                Image(systemName: "flame.fill")
+                    .font(.system(size: 54, weight: .regular))
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [StreakPalette.flameCore, StreakPalette.flameTop],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .offset(y: 22)
+            }
+            .saturation(isLit ? 1 : 0.15)
+            .opacity(isLit ? 1 : 0.42)
+            .shadow(color: StreakPalette.flame.opacity(isLit ? 0.75 : 0), radius: breathes ? 34 : 22)
+            .scaleEffect(pulses && !reduceMotion ? 1.1 : (breathes && isLit && !reduceMotion ? 1.03 : 1))
         }
+        .animation(.easeInOut(duration: 0.5), value: isLit)
         .onAppear {
             guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.9).repeatForever(autoreverses: true)) {
+            withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
                 breathes = true
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(streakDays) day streak")
+        .accessibilityHidden(true)
     }
 }
 
-private struct StreakHeroMetricTile: View {
-    let title: String
-    let value: String
-    let detail: String
-    let state: StreakVisualState
-    var isPrimary = false
+private struct StreakEmber: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let size: CGFloat
+    let delay: Double
+
+    @State private var rises = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-            Text(title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
-            Text(value)
-                .font(.system(size: isPrimary ? 30 : 24, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.76)
-
-            Text(detail)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                .lineLimit(2)
-                .minimumScaleFactor(0.82)
-        }
-        .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(isPrimary ? 0.92 : 0.68))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(state.accent.opacity(isPrimary ? 0.34 : 0.18), lineWidth: 1)
-        )
-        .shadow(color: isPrimary ? state.glow : .clear, radius: 14, x: 0, y: 0)
+        Image(systemName: "drop.fill")
+            .font(.system(size: size, weight: .bold))
+            .foregroundStyle(StreakPalette.flame)
+            .shadow(color: StreakPalette.flame.opacity(0.8), radius: 4)
+            .offset(y: rises ? -14 : 4)
+            .opacity(rises ? 0.2 : 0.85)
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(
+                    .easeInOut(duration: 1.6)
+                    .repeatForever(autoreverses: true)
+                    .delay(delay)
+                ) {
+                    rises = true
+                }
+            }
     }
 }
 
-private struct StreakHeroWeekRow: View {
+// MARK: - Week card
+
+private struct StreakWeekCard: View {
     let days: [StreakDayModel]
-    let completedCount: Int
-    let state: StreakVisualState
+    let message: String
 
-    private var progress: CGFloat {
-        guard !days.isEmpty else { return 0 }
-        return CGFloat(completedCount) / CGFloat(days.count)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            HStack {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                    Text("Weekly progress")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
-                    Text("\(completedCount) of \(max(days.count, 1)) routine days")
-                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-                        .monospacedDigit()
-                }
-
-                Spacer()
-
-                Text(state.todayDetail)
-                    .aiscendTextStyle(.caption, color: state.accent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
-            }
-
-            GeometryReader { proxy in
-                Capsule(style: .continuous)
-                    .fill(AIscendTheme.Colors.surfaceInteractive.opacity(0.56))
-                    .overlay(alignment: .leading) {
-                        Capsule(style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [state.accent, AIscendTheme.Colors.accentGlow],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .frame(width: max(10, proxy.size.width * progress))
-                            .shadow(color: state.glow, radius: 10, x: 0, y: 0)
-                    }
-            }
-            .frame(height: 8)
-
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                ForEach(days) { day in
-                    VStack(spacing: AIscendTheme.Spacing.xxSmall) {
-                        Text(String(day.weekdayLabel.prefix(1)))
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
-                        ZStack {
-                            Circle()
-                                .fill(fillColor(for: day))
-                                .frame(width: 30, height: 30)
-
-                            if day.status == .completed {
-                                Image(systemName: "checkmark")
-                                    .font(.system(size: 12, weight: .bold))
-                                    .foregroundStyle(Color(hex: "1A1410"))
-                            } else if day.status == .protected {
-                                Image(systemName: "shield.fill")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(AIscendTheme.Colors.accentCyan)
-                            } else if day.status == .pending {
-                                Circle()
-                                    .stroke(AIscendTheme.Colors.accentAmber.opacity(0.45), lineWidth: 1.5)
-                                    .frame(width: 30, height: 30)
-                            } else if day.status == .missed {
-                                Image(systemName: "minus")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-            }
-        }
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(Color.white.opacity(0.03))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-
-    private func fillColor(for day: StreakDayModel) -> Color {
-        switch day.status {
-        case .completed:
-            AIscendTheme.Colors.accentAmber
-        case .protected:
-            AIscendTheme.Colors.accentCyan.opacity(0.24)
-        case .pending:
-            Color.clear
-        case .missed:
-            Color(hex: "231A15")
-        case .future:
-            Color(hex: "181616")
-        }
-    }
-}
-
-private struct StreakFreezeStatusPanel: View {
-    let snapshot: StreakSnapshot
-    let state: StreakVisualState
-
-    private var title: String {
-        if snapshot.usedFreezeRecently {
-            return "Freeze protected the chain"
-        }
-
-        if snapshot.freezesRemaining > 0 {
-            return "Freeze available"
-        }
-
-        return "No freezes left"
-    }
-
-    private var detail: String {
-        if snapshot.usedFreezeRecently, let protectedDate = snapshot.lastFreezeUsedDate {
-            return "\(protectedDate) was marked protected. Miss again without a freeze and the streak resets."
-        }
-
-        if snapshot.freezesRemaining > 0 {
-            return "If you miss one day, AIscend spends a freeze automatically so the current streak survives."
-        }
-
-        return "Complete today's routine to keep the streak alive and work toward a perfect-week freeze."
-    }
-
-    private var accent: Color {
-        if snapshot.usedFreezeRecently || snapshot.freezesRemaining > 0 {
-            return AIscendTheme.Colors.accentCyan
-        }
-
-        return AIscendTheme.Colors.accentAmber
-    }
-
-    var body: some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-            ZStack {
-                Circle()
-                    .fill(accent.opacity(0.16))
-                    .frame(width: 46, height: 46)
-
-                Image(systemName: snapshot.freezesRemaining > 0 ? "shield.lefthalf.filled" : "shield.slash")
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(accent)
-            }
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                    Text(title)
-                        .aiscendTextStyle(.cardTitle)
-
-                    Text("\(snapshot.freezesRemaining)")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .padding(.horizontal, AIscendTheme.Spacing.xSmall)
-                        .padding(.vertical, 3)
-                        .background(Capsule(style: .continuous).fill(accent.opacity(0.18)))
-                }
-
-                Text(detail)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(accent.opacity(snapshot.usedFreezeRecently ? 0.30 : 0.18), lineWidth: 1)
-        )
-        .shadow(color: state.glow.opacity(snapshot.freezesRemaining > 0 ? 1 : 0), radius: 12, x: 0, y: 0)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Streak freezes are used automatically after one missed day when available.")
-    }
-
-}
-
-private struct StreakWeeklyRewardsPanel: View {
-    let progress: WeeklyCompletionProgress
-    let onClaim: (WeeklyStreakRewardTier) -> Void
-
-    var body: some View {
-        DashboardGlassCard(tone: .premium) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
-                AIscendSectionHeader(
-                    eyebrow: "Weekly rewards",
-                    title: weeklyTitle,
-                    subtitle: "Complete routines Monday through Sunday. Claim each reward once per week."
-                )
-
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    StreaksMetricChip(title: "This week", value: "\(progress.completedDays)/7", highlighted: true)
-                    StreaksMetricChip(title: "Window", value: "\(progress.weekStart.suffix(5))")
-                    StreaksMetricChip(title: "Available", value: "\(progress.availableRewards.count)")
-                }
-
-                StreakHeroWeekRow(
-                    days: progress.days,
-                    completedCount: progress.completedDays,
-                    state: progress.availableRewards.isEmpty ? .neutral : .completed
-                )
-
-                VStack(spacing: AIscendTheme.Spacing.small) {
-                    ForEach(progress.rewards) { reward in
-                        StreakRewardMilestoneRow(
-                            reward: reward,
-                            onClaim: { onClaim(reward.tier) }
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    private var weeklyTitle: String {
-        if let reward = progress.claimableReward {
-            return "\(reward.tier.title) is ready"
-        }
-
-        if progress.rewards.allSatisfy({ $0.state == .claimed }) {
-            return "Weekly rewards claimed"
-        }
-
-        return "Build this week's run"
-    }
-}
-
-private struct StreakRewardMilestoneRow: View {
-    let reward: WeeklyStreakRewardStatus
-    let onClaim: () -> Void
-
-    private var accent: Color {
-        switch reward.state {
-        case .locked:
-            AIscendTheme.Colors.textMuted
-        case .available:
-            AIscendTheme.Colors.accentGlow
-        case .claimed:
-            AIscendTheme.Colors.success
-        }
-    }
-
-    private var trailingTitle: String {
-        switch reward.state {
-        case .locked:
-            "\(reward.tier.rawValue)d"
-        case .available:
-            "Claim"
-        case .claimed:
-            "Claimed"
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.medium) {
-            ZStack {
-                Circle()
-                    .fill(accent.opacity(reward.state == .locked ? 0.08 : 0.16))
-                    .frame(width: 42, height: 42)
-
-                Image(systemName: reward.tier.symbol)
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(accent)
-            }
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                Text(reward.tier.title)
-                    .aiscendTextStyle(.cardTitle)
-
-                Text(reward.tier.detail)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                    .lineLimit(2)
-            }
-
-            Spacer(minLength: AIscendTheme.Spacing.small)
-
-            Button(action: onClaim) {
-                Text(trailingTitle)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                    .padding(.horizontal, AIscendTheme.Spacing.small)
-                    .padding(.vertical, AIscendTheme.Spacing.xSmall)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(reward.state == .available ? accent.opacity(0.22) : AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .stroke(accent.opacity(reward.state == .locked ? 0.12 : 0.30), lineWidth: 1)
-                    )
-            }
-            .buttonStyle(.plain)
-            .disabled(reward.state != .available)
-        }
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.58))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(accent.opacity(reward.state == .available ? 0.24 : 0.10), lineWidth: 1)
-        )
-    }
-}
-
-private struct StreakWeeklyRewardCelebration: View {
-    let outcome: WeeklyRewardClaimOutcome
-    let onDismiss: () -> Void
+    private let todayKey = DailyCheckInStore.ymd(for: .now)
 
     var body: some View {
         VStack(spacing: AIscendTheme.Spacing.medium) {
-            ZStack {
-                Circle()
-                    .fill(AIscendTheme.Colors.accentGlow.opacity(0.18))
-                    .frame(width: 74, height: 74)
-                    .blur(radius: 8)
-
-                Image(systemName: outcome.claim.tier.symbol)
-                    .font(.system(size: 34, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+            HStack(spacing: 0) {
+                ForEach(days) { day in
+                    Text(String(day.weekdayLabel.prefix(1)))
+                        .font(.system(size: 13, weight: day.id == todayKey ? .bold : .medium))
+                        .foregroundStyle(day.id == todayKey ? Color.white.opacity(0.9) : StreakPalette.muted)
+                        .frame(maxWidth: .infinity)
+                }
             }
 
-            VStack(spacing: AIscendTheme.Spacing.xSmall) {
-                Text(outcome.claim.tier.title)
-                    .aiscendTextStyle(.sectionTitle)
-
-                Text(outcome.grantedFreezes > 0 ? "+\(outcome.grantedFreezes) streak freeze added" : "Reward claimed for this week")
-                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                    .multilineTextAlignment(.center)
+            HStack(spacing: 0) {
+                ForEach(days.indices, id: \.self) { index in
+                    StreakWeekDayCell(
+                        day: days[index],
+                        isToday: days[index].id == todayKey,
+                        joinsPrevious: index > 0 && isInRun(days[index]) && isInRun(days[index - 1]),
+                        joinsNext: index < days.count - 1 && isInRun(days[index]) && isInRun(days[index + 1])
+                    )
+                    .frame(maxWidth: .infinity)
+                }
             }
 
-            Button(action: onDismiss) {
-                AIscendButtonLabel(title: "Done", leadingSymbol: "checkmark")
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .primary))
-        }
-        .padding(AIscendTheme.Spacing.large)
-        .frame(maxWidth: 360)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                .fill(AIscendTheme.Colors.elevatedSurface.opacity(0.98))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.24), lineWidth: 1)
-        )
-        .shadow(color: AIscendTheme.Colors.accentDeep.opacity(0.38), radius: 28, x: 0, y: 18)
-    }
-}
+            Rectangle()
+                .fill(StreakPalette.cardStroke)
+                .frame(height: 1)
+                .padding(.top, AIscendTheme.Spacing.xSmall)
 
-private struct StreaksMetricChip: View {
-    let title: String
-    let value: String
-    var state: StreakVisualState = .neutral
-    var highlighted = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-            Text(value)
-                .aiscendTextStyle(.cardTitle)
-
-            Text(title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+            Text(message)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.9))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+                .padding(.bottom, AIscendTheme.Spacing.xxSmall)
         }
         .padding(.horizontal, AIscendTheme.Spacing.medium)
-        .padding(.vertical, AIscendTheme.Spacing.small)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(highlighted ? 0.92 : 0.78))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .stroke(highlighted ? state.accent.opacity(0.30) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-        .shadow(color: highlighted ? state.glow : .clear, radius: 12, x: 0, y: 0)
+        .padding(.vertical, AIscendTheme.Spacing.mediumLarge)
+        .streakCardBackground()
+        .accessibilityElement(children: .combine)
+    }
+
+    private func isInRun(_ day: StreakDayModel) -> Bool {
+        day.status == .completed || day.status == .protected
     }
 }
+
+private struct StreakWeekDayCell: View {
+    let day: StreakDayModel
+    let isToday: Bool
+    let joinsPrevious: Bool
+    let joinsNext: Bool
+
+    private let diameter: CGFloat = 30
+
+    var body: some View {
+        ZStack {
+            HStack(spacing: 0) {
+                Rectangle()
+                    .fill(joinsPrevious ? StreakPalette.run : .clear)
+                Rectangle()
+                    .fill(joinsNext ? StreakPalette.run : .clear)
+            }
+            .frame(height: diameter)
+
+            marker
+        }
+        .frame(height: diameter)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    @ViewBuilder
+    private var marker: some View {
+        switch day.status {
+        case .completed where isToday:
+            ZStack {
+                Circle()
+                    .fill(StreakPalette.flame)
+                    .shadow(color: StreakPalette.flame.opacity(0.7), radius: 8)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .heavy))
+                    .foregroundStyle(StreakPalette.ink)
+            }
+            .frame(width: diameter, height: diameter)
+        case .completed:
+            ZStack {
+                Circle().fill(StreakPalette.run)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(StreakPalette.text)
+            }
+            .frame(width: diameter, height: diameter)
+        case .protected:
+            ZStack {
+                Circle().fill(StreakPalette.run)
+                Image(systemName: "snowflake")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentCyan)
+            }
+            .frame(width: diameter, height: diameter)
+        case .pending:
+            Text(day.dayNumber)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(StreakPalette.text)
+                .frame(width: diameter, height: diameter)
+                .overlay(
+                    Circle()
+                        .stroke(
+                            StreakPalette.flame.opacity(0.8),
+                            style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+                        )
+                )
+        case .future:
+            Text(day.dayNumber)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.78))
+                .frame(width: diameter, height: diameter)
+                .background(Circle().fill(StreakPalette.idleCircle))
+        case .missed:
+            Text(day.dayNumber)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(StreakPalette.muted.opacity(0.6))
+                .frame(width: diameter, height: diameter)
+        }
+    }
+
+    private var accessibilityText: String {
+        switch day.status {
+        case .completed: "\(day.weekdayLabel), action completed"
+        case .protected: "\(day.weekdayLabel), protected by freeze"
+        case .pending: "\(day.weekdayLabel), today, no action yet"
+        case .future: "\(day.weekdayLabel), upcoming"
+        case .missed: "\(day.weekdayLabel), missed"
+        }
+    }
+}
+
+// MARK: - Controls
+
+private struct StreakPrimaryButton: View {
+    let title: String
+    let symbol: String
+    var glows = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: AIscendTheme.Spacing.xSmall) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .bold))
+                Text(title)
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+            }
+            .foregroundStyle(StreakPalette.ink)
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [StreakPalette.flameTop, StreakPalette.flame],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+            )
+            .shadow(color: StreakPalette.flame.opacity(glows ? 0.75 : 0.4), radius: glows ? 24 : 16, x: 0, y: 8)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct StreakCircleButton: View {
+    let symbol: String
+    let accessibilityLabel: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(Color.white.opacity(0.9))
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(StreakPalette.card))
+                .overlay(Circle().stroke(StreakPalette.cardStroke, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+    }
+}
+
+private struct StreakStatLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.icon.foregroundStyle(StreakPalette.text)
+            configuration.title
+        }
+    }
+}
+
+private extension View {
+    func streakCardBackground() -> some View {
+        background(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(StreakPalette.card.opacity(0.92))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(StreakPalette.cardStroke, lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - Weekly gifts
+
+/// What one tap on "Open your gift" gave, across every tier it opened.
+struct StreakOpenedGift: Identifiable, Equatable {
+    let id = UUID()
+    let tier: WeeklyStreakRewardTier
+    let freezes: Int
+    let bonusScans: Int
+
+    var prizes: [WeeklyRewardPrize] {
+        var prizes: [WeeklyRewardPrize] = []
+        if freezes > 0 { prizes.append(.freezes(freezes)) }
+        if bonusScans > 0 { prizes.append(.bonusScans(bonusScans)) }
+        return prizes
+    }
+}
+
+/// The week as a track: one dot per action day, a gift at 3, 5 and 7.
+private struct StreakGiftTrack: View {
+    let progress: WeeklyCompletionProgress
+    let isPremium: Bool
+
+    private var nextLocked: WeeklyStreakRewardStatus? {
+        progress.rewards.first { $0.state == .locked }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("This week's gifts")
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.white)
+                Spacer(minLength: AIscendTheme.Spacing.small)
+                Text("\(progress.completedDays)/7 days")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(StreakPalette.text)
+            }
+
+            HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+                ForEach(progress.rewards) { reward in
+                    StreakGiftNode(reward: reward, isPremium: isPremium)
+                }
+            }
+
+            if let nextLocked {
+                let left = max(nextLocked.tier.rawValue - progress.completedDays, 0)
+                Text("\(left) more \(left == 1 ? "day" : "days") to unlock \(nextLocked.tier.prizes(isPremium: isPremium).map(\.title).joined(separator: " + ").lowercased())")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(StreakPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if progress.rewards.allSatisfy({ $0.state == .claimed }) {
+                Text("Every gift opened this week. New ones on Monday.")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(StreakPalette.muted)
+            }
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .streakCardBackground()
+    }
+}
+
+private struct StreakGiftNode: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let reward: WeeklyStreakRewardStatus
+    let isPremium: Bool
+
+    @State private var wiggles = false
+
+    private var prizes: [WeeklyRewardPrize] { reward.tier.prizes(isPremium: isPremium) }
+
+    var body: some View {
+        VStack(spacing: AIscendTheme.Spacing.xSmall) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(fill)
+                    .frame(height: 64)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(reward.state == .available ? StreakPalette.flameTop.opacity(0.9) : StreakPalette.cardStroke, lineWidth: 1)
+                    )
+                    .shadow(color: StreakPalette.flame.opacity(reward.state == .available ? 0.55 : 0), radius: 14)
+
+                Image(systemName: icon)
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(iconColor)
+                    .rotationEffect(.degrees(wiggles ? 8 : -8))
+            }
+
+            Text("\(reward.tier.rawValue) days")
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(reward.state == .locked ? StreakPalette.muted : Color.white)
+
+            VStack(spacing: 2) {
+                ForEach(prizes, id: \.self) { prize in
+                    Label(prize.title, systemImage: prize.symbol)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(StreakPalette.muted)
+                        .labelStyle(StreakStatLabelStyle())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .onAppear {
+            guard reward.state == .available, !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 0.18).repeatForever(autoreverses: true)) { wiggles = true }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var fill: Color {
+        switch reward.state {
+        case .available: StreakPalette.flameDeep.opacity(0.55)
+        case .claimed: StreakPalette.run
+        case .locked: StreakPalette.idleCircle
+        }
+    }
+
+    private var icon: String {
+        switch reward.state {
+        case .available: "gift.fill"
+        case .claimed: "checkmark"
+        case .locked: "gift"
+        }
+    }
+
+    private var iconColor: Color {
+        switch reward.state {
+        case .available: StreakPalette.flameCore
+        case .claimed: StreakPalette.text
+        case .locked: StreakPalette.muted
+        }
+    }
+
+    private var accessibilityText: String {
+        let what = prizes.map(\.title).joined(separator: " and ")
+        switch reward.state {
+        case .available: return "\(reward.tier.rawValue) day gift ready to open: \(what)"
+        case .claimed: return "\(reward.tier.rawValue) day gift opened: \(what)"
+        case .locked: return "\(reward.tier.rawValue) day gift, locked: \(what)"
+        }
+    }
+}
+
+/// Full-screen reveal: the gift pops, then each prize slides in.
+private struct StreakGiftReveal: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let gift: StreakOpenedGift
+    let onDismiss: () -> Void
+
+    @State private var opened = false
+    @State private var showsPrizes = false
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.72)
+                .ignoresSafeArea()
+                .onTapGesture(perform: onDismiss)
+
+            VStack(spacing: AIscendTheme.Spacing.large) {
+                ZStack {
+                    Circle()
+                        .fill(StreakPalette.flame.opacity(0.35))
+                        .frame(width: 170, height: 170)
+                        .blur(radius: 30)
+                        .scaleEffect(opened ? 1.15 : 0.6)
+
+                    Image(systemName: opened ? "gift.fill" : "gift")
+                        .font(.system(size: 84, weight: .bold))
+                        .foregroundStyle(
+                            LinearGradient(
+                                colors: [StreakPalette.flameCore, StreakPalette.flame],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .scaleEffect(opened ? 1 : 0.4)
+                        .rotationEffect(.degrees(opened ? 0 : -18))
+                }
+                .frame(height: 170)
+
+                VStack(spacing: 6) {
+                    Text(gift.tier.title)
+                        .font(.system(size: 30, weight: .heavy, design: .rounded))
+                        .foregroundStyle(Color.white)
+                    Text("You earned this")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.7))
+                }
+
+                VStack(spacing: AIscendTheme.Spacing.small) {
+                    ForEach(Array(gift.prizes.enumerated()), id: \.offset) { index, prize in
+                        HStack(spacing: AIscendTheme.Spacing.medium) {
+                            Image(systemName: prize.symbol)
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundStyle(prize.symbol == "snowflake" ? AIscendTheme.Colors.accentCyan : StreakPalette.flameTop)
+                                .frame(width: 44, height: 44)
+                                .background(Circle().fill(Color.white.opacity(0.08)))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("+ \(prize.title)")
+                                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                                    .foregroundStyle(Color.white)
+                                Text(prize.detail)
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(StreakPalette.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(AIscendTheme.Spacing.medium)
+                        .streakCardBackground()
+                        .opacity(showsPrizes ? 1 : 0)
+                        .offset(y: showsPrizes ? 0 : 18)
+                        .animation(
+                            reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8).delay(Double(index) * 0.12),
+                            value: showsPrizes
+                        )
+                    }
+                }
+
+                StreakPrimaryButton(title: "Nice", symbol: "checkmark", action: onDismiss)
+                    .opacity(showsPrizes ? 1 : 0)
+            }
+            .padding(.horizontal, AIscendTheme.Spacing.screenInset + 8)
+            .frame(maxWidth: 440)
+        }
+        .onAppear {
+            if reduceMotion {
+                opened = true
+                showsPrizes = true
+                return
+            }
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.55)) { opened = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                AIscendHaptics.success()
+                withAnimation(.easeOut(duration: 0.25)) { showsPrizes = true }
+            }
+        }
+        .accessibilityAddTraits(.isModal)
+    }
+}
+
+// MARK: - Effects
 
 private struct StreakSparkBurst: View {
     @State private var exploded = false
@@ -1278,7 +896,7 @@ private struct StreakSparkBurst: View {
             ForEach(sparks.indices, id: \.self) { index in
                 let spark = sparks[index]
                 Circle()
-                    .fill(sparkFill(index: index))
+                    .fill(index.isMultiple(of: 2) ? StreakPalette.flameTop : StreakPalette.flame)
                     .frame(width: spark.size, height: spark.size)
                     .offset(offset(for: spark))
                     .scaleEffect(exploded ? 0.15 : 1)
@@ -1300,273 +918,6 @@ private struct StreakSparkBurst: View {
             height: sin(radians) * spark.distance
         )
     }
-
-    private func sparkFill(index: Int) -> LinearGradient {
-        LinearGradient(
-            colors: index.isMultiple(of: 2)
-            ? [AIscendTheme.Colors.accentAmber, AIscendTheme.Colors.accentGlow]
-            : [AIscendTheme.Colors.accentMint, AIscendTheme.Colors.accentCyan],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
-    }
-}
-
-private struct StreakStatusPill: View {
-    let title: String
-    let symbol: String
-    let accent: RoutineAccent
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.xSmall) {
-            Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(accent.tint)
-
-            Text(title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-        }
-        .padding(.horizontal, AIscendTheme.Spacing.small)
-        .padding(.vertical, AIscendTheme.Spacing.xSmall)
-        .background(
-            Capsule(style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.84))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-}
-
-private struct StreakMilestoneProgressBar: View {
-    let progress: Double
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule(style: .continuous)
-                    .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.84))
-
-                Capsule(style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                AIscendTheme.Colors.accentGlow,
-                                AIscendTheme.Colors.accentPrimary
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: max(proxy.size.width * progress, 16))
-                    .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.24), radius: 12, x: 0, y: 0)
-            }
-        }
-        .frame(height: 10)
-    }
-}
-
-private struct StreakHistoryTile: View {
-    let day: StreakDayModel
-
-    var body: some View {
-        VStack(spacing: 6) {
-            Text(day.weekdayLabel)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
-            Text(day.dayNumber)
-                .aiscendTextStyle(.cardTitle, color: foreground)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, AIscendTheme.Spacing.small)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .fill(fill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .stroke(border, lineWidth: 1)
-        )
-    }
-
-    private var fill: Color {
-        switch day.status {
-        case .completed:
-            AIscendTheme.Colors.accentPrimary.opacity(0.30)
-        case .protected:
-            AIscendTheme.Colors.accentCyan.opacity(0.18)
-        case .pending:
-            AIscendTheme.Colors.surfaceHighlight.opacity(0.86)
-        case .missed:
-            Color(hex: "181218").opacity(0.92)
-        case .future:
-            AIscendTheme.Colors.secondaryBackground.opacity(0.84)
-        }
-    }
-
-    private var border: Color {
-        switch day.status {
-        case .completed:
-            AIscendTheme.Colors.accentGlow.opacity(0.42)
-        case .protected:
-            AIscendTheme.Colors.accentCyan.opacity(0.36)
-        case .pending:
-            AIscendTheme.Colors.borderStrong
-        case .missed, .future:
-            AIscendTheme.Colors.borderSubtle
-        }
-    }
-
-    private var foreground: Color {
-        switch day.status {
-        case .completed:
-            AIscendTheme.Colors.textPrimary
-        case .protected:
-            AIscendTheme.Colors.accentCyan
-        case .pending:
-            AIscendTheme.Colors.accentGlow
-        case .missed:
-            AIscendTheme.Colors.textMuted
-        case .future:
-            AIscendTheme.Colors.textSecondary
-        }
-    }
-}
-
-private struct StreakLegendDot: View {
-    let color: Color
-    let title: String
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.xSmall) {
-            Circle()
-                .fill(color)
-                .frame(width: 9, height: 9)
-
-            Text(title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-        }
-    }
-}
-
-private struct StreakBadgeRow: View {
-    let badge: AIScendBadge
-    let buttonTitle: String
-    let onTap: () -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-            AIscendIconOrb(symbol: badge.symbol, accent: badge.accent, size: 44)
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                Text(badge.title)
-                    .aiscendTextStyle(.cardTitle)
-
-                Text(buttonTitle == "Target" ? badge.unlockHint : badge.detail)
-                    .aiscendTextStyle(.body)
-
-                Text(buttonTitle == "Target" ? "Next unlock" : badge.category.title)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-            }
-
-            Spacer(minLength: 0)
-
-            Button(action: onTap) {
-                Text(buttonTitle)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                    .padding(.horizontal, AIscendTheme.Spacing.small)
-                    .padding(.vertical, AIscendTheme.Spacing.xSmall)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.84))
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                    )
-            }
-            .buttonStyle(.plain)
-            .disabled(buttonTitle == "Target")
-        }
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-}
-
-private struct StreakReminderToggleRow: View {
-    let kind: AIScendReminderKind
-    let isEnabled: Bool
-    let onChange: (Bool) -> Void
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.medium) {
-            AIscendIconOrb(symbol: symbol, accent: accent, size: 40)
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                Text(kind.title)
-                    .aiscendTextStyle(.cardTitle)
-
-                Text(kind.subtitle)
-                    .aiscendTextStyle(.secondaryBody)
-            }
-
-            Spacer()
-
-            Toggle("", isOn: Binding(
-                get: { isEnabled },
-                set: onChange
-            ))
-            .labelsHidden()
-            .tint(AIscendTheme.Colors.accentPrimary)
-        }
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-
-    private var symbol: String {
-        switch kind {
-        case .dailyCheckIn:
-            "calendar.badge.checkmark"
-        case .streakProtection:
-            "flame.fill"
-        case .routine:
-            "checkmark.seal.fill"
-        case .waterTracking:
-            "drop.fill"
-        case .electrolyteTracking:
-            "bolt.heart.fill"
-        }
-    }
-
-    private var accent: RoutineAccent {
-        switch kind {
-        case .dailyCheckIn:
-            .sky
-        case .streakProtection:
-            .mint
-        case .routine:
-            .dawn
-        case .waterTracking:
-            .sky
-        case .electrolyteTracking:
-            .mint
-        }
-    }
 }
 
 private struct StreaksBadgeUnlockBanner: View {
@@ -1578,7 +929,7 @@ private struct StreaksBadgeUnlockBanner: View {
 
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
                 Text("Badge unlocked")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
+                    .aiscendTextStyle(.caption, color: StreakPalette.text)
 
                 Text(badge.title)
                     .aiscendTextStyle(.cardTitle)

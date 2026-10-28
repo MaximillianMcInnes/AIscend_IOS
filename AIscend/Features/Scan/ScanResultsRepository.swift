@@ -99,17 +99,66 @@ enum ScanPersistenceSchema {
 protocol ScanResultsRepositoryProtocol: Sendable {
     func loadLatestPersistedResult() async -> PersistedScanRecord?
     func loadPersistedArchive() async -> [PersistedScanRecord]
+    func loadCachedPersistedArchive() async -> [PersistedScanRecord]
+    func refreshPersistedArchive() async throws -> [PersistedScanRecord]
+    /// Like `refreshPersistedArchive()` but never serves a recently synced copy (pull to refresh).
+    func forceRefreshPersistedArchive() async throws -> [PersistedScanRecord]
     func storeLatestPersistedResult(_ result: PersistedScanRecord?) async
+    func storePersistedResults(_ results: [PersistedScanRecord]) async
     func autoSaveFreshResultIfNeeded(
         _ result: PersistedScanRecord,
         sessionUser: SessionUser?
     ) async -> ScanAutoSaveResult
 }
 
+extension ScanResultsRepositoryProtocol {
+    func loadCachedPersistedArchive() async -> [PersistedScanRecord] {
+        await loadPersistedArchive()
+    }
+
+    func refreshPersistedArchive() async throws -> [PersistedScanRecord] {
+        await loadPersistedArchive()
+    }
+
+    func forceRefreshPersistedArchive() async throws -> [PersistedScanRecord] {
+        try await refreshPersistedArchive()
+    }
+
+    func storePersistedResults(_ results: [PersistedScanRecord]) async {
+        for result in results {
+            await storeLatestPersistedResult(result)
+        }
+    }
+}
+
+enum ScanResultsRefreshError: LocalizedError, Sendable {
+    case authenticationRequired
+    case networkUnavailable
+    case firestoreUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .authenticationRequired:
+            "Sign in to refresh saved scans."
+        case .networkUnavailable:
+            "Connect to the internet to refresh saved scans."
+        case .firestoreUnavailable:
+            "Cloud scan refresh is unavailable in this build."
+        }
+    }
+}
+
 actor ScanResultsRepository: ScanResultsRepositoryProtocol {
-    private static let localArchiveKey = "aiscend.scanResults.localArchive.v1"
-    private static let localLatestKey = "aiscend.scanResults.localLatest.v1"
+    private static let legacyLocalArchiveKey = "aiscend.scanResults.localArchive.v1"
+    private static let legacyLocalLatestKey = "aiscend.scanResults.localLatest.v1"
+    private static let localArchiveKeyPrefix = "aiscend.scanResults.localArchive.v2"
+    private static let localLatestKeyPrefix = "aiscend.scanResults.localLatest.v2"
     private static let maxLocalArchiveCount = 48
+    /// Scans taken on this device land in the local archive straight away, so the remote
+    /// pull only finds scans from other devices. Re-downloading every scan whenever a
+    /// screen opened more than 45s after the last pull was the app's heaviest repeat read.
+    /// Pull-to-refresh on Previous Scans still forces a fresh pull.
+    private static let remoteRefreshReuseWindow: TimeInterval = 10 * 60
 
     private let defaults: UserDefaults
     private let allowsRemoteFetch: @Sendable () async -> Bool
@@ -144,51 +193,97 @@ actor ScanResultsRepository: ScanResultsRepositoryProtocol {
     }
 
     func loadLatestPersistedResult() async -> PersistedScanRecord? {
-        let archive = await loadPersistedArchive()
+        let archive = loadLocalArchive()
         return LatestCompletedScanSelector.latest(in: archive)
     }
 
     func loadPersistedArchive() async -> [PersistedScanRecord] {
         let localArchive = loadLocalArchive()
 
-        #if canImport(FirebaseAuth) && canImport(FirebaseFirestore)
-        guard let userID = Auth.auth().currentUser?.uid else {
-            return localArchive
-        }
-
-        guard await allowsRemoteFetch() else {
-            return localArchive
-        }
-
         do {
-            let documents = try await remoteScanDocuments(
-                userID: userID,
-                email: Auth.auth().currentUser?.email
-            )
-            let remoteArchive = documents
-                .compactMap(ScanArchiveRecordBuilder.item(from:))
-                .map(\.record)
-                .filter(\.isDisplayable)
-                .sorted { lhs, rhs in
-                    (lhs.savedAt ?? .distantPast) > (rhs.savedAt ?? .distantPast)
-                }
-            let mergedArchive = mergedRecords(localArchive + remoteArchive)
-            saveLocalArchive(mergedArchive)
-            return mergedArchive
+            return try await refreshPersistedArchive()
         } catch {
             #if DEBUG
-            print("AIScend scan archive load failed:", error.localizedDescription)
+            print("AIscend scan archive load failed:", error.localizedDescription)
             #endif
             return localArchive
         }
+    }
+
+    func loadCachedPersistedArchive() async -> [PersistedScanRecord] {
+        loadLocalArchive()
+    }
+
+    func refreshPersistedArchive() async throws -> [PersistedScanRecord] {
+        try await refreshPersistedArchive(maxAge: Self.remoteRefreshReuseWindow)
+    }
+
+    func forceRefreshPersistedArchive() async throws -> [PersistedScanRecord] {
+        try await refreshPersistedArchive(maxAge: 0)
+    }
+
+    /// Several screens (Scan header, Previous Scans, Home, Profile) refresh the archive as they
+    /// appear, often at the same moment. Share one in-flight sync between them and reuse a sync
+    /// that finished moments ago instead of re-running every Firestore query on each tab switch.
+    private func refreshPersistedArchive(maxAge: TimeInterval) async throws -> [PersistedScanRecord] {
+        #if canImport(FirebaseAuth) && canImport(FirebaseFirestore)
+        guard let userID = Auth.auth().currentUser?.uid else {
+            throw ScanResultsRefreshError.authenticationRequired
+        }
+
+        let synced = try await ScanArchiveRefreshGate.shared.run(key: userID, maxAge: maxAge) {
+            try await self.performRemoteRefresh(userID: userID)
+        }
+        // A reused sync has already been merged into the local archive, which also holds any
+        // scan saved since then.
+        return synced ?? loadLocalArchive()
         #else
-        return localArchive
+        throw ScanResultsRefreshError.firestoreUnavailable
         #endif
     }
 
+    #if canImport(FirebaseAuth) && canImport(FirebaseFirestore)
+    private func performRemoteRefresh(userID: String) async throws -> [PersistedScanRecord] {
+        let localArchive = loadLocalArchive()
+
+        guard await allowsRemoteFetch() else {
+            throw ScanResultsRefreshError.networkUnavailable
+        }
+
+        let documents = try await remoteScanDocuments(
+            userID: userID,
+            email: Auth.auth().currentUser?.email
+        )
+        let remoteArchive = documents
+            .compactMap(ScanArchiveRecordBuilder.item(from:))
+            .map(\.record)
+            .filter(\.isDisplayable)
+            .sorted { lhs, rhs in
+                (lhs.savedAt ?? .distantPast) > (rhs.savedAt ?? .distantPast)
+            }
+        guard !Task.isCancelled else { throw CancellationError() }
+        let mergedArchive = mergedRecords(localArchive + remoteArchive)
+        saveLocalArchive(mergedArchive)
+
+        // Uploading device-only scans is one write per scan; it used to run before the archive
+        // was returned, so every open waited on it. Do it after the list is already showing.
+        let email = Auth.auth().currentUser?.email
+        Task {
+            let uploaded = await self.uploadLocalOnlyScans(
+                localArchive: localArchive,
+                remoteArchive: remoteArchive,
+                userID: userID,
+                email: email
+            )
+            await self.storePersistedResults(uploaded)
+        }
+        return mergedArchive
+    }
+    #endif
+
     func storeLatestPersistedResult(_ result: PersistedScanRecord?) async {
         guard var result else {
-            defaults.removeObject(forKey: Self.localLatestKey)
+            defaults.removeObject(forKey: localLatestStorageKey)
             return
         }
 
@@ -198,6 +293,15 @@ actor ScanResultsRepository: ScanResultsRepositoryProtocol {
 
         saveLatest(result)
         saveLocalArchive(mergedRecords([result] + loadLocalArchive()))
+    }
+
+    func storePersistedResults(_ results: [PersistedScanRecord]) async {
+        guard !results.isEmpty else { return }
+        let mergedArchive = mergedRecords(results + loadLocalArchive())
+        saveLocalArchive(mergedArchive)
+        if let latest = LatestCompletedScanSelector.latest(in: mergedArchive) {
+            saveLatest(latest)
+        }
     }
 
     func autoSaveFreshResultIfNeeded(
@@ -278,6 +382,27 @@ actor ScanResultsRepository: ScanResultsRepositoryProtocol {
     }
 }
 
+/// Process-wide cache of decoded local archives, keyed by storage key and the exact bytes.
+final class ScanArchiveDecodeCache: @unchecked Sendable {
+    static let shared = ScanArchiveDecodeCache()
+
+    private let lock = NSLock()
+    private var entries: [String: (data: Data, records: [PersistedScanRecord])] = [:]
+
+    func records(for key: String, matching data: Data) -> [PersistedScanRecord]? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = entries[key], entry.data == data else { return nil }
+        return entry.records
+    }
+
+    func store(_ records: [PersistedScanRecord], data: Data, key: String) {
+        lock.lock()
+        entries[key] = (data, records)
+        lock.unlock()
+    }
+}
+
 enum LatestCompletedScanSelector {
     static func latest(in scans: [PersistedScanRecord]) -> PersistedScanRecord? {
         scans
@@ -292,19 +417,53 @@ private extension ScanResultsRepository {
     func loadLocalArchive() -> [PersistedScanRecord] {
         var records: [PersistedScanRecord] = []
 
-        if let data = defaults.data(forKey: Self.localArchiveKey),
-           let archive = try? decoder.decode([PersistedScanRecord].self, from: data)
-        {
-            records.append(contentsOf: archive)
+        if let data = defaults.data(forKey: localArchiveStorageKey) {
+            records.append(contentsOf: cachedDecode(data, key: localArchiveStorageKey) {
+                try decoder.decode([PersistedScanRecord].self, from: $0)
+            })
         }
 
-        if let data = defaults.data(forKey: Self.localLatestKey),
-           let latest = try? decoder.decode(PersistedScanRecord.self, from: data)
-        {
-            records.append(latest)
+        if let data = defaults.data(forKey: localLatestStorageKey) {
+            records.append(contentsOf: cachedDecode(data, key: localLatestStorageKey) {
+                [try decoder.decode(PersistedScanRecord.self, from: $0)]
+            })
+        }
+
+        records.append(contentsOf: adoptSignedOutRecordsIfNeeded())
+
+        if records.isEmpty {
+            records.append(contentsOf: legacyRecordsForCurrentAccount())
         }
 
         return mergedRecords(records)
+    }
+
+    /// A scan taken before signing in is cached under the signed-out namespace. Once an account
+    /// is signed in, move it into that account's archive so it is shown and uploaded.
+    func adoptSignedOutRecordsIfNeeded() -> [PersistedScanRecord] {
+        let signedOutArchiveKey = "\(Self.localArchiveKeyPrefix).signed-out"
+        let signedOutLatestKey = "\(Self.localLatestKeyPrefix).signed-out"
+        guard localArchiveStorageKey != signedOutArchiveKey else { return [] }
+
+        var adopted: [PersistedScanRecord] = []
+        if let data = defaults.data(forKey: signedOutArchiveKey),
+           let archive = try? decoder.decode([PersistedScanRecord].self, from: data)
+        {
+            adopted.append(contentsOf: archive)
+        }
+        if let data = defaults.data(forKey: signedOutLatestKey),
+           let latest = try? decoder.decode(PersistedScanRecord.self, from: data)
+        {
+            adopted.append(latest)
+        }
+        guard !adopted.isEmpty else { return [] }
+
+        let existing = (defaults.data(forKey: localArchiveStorageKey))
+            .flatMap { try? decoder.decode([PersistedScanRecord].self, from: $0) } ?? []
+        saveLocalArchive(mergedRecords(adopted + existing))
+        defaults.removeObject(forKey: signedOutArchiveKey)
+        defaults.removeObject(forKey: signedOutLatestKey)
+        return adopted
     }
 
     func saveLatest(_ record: PersistedScanRecord) {
@@ -312,7 +471,24 @@ private extension ScanResultsRepository {
             return
         }
 
-        defaults.set(data, forKey: Self.localLatestKey)
+        defaults.set(data, forKey: localLatestStorageKey)
+        ScanArchiveDecodeCache.shared.store([record], data: data, key: localLatestStorageKey)
+    }
+
+    /// Decoding a stored archive re-normalizes every scan payload, which is slow with dozens
+    /// of scans. Every repository instance shares one cache keyed by the stored bytes, so a
+    /// screen only pays for a decode when the archive actually changed.
+    func cachedDecode(
+        _ data: Data,
+        key: String,
+        decode: (Data) throws -> [PersistedScanRecord]
+    ) -> [PersistedScanRecord] {
+        if let cached = ScanArchiveDecodeCache.shared.records(for: key, matching: data) {
+            return cached
+        }
+        guard let records = try? decode(data) else { return [] }
+        ScanArchiveDecodeCache.shared.store(records, data: data, key: key)
+        return records
     }
 
     func saveLocalArchive(_ records: [PersistedScanRecord]) {
@@ -322,7 +498,8 @@ private extension ScanResultsRepository {
             return
         }
 
-        defaults.set(data, forKey: Self.localArchiveKey)
+        defaults.set(data, forKey: localArchiveStorageKey)
+        ScanArchiveDecodeCache.shared.store(archive, data: data, key: localArchiveStorageKey)
 
         if let latest = archive.first {
             saveLatest(latest)
@@ -331,12 +508,30 @@ private extension ScanResultsRepository {
 
     func mergedRecords(_ records: [PersistedScanRecord]) -> [PersistedScanRecord] {
         var merged: [PersistedScanRecord] = []
+        // Index by scan ID and fingerprint so merging stays linear; a linear search with a
+        // freshly built fingerprint per comparison was quadratic in the archive size.
+        var indexByScanID: [String: Int] = [:]
+        var indexByFingerprint: [String: Int] = [:]
 
         for record in records where record.isDisplayable {
-            if let existingIndex = merged.firstIndex(where: { recordsMatch($0, record) }) {
-                merged[existingIndex] = mergedRecord(merged[existingIndex], with: record)
+            let scanID = record.meta.scanId?.trimmedNonEmpty
+            let fingerprint = record.archiveFingerprint
+            let existingIndex = scanID.flatMap { indexByScanID[$0] } ?? indexByFingerprint[fingerprint]
+
+            if let existingIndex {
+                let combined = mergedRecord(merged[existingIndex], with: record)
+                merged[existingIndex] = combined
+                if let combinedID = combined.meta.scanId?.trimmedNonEmpty {
+                    indexByScanID[combinedID] = existingIndex
+                }
+                indexByFingerprint[combined.archiveFingerprint] = existingIndex
             } else {
                 merged.append(record)
+                let index = merged.count - 1
+                if let scanID {
+                    indexByScanID[scanID] = index
+                }
+                indexByFingerprint[fingerprint] = index
             }
         }
 
@@ -397,6 +592,95 @@ private extension ScanResultsRepository {
 
         return merged
     }
+
+    var localArchiveStorageKey: String {
+        "\(Self.localArchiveKeyPrefix).\(cacheNamespace)"
+    }
+
+    var localLatestStorageKey: String {
+        "\(Self.localLatestKeyPrefix).\(cacheNamespace)"
+    }
+
+    var cacheNamespace: String {
+        #if canImport(FirebaseAuth)
+        if let userID = Auth.auth().currentUser?.uid.trimmingCharacters(in: .whitespacesAndNewlines),
+           !userID.isEmpty
+        {
+            return "user.\(userID)"
+        }
+        #endif
+
+        return "signed-out"
+    }
+
+    func legacyRecordsForCurrentAccount() -> [PersistedScanRecord] {
+        var legacy: [PersistedScanRecord] = []
+
+        if let data = defaults.data(forKey: Self.legacyLocalArchiveKey),
+           let archive = try? decoder.decode([PersistedScanRecord].self, from: data)
+        {
+            legacy.append(contentsOf: archive)
+        }
+
+        if let data = defaults.data(forKey: Self.legacyLocalLatestKey),
+           let latest = try? decoder.decode(PersistedScanRecord.self, from: data)
+        {
+            legacy.append(latest)
+        }
+
+        #if canImport(FirebaseAuth)
+        if Auth.auth().currentUser?.uid != nil {
+            guard let email = Auth.auth().currentUser?.email?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased(),
+                !email.isEmpty
+            else {
+                return []
+            }
+
+            legacy = legacy.filter {
+                $0.meta.email?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased() == email
+            }
+        }
+        #endif
+
+        let migrated = mergedRecords(legacy)
+        if !migrated.isEmpty {
+            saveLocalArchive(migrated)
+        }
+        return migrated
+    }
+}
+
+/// Coalesces archive syncs across repository instances; see `refreshPersistedArchive(maxAge:)`.
+private actor ScanArchiveRefreshGate {
+    static let shared = ScanArchiveRefreshGate()
+
+    private var inFlight: [String: Task<[PersistedScanRecord], Error>] = [:]
+    private var lastSuccess: [String: Date] = [:]
+
+    /// Returns nil when a sync for `key` finished within `maxAge` and nothing new was fetched.
+    func run(
+        key: String,
+        maxAge: TimeInterval,
+        operation: @escaping @Sendable () async throws -> [PersistedScanRecord]
+    ) async throws -> [PersistedScanRecord]? {
+        if let task = inFlight[key] {
+            return try await task.value
+        }
+        if maxAge > 0, let last = lastSuccess[key], Date().timeIntervalSince(last) < maxAge {
+            return nil
+        }
+
+        let task = Task { try await operation() }
+        inFlight[key] = task
+        defer { inFlight[key] = nil }
+        let records = try await task.value
+        lastSuccess[key] = Date()
+        return records
+    }
 }
 
 enum AIscendNetworkRefreshPolicy {
@@ -412,13 +696,10 @@ enum AIscendNetworkRefreshPolicy {
                 }
 
                 didResume = true
-                continuation.resume(
-                    returning: path.status == .satisfied
-                    && (
-                        path.usesInterfaceType(.wifi)
-                        || path.usesInterfaceType(.wiredEthernet)
-                    )
-                )
+                // This used to require Wi-Fi. On mobile data that meant new scans were never
+                // uploaded and saved scans were never downloaded, so a reinstall on cellular
+                // showed an empty archive and cellular-only scans were lost with the app.
+                continuation.resume(returning: path.status == .satisfied)
                 monitor.cancel()
             }
 
@@ -439,6 +720,43 @@ enum AIscendNetworkRefreshPolicy {
 
 #if canImport(FirebaseFirestore)
 private extension ScanResultsRepository {
+    /// Scans saved while sync was unavailable (offline, or on mobile data under the old
+    /// Wi-Fi-only policy) only exist on this device. Upload them so they survive a reinstall.
+    func uploadLocalOnlyScans(
+        localArchive: [PersistedScanRecord],
+        remoteArchive: [PersistedScanRecord],
+        userID: String,
+        email: String?
+    ) async -> [PersistedScanRecord] {
+        let localOnly = localArchive.filter { local in
+            !remoteArchive.contains { recordsMatch($0, local) }
+        }
+        guard !localOnly.isEmpty else { return [] }
+
+        let owner = SessionUser(
+            id: userID,
+            displayName: "",
+            email: email,
+            providerLabels: [],
+            photoURL: nil
+        )
+        var uploaded: [PersistedScanRecord] = []
+        for record in localOnly.prefix(Self.maxLocalArchiveCount) {
+            guard !Task.isCancelled else { break }
+            let fingerprint = record.saveFingerprint
+            guard !inFlightFingerprints.contains(fingerprint) else { continue }
+            inFlightFingerprints.insert(fingerprint)
+            defer { inFlightFingerprints.remove(fingerprint) }
+
+            // A permission error here means the scan ID already belongs to another account;
+            // leave that record local-only rather than failing the whole refresh.
+            if let saved = try? await saveScan(record, sessionUser: owner) {
+                uploaded.append(saved)
+            }
+        }
+        return uploaded
+    }
+
     func saveScan(
         _ result: PersistedScanRecord,
         sessionUser: SessionUser
@@ -537,7 +855,7 @@ private extension ScanResultsRepository {
         }
     }
 
-    func getDocuments(_ query: Query) async throws -> QuerySnapshot {
+    nonisolated func getDocuments(_ query: Query) async throws -> QuerySnapshot {
         try await withCheckedThrowingContinuation { continuation in
             query.getDocuments { snapshot, error in
                 if let error {
@@ -556,42 +874,57 @@ private extension ScanResultsRepository {
         email: String?
     ) async throws -> [QueryDocumentSnapshot] {
         let collection = firestore.collection(ScanPersistenceSchema.collectionName)
-        let canonicalSnapshot = try await getDocuments(
-            collection.whereField("ownerUid", isEqualTo: userID)
-        )
-        var documentsByID = Dictionary(
-            uniqueKeysWithValues: canonicalSnapshot.documents.map { ($0.documentID, $0) }
-        )
-
-        for ownerField in ["uid", "userId", "userID", "ownerUID"] {
-            if let snapshot = try? await getDocuments(
-                collection.whereField(ownerField, isEqualTo: userID)
-            ) {
-                snapshot.documents.forEach { documentsByID[$0.documentID] = $0 }
-            }
+        var queries: [(field: String, value: String)] = ["uid", "userId", "userID", "ownerUID"].map { ($0, userID) }
+        if let email = email?.trimmedNonEmpty {
+            queries += ["email", "emailLower", "email_lower"].map { ($0, $0 == "email" ? email : email.lowercased()) }
         }
 
-        if let email = email?.trimmedNonEmpty {
-            let normalizedEmail = email.lowercased()
-            for emailField in ["email", "emailLower", "email_lower"] {
-                let value = emailField == "email" ? email : normalizedEmail
-                if let snapshot = try? await getDocuments(
-                    collection.whereField(emailField, isEqualTo: value)
-                ) {
-                    snapshot.documents.forEach { document in
-                        let data = document.data()
-                        let existingOwner = data["ownerUid"] as? String
-                            ?? data["uid"] as? String
-                            ?? data["userId"] as? String
-                        if existingOwner == nil || existingOwner == userID {
-                            documentsByID[document.documentID] = document
-                        }
-                    }
+        // Legacy owner fields only matter for scans saved by old app versions. Once they
+        // have been fetched (and merged into the local archive) they cannot change, so
+        // only re-check them daily; every other refresh is the single ownerUid query.
+        let legacyCheckKey = "aiscend.scanArchive.legacyFieldsCheckedAt.\(userID)"
+        let lastLegacyCheck = defaults.double(forKey: legacyCheckKey)
+        if lastLegacyCheck > 0, Date().timeIntervalSince1970 - lastLegacyCheck < 24 * 60 * 60 {
+            queries = []
+        } else {
+            defaults.set(Date().timeIntervalSince1970, forKey: legacyCheckKey)
+        }
+
+        // Older app versions stored the owner under different fields. These used to run one after
+        // another (eight round trips before anything showed); run them side by side instead.
+        return try await withThrowingTaskGroup(of: (String, QuerySnapshot?).self) { group in
+            group.addTask {
+                ("ownerUid", try await self.getDocuments(collection.whereField("ownerUid", isEqualTo: userID)))
+            }
+            for query in queries {
+                group.addTask {
+                    (query.field, try? await self.getDocuments(collection.whereField(query.field, isEqualTo: query.value)))
                 }
             }
-        }
 
-        return Array(documentsByID.values)
+            var documentsByID: [String: QueryDocumentSnapshot] = [:]
+            var emailMatches: [QueryDocumentSnapshot] = []
+            for try await (field, snapshot) in group {
+                guard let snapshot else { continue }
+                if field.hasPrefix("email") {
+                    emailMatches += snapshot.documents
+                } else {
+                    snapshot.documents.forEach { documentsByID[$0.documentID] = $0 }
+                }
+            }
+
+            for document in emailMatches where documentsByID[document.documentID] == nil {
+                let data = document.data()
+                let existingOwner = data["ownerUid"] as? String
+                    ?? data["uid"] as? String
+                    ?? data["userId"] as? String
+                if existingOwner == nil || existingOwner == userID {
+                    documentsByID[document.documentID] = document
+                }
+            }
+
+            return Array(documentsByID.values)
+        }
     }
 }
 #endif

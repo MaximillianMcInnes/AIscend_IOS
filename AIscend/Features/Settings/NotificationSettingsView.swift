@@ -23,223 +23,183 @@ struct NotificationSettingsView: View {
         )
     }
 
+    private var isMasterOn: Bool { notificationManager.preferences.notificationsEnabled }
+
     var body: some View {
-        NavigationStack {
-            ScrollView {
+        ZStack {
+            AIscendBackdrop()
+
+            ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                    heroCard
-                    masterControls
-                    reminderControls
-                    preferenceControls
-                    permissionCard
+                    SettingsSheetHeader(
+                        eyebrow: "Notifications",
+                        title: "Your reminders",
+                        subtitle: "Pick exactly which nudges you get and when. AIscend caps how many arrive each day.",
+                        onDone: { dismiss() }
+                    )
+
+                    if notificationManager.authorizationState != .enabled {
+                        permissionBanner
+                    }
+
+                    SettingsSection(title: "Master switch") {
+                        SettingsToggleRow(
+                            title: "Allow AIscend notifications",
+                            subtitle: "Turn this off to silence every reminder below.",
+                            symbol: "bell.fill",
+                            isOn: binding(
+                                get: { isMasterOn },
+                                set: { await notificationManager.setNotificationsEnabled($0) }
+                            )
+                        )
+                        .accessibilityIdentifier("notifications-master")
+                    }
+
+                    SettingsSection(
+                        title: "Reminders",
+                        footer: isMasterOn ? nil : "Turn on the master switch to choose reminders."
+                    ) {
+                        ForEach(AIScendNotificationCategory.allCases) { category in
+                            SettingsToggleRow(
+                                title: category.title,
+                                subtitle: subtitle(for: category),
+                                symbol: symbol(for: category),
+                                tint: tint(for: category),
+                                isOn: binding(
+                                    get: { notificationManager.preferences.isEnabled(category) },
+                                    set: { await notificationManager.setCategoryEnabled($0, for: category) }
+                                )
+                            )
+                            .disabled(!isMasterOn)
+                            .opacity(isMasterOn ? 1 : 0.45)
+                            .accessibilityIdentifier("notifications-\(category.rawValue)")
+                        }
+                    }
+
+                    SettingsSection(title: "Timing & style") {
+                        SettingsValueRow(
+                            title: "Reminder time",
+                            subtitle: "Routine nudges aim for this time.",
+                            symbol: "clock.fill",
+                            tint: RoutineAccent.dawn.tint
+                        ) {
+                            DatePicker(
+                                "Preferred reminder time",
+                                selection: Binding(
+                                    get: { preferredTime },
+                                    set: { newValue in
+                                        preferredTime = newValue
+                                        let components = Calendar.current.dateComponents([.hour, .minute], from: newValue)
+                                        Task {
+                                            await notificationManager.setPreferredReminderTime(
+                                                hour: components.hour ?? 20,
+                                                minute: components.minute ?? 30
+                                            )
+                                        }
+                                    }
+                                ),
+                                displayedComponents: .hourAndMinute
+                            )
+                            .labelsHidden()
+                            .tint(AIscendTheme.Colors.accentGlow)
+                        }
+
+                        VStack(alignment: .leading, spacing: 0) {
+                            SettingsValueRow(
+                                title: "Max per day",
+                                symbol: "gauge.with.dots.needle.33percent",
+                                tint: RoutineAccent.sky.tint
+                            ) { EmptyView() }
+                            SettingsChipRow(
+                                options: Array(1...4),
+                                label: { "\($0)" },
+                                isSelected: { notificationManager.preferences.maxNotificationsPerDay == $0 },
+                                onTap: { count in
+                                    Task { await notificationManager.setMaxNotificationsPerDay(count) }
+                                }
+                            )
+                            .padding(.top, -6)
+                        }
+
+                        VStack(alignment: .leading, spacing: 0) {
+                            SettingsValueRow(
+                                title: "Tone",
+                                symbol: "text.bubble.fill",
+                                tint: RoutineAccent.mint.tint
+                            ) { EmptyView() }
+                            SettingsChipRow(
+                                options: AIScendNotificationTone.allCases,
+                                label: \.title,
+                                isSelected: { notificationManager.preferences.notificationTone == $0 },
+                                onTap: { tone in
+                                    Task { await notificationManager.setNotificationTone(tone) }
+                                }
+                            )
+                            .padding(.top, -6)
+                        }
+                    }
+                    .disabled(!isMasterOn)
+                    .opacity(isMasterOn ? 1 : 0.45)
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                .padding(.top, AIscendTheme.Spacing.medium)
-                .padding(.bottom, AIscendTheme.Layout.floatingTabBarClearance)
+                .padding(.top, AIscendTheme.Spacing.large)
+                .padding(.bottom, AIscendTheme.Spacing.xxLarge)
             }
-            .background(AIscendTheme.Colors.appBackground.ignoresSafeArea())
-            .navigationTitle("Notifications")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                    .font(.system(size: 15, weight: .semibold))
-                }
-            }
-            .task {
-                await notificationManager.refreshAuthorizationStatus()
-            }
+        }
+        .preferredColorScheme(.dark)
+        .task {
+            await notificationManager.refreshAuthorizationStatus()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            // Coming back from iOS Settings.
+            Task { await notificationManager.refreshAuthorizationStatus() }
         }
     }
 
-    private var heroCard: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+    /// Shown while iOS permission is missing; the toggles can't deliver anything until then.
+    private var permissionBanner: some View {
+        let isDenied = notificationManager.authorizationState == .denied
+        return VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                Image(systemName: "bell.badge.waveform.fill")
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    .frame(width: 44, height: 44)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(AIscendTheme.Colors.accentPrimary.opacity(0.18))
-                    )
+                SettingsIconTile(symbol: "bell.slash.fill", tint: AIscendTheme.Colors.warning)
 
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    Text("Smart routine coach")
-                        .aiscendTextStyle(.cardTitle)
-
-                    Text("Helpful nudges for routines, hydration, photos, streaks, and scan progress. AIscend caps volume by default.")
-                        .aiscendTextStyle(.secondaryBody)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isDenied ? "Notifications are off in iOS" : "Notifications aren't on yet")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    Text(isDenied
+                         ? "Turn them on in Settings so scan results and reminders can reach you."
+                         : "Allow them so scan results and reminders can reach you.")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                NotificationStatusPill(
-                    title: notificationManager.authorizationState.badgeTitle,
-                    symbol: notificationManager.authorizationState == .enabled ? "checkmark.circle.fill" : "exclamationmark.circle.fill"
-                )
-
-                NotificationStatusPill(
-                    title: "\(notificationManager.preferences.maxNotificationsPerDay)/day max",
-                    symbol: "timer"
-                )
-            }
-        }
-        .padding(AIscendTheme.Spacing.large)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(AIscendTheme.Colors.elevatedSurface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-
-    private var masterControls: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            NotificationSettingsToggleRow(
-                title: "Enable notifications",
-                subtitle: "AIscend asks after a meaningful action, not at launch.",
-                symbol: "bell.fill",
-                isOn: binding(
-                    get: { notificationManager.preferences.notificationsEnabled },
-                    set: { enabled in
-                        await notificationManager.setNotificationsEnabled(enabled)
+            if notificationManager.authorizationState != .unavailable {
+                Button {
+                    if isDenied {
+                        openNotificationSettings()
+                    } else {
+                        Task { _ = await notificationManager.requestPermission() }
                     }
-                )
-            )
-
-            ForEach(AIScendNotificationCategory.allCases) { category in
-                NotificationSettingsToggleRow(
-                    title: category.title,
-                    subtitle: subtitle(for: category),
-                    symbol: symbol(for: category),
-                    isOn: binding(
-                        get: { notificationManager.preferences.isEnabled(category) },
-                        set: { enabled in
-                            await notificationManager.setCategoryEnabled(enabled, for: category)
-                        }
+                } label: {
+                    AIscendButtonLabel(
+                        title: isDenied ? "Open Settings" : "Turn on notifications",
+                        leadingSymbol: isDenied ? "arrow.up.right.square.fill" : "bell.badge.fill"
                     )
-                )
-                .disabled(!notificationManager.preferences.notificationsEnabled)
-                .opacity(notificationManager.preferences.notificationsEnabled ? 1 : 0.48)
-            }
-        }
-    }
-
-    private var reminderControls: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            Text("Timing")
-                .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
-
-            DatePicker(
-                "Preferred reminder time",
-                selection: Binding(
-                    get: { preferredTime },
-                    set: { newValue in
-                        preferredTime = newValue
-                        let components = Calendar.current.dateComponents([.hour, .minute], from: newValue)
-                        Task {
-                            await notificationManager.setPreferredReminderTime(
-                                hour: components.hour ?? 20,
-                                minute: components.minute ?? 30
-                            )
-                        }
-                    }
-                ),
-                displayedComponents: .hourAndMinute
-            )
-            .datePickerStyle(.compact)
-            .tint(AIscendTheme.Colors.accentGlow)
-            .padding(AIscendTheme.Spacing.medium)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(AIscendTheme.Colors.surfaceMuted)
-            )
-        }
-    }
-
-    private var preferenceControls: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            Text("Style")
-                .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                Text("Max notifications per day")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
-                Picker("Max notifications per day", selection: binding(
-                    get: { notificationManager.preferences.maxNotificationsPerDay },
-                    set: { count in
-                        await notificationManager.setMaxNotificationsPerDay(count)
-                    }
-                )) {
-                    ForEach(1...4, id: \.self) { count in
-                        Text("\(count)").tag(count)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                Text("Notification tone")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
-                Picker("Notification tone", selection: binding(
-                    get: { notificationManager.preferences.notificationTone },
-                    set: { tone in
-                        await notificationManager.setNotificationTone(tone)
-                    }
-                )) {
-                    ForEach(AIScendNotificationTone.allCases) { tone in
-                        Text(tone.title).tag(tone)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-        }
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceMuted)
-        )
-    }
-
-    private var permissionCard: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            Text("Permission")
-                .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
-
-            Text(notificationManager.authorizationState.detail)
-                .aiscendTextStyle(.secondaryBody)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if notificationManager.authorizationState == .denied {
-                Button {
-                    openAppSettings()
-                } label: {
-                    AIscendButtonLabel(title: "Open Settings", leadingSymbol: "arrow.up.right.square.fill")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .secondary))
-            } else if notificationManager.authorizationState == .unknown {
-                Button {
-                    Task {
-                        _ = await notificationManager.requestPermission()
-                    }
-                } label: {
-                    AIscendButtonLabel(title: "Enable Smart Reminders", leadingSymbol: "bell.badge.fill")
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .primary))
+                .accessibilityIdentifier("notifications-enable")
             }
         }
         .padding(AIscendTheme.Spacing.medium)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceMuted)
+            AIscendTheme.Colors.warning.opacity(0.08),
+            in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                .stroke(AIscendTheme.Colors.warning.opacity(0.3), lineWidth: 1)
         )
     }
 
@@ -268,11 +228,13 @@ struct NotificationSettingsView: View {
         case .dailyPhoto:
             "A clean prompt to keep your progress timeline complete."
         case .scanProgress:
-            "Suggests a comparison scan after 14 days."
+            "Results-ready alerts, plus a comparison scan after 14 days."
         case .comebackReminder:
             "Encouraging restart copy after a short inactive stretch."
         case .protocolTracking:
             "A protocol checklist nudge when stack or dose actions are open."
+        case .sleepAccountability:
+            "Roasts you an hour before bed if you're planning under 8h 30m of sleep."
         }
     }
 
@@ -292,11 +254,26 @@ struct NotificationSettingsView: View {
             "arrow.counterclockwise.circle.fill"
         case .protocolTracking:
             "atom"
+        case .sleepAccountability:
+            "moon.zzz.fill"
         }
     }
 
-    private func openAppSettings() {
-        guard let url = URL(string: UIApplication.openSettingsURLString) else {
+    private func tint(for category: AIScendNotificationCategory) -> Color {
+        switch category {
+        case .routineReminder, .scanProgress:
+            AIscendTheme.Colors.accentGlow
+        case .streakRisk, .comebackReminder:
+            RoutineAccent.dawn.tint
+        case .hydrationNudge, .sleepAccountability:
+            RoutineAccent.sky.tint
+        case .dailyPhoto, .protocolTracking:
+            RoutineAccent.mint.tint
+        }
+    }
+
+    private func openNotificationSettings() {
+        guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else {
             return
         }
 
@@ -310,70 +287,5 @@ struct NotificationSettingsView: View {
             second: 0,
             of: .now
         ) ?? .now
-    }
-}
-
-private struct NotificationSettingsToggleRow: View {
-    let title: String
-    let subtitle: String
-    let symbol: String
-    @Binding var isOn: Bool
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.medium) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .bold))
-                .foregroundStyle(isOn ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted)
-                .frame(width: 36, height: 36)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(isOn ? AIscendTheme.Colors.accentPrimary.opacity(0.18) : AIscendTheme.Colors.surfaceHighlight)
-                )
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                Text(title)
-                    .aiscendTextStyle(.buttonLabel)
-
-                Text(subtitle)
-                    .aiscendTextStyle(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: AIscendTheme.Spacing.small)
-
-            Toggle(title, isOn: $isOn)
-                .labelsHidden()
-                .tint(AIscendTheme.Colors.accentGlow)
-        }
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceMuted)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-}
-
-private struct NotificationStatusPill: View {
-    let title: String
-    let symbol: String
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.xSmall) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .bold))
-
-            Text(title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-        }
-        .padding(.horizontal, AIscendTheme.Spacing.small)
-        .padding(.vertical, AIscendTheme.Spacing.xSmall)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight)
-        )
     }
 }

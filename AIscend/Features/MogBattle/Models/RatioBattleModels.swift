@@ -85,6 +85,7 @@ enum RatioCategory: String, Codable, CaseIterable, Identifiable, Equatable, Send
     case lipsAndMouth = "Lips & Mouth"
     case facialProportions = "Facial Proportions"
     case sideProfile = "Side Profile"
+    case symmetry = "Symmetry"
     case unsupported = "Unsupported"
 
     var id: String { rawValue }
@@ -338,12 +339,23 @@ struct RatioBattleAttributeScores: Codable, Equatable, Sendable {
     let dimorphism: Double?
     let symmetry: Double?
     let angularity: Double?
+    let harmony: Double?
 
     init(scores: BattleScoresDTO?) {
         overall = scores?.overall
         dimorphism = scores?.dimorphism
         symmetry = scores?.symmetry
         angularity = scores?.angularity
+        harmony = scores?.harmony
+    }
+
+    /// Both faces pinned to the same end of the 0–100 scale (0/0, 100/100)
+    /// means the category did not separate them. In practice that is the
+    /// backend failing to score it (e.g. dimorphism without a gender profile),
+    /// so it is shown as unavailable rather than as a real result.
+    static func isSaturatedPair(_ first: Double?, _ second: Double?) -> Bool {
+        guard let first, let second else { return false }
+        return (first <= 0 && second <= 0) || (first >= 100 && second >= 100)
     }
 }
 
@@ -396,6 +408,7 @@ struct RatioComparisonTolerances: Equatable, Sendable {
         case .degrees: degrees
         case .normalizedValue: normalizedValues
         case .ratio: ratios
+        case .unspecified: normalizedValues
         case .none: normalizedValues
         }
     }
@@ -444,6 +457,7 @@ enum RatioBattleResultNormalizer {
         personA: BattleParticipantDTO?,
         personB: BattleParticipantDTO?,
         confidence: Double?,
+        fallbackGenderProfiles: (String?, String?) = (nil, nil),
         tolerances: RatioComparisonTolerances = .default
     ) -> RatioBattleResult? {
         let sourceA = canonicalMeasurements(from: personA)
@@ -451,12 +465,19 @@ enum RatioBattleResultNormalizer {
         guard !sourceA.metrics.isEmpty || !sourceB.metrics.isEmpty else { return nil }
 
         let keys: Set<String> = Set(sourceA.metrics.keys).union(sourceB.metrics.keys)
+        let genderProfileA = normalizedGenderProfile(personA?.genderProfile)
+            ?? normalizedGenderProfile(fallbackGenderProfiles.0)
+        let genderProfileB = normalizedGenderProfile(personB?.genderProfile)
+            ?? normalizedGenderProfile(fallbackGenderProfiles.1)
+        // One reference band per comparison: mixed or unknown pairs use the averaged band.
+        let genderProfile = genderProfileA == genderProfileB ? genderProfileA : nil
         let unsortedComparisons: [RatioComparison] = keys.map { id -> RatioComparison in
             makeComparison(
                 id: id,
                 personA: sourceA.metrics[id],
                 personB: sourceB.metrics[id],
                 rootConfidence: confidence,
+                genderProfile: genderProfile,
                 tolerances: tolerances
             )
         }
@@ -470,13 +491,13 @@ enum RatioBattleResultNormalizer {
         let competitorA = makeCompetitor(
             slot: .personA,
             displayName: "Person A",
-            genderProfile: personA?.genderProfile,
+            genderProfile: genderProfileA,
             source: sourceA
         )
         let competitorB = makeCompetitor(
             slot: .personB,
             displayName: "Person B",
-            genderProfile: personB?.genderProfile,
+            genderProfile: genderProfileB,
             source: sourceB
         )
 
@@ -634,34 +655,57 @@ private extension RatioBattleResultNormalizer {
         }
     }
 
+    /// Geometry responses repeat shared measurements across groups (e.g. `fwhr`
+    /// in both `dimorphism` and `harmony`, `jaw_frontal_angle` with a different
+    /// definition in each). Harmony values are the ones the ideal reference
+    /// bands describe, so that group wins any overlap.
+    static let legacyGroupPriority = ["harmony", "eyes", "angularity", "dimorphism"]
+
     static func normalizeLegacyGroups(
         _ groups: [String: [String: BattleMetricDTO]]
     ) -> [String: BackendRatioMetric] {
-        groups.keys.sorted().reduce(into: [:]) { result, groupKey in
+        let orderedGroupKeys = groups.keys.sorted { first, second in
+            let firstRank = legacyGroupPriority.firstIndex(of: RatioMetricRegistry.stableID(for: first)) ?? legacyGroupPriority.count
+            let secondRank = legacyGroupPriority.firstIndex(of: RatioMetricRegistry.stableID(for: second)) ?? legacyGroupPriority.count
+            return firstRank == secondRank ? first < second : firstRank < secondRank
+        }
+        return orderedGroupKeys.reduce(into: [:]) { result, groupKey in
             guard let metrics = groups[groupKey] else { return }
+            // Symmetry entries are left/right deviation indices, not the
+            // same-named proportions in other groups, so they get their own IDs.
+            let isSymmetryGroup = RatioMetricRegistry.stableID(for: groupKey) == "symmetry"
             for key in metrics.keys.sorted() {
                 guard let value = metrics[key] else { continue }
-                let id = RatioMetricRegistry.stableID(for: key)
+                let backendKey = isSymmetryGroup ? "symmetry.\(key)" : key
+                let id = RatioMetricRegistry.stableID(for: backendKey)
+                // Expected cross-group overlap; keep the higher-priority group's value.
+                guard result[id] == nil else { continue }
                 let supported = value.supported ?? (value.value != nil || value.points != nil)
+                // Optional per-metric scoring metadata uses the same keys as `ratio_rankings`.
+                let fields = RatioObjectFields(value.rawFields)
                 insert(
                     BackendRatioMetric(
                         stableID: id,
-                        backendKey: key,
+                        backendKey: backendKey,
                         value: value.value,
                         unit: value.unit,
                         points: value.points,
                         // Legacy `tier` is deliberately not treated as canonical `rank`.
                         rank: nil,
                         supported: supported,
-                        unsupportedReason: nil,
+                        unsupportedReason: fields.string(["reason", "unsupported_reason", "unsupportedReason"]),
                         details: value.details?.objectValue ?? [:],
-                        idealReference: nil,
-                        declaredStrategy: nil,
-                        declaredDirection: nil,
+                        idealReference: idealReference(fields),
+                        declaredStrategy: RatioComparisonStrategy.backendValue(
+                            fields.string(["comparison_strategy", "comparisonStrategy", "strategy"])
+                        ),
+                        declaredDirection: RatioScoringDirection.backendValue(
+                            fields.string(["scoring_direction", "scoringDirection", "direction"])
+                        ),
                         declaredWinner: nil,
                         confidence: nil,
-                        explanation: nil,
-                        countsTowardTotal: nil,
+                        explanation: fields.string(["explanation", "interpretation"]),
+                        countsTowardTotal: fields.bool(["counts_toward_total", "countsTowardTotal"]),
                         displayOrder: nil,
                         source: .legacyMetricGroups
                     ),
@@ -810,20 +854,30 @@ private extension RatioBattleResultNormalizer {
         personA: BackendRatioMetric?,
         personB: BackendRatioMetric?,
         rootConfidence: Double?,
+        genderProfile: String?,
         tolerances: RatioComparisonTolerances
     ) -> RatioComparison {
         let measurementA = personA?.measurement ?? .missing()
         let measurementB = personB?.measurement ?? .missing()
         let backendKey = personA?.backendKey ?? personB?.backendKey ?? id
         let confidence = conservativeConfidence(personA?.confidence, personB?.confidence) ?? rootConfidence
-        let ideal = compatibleIdeal(personA?.idealReference, personB?.idealReference)
-        let declaredStrategy = compatibleValue(personA?.declaredStrategy, personB?.declaredStrategy)
+        let backendIdeal = compatibleIdeal(personA?.idealReference, personB?.idealReference)
         let declaredDirection = compatibleValue(personA?.declaredDirection, personB?.declaredDirection)
+        // A bare `scoring_direction` is enough to make a metric scorable.
+        let declaredStrategy = compatibleValue(personA?.declaredStrategy, personB?.declaredStrategy)
+            ?? declaredDirection.flatMap(strategy(forDirection:))
+        // Backend-declared rules always win; the built-in rule only fills the
+        // gap for geometry responses that return bare values.
+        let builtInRule = declaredStrategy == nil && backendIdeal == nil
+            ? RatioMetricScoringRules.rule(for: id, genderProfile: genderProfile)
+            : nil
+        let ideal = backendIdeal ?? builtInRule?.idealReference
         let declaredWinner = compatibleValue(personA?.declaredWinner, personB?.declaredWinner)
         let declaredCounts = compatibleValue(personA?.countsTowardTotal, personB?.countsTowardTotal)
         let unit = preferredUnit(measurementA.unit, measurementB.unit)
 
         let effectiveStrategy = declaredStrategy
+            ?? builtInRule?.strategy
             ?? (ideal == nil ? RatioComparisonStrategy.notComparable : .lowerDistanceFromIdealWins)
         let configuration = RatioMetricConfiguration(
             metricID: id,
@@ -870,6 +924,19 @@ private extension RatioBattleResultNormalizer {
                 ?? personB?.displayOrder
                 ?? RatioMetricRegistry.displayOrder(for: id)
         )
+    }
+
+    static func strategy(forDirection direction: RatioScoringDirection) -> RatioComparisonStrategy? {
+        switch direction {
+        case .higherIsBetter: .higherValueWins
+        case .lowerIsBetter: .lowerValueWins
+        case .backendPoints, .closestToIdeal, .backendDeclared, .unknown: nil
+        }
+    }
+
+    static func normalizedGenderProfile(_ value: String?) -> String? {
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return trimmed?.isEmpty == false ? trimmed : nil
     }
 
     static func compatibleIdeal(
@@ -925,8 +992,28 @@ private extension RatioBattleResultNormalizer {
 
 enum RatioMetricRegistry {
     private static let displayNames: [String: String] = [
+        "bigonial_width": "Bigonial Width",
         "bigonial_width_percent": "Bigonial Width Percentage",
         "bitemporal_width": "Bitemporal Width",
+        "brow_height_eye_distance": "Brow-to-Eye Distance",
+        "cheekbone_projection": "Cheekbone Projection",
+        "chin_angle": "Chin Angle",
+        "chin_height": "Chin Height",
+        "chin_width": "Chin Width",
+        "eye_height_width": "Eye Height-to-Width",
+        "eyebrow_thickness_tilt": "Eyebrow Thickness Tilt",
+        "facial_thirds_lower": "Lower Facial Third",
+        "facial_thirds_middle": "Middle Facial Third",
+        "facial_thirds_upper": "Upper Facial Third",
+        "frontal_gonial_angle": "Frontal Gonial Angle",
+        "ipd": "Interpupillary Distance",
+        "jaw_taper": "Jaw Taper",
+        "mandibular_straightness": "Mandibular Straightness",
+        "nose_length": "Nose Length",
+        "nose_width": "Nose Width",
+        "nose_width_ratio": "Nose Width Ratio",
+        "palpebral_fissure_ratio": "Palpebral Fissure Ratio",
+        "zygomatic_angle": "Zygomatic Angle",
         "canthal_tilt": "Canthal Tilt",
         "cheekbone_setness": "Cheekbone Setness",
         "chin_to_philtrum_ratio": "Chin-to-Philtrum Ratio",
@@ -998,7 +1085,24 @@ enum RatioMetricRegistry {
         "facialconvexityangle": "facial_convexity_angle",
         "facial_convexityangle": "facial_convexity_angle",
         "ramus_faceheight_ratio": "ramus_to_face_height_ratio",
-        "eyebrow_low_setness": "eyebrow_low_setedness"
+        "eyebrow_low_setness": "eyebrow_low_setedness",
+        // Mog Battle geometry (`metric_groups`) naming.
+        "chin_to_philtrum": "chin_to_philtrum_ratio",
+        "lower_upper_lip_ratio": "lower_lip_to_upper_lip_ratio",
+        "width_height": "face_length",
+        "mandibular_slope": "jaw_slope"
+    ]
+
+    private static let symmetryDisplayNames: [String: String] = [
+        "global": "Overall Symmetry",
+        "eyes": "Eye Symmetry",
+        "eyebrows": "Eyebrow Symmetry",
+        "nose": "Nose Symmetry",
+        "mouth": "Mouth Symmetry",
+        "jaw": "Jaw Symmetry",
+        "chin": "Chin Symmetry",
+        "gonion": "Jaw-Angle Symmetry",
+        "temple": "Temple Symmetry"
     ]
 
     static func stableID(for backendKey: String) -> String {
@@ -1016,6 +1120,9 @@ enum RatioMetricRegistry {
     static func displayName(for id: String) -> String {
         let stable = stableID(for: id)
         if let value = displayNames[stable] { return value }
+        if let region = symmetryRegion(of: stable) {
+            return symmetryDisplayNames[region] ?? "\(displayName(for: region)) Symmetry"
+        }
         return stable.split(separator: "_").map { token in
             let value = String(token)
             if ["iaa", "jfa", "fwhr"].contains(value) { return value.uppercased() }
@@ -1024,24 +1131,43 @@ enum RatioMetricRegistry {
     }
 
     static func explanation(for id: String) -> String {
-        explanations[stableID(for: id)] ?? "A backend-provided facial measurement used in the ratio comparison."
+        let stable = stableID(for: id)
+        if let value = explanations[stable] { return value }
+        if symmetryRegion(of: stable) != nil {
+            return "Left-to-right deviation for this region. A lower value is more symmetrical."
+        }
+        return "A backend-provided facial measurement used in the ratio comparison."
+    }
+
+    /// `symmetry_eyes` → `eyes`; nil for non-symmetry metrics.
+    static func symmetryRegion(of stableID: String) -> String? {
+        let prefix = "symmetry_"
+        guard stableID.hasPrefix(prefix), stableID.count > prefix.count else { return nil }
+        return String(stableID.dropFirst(prefix.count))
     }
 
     static func category(for id: String) -> RatioCategory {
-        switch stableID(for: id) {
+        let stable = stableID(for: id)
+        if symmetryRegion(of: stable) != nil { return .symmetry }
+        return switch stable {
         case "canthal_tilt", "eye_aspect_ratio", "eye_separation_ratio", "eyebrow_low_setedness",
-             "eyebrow_setness", "eyebrow_tilt", "intercanthal_nasal_width_ratio":
+             "eyebrow_setness", "eyebrow_tilt", "intercanthal_nasal_width_ratio",
+             "palpebral_fissure_ratio", "eye_height_width", "brow_height_eye_distance",
+             "eyebrow_thickness_tilt", "ipd":
             .eyesAndBrows
-        case "bigonial_width_percent", "jaw_frontal_angle", "jaw_slope":
+        case "bigonial_width", "bigonial_width_percent", "jaw_frontal_angle", "jaw_slope",
+             "chin_angle", "chin_height", "chin_width", "frontal_gonial_angle", "jaw_taper",
+             "mandibular_straightness":
             .jawAndLowerFace
-        case "bitemporal_width", "cheekbone_setness", "fwhr":
+        case "bitemporal_width", "cheekbone_setness", "fwhr", "cheekbone_projection", "zygomatic_angle":
             .facialStructure
-        case "midface_ratio":
+        case "midface_ratio", "nose_length", "nose_width", "nose_width_ratio":
             .midfaceAndNose
         case "chin_to_philtrum_ratio", "cupids_bow_depth", "lower_lip_to_upper_lip_ratio",
              "mouth_corner_position", "mouth_to_nose_width":
             .lipsAndMouth
-        case "deviation_iaa_to_jfa", "face_length", "facial_thirds", "lower_third_proportion":
+        case "deviation_iaa_to_jfa", "face_length", "facial_thirds", "lower_third_proportion",
+             "facial_thirds_upper", "facial_thirds_middle", "facial_thirds_lower":
             .facialProportions
         case "nose_tip_position":
             .sideProfile
@@ -1054,6 +1180,48 @@ enum RatioMetricRegistry {
 
     static func displayOrder(for id: String) -> Int {
         orderedIDs.firstIndex(of: stableID(for: id)) ?? 10_000
+    }
+}
+
+/// Built-in comparison rules for metrics the backend returns as bare values
+/// (the Mog Battle geometry response carries no points, ideals or directions).
+/// Backend-declared strategies and ideals always take precedence.
+enum RatioMetricScoringRules {
+    struct Rule {
+        let strategy: RatioComparisonStrategy
+        let idealReference: RatioIdealReference?
+    }
+
+    /// Metrics whose geometry value is on the same scale as the harmony
+    /// reference band. `midface_ratio` is deliberately absent: the geometry
+    /// value (~0.52) uses a different definition from the 0.93–1.05 band.
+    private static let idealReferenceMetricIDs: Set<String> = [
+        "bigonial_width", "bitemporal_width", "canthal_tilt", "chin_to_philtrum_ratio",
+        "cupids_bow_depth", "deviation_iaa_to_jfa", "eye_aspect_ratio", "eye_separation_ratio",
+        "eyebrow_low_setedness", "eyebrow_tilt", "face_length", "facial_thirds_lower",
+        "facial_thirds_middle", "facial_thirds_upper", "fwhr", "intercanthal_nasal_width_ratio",
+        "jaw_frontal_angle", "jaw_slope", "lower_lip_to_upper_lip_ratio", "lower_third_proportion",
+        "mouth_corner_position", "mouth_to_nose_width", "nose_tip_position"
+    ]
+
+    static func rule(for id: String, genderProfile: String?) -> Rule? {
+        let stable = RatioMetricRegistry.stableID(for: id)
+
+        if RatioMetricRegistry.symmetryRegion(of: stable) != nil {
+            return Rule(strategy: .lowerValueWins, idealReference: nil)
+        }
+
+        guard idealReferenceMetricIDs.contains(stable),
+              let band = MogBattleHarmonyReferenceCatalog.idealReference(
+                forMetricID: stable,
+                genderProfile: genderProfile
+              ),
+              let reference = RatioIdealReference(
+                lowerBound: band.lowerBound,
+                upperBound: band.upperBound,
+                sourceDescription: "AIscend harmony reference"
+              ) else { return nil }
+        return Rule(strategy: .lowerDistanceFromIdealWins, idealReference: reference)
     }
 }
 

@@ -23,12 +23,7 @@ struct ScanAccessController: Hashable, Sendable {
             return true
         }
 
-        switch section {
-        case .overview, .facialScoring, .harmony, .eyes, .premiumPush, .done:
-            return true
-        case .placement, .lips, .jaw, .sideProfile, .colourAnalysis:
-            return false
-        }
+        return AIScendPremiumAccessPolicy.freeHarmonySections.contains(section)
     }
 
     func shouldBlurSection(_ section: ScanResultsPageID) -> Bool {
@@ -41,9 +36,10 @@ struct ScanAccessController: Hashable, Sendable {
         }
 
         switch section {
-        case .overview, .facialScoring:
+        // Free accounts keep overall, potential and eyes; every other score is locked.
+        case .overview, .facialScoring, .harmony, .eyes:
             return false
-        case .harmony, .eyes, .placement, .lips, .jaw, .sideProfile, .colourAnalysis, .premiumPush, .done:
+        case .jaw, .placement, .lips, .sideProfile, .colourAnalysis, .premiumPush, .done:
             return true
         }
     }

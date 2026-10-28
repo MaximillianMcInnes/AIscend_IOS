@@ -87,6 +87,12 @@ struct DailyCheckInRecord: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
+extension Notification.Name {
+    /// Posted whenever the user completes a real action (routine step, task, growth action).
+    /// Completing any action locks today's streak day — no manual check-in required.
+    static let aiscendActionCompleted = Notification.Name("aiscend.actionCompleted")
+}
+
 struct DailyCheckInOutcome: Sendable {
     let record: DailyCheckInRecord
     let snapshot: StreakSnapshot
@@ -110,6 +116,7 @@ final class DailyCheckInStore: ObservableObject {
     private let streakManager: StreakManager
     private var usedFreezeRecently = false
     private var authenticatedUserID: String?
+    private var actionObserver: NSObjectProtocol?
 #if canImport(FirebaseFirestore)
     private let firestore = Firestore.firestore()
 #endif
@@ -157,6 +164,22 @@ final class DailyCheckInStore: ObservableObject {
         )
 
         persist()
+
+        actionObserver = NotificationCenter.default.addObserver(
+            forName: .aiscendActionCompleted,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                _ = self?.recordCompletedAction()
+            }
+        }
+    }
+
+    deinit {
+        if let actionObserver {
+            NotificationCenter.default.removeObserver(actionObserver)
+        }
     }
 
     var hasCheckedInToday: Bool {
@@ -208,6 +231,8 @@ final class DailyCheckInStore: ObservableObject {
         )
         snapshot = updatedSnapshot
         persist()
+        WidgetBridge.shared.updateCheckIn(streakDays: updatedSnapshot.currentStreak, checkedInToday: true)
+        publishWidgetWeek()
 
         return DailyCheckInOutcome(
             record: record,
@@ -216,8 +241,51 @@ final class DailyCheckInStore: ObservableObject {
         )
     }
 
+    /// Locks today's streak day because the user completed an action. Idempotent per day,
+    /// and never overwrites a richer record (mood / note) that already exists for today.
+    @discardableResult
+    func recordCompletedAction(now: Date = .now) -> Bool {
+        refreshForCurrentDate(now: now)
+
+        let key = Self.ymd(for: now)
+        if let existing = recordsByDay[key] {
+            guard !existing.routineCompleted else { return false }
+            recordsByDay[key] = DailyCheckInRecord(
+                ymd: existing.ymd,
+                mood: existing.mood,
+                note: existing.note,
+                routineCompleted: true,
+                selfCareCompleted: existing.selfCareCompleted,
+                createdAt: existing.createdAt
+            )
+        } else {
+            recordsByDay[key] = DailyCheckInRecord(
+                ymd: key,
+                mood: .lockedIn,
+                note: "",
+                routineCompleted: true,
+                selfCareCompleted: false,
+                createdAt: now
+            )
+        }
+
+        streakState = streakManager.recordCheckIn(state: streakState, now: now)
+        usedFreezeRecently = false
+        snapshot = streakManager.makeSnapshot(
+            from: recordsByDay,
+            state: streakState,
+            usedFreezeRecently: usedFreezeRecently,
+            now: now
+        )
+        persist()
+        WidgetBridge.shared.updateCheckIn(streakDays: snapshot.currentStreak, checkedInToday: true)
+        publishWidgetWeek(now: now)
+        return true
+    }
+
     func claimWeeklyReward(
         _ tier: WeeklyStreakRewardTier,
+        isPremium: Bool,
         now: Date = .now
     ) -> WeeklyRewardClaimOutcome? {
         refreshForCurrentDate(now: now)
@@ -226,11 +294,14 @@ final class DailyCheckInStore: ObservableObject {
             state: streakState,
             records: recordsByDay,
             tier: tier,
+            isPremium: isPremium,
             now: now
         ) else {
             return nil
         }
 
+        let bonusScans = tier.bonusScanGrant(isPremium: isPremium)
+        PremiumAccessManager.shared.grantBonusScans(bonusScans)
         streakState = result.state
         usedFreezeRecently = false
         let updatedSnapshot = streakManager.makeSnapshot(
@@ -245,6 +316,7 @@ final class DailyCheckInStore: ObservableObject {
         return WeeklyRewardClaimOutcome(
             claim: result.claim,
             grantedFreezes: result.grantedFreezes,
+            grantedBonusScans: bonusScans,
             snapshot: updatedSnapshot
         )
     }
@@ -299,6 +371,26 @@ final class DailyCheckInStore: ObservableObject {
             now: now
         )
         persist()
+        WidgetBridge.shared.updateCheckIn(streakDays: snapshot.currentStreak, checkedInToday: snapshot.checkedInToday)
+        publishWidgetWeek()
+    }
+
+    /// Mirrors this week's Mon–Sun statuses and the last 140 days of check-ins into the
+    /// widget snapshot (week dots + consistency grid).
+    private func publishWidgetWeek(now: Date = .now) {
+        let days = snapshot.weeklyProgress.days
+        guard days.count == 7, let monday = days.first?.date else { return }
+        let calendar = Calendar.current
+        let week = WidgetWeekSnapshot(
+            weekStart: calendar.startOfDay(for: monday),
+            days: days.map { WidgetDayStatus(rawValue: $0.status.rawValue) ?? .future }
+        )
+        let today = calendar.startOfDay(for: now)
+        let consistency: [Bool] = (0..<140).reversed().map { offset in
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { return false }
+            return recordsByDay[Self.ymd(for: day)] != nil
+        }
+        WidgetBridge.shared.updateWeek(week, consistency: consistency)
     }
 
     private func persist() {
@@ -383,21 +475,13 @@ final class DailyCheckInStore: ObservableObject {
     }
 #endif
 
+    /// Day key in the user's calendar. Called from 60+ places, many inside day loops,
+    /// so it avoids building a DateFormatter per call.
     nonisolated static func ymd(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar.current
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .current
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
+        AIscendDayKey.string(for: date)
     }
 
     nonisolated static func date(from ymd: String) -> Date? {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar.current
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .current
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.date(from: ymd)
+        AIscendDayKey.date(from: ymd)
     }
 }

@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		105095639403AC849B2B5620 /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 88A801AF2E00730479A3D29A /* AppIntents.framework */; };
+		7C2BAFA8B9CA18BC00CEDFFA /* PostHog in Frameworks */ = {isa = PBXBuildFile; productRef = B07FE9F89C63DD0997141648 /* PostHog */; };
 		82B6F7642F85300000B0974B /* FirebaseCore in Frameworks */ = {isa = PBXBuildFile; productRef = 82B6F7672F85300000B0974B /* FirebaseCore */; };
 		82B6F7682F85410000B0974B /* FirebaseAuth in Frameworks */ = {isa = PBXBuildFile; productRef = 82B6F76C2F85410000B0974B /* FirebaseAuth */; };
 		82B6F7692F85410000B0974B /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 82B6F76D2F85410000B0974B /* GoogleSignIn */; };
@@ -14,9 +16,14 @@
 		82C0A1062F86012100B0974B /* FirebaseStorage in Frameworks */ = {isa = PBXBuildFile; productRef = 82C0A1072F86012100B0974B /* FirebaseStorage */; };
 		82C0A1082F86012200B0974B /* FirebaseAnalytics in Frameworks */ = {isa = PBXBuildFile; productRef = 82C0A1092F86012200B0974B /* FirebaseAnalytics */; };
 		82C0A10A2F86012300B0974B /* FirebaseAppCheck in Frameworks */ = {isa = PBXBuildFile; productRef = 82C0A10B2F86012300B0974B /* FirebaseAppCheck */; };
+		A202B3C869C0EB7102C1C7B7 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 221066BB882A8B4634AA39E4 /* SwiftUI.framework */; };
+		B287FA2B903664D21640359F /* AIscendWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A0677B97B71FA4827A8FCC1B /* AIscendWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		CD41861D2FC71DB900A74378 /* AIscend: AI Face & Glow Up.storekit in Resources */ = {isa = PBXBuildFile; fileRef = CD41861C2FC71DB900A74378 /* AIscend: AI Face & Glow Up.storekit */; };
+		CD4A6E4D44E2EC7EFD21E260 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A4FB00E188D8258170E10283 /* Foundation.framework */; };
 		CD69CD6F2FB75B0700B89683 /* StoreKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CD69CD6E2FB75B0700B89683 /* StoreKit.framework */; };
 		CD69D3012FC0200100B89683 /* FirebaseRemoteConfig in Frameworks */ = {isa = PBXBuildFile; productRef = CD69D3022FC0200100B89683 /* FirebaseRemoteConfig */; };
+		ECED9EAA90FC9E05AF31BE5D /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 290F99C801B9034CEDED1569 /* WidgetKit.framework */; };
+		RC00A0012FD0000100B0974B /* RevenueCat in Frameworks */ = {isa = PBXBuildFile; productRef = RC00A0032FD0000100B0974B /* RevenueCat */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -34,19 +41,52 @@
 			remoteGlobalIDString = 82B6F7362F85246100B0974B;
 			remoteInfo = AIscend;
 		};
+		8F24CF90F88014C3F1948D0B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 82B6F72F2F85246100B0974B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 7BB1F2955CAD48394131F6F1;
+			remoteInfo = AIscendWidgets;
+		};
 /* End PBXContainerItemProxy section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		9C3931E08FC04191B6ABA3E6 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				B287FA2B903664D21640359F /* AIscendWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		221066BB882A8B4634AA39E4 /* SwiftUI.framework */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		290F99C801B9034CEDED1569 /* WidgetKit.framework */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
 		82B6F7372F85246100B0974B /* AIscend.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = AIscend.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		82B6F7472F85246200B0974B /* AIscendTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AIscendTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		82B6F7512F85246200B0974B /* AIscendUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AIscendUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		82C0A1102FAB000100B0974B /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		82C0A1112FAB000100B0974B /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
+		88A801AF2E00730479A3D29A /* AppIntents.framework */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = wrapper.framework; name = AppIntents.framework; path = System/Library/Frameworks/AppIntents.framework; sourceTree = SDKROOT; };
+		A0677B97B71FA4827A8FCC1B /* AIscendWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AIscendWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A4FB00E188D8258170E10283 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		CD41861C2FC71DB900A74378 /* AIscend: AI Face & Glow Up.storekit */ = {isa = PBXFileReference; lastKnownFileType = text; path = "AIscend: AI Face & Glow Up.storekit"; sourceTree = "<group>"; };
 		CD69CD6E2FB75B0700B89683 /* StoreKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = StoreKit.framework; path = System/Library/Frameworks/StoreKit.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		0ABA71D110A6BDD94715E51F /* Exceptions for "AIscendWidgets" folder in "AIscendWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 7BB1F2955CAD48394131F6F1 /* AIscendWidgets */;
+		};
 		CD69C0FF2FABA0B400B89683 /* Exceptions for "AIscend" folder in "AIscend" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -57,6 +97,19 @@
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		1BE10D5AA004855B8E1B5984 /* AIscendWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				0ABA71D110A6BDD94715E51F /* Exceptions for "AIscendWidgets" folder in "AIscendWidgets" target */,
+			);
+			path = AIscendWidgets;
+			sourceTree = "<group>";
+		};
+		5A1D0E5C3B7F4A2E9C6D1B01 /* AIscendShared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = AIscendShared;
+			sourceTree = "<group>";
+		};
 		82B6F7392F85246100B0974B /* AIscend */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
@@ -78,6 +131,17 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		152CB767F3D784E78682D5AA /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CD4A6E4D44E2EC7EFD21E260 /* Foundation.framework in Frameworks */,
+				ECED9EAA90FC9E05AF31BE5D /* WidgetKit.framework in Frameworks */,
+				A202B3C869C0EB7102C1C7B7 /* SwiftUI.framework in Frameworks */,
+				105095639403AC849B2B5620 /* AppIntents.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		82B6F7342F85246100B0974B /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -91,6 +155,8 @@
 				82C0A1082F86012200B0974B /* FirebaseAnalytics in Frameworks */,
 				82C0A10A2F86012300B0974B /* FirebaseAppCheck in Frameworks */,
 				CD69D3012FC0200100B89683 /* FirebaseRemoteConfig in Frameworks */,
+				7C2BAFA8B9CA18BC00CEDFFA /* PostHog in Frameworks */,
+				RC00A0012FD0000100B0974B /* RevenueCat in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -111,12 +177,22 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		23698BDD4D63DFA16F1B4230 /* iOS */ = {
+			isa = PBXGroup;
+			children = (
+				A4FB00E188D8258170E10283 /* Foundation.framework */,
+			);
+			name = iOS;
+			sourceTree = "<group>";
+		};
 		82B6F72E2F85246100B0974B = {
 			isa = PBXGroup;
 			children = (
 				CD41861C2FC71DB900A74378 /* AIscend: AI Face & Glow Up.storekit */,
 				82C0A1122FAB000100B0974B /* Config */,
 				82B6F7392F85246100B0974B /* AIscend */,
+				1BE10D5AA004855B8E1B5984 /* AIscendWidgets */,
+				5A1D0E5C3B7F4A2E9C6D1B01 /* AIscendShared */,
 				82B6F74A2F85246200B0974B /* AIscendTests */,
 				82B6F7542F85246200B0974B /* AIscendUITests */,
 				CD69CD6D2FB75B0600B89683 /* Frameworks */,
@@ -130,6 +206,7 @@
 				82B6F7372F85246100B0974B /* AIscend.app */,
 				82B6F7472F85246200B0974B /* AIscendTests.xctest */,
 				82B6F7512F85246200B0974B /* AIscendUITests.xctest */,
+				A0677B97B71FA4827A8FCC1B /* AIscendWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -147,6 +224,10 @@
 			isa = PBXGroup;
 			children = (
 				CD69CD6E2FB75B0700B89683 /* StoreKit.framework */,
+				23698BDD4D63DFA16F1B4230 /* iOS */,
+				290F99C801B9034CEDED1569 /* WidgetKit.framework */,
+				221066BB882A8B4634AA39E4 /* SwiftUI.framework */,
+				88A801AF2E00730479A3D29A /* AppIntents.framework */,
 			);
 			name = Frameworks;
 			sourceTree = "<group>";
@@ -154,6 +235,27 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		7BB1F2955CAD48394131F6F1 /* AIscendWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1A2122E7A9DD22EFFF5A858 /* Build configuration list for PBXNativeTarget "AIscendWidgets" */;
+			buildPhases = (
+				8A6B01DA4D6932ED05D2A980 /* Sources */,
+				152CB767F3D784E78682D5AA /* Frameworks */,
+				4D067120E4249D780D3183D1 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				1BE10D5AA004855B8E1B5984 /* AIscendWidgets */,
+				5A1D0E5C3B7F4A2E9C6D1B01 /* AIscendShared */,
+			);
+			name = AIscendWidgets;
+			productName = AIscendWidgets;
+			productReference = A0677B97B71FA4827A8FCC1B /* AIscendWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		82B6F7362F85246100B0974B /* AIscend */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 82B6F75B2F85246200B0974B /* Build configuration list for PBXNativeTarget "AIscend" */;
@@ -163,12 +265,15 @@
 				82B6F7352F85246100B0974B /* Resources */,
 				CD69D1002FC0123400B89683 /* Generate Firebase Binary dSYMs */,
 				82B6F76A2F85410000B0974B /* Inject Google URL Scheme */,
+				9C3931E08FC04191B6ABA3E6 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E31C72B2D69EE687AA9C3927 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
+				5A1D0E5C3B7F4A2E9C6D1B01 /* AIscendShared */,
 				82B6F7392F85246100B0974B /* AIscend */,
 			);
 			name = AIscend;
@@ -181,6 +286,8 @@
 				82C0A1092F86012200B0974B /* FirebaseAnalytics */,
 				82C0A10B2F86012300B0974B /* FirebaseAppCheck */,
 				CD69D3022FC0200100B89683 /* FirebaseRemoteConfig */,
+				B07FE9F89C63DD0997141648 /* PostHog */,
+				RC00A0032FD0000100B0974B /* RevenueCat */,
 			);
 			productName = AIscend;
 			productReference = 82B6F7372F85246100B0974B /* AIscend.app */;
@@ -203,8 +310,6 @@
 				82B6F74A2F85246200B0974B /* AIscendTests */,
 			);
 			name = AIscendTests;
-			packageProductDependencies = (
-			);
 			productName = AIscendTests;
 			productReference = 82B6F7472F85246200B0974B /* AIscendTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
@@ -226,8 +331,6 @@
 				82B6F7542F85246200B0974B /* AIscendUITests */,
 			);
 			name = AIscendUITests;
-			packageProductDependencies = (
-			);
 			productName = AIscendUITests;
 			productReference = 82B6F7512F85246200B0974B /* AIscendUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
@@ -242,6 +345,9 @@
 				LastSwiftUpdateCheck = 1620;
 				LastUpgradeCheck = 2620;
 				TargetAttributes = {
+					7BB1F2955CAD48394131F6F1 = {
+						CreatedOnToolsVersion = 16.2;
+					};
 					82B6F7362F85246100B0974B = {
 						CreatedOnToolsVersion = 16.2;
 					};
@@ -267,6 +373,8 @@
 			packageReferences = (
 				82B6F7662F85300000B0974B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */,
 				82B6F76B2F85410000B0974B /* XCRemoteSwiftPackageReference "GoogleSignIn-iOS" */,
+				49CB91C63EB864B24AF5FFA2 /* XCRemoteSwiftPackageReference "posthog-ios" */,
+				RC00A0022FD0000100B0974B /* XCRemoteSwiftPackageReference "purchases-ios-spm" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 82B6F7382F85246100B0974B /* Products */;
@@ -276,11 +384,19 @@
 				82B6F7362F85246100B0974B /* AIscend */,
 				82B6F7462F85246200B0974B /* AIscendTests */,
 				82B6F7502F85246200B0974B /* AIscendUITests */,
+				7BB1F2955CAD48394131F6F1 /* AIscendWidgets */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		4D067120E4249D780D3183D1 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		82B6F7352F85246100B0974B /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -318,7 +434,6 @@
 				"$(PROJECT_DIR)/.env",
 				"$(PROJECT_DIR)/AIscend/App/GoogleService-Info.plist",
 				"$(PROJECT_DIR)/scripts/inject-ios-env.sh",
-				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
 			);
 			name = "Inject Google URL Scheme";
 			outputFileListPaths = (
@@ -373,6 +488,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		8A6B01DA4D6932ED05D2A980 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -386,9 +508,39 @@
 			target = 82B6F7362F85246100B0974B /* AIscend */;
 			targetProxy = 82B6F7522F85246200B0974B /* PBXContainerItemProxy */;
 		};
+		E31C72B2D69EE687AA9C3927 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = AIscendWidgets;
+			target = 7BB1F2955CAD48394131F6F1 /* AIscendWidgets */;
+			targetProxy = 8F24CF90F88014C3F1948D0B /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		3E092C1540A4EBAC4846B884 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = NO;
+				CODE_SIGN_ENTITLEMENTS = AIscendWidgets/AIscendWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				DEVELOPMENT_TEAM = XG4ZNJKHN3;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AIscendWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "AIscend Widgets";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.2;
+				MARKETING_VERSION = 1.2.2;
+				PRODUCT_BUNDLE_IDENTIFIER = uk.co.aiscend.AIscend.Widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 		82B6F7592F85246200B0974B /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -514,7 +666,7 @@
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_COMPILATION_MODE = singlefile;
 				VALIDATE_PRODUCT = YES;
 			};
 			name = Release;
@@ -528,33 +680,40 @@
 				CODE_SIGN_ENTITLEMENTS = AIscend/Resources/Configuration/AIscend.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1.1.1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_ASSET_PATHS = "\"AIscend/Resources/Preview Content\"";
 				DEVELOPMENT_TEAM = XG4ZNJKHN3;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AIscend/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Aiscend;
+				INFOPLIST_KEY_CFBundleDisplayName = AIscend;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
-				INFOPLIST_KEY_NSCameraUsageDescription = "AIscend uses the camera so you can capture daily photos and scan images inside the app.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "AIscend uses the microphone only when you choose to record a voice sample for on-device training analysis.";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "AIScend saves premium share cards to your photo library when you choose Save Image.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "AIscend uses the camera to take daily progress photos and the face or skin photos you choose to analyse.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "AIscend reads steps, sleep, workouts, weight, calories burned and the food you log in apps like MyFitnessPal to personalise your routine, calorie target, reminders and progress widgets.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "AIscend saves the water and electrolytes you log to Apple Health.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "AIscend uses the microphone only when you choose to record a voice sample. Analysis runs on your device; audio is uploaded only if you choose to save it to your account.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "AIscend saves premium share cards to your photo library when you choose Save Image.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "AIscend uses your photo library so you can choose daily photos and scan images, and save premium share cards.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = NO;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UIRequiresFullScreen = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.1;
+				MARKETING_VERSION = 1.2.2;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
+				);
+				"OTHER_LDFLAGS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"-Wl,-S",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = uk.co.aiscend.AIscend;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -579,30 +738,33 @@
 				CODE_SIGN_ENTITLEMENTS = AIscend/Resources/Configuration/AIscend.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1.1.1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEVELOPMENT_ASSET_PATHS = "\"AIscend/Resources/Preview Content\"";
 				DEVELOPMENT_TEAM = XG4ZNJKHN3;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AIscend/Info.plist;
-				INFOPLIST_KEY_CFBundleDisplayName = Aiscend;
+				INFOPLIST_KEY_CFBundleDisplayName = AIscend;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
-				INFOPLIST_KEY_NSCameraUsageDescription = "AIscend uses the camera so you can capture daily photos and scan images inside the app.";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "AIscend uses the microphone only when you choose to record a voice sample for on-device training analysis.";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "AIScend saves premium share cards to your photo library when you choose Save Image.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "AIscend uses the camera to take daily progress photos and the face or skin photos you choose to analyse.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "AIscend reads steps, sleep, workouts, weight, calories burned and the food you log in apps like MyFitnessPal to personalise your routine, calorie target, reminders and progress widgets.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "AIscend saves the water and electrolytes you log to Apple Health.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "AIscend uses the microphone only when you choose to record a voice sample. Analysis runs on your device; audio is uploaded only if you choose to save it to your account.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "AIscend saves premium share cards to your photo library when you choose Save Image.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "AIscend uses your photo library so you can choose daily photos and scan images, and save premium share cards.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = NO;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
-				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UIRequiresFullScreen = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.1.1;
+				MARKETING_VERSION = 1.2.2;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -701,6 +863,29 @@
 			};
 			name = Release;
 		};
+		A0B1A855EE458AFD5DE26FAF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = NO;
+				CODE_SIGN_ENTITLEMENTS = AIscendWidgets/AIscendWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				DEVELOPMENT_TEAM = XG4ZNJKHN3;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AIscendWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "AIscend Widgets";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.2;
+				MARKETING_VERSION = 1.2.2;
+				PRODUCT_BUNDLE_IDENTIFIER = uk.co.aiscend.AIscend.Widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -740,9 +925,26 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		A1A2122E7A9DD22EFFF5A858 /* Build configuration list for PBXNativeTarget "AIscendWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				3E092C1540A4EBAC4846B884 /* Release */,
+				A0B1A855EE458AFD5DE26FAF /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
+		49CB91C63EB864B24AF5FFA2 /* XCRemoteSwiftPackageReference "posthog-ios" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/PostHog/posthog-ios";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 3.84.1;
+			};
+		};
 		82B6F7662F85300000B0974B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/firebase/firebase-ios-sdk.git";
@@ -757,6 +959,14 @@
 			requirement = {
 				kind = upToNextMajorVersion;
 				minimumVersion = 8.0.0;
+			};
+		};
+		RC00A0022FD0000100B0974B /* XCRemoteSwiftPackageReference "purchases-ios-spm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/RevenueCat/purchases-ios-spm.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 5.92.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -797,10 +1007,20 @@
 			package = 82B6F7662F85300000B0974B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseAppCheck;
 		};
+		B07FE9F89C63DD0997141648 /* PostHog */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 49CB91C63EB864B24AF5FFA2 /* XCRemoteSwiftPackageReference "posthog-ios" */;
+			productName = PostHog;
+		};
 		CD69D3022FC0200100B89683 /* FirebaseRemoteConfig */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 82B6F7662F85300000B0974B /* XCRemoteSwiftPackageReference "firebase-ios-sdk" */;
 			productName = FirebaseRemoteConfig;
+		};
+		RC00A0032FD0000100B0974B /* RevenueCat */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = RC00A0022FD0000100B0974B /* XCRemoteSwiftPackageReference "purchases-ios-spm" */;
+			productName = RevenueCat;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

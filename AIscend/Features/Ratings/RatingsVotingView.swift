@@ -161,7 +161,7 @@ private struct RatingsReportSheet: View {
             Form {
                 Section("Reason") { Picker("Category", selection: $category) { ForEach(RatingReportCategory.allCases) { Text($0.title).tag($0) } }.pickerStyle(.inline) }
                 Section("Optional details") {
-                    TextEditor(text: $details).frame(minHeight: 100).onChange(of: details) { _, value in if value.count > 1000 { details = String(value.prefix(1000)) } }
+                    TextEditor(text: $details).aiscendReplayMask().frame(minHeight: 100).onChange(of: details) { _, value in if value.count > 1000 { details = String(value.prefix(1000)) } }
                     Text("\(details.count)/1000").font(.caption).foregroundStyle(.secondary)
                 }
                 Section { Button { isSubmitting = true; Task { if await submit(category, details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : details) { dismiss() }; isSubmitting = false } } label: { if isSubmitting { SwiftUI.ProgressView() } else { Text("Submit report") } }.disabled(isSubmitting) }

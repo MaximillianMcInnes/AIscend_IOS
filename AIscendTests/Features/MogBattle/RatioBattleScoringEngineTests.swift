@@ -228,6 +228,20 @@ struct RatioBattleScoringEngineTests {
         #expect(result.countsTowardTotal)
     }
 
+    @Test func omittedBackendUnitRemainsPresentableButNeedsAScoringRule() {
+        let result = score(
+            a: measurement(value: 1.82, unit: nil, points: nil),
+            b: measurement(value: 1.74, unit: nil, points: nil),
+            strategy: .notComparable
+        )
+
+        #expect(RatioScoringUnit.normalize(nil) == .unspecified)
+        #expect(result.winner == .inconclusive)
+        #expect(result.methodUsed == .excluded)
+        #expect(!result.countsTowardTotal)
+        #expect(!result.userFacingExplanation.contains("unit"))
+    }
+
     @Test func perUnitTieTolerancesAreCentralizedAndApplied() {
         let tolerances = RatioComparisonTolerances(
             points: 0.1,
@@ -416,6 +430,28 @@ struct RatioBattleScoringEngineTests {
         #expect(summary.overallWinner == .inconclusive)
         #expect(summary.overallMethod == .noComparableRatios)
         #expect(summary.totalExcluded == 1)
+    }
+
+    @Test func backendOverallScoresResolveAValueOnlyGeometryBattle() {
+        let summary = engine.overallScore(
+            comparisons: [
+                comparison(
+                    id: "value-only",
+                    category: .facialStructure,
+                    strategy: .notComparable,
+                    a: measurement(value: 1.82, unit: nil, points: nil),
+                    b: measurement(value: 1.74, unit: nil, points: nil)
+                )
+            ],
+            personALandmarkOverall: 30.73,
+            personBLandmarkOverall: 29.28
+        )
+
+        #expect(summary.countedComparisons == 0)
+        #expect(summary.inconclusive == 1)
+        #expect(summary.unsupported == 0)
+        #expect(summary.overallWinner == .personA)
+        #expect(summary.overallMethod == .landmarkOverallScore)
     }
 }
 

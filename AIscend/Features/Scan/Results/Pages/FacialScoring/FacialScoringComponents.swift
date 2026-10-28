@@ -134,7 +134,9 @@ struct LandmarkScoreCard: View {
                     VStack(alignment: .leading, spacing: 5) {
                         Text(metric.title)
                             .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .allowsTightening(true)
 
                         if metric.confidenceLabel != nil {
                             ConfidenceBadge(confidence: metric.confidence, compact: true)
@@ -177,9 +179,11 @@ struct LandmarkScoreCard: View {
                     .frame(maxWidth: .infinity, minHeight: 98, alignment: .center)
                 }
 
+                // Same reserved height on every card so the 2×2 grid lines up.
                 Text(metric.explanation)
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(4, reservesSpace: true)
+                    .minimumScaleFactor(0.85)
             }
             .frame(maxWidth: .infinity, minHeight: 250, alignment: .topLeading)
             .padding(AIscendTheme.Spacing.medium)

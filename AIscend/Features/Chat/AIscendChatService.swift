@@ -85,7 +85,7 @@ actor AIscendChatService: AIscendChatServiceProtocol {
         let remainingChats = Self.intValue(for: ["remainingChats", "remaining", "chatLimitRemaining", "monthlyRemainingChats"], in: claims)
         let monthlyLimit = Self.intValue(for: ["monthlyLimit", "monthlyChatLimit", "chatLimit"], in: claims)
         let usedChats = Self.intValue(for: ["usedChats", "monthlyChatsUsed", "chatUsage", "chatCount"], in: claims)
-        let trialEligible = Self.boolValue(for: ["trialEligible", "trialAvailable", "eligibleForTrial"], in: claims) ?? true
+        let trialEligible = Self.boolValue(for: ["trialEligible", "trialAvailable", "eligibleForTrial"], in: claims) ?? false
 
         let resolvedRemaining: Int?
         if let remainingChats {
@@ -172,11 +172,11 @@ private extension AIscendChatService {
 
         switch statusCode {
         case 401, 403:
-            return "Your session needs to be refreshed before AIScend can continue the conversation."
+            return "Your session needs to be refreshed before AIscend can continue the conversation."
         case 429:
             return "Your chat limit has been reached for now. Premium keeps the advisor open."
         default:
-            return "AIScend could not complete that request right now."
+            return "AIscend could not complete that request right now."
         }
     }
 

@@ -55,11 +55,11 @@ enum WeeklyStreakRewardTier: Int, CaseIterable, Codable, Identifiable, Hashable,
     var detail: String {
         switch self {
         case .small:
-            "Three routine days logged this week."
+            "Three action days this week."
         case .medium:
-            "Five routine days stacked this week."
+            "Five action days this week."
         case .full:
-            "Seven routine days completed. Adds one freeze."
+            "Every day this week."
         }
     }
 
@@ -70,12 +70,58 @@ enum WeeklyStreakRewardTier: Int, CaseIterable, Codable, Identifiable, Hashable,
         case .medium:
             "bolt.fill"
         case .full:
-            "shield.lefthalf.filled"
+            "crown.fill"
         }
     }
 
-    var freezeGrant: Int {
-        self == .full ? 1 : 0
+    /// Premium users already scan freely, so they get a freeze where free users get a scan.
+    func freezeGrant(isPremium: Bool) -> Int {
+        switch self {
+        case .small: 1
+        case .medium: isPremium ? 1 : 0
+        case .full: isPremium ? 2 : 1
+        }
+    }
+
+    func bonusScanGrant(isPremium: Bool) -> Int {
+        guard !isPremium else { return 0 }
+        return self == .small ? 0 : 1
+    }
+
+    /// What opening this gift gives, shown before and after it opens.
+    func prizes(isPremium: Bool) -> [WeeklyRewardPrize] {
+        var prizes: [WeeklyRewardPrize] = []
+        let freezes = freezeGrant(isPremium: isPremium)
+        if freezes > 0 { prizes.append(.freezes(freezes)) }
+        let scans = bonusScanGrant(isPremium: isPremium)
+        if scans > 0 { prizes.append(.bonusScans(scans)) }
+        return prizes
+    }
+}
+
+enum WeeklyRewardPrize: Hashable, Sendable {
+    case freezes(Int)
+    case bonusScans(Int)
+
+    var symbol: String {
+        switch self {
+        case .freezes: "snowflake"
+        case .bonusScans: "faceid"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .freezes(let count): count == 1 ? "Streak freeze" : "\(count) streak freezes"
+        case .bonusScans(let count): count == 1 ? "Free face scan" : "\(count) free face scans"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .freezes: "Saves your streak on a day you miss."
+        case .bonusScans: "On top of your weekly scan. Kept until you use it."
+        }
     }
 }
 
@@ -132,7 +178,15 @@ struct WeeklyCompletionProgress: Hashable, Sendable {
 struct WeeklyRewardClaimOutcome: Identifiable, Sendable {
     let claim: WeeklyStreakRewardClaim
     let grantedFreezes: Int
+    let grantedBonusScans: Int
     let snapshot: StreakSnapshot
+
+    var prizes: [WeeklyRewardPrize] {
+        var prizes: [WeeklyRewardPrize] = []
+        if grantedFreezes > 0 { prizes.append(.freezes(grantedFreezes)) }
+        if grantedBonusScans > 0 { prizes.append(.bonusScans(grantedBonusScans)) }
+        return prizes
+    }
 
     var id: String { claim.id }
 }
@@ -201,6 +255,7 @@ struct StreakDayModel: Identifiable, Hashable, Sendable {
 enum StreakMilestone: Int, CaseIterable, Identifiable, Hashable, Sendable {
     case three = 3
     case seven = 7
+    case nine = 9
     case fourteen = 14
     case thirty = 30
     case sixty = 60
@@ -213,6 +268,8 @@ enum StreakMilestone: Int, CaseIterable, Identifiable, Hashable, Sendable {
             "3 day lock"
         case .seven:
             "7 day lock"
+        case .nine:
+            "9 day kickstart"
         case .fourteen:
             "14 day run"
         case .thirty:
@@ -252,22 +309,22 @@ struct StreakSnapshot: Hashable, Sendable {
 
     var motivationalLine: String {
         if checkedInToday {
-            return "Today's check-in is locked. Protect the chain tomorrow."
+            return "Today's action is in. Streak locked until tomorrow."
         }
 
         if usedFreezeRecently {
-            return "A streak freeze protected the run. Lock today in so the chain keeps moving cleanly."
+            return "A streak freeze saved your run. Complete an action today to keep it moving."
         }
 
         if currentStreak >= 14 {
-            return "This is a serious run now. Keep the chain disciplined tonight."
+            return "This is a serious run now. Complete one action to keep it alive."
         }
 
         if currentStreak > 0 {
-            return "Protect your \(currentStreak)-day run before the day closes."
+            return "Complete one action to protect your \(currentStreak)-day run."
         }
 
-        return "Start today's chain and put the system back in motion."
+        return "Complete any action today to light your first flame."
     }
 
     var statusTitle: String {

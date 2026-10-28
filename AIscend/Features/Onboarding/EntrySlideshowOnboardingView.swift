@@ -5,43 +5,105 @@
 
 import SwiftUI
 
+private enum EntrySlideshowVisual {
+    case screenshot(String)
+    case welcomeHero
+    case ascentPath
+    case toolkit
+
+    var imageName: String {
+        switch self {
+        case .screenshot(let name):
+            name
+        case .welcomeHero, .ascentPath:
+            ""
+        case .toolkit:
+            ""
+        }
+    }
+
+}
+
 private struct EntrySlideshowPage: Identifiable {
     let id: Int
-    let imageName: String
+    let visual: EntrySlideshowVisual
     let badge: String
     let title: String
     let subtitle: String
+
+    var imageName: String { visual.imageName }
 }
 
 struct EntrySlideshowOnboardingView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Bindable var model: AppModel
-    @State private var selection = 0
+    @AppStorage(EntryWelcomeProgressStore.pageKey) private var selection: Int = 0
+    @State private var openingContentVisible = false
+    @State private var visualIsRevealed = false
+    @State private var auroraDrifts = false
 
-    private let pages: [EntrySlideshowPage] = [
+    /// The streamlined journey keeps only the welcome and the face-scan promise;
+    /// the post-sign-in tour covers the rest. Ids must match their index.
+    private var pages: [EntrySlideshowPage] {
+        EntryOnboardingVariant.current == .streamlined ? Self.streamlinedPages : Self.classicPages
+    }
+
+    private static let streamlinedPages: [EntrySlideshowPage] = [
         EntrySlideshowPage(
             id: 0,
-            imageName: "AISCEND_IMAGE_1",
+            visual: .welcomeHero,
             badge: "Dashboard",
-            title: "Welcome to AIScend",
-            subtitle: "Your routine, scans, progress, and AI guidance in one place."
+            title: "Welcome to AIscend",
+            subtitle: "Scan your face, get your plan, and watch yourself level up."
         ),
         EntrySlideshowPage(
             id: 1,
-            imageName: "AISCEND_IMAGE_2",
+            visual: .screenshot("AISCEND_IMAGE_2"),
+            badge: "Face scan",
+            title: "Upload your face",
+            subtitle: "Take or upload a scan, then see clear results you can act on."
+        )
+    ]
+
+    private static let classicPages: [EntrySlideshowPage] = [
+        EntrySlideshowPage(
+            id: 0,
+            visual: .welcomeHero,
+            badge: "Dashboard",
+            title: "Welcome to AIscend",
+            subtitle: "Scan your face, get your plan, and watch yourself level up."
+        ),
+        EntrySlideshowPage(
+            id: 1,
+            visual: .ascentPath,
+            badge: "Your path",
+            title: "You’re not stuck",
+            subtitle: "Your clear path from face scan to visible progress."
+        ),
+        EntrySlideshowPage(
+            id: 2,
+            visual: .toolkit,
+            badge: "Your toolkit",
+            title: "More than a face scan",
+            subtitle: "Skin Labs, optional ratings, and protocol tracking—with clear limits."
+        ),
+        EntrySlideshowPage(
+            id: 3,
+            visual: .screenshot("AISCEND_IMAGE_2"),
             badge: "Face scan",
             title: "Upload your face",
             subtitle: "Take or upload a scan, then see clear results you can act on."
         ),
         EntrySlideshowPage(
-            id: 2,
-            imageName: "AISCEND_IMAGE_3",
+            id: 4,
+            visual: .screenshot("AISCEND_IMAGE_3"),
             badge: "Routine",
             title: "Get your custom routine",
             subtitle: "Turn your scan into daily steps for skin, habits, and consistency."
         ),
         EntrySlideshowPage(
-            id: 3,
-            imageName: "AISCEND_IMAGE_4",
+            id: 5,
+            visual: .screenshot("AISCEND_IMAGE_4"),
             badge: "Progress",
             title: "Track visible progress",
             subtitle: "Compare updates over time and see what is actually changing."
@@ -55,6 +117,13 @@ struct EntrySlideshowOnboardingView: View {
             ZStack(alignment: .top) {
                 purpleBackground
 
+                Circle()
+                    .fill(Color(red: 0.45, green: 0.87, blue: 1.00).opacity(0.08))
+                    .frame(width: 320, height: 320)
+                    .blur(radius: 64)
+                    .offset(x: auroraDrifts ? 170 : 110, y: auroraDrifts ? -260 : -190)
+                    .allowsHitTesting(false)
+
                 VStack(spacing: 0) {
                     TabView(selection: $selection) {
                         ForEach(Array(pages.enumerated()), id: \.element.id) { index, page in
@@ -65,22 +134,46 @@ struct EntrySlideshowOnboardingView: View {
                     .tabViewStyle(.page(indexDisplayMode: .never))
                     .frame(height: metrics.stageHeight)
                     .clipped()
+                    .opacity(openingContentVisible ? 1 : 0)
+                    .offset(y: openingContentVisible || reduceMotion ? 0 : 18)
 
                     Spacer(minLength: metrics.bottomHeight - metrics.panelOverlap)
                 }
 
-                brandPill(metrics: metrics)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.horizontal, metrics.sideInset)
-                    .padding(.top, metrics.languageTop)
-
                 bottomPanel(metrics: metrics)
                     .frame(height: metrics.bottomHeight)
                     .frame(maxHeight: .infinity, alignment: .bottom)
+                    .opacity(openingContentVisible ? 1 : 0)
+                    .offset(y: openingContentVisible || reduceMotion ? 0 : 34)
                     .ignoresSafeArea(edges: .bottom)
             }
         }
         .preferredColorScheme(.dark)
+        .onAppear {
+            // A saved slide from the longer intro may not exist in this one.
+            if selection >= pages.count {
+                selection = pages.count - 1
+            }
+            startOpeningMotion()
+            AnalyticsManager.trackOnboardingStarted()
+            logSlideViewed()
+        }
+        .aiscendScreen("welcome")
+        .onChange(of: selection) { _, _ in
+            revealActivePage()
+            logSlideViewed()
+        }
+    }
+
+    private func logSlideViewed() {
+        // `finishIntro` rewinds `selection` for next time; that is not a real view.
+        guard !model.hasCompletedEntryIntro else { return }
+        AnalyticsManager.trackOnboardingStep(
+            .onboardingIntroSlideViewed,
+            step: "welcome_\(currentPage.badge.lowercased().replacingOccurrences(of: " ", with: "_"))",
+            index: min(max(selection, 0), pages.count - 1),
+            total: pages.count
+        )
     }
 
     private var currentPage: EntrySlideshowPage {
@@ -91,103 +184,64 @@ struct EntrySlideshowOnboardingView: View {
         selection == pages.count - 1
     }
 
+    /// Same canvas as the onboarding flow, with a purple glow behind the preview,
+    /// so "Let’s start" hands off without the old bright-purple-to-black jump.
     private var purpleBackground: some View {
-        LinearGradient(
-            colors: [
-                Color(red: 0.18, green: 0.02, blue: 0.48),
-                Color(red: 0.37, green: 0.10, blue: 0.68),
-                Color(red: 0.63, green: 0.37, blue: 0.90)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-        .ignoresSafeArea()
-    }
+        ZStack {
+            AIscendBackdrop()
 
-    private func brandPill(metrics: EntrySlideshowMetrics) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "sparkles")
-                .font(.system(size: metrics.languageFontSize * 0.72, weight: .bold))
-                .foregroundStyle(.white)
-
-            Text("AIScend")
-                .font(.system(size: metrics.languageFontSize, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
+            RadialGradient(
+                colors: [
+                    AIscendTheme.Colors.accentPrimary.opacity(0.42),
+                    AIscendTheme.Colors.accentDeep.opacity(0.22),
+                    .clear
+                ],
+                center: UnitPoint(x: 0.5, y: 0.32),
+                startRadius: 10,
+                endRadius: 380
+            )
+            .scaleEffect(auroraDrifts ? 1.06 : 0.96)
         }
-        .padding(.horizontal, metrics.languageHorizontalPadding)
-        .frame(height: metrics.languageHeight)
-        .background(
-            Capsule(style: .continuous)
-                .fill(Color.white.opacity(0.09))
-        )
+        .ignoresSafeArea()
     }
 
     private func phoneStage(page: EntrySlideshowPage, metrics: EntrySlideshowMetrics) -> some View {
         ZStack {
-            VStack(spacing: metrics.stageDotTopSpacing) {
-                introScreenshot(page: page, metrics: metrics)
-                    .frame(width: metrics.previewWidth, height: metrics.previewHeight)
-                    .overlay(alignment: .topLeading) {
-                        slideBadge(page: page, metrics: metrics)
-                            .padding(metrics.slideBadgeInset)
-                            .frame(
-                                width: metrics.previewWidth,
-                                height: metrics.previewHeight,
-                                alignment: .topLeading
-                            )
-                    }
-                    .accessibilityLabel("\(page.badge). \(page.title)")
-
-                pageDots(metrics: metrics)
-                    .accessibilityLabel("Intro slide \(page.id + 1) of \(pages.count)")
-            }
-            .offset(y: metrics.phoneYOffset)
+            introVisual(page: page, metrics: metrics)
+                .frame(width: metrics.previewWidth, height: metrics.previewHeight)
+                .accessibilityLabel("\(page.badge). \(page.title)")
+                .offset(y: metrics.phoneYOffset)
+                .scaleEffect(selection == page.id && visualIsRevealed ? 1 : 0.965)
+                .opacity(selection == page.id && visualIsRevealed ? 1 : 0.52)
+                .blur(radius: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func introScreenshot(page: EntrySlideshowPage, metrics: EntrySlideshowMetrics) -> some View {
-        ZStack {
-            EntryOpenImage(name: page.imageName)
-                .scaleEffect(metrics.previewImageScale)
-                .offset(y: metrics.previewImageYOffset)
-                .clipShape(RoundedRectangle(cornerRadius: metrics.previewCornerRadius, style: .continuous))
+    @ViewBuilder
+    private func introVisual(page: EntrySlideshowPage, metrics: EntrySlideshowMetrics) -> some View {
+        switch page.visual {
+        case .screenshot(let imageName):
+            // The phone renders sit on a black square; EntryOpenImage clips them to the
+            // phone's own outline so no box or black corners show around the device.
+            EntryOpenImage(name: imageName)
+                .shadow(color: Color.black.opacity(0.32), radius: 26, x: 0, y: 18)
+                .shadow(color: Color(red: 0.60, green: 0.27, blue: 0.96).opacity(0.30), radius: 34, x: 0, y: 0)
 
-            LinearGradient(
-                colors: [
-                    Color.white.opacity(0.10),
-                    .clear,
-                    Color.black.opacity(0.20)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
+        case .welcomeHero:
+            EntryWelcomeHeroVisual(isActive: selection == page.id)
+
+        case .ascentPath:
+            EntryAscentPathVisual(
+                cornerRadius: metrics.previewCornerRadius,
+                isActive: selection == page.id
             )
-            .clipShape(RoundedRectangle(cornerRadius: metrics.previewCornerRadius, style: .continuous))
-            .allowsHitTesting(false)
+        case .toolkit:
+            EntryToolkitVisual(
+                cornerRadius: metrics.previewCornerRadius,
+                isActive: selection == page.id
+            )
         }
-        .shadow(color: Color.black.opacity(0.24), radius: 24, x: 0, y: 16)
-        .shadow(color: Color(red: 0.60, green: 0.27, blue: 0.96).opacity(0.18), radius: 26, x: 0, y: 0)
-    }
-
-    private func slideBadge(page: EntrySlideshowPage, metrics: EntrySlideshowMetrics) -> some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(Color(red: 0.58, green: 0.27, blue: 0.96))
-                .frame(width: metrics.badgeDotSize, height: metrics.badgeDotSize)
-
-            Text(page.badge)
-                .font(.system(size: metrics.calloutFontSize, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-        }
-        .padding(.horizontal, metrics.calloutHorizontalPadding)
-        .frame(height: metrics.calloutHeight)
-        .background(
-            Capsule(style: .continuous)
-                .fill(Color.black.opacity(0.58))
-        )
-        .accessibilityLabel(page.badge)
     }
 
     private func phoneMock(page: EntrySlideshowPage, metrics: EntrySlideshowMetrics) -> some View {
@@ -363,8 +417,9 @@ struct EntrySlideshowOnboardingView: View {
                         .foregroundStyle(.white.opacity(0.72))
                         .multilineTextAlignment(.center)
                         .lineSpacing(metrics.subtitleLineSpacing)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.72)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.8)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, metrics.subtitleHorizontalPadding)
                 }
 
@@ -416,7 +471,25 @@ struct EntrySlideshowOnboardingView: View {
                     topTrailingRadius: metrics.panelCornerRadius,
                     style: .continuous
                 )
-                .fill(Color.black)
+                .fill(AIscendTheme.Colors.appBackground)
+                .overlay(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: metrics.panelCornerRadius,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: metrics.panelCornerRadius,
+                        style: .continuous
+                    )
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color.white.opacity(0.14), .clear],
+                            startPoint: .top,
+                            endPoint: .center
+                        ),
+                        lineWidth: 1
+                    )
+                )
+                .shadow(color: AIscendTheme.Colors.canvasBottom.opacity(0.6), radius: 30, y: -8)
             )
         }
     }
@@ -446,15 +519,531 @@ struct EntrySlideshowOnboardingView: View {
     }
 
     private func finishOnboarding() {
+        selection = 0
         withAnimation(.smooth(duration: 0.35)) {
             model.completeEntryOnboarding()
         }
     }
 
     private func finishIntro() {
+        AnalyticsManager.trackOnboardingIntroCompleted(totalSlides: pages.count)
+        selection = 0
         withAnimation(.smooth(duration: 0.35)) {
             model.completeEntryIntro()
         }
+    }
+
+    private func startOpeningMotion() {
+        selection = min(max(selection, 0), pages.count - 1)
+
+        if reduceMotion {
+            openingContentVisible = true
+            visualIsRevealed = true
+            auroraDrifts = true
+            return
+        }
+
+        openingContentVisible = false
+        visualIsRevealed = false
+
+        withAnimation(.spring(response: 0.62, dampingFraction: 0.88).delay(0.05)) {
+            openingContentVisible = true
+        }
+        withAnimation(.spring(response: 0.58, dampingFraction: 0.84).delay(0.14)) {
+            visualIsRevealed = true
+        }
+        withAnimation(.easeInOut(duration: 4.8).repeatForever(autoreverses: true)) {
+            auroraDrifts = true
+        }
+    }
+
+    private func revealActivePage() {
+        guard !reduceMotion else {
+            visualIsRevealed = true
+            return
+        }
+
+        visualIsRevealed = true
+    }
+}
+
+/// First welcome slide: Cendi in a glowing orbit of what AIscend does, with two
+/// floating example cards. Illustrative only, never the user's data.
+private struct EntryWelcomeHeroVisual: View {
+    let isActive: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var reveal = false
+
+    private let orbit: [(symbol: String, label: String, tint: Color)] = [
+        ("faceid", "Face scan", Color(hex: "B596FF")),
+        ("drop.fill", "Skin Labs", Color(hex: "75B9FF")),
+        ("checklist", "Routine", Color(hex: "73E0D0")),
+        ("sparkles", "AI coach", Color(hex: "E858FF")),
+        ("chart.line.uptrend.xyaxis", "Progress", Color(hex: "F0B56B"))
+    ]
+
+    var body: some View {
+        GeometryReader { geo in
+            let side = min(geo.size.width * 0.94, geo.size.height * 0.72)
+            let radius = side * 0.36
+
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || !isActive)) { timeline in
+                let t = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
+                let spin = t * 0.16
+
+                ZStack {
+                    // Halo + orbit track
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [AIscendTheme.Colors.accentPrimary.opacity(0.55), AIscendTheme.Colors.accentDeep.opacity(0.18), .clear],
+                                center: .center,
+                                startRadius: 4,
+                                endRadius: side * 0.42
+                            )
+                        )
+                        .frame(width: side * 0.9, height: side * 0.9)
+                        .scaleEffect(1 + 0.03 * sin(t * 1.4))
+
+                    Circle()
+                        .stroke(
+                            AngularGradient(
+                                colors: [Color.white.opacity(0.28), AIscendTheme.Colors.accentGlow.opacity(0.06), Color.white.opacity(0.28)],
+                                center: .center
+                            ),
+                            style: StrokeStyle(lineWidth: 1.2, dash: [3, 6])
+                        )
+                        .frame(width: radius * 2, height: radius * 2)
+                        .rotationEffect(.radians(-spin * 0.6))
+
+                    AIscendMascot(mood: .happy, size: side * 0.36, glowUp: 0.6, frameRate: 30)
+                        .offset(y: 4 * sin(t * 1.1))
+                        .scaleEffect(reveal ? 1 : 0.6)
+                        .opacity(reveal ? 1 : 0)
+
+                    ForEach(Array(orbit.enumerated()), id: \.offset) { index, item in
+                        let angle = spin + Double(index) / Double(orbit.count) * 2 * .pi - .pi / 2
+                        orbitChip(item)
+                            .offset(x: cos(angle) * radius, y: sin(angle) * radius * 0.92)
+                            .scaleEffect(reveal ? 1 : 0.4)
+                            .opacity(reveal ? 1 : 0)
+                            .animation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.75).delay(0.15 + Double(index) * 0.07), value: reveal)
+                    }
+
+                    scoreCard
+                        .offset(x: -side * 0.24, y: side * 0.60 + 3 * sin(t * 0.9))
+                        .opacity(reveal ? 1 : 0)
+                        .offset(y: reveal ? 0 : 20)
+
+                    streakCard
+                        .offset(x: side * 0.24, y: -side * 0.60 + 3 * cos(t * 0.8))
+                        .opacity(reveal ? 1 : 0)
+                        .offset(y: reveal ? 0 : -20)
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+        }
+        .accessibilityHidden(true)
+        .onAppear { updateReveal() }
+        .onChange(of: isActive) { _, _ in updateReveal() }
+    }
+
+    private func orbitChip(_ item: (symbol: String, label: String, tint: Color)) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: item.symbol)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(item.tint)
+            Text(item.label)
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .fixedSize()
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(Capsule().fill(Color(hex: "1C1238").opacity(0.92)))
+        .overlay(Capsule().stroke(item.tint.opacity(0.45), lineWidth: 1))
+        .shadow(color: item.tint.opacity(0.35), radius: 10)
+    }
+
+    private var scoreCard: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.18), lineWidth: 4)
+                Circle()
+                    .trim(from: 0, to: 0.84)
+                    .stroke(AIscendTheme.Colors.accentGlow, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 30, height: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("84.6")
+                    .font(.system(size: 17, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("↗ +3.2 this month")
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.success)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(hex: "1C1238").opacity(0.95)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 14, y: 8)
+    }
+
+    private var streakCard: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "flame.fill")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentAmber)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("12-day streak")
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("Routine done today")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.6))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(hex: "1C1238").opacity(0.95)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 14, y: 8)
+    }
+
+    private func updateReveal() {
+        guard isActive else { return }
+        if reduceMotion {
+            reveal = true
+        } else {
+            withAnimation(.spring(response: 0.7, dampingFraction: 0.78).delay(0.1)) { reveal = true }
+        }
+    }
+}
+
+private struct EntryAscentStage {
+    let title: String
+    let detail: String
+    let symbol: String
+    let tint: Color
+}
+
+private struct EntryToolkitVisual: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let cornerRadius: CGFloat
+    let isActive: Bool
+
+    @State private var reveal = false
+
+    private let features = [
+        ("Skin Labs", "Cosmetic skin signals—not a diagnosis", "sparkles", Color(red: 0.38, green: 0.88, blue: 0.78)),
+        ("Ratings", "AI-estimated visual scores—not your worth", "star.bubble.fill", Color(red: 1.00, green: 0.72, blue: 0.35)),
+        ("Protocols", "Log peptides, supplements, and wellbeing", "waveform.path.ecg.rectangle.fill", Color(red: 0.74, green: 0.52, blue: 1.00))
+    ]
+
+    var body: some View {
+        GeometryReader { geometry in
+            let scale = min(geometry.size.width / 292, geometry.size.height / 455)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.055, green: 0.035, blue: 0.09),
+                                Color(red: 0.13, green: 0.045, blue: 0.25),
+                                .black
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+
+                Circle()
+                    .fill(Color(red: 0.59, green: 0.27, blue: 0.97).opacity(0.24))
+                    .frame(width: 230 * scale, height: 230 * scale)
+                    .blur(radius: 42 * scale)
+                    .offset(x: 110 * scale, y: -180 * scale)
+
+                VStack(alignment: .leading, spacing: 12 * scale) {
+                    Text("BUILT-IN LABS")
+                        .font(.system(size: 11 * scale, weight: .black, design: .rounded))
+                        .tracking(1.4 * scale)
+                        .foregroundStyle(Color(red: 0.74, green: 0.52, blue: 1.00))
+
+                    Text("One place to\nlearn and track.")
+                        .font(.system(size: 28 * scale, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineSpacing(-1 * scale)
+
+                    VStack(spacing: 9 * scale) {
+                        ForEach(Array(features.enumerated()), id: \.offset) { index, feature in
+                            HStack(spacing: 11 * scale) {
+                                Image(systemName: feature.2)
+                                    .font(.system(size: 15 * scale, weight: .bold))
+                                    .foregroundStyle(feature.3)
+                                    .frame(width: 38 * scale, height: 38 * scale)
+                                    .background(Circle().fill(feature.3.opacity(0.14)))
+
+                                VStack(alignment: .leading, spacing: 3 * scale) {
+                                    Text(feature.0)
+                                        .font(.system(size: 14 * scale, weight: .black, design: .rounded))
+                                        .foregroundStyle(.white)
+                                    Text(feature.1)
+                                        .font(.system(size: 10 * scale, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(Color.white.opacity(0.60))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.75)
+                                }
+
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 12 * scale)
+                            .frame(height: 58 * scale)
+                            .background(RoundedRectangle(cornerRadius: 17 * scale, style: .continuous).fill(Color.white.opacity(0.065)))
+                            .overlay(RoundedRectangle(cornerRadius: 17 * scale, style: .continuous).stroke(feature.3.opacity(0.15), lineWidth: 1))
+                            .opacity(reveal ? 1 : 0)
+                            .offset(y: reveal ? 0 : 12 * scale)
+                            .animation(rowAnimation(index), value: reveal)
+                        }
+                    }
+
+                    Text("Educational tracking only • no prescribing")
+                        .font(.system(size: 10 * scale, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.48))
+                        .frame(maxWidth: .infinity, alignment: .center)
+                }
+                .padding(22 * scale)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).stroke(Color.white.opacity(0.15), lineWidth: 1))
+        }
+        .shadow(color: Color.black.opacity(0.26), radius: 24, x: 0, y: 16)
+        .onAppear(perform: updateReveal)
+        .onChange(of: isActive) { _, _ in updateReveal() }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("AIscend toolkit: cosmetic Skin Labs, optional subjective Ratings, and educational peptide and supplement protocol tracking.")
+    }
+
+    private func updateReveal() {
+        guard isActive else {
+            reveal = false
+            return
+        }
+        if reduceMotion {
+            reveal = true
+        } else {
+            withAnimation(.easeOut(duration: 0.18)) { reveal = true }
+        }
+    }
+
+    private func rowAnimation(_ index: Int) -> Animation? {
+        reduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.82).delay(Double(index) * 0.09)
+    }
+}
+
+private struct EntryAscentPathVisual: View {
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
+
+    let cornerRadius: CGFloat
+    let isActive: Bool
+
+    @State private var reveal = false
+
+    private let stages = [
+        EntryAscentStage(
+            title: "Scan",
+            detail: "Find the biggest opportunities",
+            symbol: "viewfinder",
+            tint: Color(red: 0.34, green: 0.84, blue: 1.00)
+        ),
+        EntryAscentStage(
+            title: "Plan",
+            detail: "Focus on the next right moves",
+            symbol: "list.bullet.clipboard.fill",
+            tint: Color(red: 0.70, green: 0.45, blue: 1.00)
+        ),
+        EntryAscentStage(
+            title: "Progress",
+            detail: "Keep what visibly works",
+            symbol: "chart.line.uptrend.xyaxis",
+            tint: Color(red: 0.38, green: 0.94, blue: 0.71)
+        )
+    ]
+
+    var body: some View {
+        GeometryReader { geometry in
+            let scale = min(geometry.size.width / 292, geometry.size.height / 455)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0.055, green: 0.035, blue: 0.09),
+                                Color(red: 0.12, green: 0.045, blue: 0.24),
+                                AIscendTheme.Colors.canvasBottom
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+
+                Circle()
+                    .fill(Color(red: 0.59, green: 0.27, blue: 0.97).opacity(0.24))
+                    .frame(width: 230 * scale, height: 230 * scale)
+                    .blur(radius: 42 * scale)
+                    .offset(x: 105 * scale, y: -190 * scale)
+
+                Circle()
+                    .fill(Color(red: 0.25, green: 0.86, blue: 0.75).opacity(0.12))
+                    .frame(width: 180 * scale, height: 180 * scale)
+                    .blur(radius: 44 * scale)
+                    .offset(x: -115 * scale, y: 205 * scale)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 8 * scale) {
+                        Circle()
+                            .fill(Color(red: 0.58, green: 0.27, blue: 0.96))
+                            .frame(width: 9 * scale, height: 9 * scale)
+
+                        Text("Your path")
+                            .font(.system(size: 16 * scale, weight: .black, design: .rounded))
+                            .foregroundStyle(.white)
+                    }
+                    .padding(.horizontal, 14 * scale)
+                    .frame(height: 48 * scale)
+                    .background(Capsule(style: .continuous).fill(Color.black.opacity(0.58)))
+
+                    Text("See it.\nChange it.\nProve it.")
+                        .font(.system(size: 30 * scale, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineSpacing(-2 * scale)
+                        .padding(.top, 10 * scale)
+
+                    VStack(spacing: 9 * scale) {
+                        ForEach(stages.indices, id: \.self) { index in
+                            stageRow(stages[index], index: index, scale: scale)
+                        }
+                    }
+                    .padding(.top, 12 * scale)
+
+                    Spacer(minLength: 6 * scale)
+
+                    HStack(spacing: 9 * scale) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 13 * scale, weight: .bold))
+                            .foregroundStyle(Color(red: 0.74, green: 0.52, blue: 1.00))
+
+                        Text("Built around you—not generic advice")
+                            .font(.system(size: 11.5 * scale, weight: .bold, design: .rounded))
+                            .foregroundStyle(Color.white.opacity(0.78))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.82)
+                    }
+                    .padding(.horizontal, 13 * scale)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 38 * scale)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(Color.white.opacity(0.07))
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                    )
+                }
+                .padding(22 * scale)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(Color.white.opacity(0.15), lineWidth: 1)
+            )
+        }
+        .shadow(color: Color.black.opacity(0.26), radius: 24, x: 0, y: 16)
+        .shadow(color: Color(red: 0.60, green: 0.27, blue: 0.96).opacity(0.24), radius: 28, x: 0, y: 0)
+        .onAppear(perform: updateReveal)
+        .onChange(of: isActive) { _, _ in
+            updateReveal()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Your AIscend path: scan to find the biggest opportunities, follow a personalized plan, and track visible progress.")
+    }
+
+    private func stageRow(_ stage: EntryAscentStage, index: Int, scale: CGFloat) -> some View {
+        HStack(spacing: 12 * scale) {
+            Image(systemName: stage.symbol)
+                .font(.system(size: 16 * scale, weight: .bold))
+                .foregroundStyle(stage.tint)
+                .frame(width: 38 * scale, height: 38 * scale)
+                .background(Circle().fill(stage.tint.opacity(0.14)))
+                .overlay(Circle().stroke(stage.tint.opacity(0.26), lineWidth: 1))
+
+            VStack(alignment: .leading, spacing: 2 * scale) {
+                Text(stage.title)
+                    .font(.system(size: 15 * scale, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+
+                Text(stage.detail)
+                    .font(.system(size: 10.5 * scale, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.60))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.78)
+            }
+
+            Spacer(minLength: 0)
+
+            ZStack {
+                Circle()
+                    .stroke(stage.tint.opacity(0.34), lineWidth: 1.5 * scale)
+
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10 * scale, weight: .black))
+                    .foregroundStyle(stage.tint)
+            }
+            .frame(width: 23 * scale, height: 23 * scale)
+        }
+        .padding(.horizontal, 13 * scale)
+        .frame(height: 58 * scale)
+        .background(
+            RoundedRectangle(cornerRadius: 17 * scale, style: .continuous)
+                .fill(Color.white.opacity(0.065))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 17 * scale, style: .continuous)
+                .stroke(stage.tint.opacity(0.16), lineWidth: 1)
+        )
+        .opacity(reveal ? 1 : 0)
+        .offset(y: reveal ? 0 : 12 * scale)
+        .animation(stageAnimation(index: index), value: reveal)
+    }
+
+    private func updateReveal() {
+        guard isActive else {
+            reveal = false
+            return
+        }
+
+        if accessibilityReduceMotion {
+            reveal = true
+        } else {
+            withAnimation(.easeOut(duration: 0.18)) {
+                reveal = true
+            }
+        }
+    }
+
+    private func stageAnimation(index: Int) -> Animation? {
+        guard !accessibilityReduceMotion else {
+            return nil
+        }
+
+        return .spring(response: 0.46, dampingFraction: 0.82)
+            .delay(Double(index) * 0.09)
     }
 }
 
@@ -466,39 +1055,69 @@ private struct EntryOpenImage: View {
     let name: String
 
     var body: some View {
-        Group {
-            if let image = UIImage(named: name) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else if let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "OpenImages"),
-                      let image = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else if let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Resources/OpenImages"),
-                      let image = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                ZStack {
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.10),
-                            Color(red: 0.42, green: 0.18, blue: 0.76).opacity(0.28)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
+        GeometryReader { geometry in
+            if let image = sourceImage {
+                let fittedSize = aspectFitSize(for: image.size, inside: geometry.size)
 
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 34, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.70))
-                }
+                Image(uiImage: image)
+                    .resizable()
+                    .frame(width: fittedSize.width, height: fittedSize.height)
+                    // Phone bezel corners are ~12% of the render's width.
+                    .clipShape(RoundedRectangle(cornerRadius: fittedSize.width * 0.125, style: .continuous))
+                    .padding(1)
+                    .frame(
+                        width: geometry.size.width,
+                        height: geometry.size.height,
+                        alignment: .center
+                    )
+            } else {
+                missingImagePlaceholder
             }
         }
-        .clipped()
+    }
+
+    private var sourceImage: UIImage? {
+        if let image = UIImage(named: name) {
+            return image
+        }
+
+        if let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "OpenImages"),
+           let image = UIImage(contentsOfFile: url.path) {
+            return image
+        }
+
+        if let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Resources/OpenImages"),
+           let image = UIImage(contentsOfFile: url.path) {
+            return image
+        }
+
+        return nil
+    }
+
+    private func aspectFitSize(for imageSize: CGSize, inside bounds: CGSize) -> CGSize {
+        guard imageSize.width > 0, imageSize.height > 0 else {
+            return bounds
+        }
+
+        let scale = min(bounds.width / imageSize.width, bounds.height / imageSize.height)
+        return CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
+    }
+
+    private var missingImagePlaceholder: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color.white.opacity(0.10),
+                    Color(red: 0.42, green: 0.18, blue: 0.76).opacity(0.28)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+
+            Image(systemName: "sparkles")
+                .font(.system(size: 34, weight: .bold))
+                .foregroundStyle(.white.opacity(0.70))
+        }
     }
 }
 
@@ -512,28 +1131,23 @@ private struct EntrySlideshowMetrics {
     var bottomHeight: CGFloat { min(max(size.height * 0.40, isCompactHeight ? 300 : 326), 370) }
     var stageHeight: CGFloat { max(size.height - bottomHeight + panelOverlap, 410) }
 
-    var languageTop: CGFloat { max(safeAreaInsets.top + 8, 18) }
-    var languageHeight: CGFloat { isCompactHeight ? 54 : 62 }
-    var languageFontSize: CGFloat { isCompactHeight ? 18 : 21 }
-    var languageHorizontalPadding: CGFloat { isCompactHeight ? 19 : 23 }
-
     var phoneAvailableHeight: CGFloat { stageHeight - safeAreaInsets.top - 24 }
     var phoneWidth: CGFloat {
         min(size.width * 0.58, phoneAvailableHeight * 0.53, isCompactHeight ? 218 : 248)
     }
     var previewWidth: CGFloat {
-        min(size.width * 0.74, phoneAvailableHeight * 0.58, isCompactHeight ? 260 : 292)
+        min(size.width * 0.95, phoneAvailableHeight * 0.82, isCompactHeight ? 336 : 392)
     }
     var previewHeight: CGFloat {
-        min(phoneAvailableHeight * 0.78, previewWidth * 1.82)
+        min(phoneAvailableHeight * 0.94, previewWidth * 2.10)
     }
-    var phoneYOffset: CGFloat { safeAreaInsets.top + (isCompactHeight ? 18 : 32) }
+    var phoneYOffset: CGFloat {
+        max(safeAreaInsets.top - (isCompactHeight ? 32 : 52), 0) - (isCompactHeight ? 14 : 18)
+    }
     var phoneCornerRadius: CGFloat { phoneWidth * 0.13 }
     var phoneBorderWidth: CGFloat { max(phoneWidth * 0.012, 2.5) }
     var phoneInset: CGFloat { max(phoneWidth * 0.018, 5) }
     var previewCornerRadius: CGFloat { isCompactHeight ? 28 : 34 }
-    var previewImageScale: CGFloat { 1.16 }
-    var previewImageYOffset: CGFloat { isCompactHeight ? -8 : -10 }
     var notchWidth: CGFloat { phoneWidth * 0.29 }
     var notchHeight: CGFloat { phoneWidth * 0.07 }
     var phoneHorizontalPadding: CGFloat { phoneWidth * 0.068 }
@@ -557,29 +1171,20 @@ private struct EntrySlideshowMetrics {
     var phoneIconFontSize: CGFloat { phoneWidth * 0.04 }
     var phoneIconSize: CGFloat { phoneWidth * 0.09 }
 
-    var calloutFontSize: CGFloat { isCompactHeight ? 15 : 17 }
-    var calloutHeight: CGFloat { isCompactHeight ? 42 : 48 }
-    var calloutMaxWidth: CGFloat { size.width * 0.43 }
-    var calloutHorizontalPadding: CGFloat { isCompactHeight ? 14 : 18 }
-    var calloutStrokeWidth: CGFloat { 2 }
-    var slideBadgeInset: CGFloat { isCompactHeight ? 12 : 14 }
-    var badgeDotSize: CGFloat { isCompactHeight ? 8 : 10 }
-    var stageDotTopSpacing: CGFloat { isCompactHeight ? 14 : 18 }
-
     var panelCornerRadius: CGFloat { size.width < 390 ? 42 : 52 }
     var panelTopPadding: CGFloat { isCompactHeight ? 54 : 66 }
     var panelBottomPadding: CGFloat { max(safeAreaInsets.bottom + 16, 28) }
     var panelSectionSpacing: CGFloat { isCompactHeight ? 18 : 22 }
     var textSpacing: CGFloat { isCompactHeight ? 10 : 14 }
-    var titleFontSize: CGFloat { min(size.width * 0.105, isCompactHeight ? 37 : 43) }
-    var subtitleFontSize: CGFloat { min(size.width * 0.052, isCompactHeight ? 18 : 21) }
+    var titleFontSize: CGFloat { min(size.width * 0.092, isCompactHeight ? 32 : 37) }
+    var subtitleFontSize: CGFloat { min(size.width * 0.046, isCompactHeight ? 16 : 18) }
     var subtitleLineSpacing: CGFloat { 4 }
     var subtitleHorizontalPadding: CGFloat { size.width < 390 ? 8 : 16 }
     var dotSpacing: CGFloat { isCompactHeight ? 12 : 14 }
     var dotSize: CGFloat { isCompactHeight ? 12 : 14 }
     var activeDotWidth: CGFloat { isCompactHeight ? 32 : 38 }
     var buttonTopPadding: CGFloat { isCompactHeight ? 8 : 12 }
-    var buttonHeight: CGFloat { isCompactHeight ? 62 : 74 }
-    var buttonFontSize: CGFloat { isCompactHeight ? 22 : 25 }
-    var accountFontSize: CGFloat { isCompactHeight ? 17 : 20 }
+    var buttonHeight: CGFloat { isCompactHeight ? 56 : 62 }
+    var buttonFontSize: CGFloat { isCompactHeight ? 19 : 21 }
+    var accountFontSize: CGFloat { isCompactHeight ? 15 : 17 }
 }

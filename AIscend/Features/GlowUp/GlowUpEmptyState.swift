@@ -44,7 +44,7 @@ struct GlowUpEmptyState: View {
                     Text("Progress unlocks after multiple scans")
                         .aiscendTextStyle(.sectionTitle)
 
-                    Text("Take another scan after a stretch of consistent grooming, recovery, hydration, posture, and lighting conditions. AIScend can then compare the archive and show what may have changed.")
+                    Text("Take another scan after a stretch of consistent grooming, recovery, hydration, posture, and lighting conditions. AIscend can then compare the archive and show what may have changed.")
                         .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }

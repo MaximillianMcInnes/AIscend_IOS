@@ -11,51 +11,56 @@ import UIKit
 struct HydrationPageHeader: View {
     let summary: HydrationDaySummary
     let hydrationState: HydrationState
+    var isBehindPace = false
+    var onEditGoal: (() -> Void)?
+    var onToggleWorkout: (() -> Void)?
 
     var body: some View {
         DashboardGlassCard(tone: .hero) {
-            ViewThatFits(in: .horizontal) {
-                horizontalLayout
-                verticalLayout
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                ViewThatFits(in: .horizontal) {
+                    horizontalLayout
+                    verticalLayout
+                }
+
+                controls
             }
         }
     }
 
+    private var ring: some View {
+        HydrationCreditProgressRing(
+            progress: summary.dailyGoalProgress,
+            hydrationCreditMl: summary.hydrationCreditMl,
+            targetHydrationMl: summary.targetHydrationMl,
+            state: hydrationState
+        )
+    }
+
     private var horizontalLayout: some View {
-        HStack(alignment: .center, spacing: AIscendTheme.Spacing.xLarge) {
+        HStack(alignment: .center, spacing: AIscendTheme.Spacing.large) {
             copy
             Spacer(minLength: AIscendTheme.Spacing.medium)
-            HydrationCreditProgressRing(
-                progress: summary.dailyGoalProgress,
-                hydrationCreditMl: summary.hydrationCreditMl,
-                targetHydrationMl: summary.targetHydrationMl,
-                state: hydrationState
-            )
+            ring
         }
     }
 
     private var verticalLayout: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             copy
-            HydrationCreditProgressRing(
-                progress: summary.dailyGoalProgress,
-                hydrationCreditMl: summary.hydrationCreditMl,
-                targetHydrationMl: summary.targetHydrationMl,
-                state: hydrationState
-            )
-            .frame(maxWidth: .infinity, alignment: .center)
+            ring.frame(maxWidth: .infinity, alignment: .center)
         }
     }
 
     private var copy: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
             AIscendBadge(title: "Today", symbol: "drop.degreesign.fill", style: .accent)
 
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
                 Text("Hydration")
                     .aiscendTextStyle(.screenTitle, color: AIscendTheme.Colors.textPrimary)
 
-                Text("Water, drinks and electrolyte balance")
+                Text(statusLine)
                     .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -64,17 +69,75 @@ struct HydrationPageHeader: View {
                 HydrationStatePill(state: hydrationState)
                 ElectrolyteBalancePill(state: summary.electrolyteBalanceStatus)
             }
-
-            Text("\(summary.progressPercentage)% of today’s hydration credit target")
-                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textMuted)
-                .monospacedDigit()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var statusLine: String {
+        if summary.hasReachedGoal {
+            return "Goal hit. Anything more is a bonus."
+        }
+        let remaining = HydrationTrackingEngine.formatWater(summary.remainingMl, prefersCompact: true)
+        return isBehindPace
+            ? "\(remaining) to go, a little behind pace."
+            : "\(remaining) to go today."
+    }
+
+    @ViewBuilder
+    private var controls: some View {
+        if onEditGoal != nil || onToggleWorkout != nil {
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                if let onEditGoal {
+                    Button(action: onEditGoal) {
+                        Label(
+                            "Goal \(HydrationTrackingEngine.formatWater(summary.targetHydrationMl, prefersCompact: true))",
+                            systemImage: "target"
+                        )
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                        .monospacedDigit()
+                    }
+                    .buttonStyle(HydrationChipButtonStyle(isActive: false))
+                    .accessibilityHint("Edit your daily hydration goal")
+                }
+
+                if let onToggleWorkout {
+                    Button(action: onToggleWorkout) {
+                        Label("Training day", systemImage: summary.isWorkoutDay ? "figure.run.circle.fill" : "figure.run.circle")
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                    }
+                    .buttonStyle(HydrationChipButtonStyle(isActive: summary.isWorkoutDay))
+                    .accessibilityValue(summary.isWorkoutDay ? "On" : "Off")
+                    .accessibilityHint("Adds \(HydrationGoalProfile.workoutBonusMl)ml and raises electrolyte targets for today")
+                }
+
+                Spacer(minLength: 0)
+            }
+        }
+    }
+}
+
+struct HydrationChipButtonStyle: ButtonStyle {
+    let isActive: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, AIscendTheme.Spacing.medium)
+            .padding(.vertical, AIscendTheme.Spacing.xSmall)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(isActive ? AIscendTheme.Colors.accentMint.opacity(0.22) : AIscendTheme.Colors.surfaceHighlight.opacity(0.8))
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .stroke(isActive ? AIscendTheme.Colors.accentMint.opacity(0.5) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+            )
+            .opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 
 struct HydrationQuickWaterLogSection: View {
     @ObservedObject var store: HydrationTrackingStore
+    var onCustomAmount: (() -> Void)?
 
     @State private var highlightedAmount: Int?
 
@@ -97,6 +160,15 @@ struct HydrationQuickWaterLogSection: View {
                         .accessibilityLabel("Log \(amount) millilitres of water")
                     }
                 }
+
+                if let onCustomAmount {
+                    Button(action: onCustomAmount) {
+                        Label("Custom amount", systemImage: "plus.circle")
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(HydrationChipButtonStyle(isActive: false))
+                }
             }
         }
     }
@@ -107,7 +179,7 @@ struct HydrationQuickWaterLogSection: View {
                 Text("Quick Water Log")
                     .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
 
-                Text("One tap for common water amounts.")
+                Text("One tap for common amounts of plain water.")
                     .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
             }
 
@@ -123,7 +195,7 @@ struct HydrationQuickWaterLogSection: View {
 
     private func log(_ amount: Int) {
         withAnimation(AIscendTheme.Motion.reveal) {
-            store.addWater(amountMl: amount, sourceName: "Water")
+            store.addWater(amountMl: amount)
             highlightedAmount = amount
         }
         AIscendHaptics.selection()
@@ -139,10 +211,7 @@ struct HydrationQuickWaterLogSection: View {
 struct HydrationTodayTotalsSection: View {
     let summary: HydrationDaySummary
 
-    private let columns = [
-        GridItem(.flexible(), spacing: AIscendTheme.Spacing.small),
-        GridItem(.flexible(), spacing: AIscendTheme.Spacing.small)
-    ]
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         DashboardGlassCard(tone: .standard) {
@@ -150,32 +219,110 @@ struct HydrationTodayTotalsSection: View {
                 Text("Today’s Totals")
                     .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
 
-                LazyVGrid(columns: columns, spacing: AIscendTheme.Spacing.small) {
-                    HydrationTotalTile(title: "Total fluid", value: HydrationTrackingEngine.formatWater(summary.totalFluidMl, prefersCompact: true), symbol: "drop.fill", tint: AIscendTheme.Colors.accentCyan, progress: progress(summary.totalFluidMl, target: summary.targetHydrationMl))
-                    HydrationTotalTile(title: "Hydration credit", value: HydrationTrackingEngine.formatWater(summary.hydrationCreditMl, prefersCompact: true), symbol: "gauge.with.dots.needle.50percent", tint: AIscendTheme.Colors.accentMint, progress: summary.dailyGoalProgress)
-                    HydrationTotalTile(title: "Water-only", value: HydrationTrackingEngine.formatWater(summary.waterOnlyMl, prefersCompact: true), symbol: "waterbottle.fill", tint: AIscendTheme.Colors.success, progress: progress(summary.waterOnlyMl, target: summary.targetHydrationMl))
-                    HydrationTotalTile(title: "Sodium", value: "\(summary.sodiumMg)mg", symbol: "waveform.path.ecg", tint: AIscendTheme.Colors.accentAmber, progress: progress(summary.sodiumMg, target: 2_300))
-                    HydrationTotalTile(title: "Potassium", value: "\(summary.potassiumMg)mg", symbol: "leaf.fill", tint: AIscendTheme.Colors.accentMint, progress: progress(summary.potassiumMg, target: 3_400))
-                    HydrationTotalTile(title: "Magnesium", value: "\(summary.magnesiumMg)mg", symbol: "capsule.fill", tint: AIscendTheme.Colors.accentCyan, progress: progress(summary.magnesiumMg, target: 420))
-                    HydrationTotalTile(title: "Caffeine", value: "\(summary.caffeineMg)mg", symbol: "cup.and.saucer.fill", tint: AIscendTheme.Colors.textSecondary, progress: progress(summary.caffeineMg, target: 400))
-                    HydrationTotalTile(title: "Calories", value: "\(summary.calories)", symbol: "flame.fill", tint: AIscendTheme.Colors.accentAmber, progress: progress(summary.calories, target: 2_400))
-                    HydrationTotalTile(title: "Sugar", value: "\(formatSugar(summary.sugarG))g", symbol: "cube.fill", tint: AIscendTheme.Colors.textMuted, progress: progress(summary.sugarG, target: 50))
-                        .gridCellColumns(2)
+                if HydrationTotalsPresentation.usesSingleColumn(dynamicTypeSize: dynamicTypeSize) {
+                    metricGrid(columns: [GridItem(.flexible())])
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        metricGrid(
+                            columns: [GridItem(.flexible()), GridItem(.flexible())]
+                        )
+                        .frame(minWidth: HydrationTotalsPresentation.minimumTwoColumnWidth)
+
+                        metricGrid(columns: [GridItem(.flexible())])
+                    }
                 }
             }
         }
     }
 
-    private func progress(_ value: Int, target: Int) -> Double {
-        progress(Double(value), target: Double(target))
+    private func metricGrid(columns: [GridItem]) -> some View {
+        LazyVGrid(columns: columns, spacing: AIscendTheme.Spacing.small) {
+            ForEach(HydrationTotalsPresentation.metrics(for: summary)) { metric in
+                HydrationTotalTile(metric: metric)
+            }
+        }
+        .accessibilityIdentifier("hydration-totals-grid")
+    }
+}
+
+enum HydrationMetricID: String, CaseIterable, Identifiable, Sendable {
+    case totalFluid = "total-fluid"
+    case hydrationCredit = "hydration-credit"
+    case waterOnly = "water-only"
+    case sodium
+    case potassium
+    case magnesium
+    case caffeine
+    case calories
+    case sugar
+
+    var id: String { rawValue }
+}
+
+struct HydrationMetricPresentation: Identifiable {
+    let id: HydrationMetricID
+    let title: String
+    let value: String
+    let symbol: String
+    let tint: Color
+    let progress: Double
+}
+
+enum HydrationTotalsPresentation {
+    static let minimumMetricWidth: CGFloat = 138
+    static let minimumTwoColumnWidth = (minimumMetricWidth * 2) + AIscendTheme.Spacing.small
+
+    static func usesSingleColumn(dynamicTypeSize: DynamicTypeSize) -> Bool {
+        dynamicTypeSize.isAccessibilitySize
     }
 
-    private func progress(_ value: Double, target: Double) -> Double {
+    static func usesSingleColumn(
+        availableWidth: CGFloat,
+        dynamicTypeSize: DynamicTypeSize
+    ) -> Bool {
+        usesSingleColumn(dynamicTypeSize: dynamicTypeSize)
+            || availableWidth < minimumTwoColumnWidth
+    }
+
+    static func clampedProgress(_ value: Double, target: Double) -> Double {
         guard target > 0 else { return 0 }
         return min(max(value / target, 0), 1)
     }
 
-    private func formatSugar(_ sugar: Double) -> String {
+    static func metrics(for summary: HydrationDaySummary) -> [HydrationMetricPresentation] {
+        [
+            metric(.totalFluid, "Total fluid", HydrationTrackingEngine.formatWater(summary.totalFluidMl, prefersCompact: true), "drop.fill", AIscendTheme.Colors.accentCyan, Double(summary.totalFluidMl), Double(summary.targetHydrationMl)),
+            metric(.hydrationCredit, "Hydration credit", HydrationTrackingEngine.formatWater(summary.hydrationCreditMl, prefersCompact: true), "gauge.with.dots.needle.50percent", AIscendTheme.Colors.accentMint, summary.dailyGoalProgress, 1),
+            metric(.waterOnly, "Water-only", HydrationTrackingEngine.formatWater(summary.waterOnlyMl, prefersCompact: true), "waterbottle.fill", AIscendTheme.Colors.success, Double(summary.waterOnlyMl), Double(summary.targetHydrationMl)),
+            metric(.sodium, "Sodium", "\(summary.sodiumMg)mg", "waveform.path.ecg", AIscendTheme.Colors.accentAmber, Double(summary.sodiumMg), 2_300),
+            metric(.potassium, "Potassium", "\(summary.potassiumMg)mg", "leaf.fill", AIscendTheme.Colors.accentMint, Double(summary.potassiumMg), 3_400),
+            metric(.magnesium, "Magnesium", "\(summary.magnesiumMg)mg", "capsule.fill", AIscendTheme.Colors.accentCyan, Double(summary.magnesiumMg), 420),
+            metric(.caffeine, "Caffeine", "\(summary.caffeineMg)mg", "cup.and.saucer.fill", AIscendTheme.Colors.textSecondary, Double(summary.caffeineMg), 400),
+            metric(.calories, "Calories", "\(summary.calories)", "flame.fill", AIscendTheme.Colors.accentAmber, Double(summary.calories), 2_400),
+            metric(.sugar, "Sugar", "\(formattedSugar(summary.sugarG))g", "cube.fill", AIscendTheme.Colors.textMuted, summary.sugarG, 50)
+        ]
+    }
+
+    private static func metric(
+        _ id: HydrationMetricID,
+        _ title: String,
+        _ value: String,
+        _ symbol: String,
+        _ tint: Color,
+        _ progressValue: Double,
+        _ target: Double
+    ) -> HydrationMetricPresentation {
+        HydrationMetricPresentation(
+            id: id,
+            title: title,
+            value: value,
+            symbol: symbol,
+            tint: tint,
+            progress: clampedProgress(progressValue, target: target)
+        )
+    }
+
+    private static func formattedSugar(_ sugar: Double) -> String {
         sugar.rounded() == sugar ? "\(Int(sugar))" : String(format: "%.1f", sugar)
     }
 }
@@ -183,6 +330,8 @@ struct HydrationTodayTotalsSection: View {
 struct HydrationTimelineSection: View {
     @ObservedObject var store: HydrationTrackingStore
     let summary: HydrationDaySummary
+
+    @State private var editingEntryID: String?
 
     var body: some View {
         DashboardGlassCard(tone: .standard) {
@@ -198,22 +347,43 @@ struct HydrationTimelineSection: View {
                         .monospacedDigit()
                 }
 
+                if let pendingUndo = store.pendingUndo {
+                    HydrationUndoBanner(entry: pendingUndo.entry) {
+                        withAnimation(AIscendTheme.Motion.soft) {
+                            store.undoLastDelete()
+                        }
+                        AIscendHaptics.success()
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
                 if summary.logs.isEmpty {
                     HydrationEmptyTimeline()
                 } else {
                     VStack(spacing: AIscendTheme.Spacing.small) {
                         ForEach(summary.logs) { entry in
-                            HydrationDrinkTimelineRow(entry: entry, store: store)
+                            HydrationDrinkTimelineRow(
+                                entry: entry,
+                                store: store,
+                                isEditing: Binding(
+                                    get: { editingEntryID == entry.id },
+                                    set: { isEditing in
+                                        editingEntryID = isEditing ? entry.id : nil
+                                    }
+                                )
+                            )
                         }
                     }
                 }
             }
         }
+        .accessibilityIdentifier("hydration-timeline")
     }
 }
 
 struct HydrationSmartSuggestionCard: View {
     let summary: HydrationDaySummary
+    var onAskAI: (() -> Void)?
 
     var body: some View {
         DashboardGlassCard(tone: .subtle) {
@@ -226,7 +396,8 @@ struct HydrationSmartSuggestionCard: View {
 
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
                     Text("Smart Suggestion")
-                        .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
                     Text(summary.smartSuggestionText)
                         .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
@@ -234,6 +405,15 @@ struct HydrationSmartSuggestionCard: View {
 
                     Text("Calculated from today’s approximate drink log totals.")
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+
+                    if let onAskAI {
+                        Button(action: onAskAI) {
+                            Label("Ask AI coach", systemImage: "message.fill")
+                                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                        }
+                        .buttonStyle(HydrationChipButtonStyle(isActive: false))
+                        .padding(.top, AIscendTheme.Spacing.xSmall)
+                    }
                 }
             }
         }
@@ -253,11 +433,11 @@ private struct HydrationCreditProgressRing: View {
     var body: some View {
         ZStack {
             Circle()
-                .stroke(AIscendTheme.Colors.surfaceHighlight.opacity(0.54), lineWidth: 14)
+                .stroke(AIscendTheme.Colors.surfaceHighlight.opacity(0.54), lineWidth: 10)
 
             Circle()
                 .trim(from: 0, to: min(max(displayedProgress, 0.035), 1))
-                .stroke(tint, style: StrokeStyle(lineWidth: 14, lineCap: .round))
+                .stroke(tint, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                 .rotationEffect(.degrees(-90))
 
             VStack(spacing: 5) {
@@ -265,11 +445,16 @@ private struct HydrationCreditProgressRing: View {
                     .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
                     .monospacedDigit()
 
-                Text("credit")
+                Text("of \(HydrationTrackingEngine.formatWater(targetHydrationMl, prefersCompact: true))")
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
             }
         }
-        .frame(width: 142, height: 142)
+        .frame(width: 116, height: 116)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Hydration credit")
+        .accessibilityValue(
+            "\(HydrationTrackingEngine.formatWater(hydrationCreditMl, prefersCompact: true)) of \(HydrationTrackingEngine.formatWater(targetHydrationMl, prefersCompact: true))"
+        )
         .onAppear {
             displayedProgress = progress
         }
@@ -281,78 +466,67 @@ private struct HydrationCreditProgressRing: View {
     }
 
     private var tint: Color {
-        switch state {
-        case .optimal:
-            AIscendTheme.Colors.success
-        case .onTrack:
-            AIscendTheme.Colors.accentCyan
-        case .high:
-            AIscendTheme.Colors.accentAmber
-        case .low, .behind:
-            AIscendTheme.Colors.accentGlow
-        }
+        HydrationStateTint.color(for: state)
     }
 }
 
 private struct HydrationTotalTile: View {
-    let title: String
-    let value: String
-    let symbol: String
-    let tint: Color
-    let progress: Double
+    let metric: HydrationMetricPresentation
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var displayedProgress: Double = 0
 
     var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            HydrationLiquidFill(progress: displayedProgress, tint: tint)
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+                Image(systemName: metric.symbol)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(metric.tint)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(metric.tint.opacity(0.14)))
+                    .overlay(Circle().stroke(metric.tint.opacity(0.26), lineWidth: 1))
 
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                Image(systemName: symbol)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .frame(width: 36, height: 36)
-                    .background(
-                        Circle()
-                            .fill(tint.opacity(0.18))
-                            .overlay(Circle().stroke(tint.opacity(0.28), lineWidth: 1))
-                    )
+                Text(metric.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 Spacer(minLength: 0)
+            }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+            Text(metric.value)
+                .font(.title2.weight(.bold))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
 
-                    Text(value)
-                        .font(.system(size: 26, weight: .bold, design: .default))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule(style: .continuous)
+                        .fill(AIscendTheme.Colors.surfaceMuted.opacity(0.82))
+
+                    Capsule(style: .continuous)
+                        .fill(metric.tint)
+                        .frame(width: proxy.size.width * displayedProgress)
                 }
             }
-            .padding(AIscendTheme.Spacing.medium)
+            .frame(height: 5)
+            .accessibilityHidden(true)
         }
+        .padding(AIscendTheme.Spacing.medium)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(minHeight: 148)
         .background(
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(
-                    AIscendTheme.Colors.surfaceHighlight.opacity(0.72)
-                )
+                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.62))
         )
-        .clipShape(RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
                 .stroke(
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(0.22),
-                            tint.opacity(0.38),
+                            Color.white.opacity(0.16),
+                            metric.tint.opacity(0.30),
                             AIscendTheme.Colors.borderSubtle
                         ],
                         startPoint: .topLeading,
@@ -361,10 +535,14 @@ private struct HydrationTotalTile: View {
                     lineWidth: 1
                 )
         )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(metric.title)
+        .accessibilityValue("\(metric.value), \(Int((metric.progress * 100).rounded())) percent of reference target")
+        .accessibilityIdentifier("hydration-metric-\(metric.id.rawValue)")
         .onAppear {
-            displayedProgress = progress
+            displayedProgress = metric.progress
         }
-        .onChange(of: progress) { _, newValue in
+        .onChange(of: metric.progress) { _, newValue in
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.20)) {
                 displayedProgress = newValue
             }
@@ -372,44 +550,17 @@ private struct HydrationTotalTile: View {
     }
 }
 
-private struct HydrationLiquidFill: View {
-    let progress: Double
-    let tint: Color
-
-    var body: some View {
-        GeometryReader { proxy in
-            let clampedProgress = min(max(progress, 0), 1)
-            let visibleProgress = max(0.08, clampedProgress)
-            let fillHeight = proxy.size.height * visibleProgress
-
-            VStack(spacing: 0) {
-                Spacer(minLength: 0)
-
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                    .fill(tint.opacity(0.24))
-                    .frame(height: fillHeight)
-                    .overlay(alignment: .top) {
-                        Capsule(style: .continuous)
-                            .fill(tint.opacity(0.34))
-                            .frame(height: 1)
-                            .padding(.horizontal, AIscendTheme.Spacing.medium)
-                    }
-            }
-        }
-        .allowsHitTesting(false)
-    }
-}
-
 private struct HydrationDrinkTimelineRow: View {
     let entry: DrinkLogEntry
     @ObservedObject var store: HydrationTrackingStore
 
-    @State private var isEditing = false
+    @Binding var isEditing: Bool
     @State private var draftAmountMl: Int
 
-    init(entry: DrinkLogEntry, store: HydrationTrackingStore) {
+    init(entry: DrinkLogEntry, store: HydrationTrackingStore, isEditing: Binding<Bool>) {
         self.entry = entry
         self.store = store
+        _isEditing = isEditing
         _draftAmountMl = State(initialValue: entry.amountMl)
     }
 
@@ -435,9 +586,11 @@ private struct HydrationDrinkTimelineRow: View {
                 Spacer(minLength: AIscendTheme.Spacing.xSmall)
 
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text(HydrationTrackingEngine.formatWater(entry.hydrationCreditMl, prefersCompact: true))
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentCyan)
-                        .monospacedDigit()
+                    if !entry.isElectrolyteSupplement {
+                        Text(HydrationTrackingEngine.formatWater(entry.hydrationCreditMl, prefersCompact: true))
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentCyan)
+                            .monospacedDigit()
+                    }
 
                     Text(entry.loggedAt, style: .time)
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
@@ -450,6 +603,7 @@ private struct HydrationDrinkTimelineRow: View {
             }
 
             HStack(spacing: AIscendTheme.Spacing.small) {
+                if !entry.isElectrolyteSupplement {
                 Button {
                     withAnimation(AIscendTheme.Motion.reveal) {
                         if isEditing {
@@ -468,15 +622,17 @@ private struct HydrationDrinkTimelineRow: View {
                 .padding(.horizontal, AIscendTheme.Spacing.medium)
                 .padding(.vertical, AIscendTheme.Spacing.xSmall)
                 .background(Capsule(style: .continuous).fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.74)))
+                }
 
                 Button {
                     withAnimation(AIscendTheme.Motion.soft) {
+                        isEditing = false
                         store.deleteLog(entry)
                     }
                     AIscendHaptics.softImpact()
                 } label: {
                     Label("Delete", systemImage: "trash")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.error)
                 }
                 .buttonStyle(.plain)
 
@@ -495,9 +651,13 @@ private struct HydrationDrinkTimelineRow: View {
         .onChange(of: entry.amountMl) { _, newValue in
             draftAmountMl = newValue
         }
+        .accessibilityIdentifier("hydration-timeline-entry-\(entry.id)")
     }
 
     private var detailText: String {
+        if entry.isElectrolyteSupplement {
+            return "Electrolytes · Na \(entry.sodiumMg) · K \(entry.potassiumMg) · Mg \(entry.magnesiumMg)mg"
+        }
         let amount = "\(entry.amountMl)ml fluid"
         let category = entry.drinkCategory?.title ?? "Drink"
         let sugar = entry.sugarG > 0 ? " · sugar \(formatSugar(entry.sugarG))g" : ""
@@ -506,6 +666,9 @@ private struct HydrationDrinkTimelineRow: View {
     }
 
     private var iconName: String {
+        if entry.isElectrolyteSupplement {
+            return "bolt.heart.fill"
+        }
         switch entry.drinkCategory {
         case .water, .sparklingWater:
             return "drop.fill"
@@ -523,6 +686,9 @@ private struct HydrationDrinkTimelineRow: View {
     }
 
     private var iconTint: Color {
+        if entry.isElectrolyteSupplement {
+            return AIscendTheme.Colors.accentMint
+        }
         switch entry.drinkCategory {
         case .water, .sparklingWater:
             return AIscendTheme.Colors.accentCyan
@@ -548,7 +714,7 @@ private struct HydrationEmptyTimeline: View {
             Text("No drinks logged yet")
                 .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textPrimary)
 
-            Text("Use quick water log or search the drink database to start today’s timeline.")
+            Text("Tap a quick amount or search a drink to start today’s timeline.")
                 .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -562,5 +728,36 @@ private struct HydrationEmptyTimeline: View {
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
                 .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
         )
+    }
+}
+
+private struct HydrationUndoBanner: View {
+    let entry: DrinkLogEntry
+    let onUndo: () -> Void
+
+    var body: some View {
+        HStack(spacing: AIscendTheme.Spacing.small) {
+            Image(systemName: "trash")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+
+            Text("Removed \(entry.drinkName)")
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                .lineLimit(1)
+
+            Spacer(minLength: 0)
+
+            Button("Undo", action: onUndo)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AIscendTheme.Colors.accentCyan)
+        }
+        .padding(.horizontal, AIscendTheme.Spacing.medium)
+        .padding(.vertical, AIscendTheme.Spacing.small)
+        .background(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.8))
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityAction(named: "Undo", onUndo)
     }
 }

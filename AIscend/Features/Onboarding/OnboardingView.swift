@@ -157,7 +157,7 @@ struct OnboardingView: View {
             )
 
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                Text("What should AIScend call you?")
+                Text("What should AIscend call you?")
                     .aiscendTextStyle(.cardTitle)
 
                 TextField(
@@ -198,7 +198,7 @@ struct OnboardingView: View {
             infoPanel(
                 eyebrow: "Step 02",
                 title: "Choose the operating mode",
-                copy: "This controls the voice of the dashboard and the kind of structure AIScend applies to your day."
+                copy: "This controls the voice of the dashboard and the kind of structure AIscend applies to your day."
             )
 
             ForEach(FocusTrack.allCases) { track in

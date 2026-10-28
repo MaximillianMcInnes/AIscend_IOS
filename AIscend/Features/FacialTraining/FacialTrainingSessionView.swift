@@ -194,9 +194,10 @@ struct FacialTrainingSessionView: View {
 
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: AIscendTheme.Spacing.large) {
-                    SessionTimerRing(
+                    FocusRingView(
                         progress: phaseProgress,
-                        remainingSeconds: remainingSeconds,
+                        centerLabel: FacialTrainingFormat.time(remainingSeconds),
+                        caption: "left",
                         accent: phase == .rest ? .mint : currentPrescription.exercise.animation.accent
                     )
                     sessionCopy
@@ -205,9 +206,10 @@ struct FacialTrainingSessionView: View {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                     HStack {
                         Spacer(minLength: 0)
-                        SessionTimerRing(
+                        FocusRingView(
                             progress: phaseProgress,
-                            remainingSeconds: remainingSeconds,
+                            centerLabel: FacialTrainingFormat.time(remainingSeconds),
+                            caption: "left",
                             accent: phase == .rest ? .mint : currentPrescription.exercise.animation.accent
                         )
                         Spacer(minLength: 0)
@@ -648,7 +650,7 @@ private struct FacialTrainingImmersiveBackground: View {
             ZStack {
                 LinearGradient(
                     colors: [
-                        Color(hex: "050608"),
+                        Color(hex: "0B0619"),
                         Color(hex: "0B0D13"),
                         AIscendTheme.Colors.secondaryBackground.opacity(0.98)
                     ],
@@ -817,38 +819,6 @@ private struct FacialCompletionMetric: View {
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
                 .stroke(accent.tint.opacity(0.20), lineWidth: 1)
         )
-    }
-}
-
-private struct SessionTimerRing: View {
-    let progress: Double
-    let remainingSeconds: Int
-    let accent: RoutineAccent
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 14)
-
-            Circle()
-                .trim(from: 0, to: max(CGFloat(progress), 0.04))
-                .stroke(
-                    accent.gradient,
-                    style: StrokeStyle(lineWidth: 14, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
-                .shadow(color: accent.glow, radius: 18, x: 0, y: 0)
-
-            VStack(spacing: AIscendTheme.Spacing.xxSmall) {
-                Text(FacialTrainingFormat.time(remainingSeconds))
-                    .aiscendTextStyle(.metricCompact, color: AIscendTheme.Colors.textPrimary)
-                    .monospacedDigit()
-
-                Text("left")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-            }
-        }
-        .frame(width: 128, height: 128)
     }
 }
 

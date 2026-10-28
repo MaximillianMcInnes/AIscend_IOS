@@ -80,7 +80,7 @@ struct ProtocolStackTemplate: Identifiable, Hashable, Sendable {
             checklistItems: ["Log bodyweight", "Rate hunger and appetite", "Check hydration", "Review any active protocol due today"],
             protocolIdeaNames: ["Semaglutide", "Tirzepatide", "Retatrutide", "Berberine", "Electrolytes"],
             safetyNotes: [
-                "Educational tracking only; AIScend does not recommend weight-loss compounds or dosing.",
+                "Educational tracking only; AIscend does not recommend weight-loss compounds or dosing.",
                 "Rapid weight change, persistent nausea, dizziness, or dehydration should be reviewed with a qualified clinician."
             ]
         ),
@@ -101,7 +101,7 @@ struct ProtocolStackTemplate: Identifiable, Hashable, Sendable {
             checklistItems: ["Rate focus", "Log sleep", "Check energy", "Capture notes on what helped or hurt attention"],
             protocolIdeaNames: ["Creatine", "Caffeine", "L-Theanine", "Magnesium Glycinate", "Omega-3"],
             safetyNotes: [
-                "Educational tracking only; AIScend does not recommend cognitive enhancers or stimulant use.",
+                "Educational tracking only; AIscend does not recommend cognitive enhancers or stimulant use.",
                 "Sleep disruption, anxiety, chest symptoms, or mood changes should be discussed with a qualified clinician."
             ]
         ),
@@ -122,7 +122,7 @@ struct ProtocolStackTemplate: Identifiable, Hashable, Sendable {
             checklistItems: ["Rate gym performance", "Rate soreness", "Log sleep", "Review active protocol timing"],
             protocolIdeaNames: ["Creatine", "Protein Intake", "Electrolytes", "Testosterone Cypionate", "Vitamin D3"],
             safetyNotes: [
-                "Educational tracking only; AIScend does not recommend hormones, compounds, or performance-enhancing drug use.",
+                "Educational tracking only; AIscend does not recommend hormones, compounds, or performance-enhancing drug use.",
                 "Hormone-related tracking should be reviewed with appropriate bloodwork and qualified medical supervision."
             ]
         ),
@@ -142,7 +142,7 @@ struct ProtocolStackTemplate: Identifiable, Hashable, Sendable {
             checklistItems: ["Log skin response", "Add exposure notes", "Check hydration", "Review any irritation or sensitivity"],
             protocolIdeaNames: ["Melanotan II", "SPF Routine", "Aloe Vera", "Electrolytes"],
             safetyNotes: [
-                "Educational tracking only; AIScend does not recommend tanning compounds or unsafe UV exposure.",
+                "Educational tracking only; AIscend does not recommend tanning compounds or unsafe UV exposure.",
                 "New, changing, painful, or irritated skin findings should be reviewed with a qualified clinician."
             ]
         ),
@@ -163,7 +163,7 @@ struct ProtocolStackTemplate: Identifiable, Hashable, Sendable {
             checklistItems: ["Log skin score", "Check hydration", "Log sleep", "Note irritation or side effects"],
             protocolIdeaNames: ["Skincare Routine", "GHK-Cu", "Vitamin D3", "Omega-3", "Electrolytes"],
             safetyNotes: [
-                "Educational tracking only; AIScend does not recommend prescription skincare, compounds, or supplement use.",
+                "Educational tracking only; AIscend does not recommend prescription skincare, compounds, or supplement use.",
                 "Severe irritation, acne medication side effects, or skin changes should be reviewed with a qualified clinician."
             ]
         ),
@@ -184,7 +184,7 @@ struct ProtocolStackTemplate: Identifiable, Hashable, Sendable {
             checklistItems: ["Rate soreness", "Log sleep", "Add recovery notes", "Review any active protocol due today"],
             protocolIdeaNames: ["BPC-157", "TB-500", "Collagen", "Creatine", "Electrolytes"],
             safetyNotes: [
-                "Educational tracking only; AIScend does not recommend recovery peptides or treatment plans.",
+                "Educational tracking only; AIscend does not recommend recovery peptides or treatment plans.",
                 "Pain, injury, swelling, or function loss should be assessed by a qualified clinician."
             ]
         )

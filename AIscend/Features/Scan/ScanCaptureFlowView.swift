@@ -8,6 +8,7 @@ import UIKit
 
 struct ScanCaptureFlowView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     let session: AuthSessionStore
     let isPremium: Bool
@@ -16,6 +17,7 @@ struct ScanCaptureFlowView: View {
     let onOpenChat: () -> Void
     let onReturnHome: () -> Void
     let onDismiss: () -> Void
+    let onOpenSkinLabs: (() -> Void)?
 
     @ObservedObject private var badgeManager: BadgeManager
     @ObservedObject private var dailyCheckInStore: DailyCheckInStore
@@ -29,19 +31,28 @@ struct ScanCaptureFlowView: View {
     @State private var scanResult: PersistedScanRecord?
     @State private var scanPhase: ScanAnalysisRequestPhase = .idle
     @State private var scanErrorMessage: String?
+    @State private var photoIssues: [ScanPhotoSlot: String] = [:]
     @State private var scanErrorAlert: ScanFlowErrorAlert?
-    @State private var activePostScanPaywall: AIScendPremiumPaywallPresentation?
     @State private var activeStep: ScanCaptureStep = .front
     @State private var captureStepDirection: ScanCaptureStepDirection = .forward
     @State private var scanTask: Task<Void, Never>?
     @State private var autoAdvanceTask: Task<Void, Never>?
     @State private var showingFaceDataConsent = false
     @State private var isRecordingFaceDataConsent = false
+    @State private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    @State private var automaticRetryCount = 0
+    @State private var showingPrelaunchBriefing = false
+    @State private var hasBriefedThisSession = false
+    @State private var showingNotificationPrompt = false
+    /// The briefing that precedes a scan already offers notifications; don't ask twice in a row.
+    @State private var skipNextNotificationPrompt = false
+    /// Results page to reopen on when the flow was restored after the app closed.
+    @State private var resumedResultsPage: Int?
     @StateObject private var premiumAccessManager = PremiumAccessManager.shared
+    @StateObject private var presence = ScanFlowPresence(.faceScan)
 
     private let scanAnalysisService: ScanAnalysisServiceProtocol
     private let scanResultsRepository: ScanResultsRepositoryProtocol
-    private let skinScanRepository: SkinScanRepositoryProtocol
     private let styleProfileUpdater: StyleProfileUpdating
 
     init(
@@ -52,15 +63,16 @@ struct ScanCaptureFlowView: View {
         isPremium: Bool = false,
         scanAnalysisService: ScanAnalysisServiceProtocol = ScanAnalysisService(),
         scanResultsRepository: ScanResultsRepositoryProtocol = ScanResultsRepository(),
-        skinScanRepository: SkinScanRepositoryProtocol = FirestoreSkinScanRepository(),
         styleProfileUpdater: StyleProfileUpdating = StyleProfileUpdateService(),
         onOpenRoutine: @escaping () -> Void = {},
         onOpenGlowUpPlan: @escaping (PersistedScanRecord) -> Void = { _ in },
         onOpenChat: @escaping () -> Void = {},
         onReturnHome: @escaping () -> Void = {},
-        onDismiss: @escaping () -> Void = {}
+        onDismiss: @escaping () -> Void = {},
+        onOpenSkinLabs: (() -> Void)? = nil
     ) {
         self.session = session
+        self.onOpenSkinLabs = onOpenSkinLabs
         self.isPremium = isPremium
         self.onOpenRoutine = onOpenRoutine
         self.onOpenGlowUpPlan = onOpenGlowUpPlan
@@ -69,7 +81,6 @@ struct ScanCaptureFlowView: View {
         self.onDismiss = onDismiss
         self.scanAnalysisService = scanAnalysisService
         self.scanResultsRepository = scanResultsRepository
-        self.skinScanRepository = skinScanRepository
         self.styleProfileUpdater = styleProfileUpdater
         self._badgeManager = ObservedObject(wrappedValue: badgeManager)
         self._dailyCheckInStore = ObservedObject(wrappedValue: dailyCheckInStore)
@@ -77,35 +88,101 @@ struct ScanCaptureFlowView: View {
     }
 
     var body: some View {
+        screenBody.aiscendScreen("scan_capture")
+    }
+
+    @ViewBuilder
+    private var screenBody: some View {
         ZStack {
             if scanPhase.isLoading {
-                ScanAnalysisLoadingView(phase: scanPhase, onCancel: cancelScan)
+                ScanAnalysisLoadingView(
+                    frontImage: frontPreview,
+                    sideImage: sidePreview,
+                    phase: scanPhase,
+                    notificationState: notificationManager.authorizationState,
+                    onEnableNotifications: enableScanNotifications,
+                    onCancel: cancelScan
+                )
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
             } else {
                 activeCaptureStepPage
                     .transition(captureStepTransition)
             }
         }
+        .scanNotificationPrompt(
+            .faceScan,
+            isPresented: $showingNotificationPrompt,
+            notificationManager: notificationManager
+        )
+        .onChange(of: scanPhase.isLoading) { _, isLoading in
+            if !isLoading { showingNotificationPrompt = false }
+        }
         .animation(captureStepAnimation, value: activeStep)
         .animation(reduceMotion ? .easeInOut(duration: 0.12) : .easeInOut(duration: 0.24), value: scanPhase.isLoading)
         .preferredColorScheme(ColorScheme.dark)
-        .alert(item: $scanErrorAlert) { alert in
-            if alert.canRetry {
-                Alert(
-                    title: Text(alert.title),
-                    message: Text(alert.message),
-                    primaryButton: .default(Text("Try Again")) {
-                        requestConsentOrAnalyze()
-                    },
-                    secondaryButton: .cancel(Text("Review Photos"))
-                )
-            } else {
-                Alert(
-                    title: Text(alert.title),
-                    message: Text(alert.message),
-                    dismissButton: .default(Text("Got it"))
-                )
+        .task {
+            // Taking two photos gives a cold scan server time to boot before submit.
+            await scanAnalysisService.warmUp()
+        }
+        .task {
+            await restoreDraftAndResume()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            switch newPhase {
+            case .background where scanPhase.isLoading:
+                beginBackgroundExecutionIfNeeded()
+            case .active:
+                endBackgroundExecution()
+                ScanLiveActivityController.shared.clearFinishedActivities()
+                if scanPhase.isLoading {
+                    Task { await notificationManager.refreshAuthorizationStatus() }
+                }
+            case .inactive, .background:
+                break
+            @unknown default:
+                break
             }
+        }
+        .sheet(item: $scanErrorAlert) { alert in
+            ScanRecoverySheet(
+                alert: alert,
+                frontImage: frontPreview,
+                sideImage: sidePreview,
+                allowsAutoRetry: automaticRetryCount < 2,
+                onRetry: { isAutomatic in
+                    if isAutomatic { automaticRetryCount += 1 }
+                    scanErrorAlert = nil
+                    requestConsentOrAnalyze()
+                },
+                onReviewPhotos: {
+                    scanErrorAlert = nil
+                    moveToRecoveryPhoto(alert.photoToReview)
+                }
+            )
+            .presentationDetents([.fraction(0.68), .large])
+            .presentationDragIndicator(.visible)
+            .preferredColorScheme(.dark)
+        }
+        .sheet(isPresented: $showingPrelaunchBriefing) {
+            ScanPrelaunchBriefingView(
+                isPremium: effectivePremiumAccess,
+                notificationState: notificationManager.authorizationState,
+                onEnableNotifications: enableScanNotifications,
+                onStart: { optOut in
+                    ScanPrelaunchBriefingStore.recordShown(optOut: optOut)
+                    hasBriefedThisSession = true
+                    skipNextNotificationPrompt = true
+                    showingPrelaunchBriefing = false
+                    Task { @MainActor in
+                        // Let the sheet finish dismissing before the next sheet/loader.
+                        try? await Task.sleep(for: .milliseconds(350))
+                        requestConsentOrAnalyze()
+                    }
+                },
+                onCancel: { showingPrelaunchBriefing = false }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showingFaceDataConsent) {
             ScanFaceDataConsentView(
@@ -130,49 +207,26 @@ struct ScanCaptureFlowView: View {
                 dailyCheckInStore: dailyCheckInStore,
                 notificationManager: notificationManager,
                 isUserPremium: effectivePremiumAccess,
+                initialPageIndex: resumedResultsPage,
+                onPageChange: { page in
+                    ScanFlowResumeStore.saveFaceResultsPage(page, userID: session.user?.id)
+                },
                 onOpenScan: {
+                    ScanFlowResumeStore.saveFace(.capture, userID: session.user?.id)
                     showingResults = false
                 },
-                onOpenRoutine: onOpenRoutine,
-                onOpenGlowUpPlan: onOpenGlowUpPlan,
-                onOpenChat: onOpenChat,
-                onReturnHome: onReturnHome,
-                onDismiss: {
+                onOpenRoutine: leavingFlow(onOpenRoutine),
+                onOpenGlowUpPlan: { result in leavingFlow { onOpenGlowUpPlan(result) }() },
+                onOpenChat: leavingFlow(onOpenChat),
+                onReturnHome: leavingFlow(onReturnHome),
+                onDismiss: leavingFlow {
                     showingResults = false
                     onDismiss()
-                }
-            )
-        }
-        .fullScreenCover(item: $activePostScanPaywall) { presentation in
-            AIScendPremiumPaywallView(
-                variant: presentation.variant,
-                offer: presentation.offer,
-                baseplate: presentation.baseplate,
-                isDismissable: presentation.isDismissable,
-                onDismiss: {
-                    activePostScanPaywall = nil
-                    showResultsAfterPostScanGate()
                 },
-                onPurchase: { productId in
-                    if await premiumAccessManager.purchase(productID: productId) {
-                        AIscendHaptics.success()
-                        activePostScanPaywall = nil
-                        showResultsAfterPostScanGate()
-                        return true
-                    } else {
-                        AIscendHaptics.error()
-                        return false
-                    }
-                },
-                onRestore: {
-                    if await premiumAccessManager.restorePurchases() {
-                        AIscendHaptics.success()
-                        activePostScanPaywall = nil
-                        showResultsAfterPostScanGate()
-                        return true
-                    } else {
-                        AIscendHaptics.error()
-                        return false
+                onOpenSkinLabs: onOpenSkinLabs.map { open -> () -> Void in
+                    leavingFlow {
+                        showingResults = false
+                        open()
                     }
                 }
             )
@@ -184,15 +238,16 @@ struct ScanCaptureFlowView: View {
         switch activeStep {
         case .front:
             ScanCapturePageView(
-                title: "Upload front selfie",
-                subtitle: "Take the photo in AIScend or upload a clear front-facing image. Keep your face centered, relaxed, and evenly lit.",
+                title: "Front selfie",
+                subtitle: "Look straight at me, face relaxed, in soft even light. Snap it here or upload one.",
                 image: frontPreview,
                 symbol: "face.smiling",
                 guide: .front,
                 buttonTitle: frontPreview == nil ? "Upload Photo" : "Replace Upload",
                 stepTitle: "Step 1 of 2",
+                uploadEncoding: .png,
                 onBack: nil,
-                onClose: onDismiss,
+                onClose: leavingFlow(onDismiss),
                 onPickImage: { image, data in
                     updateImage(image, data: data, slot: .front)
                 },
@@ -200,22 +255,27 @@ struct ScanCaptureFlowView: View {
                     advanceToSide()
                 },
                 continueTitle: "Continue",
-                footnote: nil
+                footnote: photoIssues[.front],
+                onGuidedSideImage: { image, data in updateImage(image, data: data, slot: .side) }
             )
 
         case .side:
             ScanCapturePageView(
-                title: "Upload side profile",
-                subtitle: "Turn sideways for a clean profile. Keep your jaw, chin, neck, and forehead visible inside the guide.",
+                title: "Side profile",
+                subtitle: "Now turn 90° so I can see your forehead, nose, lips, jaw and chin.",
                 image: sidePreview,
                 symbol: "person.crop.square",
                 guide: .side,
                 buttonTitle: sidePreview == nil ? "Upload Photo" : "Replace Upload",
                 stepTitle: "Step 2 of 2",
+                // Every scan photo is locked to 3:4, side profile included.
+                cropsPhotoToPortrait: true,
+                fitsPhotoInFrame: false,
+                uploadEncoding: .png,
                 onBack: {
                     returnToFront()
                 },
-                onClose: onDismiss,
+                onClose: leavingFlow(onDismiss),
                 onPickImage: { image, data in
                     updateImage(image, data: data, slot: .side)
                 },
@@ -223,7 +283,9 @@ struct ScanCaptureFlowView: View {
                     requestConsentOrAnalyze()
                 },
                 continueTitle: "Analyze Scan",
-                footnote: scanErrorMessage
+                footnote: photoIssues[.side] ?? photoIssues[.front].map { _ in
+                    "Your front photo needs replacing before the scan can run. Go back to step 1."
+                } ?? scanErrorMessage
             )
         }
     }
@@ -247,10 +309,99 @@ struct ScanCaptureFlowView: View {
         }
     }
 
+    /// Brings back the photos of an unfinished scan and, if iOS closed the app
+    /// while this flow was open, carries on from the stage it reached: the
+    /// side-profile step, the running analysis, or the results page.
+    @MainActor
+    private func restoreDraftAndResume() async {
+        let userID = session.user?.id
+        let resumeStage = ScanFlowResumeStore.faceStage(for: userID)
+
+        if case .results(let scanID, let page) = resumeStage, scanResult == nil {
+            if let record = await scanResultsRepository.loadLatestPersistedResult(),
+               scanID == nil || record.meta.scanId == scanID {
+                resumedResultsPage = page
+                scanResult = record
+                showingResults = true
+                return
+            }
+            ScanFlowResumeStore.clearFace()
+        }
+
+        guard frontImageData == nil else { return }
+        // Reading and decoding two full-size draft photos on the main thread
+        // stalls the first frame of the capture page.
+        let restored = await Task.detached(priority: .userInitiated) { () -> (Data?, UIImage?, Data?, UIImage?) in
+            let draft = ScanCaptureDraftStore.loadAvailable(userID: userID)
+            return (
+                draft.front, await draft.front.flatMap { UIImage(data: $0) }?.byPreparingForDisplay(),
+                draft.side, await draft.side.flatMap { UIImage(data: $0) }?.byPreparingForDisplay()
+            )
+        }.value
+        guard frontImageData == nil else { return }
+        guard let front = restored.0 else {
+            // Even before the first photo exists, remember that the flow itself
+            // was open so a relaunch returns here instead of dropping to Home.
+            if resumeStage == nil {
+                ScanFlowResumeStore.saveFace(.capture, userID: userID)
+            }
+            return
+        }
+        frontImageData = front; frontPreview = restored.1
+        sideImageData = restored.2; sidePreview = restored.3
+
+        if resumeStage == nil {
+            // Drafts from versions before flow-stage persistence still resume
+            // at the side-profile step instead of making the person start over.
+            ScanFlowResumeStore.saveFace(.capture, userID: userID)
+        }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            captureStepDirection = .forward
+            activeStep = .side
+        }
+        // The server keeps working while the app is closed; re-running with the
+        // same photos collects that job instead of starting a new scan.
+        if resumeStage == .analysing, sideImageData != nil,
+           ScanFaceDataConsentStore.hasValidConsent(for: session.user) {
+            startAnalyzeScan()
+        }
+    }
+
+    /// Wraps an exit from the flow so the next launch doesn't reopen it.
+    private func leavingFlow(_ action: @escaping () -> Void) -> () -> Void {
+        {
+            ScanFlowResumeStore.clearFace()
+            action()
+        }
+    }
+
     @MainActor
     private func updateImage(_ image: UIImage?, data: Data?, slot: ScanCaptureImageSlot) {
         scanResult = nil
         scanErrorMessage = nil
+        photoIssues[slot] = nil
+        if let data {
+            ScanFlowResumeStore.saveFace(.capture, userID: session.user?.id)
+            // Persist the draft off the main thread so the page stays responsive;
+            // the in-memory photo is already usable for this session.
+            let userID = session.user?.id
+            let isSide = slot == .side
+            Task {
+                let saved = await Task.detached(priority: .utility) { () -> Bool in
+                    do {
+                        try ScanCaptureDraftStore.savePhoto(data, side: isSide, userID: userID)
+                        return true
+                    } catch {
+                        return false
+                    }
+                }.value
+                if !saved {
+                    presentScanError(title: "Photo could not be saved", message: "Free some device storage and try again. Support code: LOCAL_PHOTO_SAVE")
+                }
+            }
+        }
 
         switch slot {
         case .front:
@@ -321,6 +472,16 @@ struct ScanCaptureFlowView: View {
             return
         }
 
+        if !hasBriefedThisSession,
+           ScanPrelaunchBriefingStore.shouldShow(
+               notificationsEnabled: notificationManager.authorizationState == .enabled,
+               liveActivitiesEnabled: ScanLiveActivityController.shared.areActivitiesEnabled
+           ) {
+            Task { await notificationManager.refreshAuthorizationStatus() }
+            showingPrelaunchBriefing = true
+            return
+        }
+
         if ScanFaceDataConsentStore.hasValidConsent(for: session.user) {
             startAnalyzeScan()
         } else {
@@ -354,6 +515,9 @@ struct ScanCaptureFlowView: View {
     private func cancelScan() {
         scanTask?.cancel()
         scanTask = nil
+        endBackgroundExecution()
+        ScanLiveActivityController.shared.cancel()
+        ScanFlowResumeStore.saveFace(.capture, userID: session.user?.id)
         scanPhase = .idle
         captureStepDirection = .backward
         activeStep = .side
@@ -367,6 +531,9 @@ struct ScanCaptureFlowView: View {
                 scanPhase = .idle
             }
             scanTask = nil
+            endBackgroundExecution()
+            // No-op once the scan has already finished or failed.
+            ScanLiveActivityController.shared.cancel()
         }
 
         guard let frontImageData, let sideImageData else {
@@ -383,9 +550,24 @@ struct ScanCaptureFlowView: View {
         }
 
         scanErrorMessage = nil
+        let scanStartedAt = Date()
+        let isFirstScan = RetentionAnalyticsManager.shared.scanCompletions == 0
+        logScanEvent(.scanStarted, isFirstScan: isFirstScan)
+        if isFirstScan {
+            logScanEvent(.firstScanStarted, isFirstScan: true)
+        }
 
         do {
             scanPhase = .preparing
+            ScanFlowResumeStore.saveFace(.analysing, userID: session.user?.id)
+            ScanLiveActivityController.shared.start()
+            Task { await notificationManager.refreshAuthorizationStatus() }
+            promptForNotificationsIfNeeded()
+            try await preflightScanPhotos()
+            let draftUserID = session.user?.id
+            try await Task.detached(priority: .userInitiated) {
+                try ScanCaptureDraftStore.save(front: frontImageData, side: sideImageData, userID: draftUserID)
+            }.value
             let result = try await scanAnalysisService.analyze(
                 frontImageData: frontImageData,
                 sideImageData: sideImageData,
@@ -397,10 +579,15 @@ struct ScanCaptureFlowView: View {
                     await MainActor.run {
                         guard scanPhase.isLoading else { return }
                         scanPhase = phase
+                        ScanLiveActivityController.shared.update(for: phase)
                     }
                 }
             )
             scanPhase = .complete
+            ScanLiveActivityController.shared.update(for: .complete)
+            if isFirstScan {
+                logScanEvent(.firstScanCompleted, isFirstScan: true, startedAt: scanStartedAt)
+            }
             let archivedResult = await ScanCaptureLocalImageStore.resultBySavingImages(
                 for: result,
                 frontImageData: frontImageData,
@@ -412,19 +599,12 @@ struct ScanCaptureFlowView: View {
             // Persist the scan before any derived profile work so Style can always
             // resolve its source record after interruption or app restart.
             await scanResultsRepository.storeLatestPersistedResult(archivedResult)
+            SkinLabsFaceScanHandoff.saveFrontPhoto(frontImageData)
+            ScanCaptureDraftStore.markCompleted(userID: session.user?.id)
+            ScanFlowResumeStore.saveFace(.results(scanID: archivedResult.meta.scanId, page: 0), userID: session.user?.id)
+            resumedResultsPage = nil
             scanResult = archivedResult
-
-            if let userID = session.user?.id,
-               let skinScan = SkinAnalysisResponseMapper.savedScan(
-                   from: archivedResult,
-                   authenticatedUserUID: userID
-               ) {
-                // Skin Labs persistence is idempotent and deliberately does not
-                // delay presentation of the completed result.
-                Task {
-                    try? await skinScanRepository.saveScan(skinScan)
-                }
-            }
+            automaticRetryCount = 0
 
             AIscendHaptics.success()
             await PremiumAccessManager.shared.recordFreeScanUsedIfNeeded()
@@ -439,6 +619,7 @@ struct ScanCaptureFlowView: View {
             }
             guard !Task.isCancelled else { return }
             NotificationCenter.default.post(name: .aiscendScanCompleted, object: archivedResult)
+            reportScanFinished(succeeded: true)
             await presentResultsAfterAnalysis()
         } catch is CancellationError {
             scanPhase = .idle
@@ -450,24 +631,112 @@ struct ScanCaptureFlowView: View {
                 return
             }
             scanPhase = .error
+            ScanFlowResumeStore.saveFace(.capture, userID: session.user?.id)
+            reportScanFinished(succeeded: false)
+            let nsError = error as NSError
+            logScanEvent(
+                .scanFailed,
+                isFirstScan: isFirstScan,
+                startedAt: scanStartedAt,
+                errorCode: "\(nsError.domain)_\(nsError.code)"
+            )
             presentScanError(error)
         }
     }
 
+    /// Scan funnel events. `scan_completed` itself fires from the results screen via
+    /// `RetentionAnalyticsManager.recordScanCompleted()`.
     @MainActor
-    private func validateSelectedScanImage(_ image: UIImage, slot: ScanCaptureImageSlot) async throws {
-        let result = try await FaceVerificationService.validateExactlyOneFace(in: image)
-        guard result.isValid else {
-            switch slot {
-            case .front:
-                captureStepDirection = .backward
-                activeStep = .front
-            case .side:
-                captureStepDirection = .forward
-                activeStep = .side
-            }
+    private func logScanEvent(
+        _ event: AnalyticsEventName,
+        isFirstScan: Bool,
+        startedAt: Date? = nil,
+        errorCode: String? = nil
+    ) {
+        var parameters: [String: Any] = [
+            AnalyticsPropertyKey.scanType.rawValue: "face_scan",
+            AnalyticsPropertyKey.isFirstScan.rawValue: isFirstScan,
+            AnalyticsPropertyKey.entitlement.rawValue: effectivePremiumAccess ? "premium" : "free",
+            AnalyticsPropertyKey.appArea.rawValue: "scan"
+        ]
+        if let startedAt {
+            parameters[AnalyticsPropertyKey.latencyMS.rawValue] = Int(Date().timeIntervalSince(startedAt) * 1000)
+        }
+        if let errorCode {
+            parameters[AnalyticsPropertyKey.errorCode.rawValue] = errorCode
+        }
+        AnalyticsManager.log(event, parameters: parameters)
+    }
 
-            throw ScanAnalysisError.localFaceValidation(result.errorMessage ?? FaceVerificationUserMessage.unreadableImage)
+    /// Every scan asks until notifications are on, so the "scan ready" alert can reach them.
+    @MainActor
+    private func promptForNotificationsIfNeeded() {
+        guard !skipNextNotificationPrompt else {
+            skipNextNotificationPrompt = false
+            return
+        }
+        Task { @MainActor in
+            guard await ScanNotificationPromptPolicy.shouldPrompt(), scanPhase.isLoading else { return }
+            showingNotificationPrompt = true
+        }
+    }
+
+    /// Updates the Live Activity and, if the person has left the app, alerts
+    /// them that the scan finished.
+    @MainActor
+    private func reportScanFinished(succeeded: Bool) {
+        let notificationsEnabled = notificationManager.authorizationState == .enabled
+        ScanLiveActivityController.shared.finish(succeeded: succeeded, alertUser: !notificationsEnabled)
+        if UIApplication.shared.applicationState != .active {
+            notificationManager.postScanFinishedNotification(succeeded: succeeded)
+        }
+    }
+
+    @MainActor
+    private func enableScanNotifications() {
+        if notificationManager.authorizationState == .denied {
+            guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
+            UIApplication.shared.open(url)
+            return
+        }
+        Task { _ = await notificationManager.requestPermission() }
+    }
+
+    @MainActor
+    private func beginBackgroundExecutionIfNeeded() {
+        guard backgroundTaskID == .invalid else { return }
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "AIscendFaceScan") {
+            Task { @MainActor in
+                // Ending the lease does not cancel the URLSession request. If iOS
+                // suspends the app, its completion is delivered when the app resumes.
+                endBackgroundExecution()
+            }
+        }
+    }
+
+    @MainActor
+    private func endBackgroundExecution() {
+        guard backgroundTaskID != .invalid else { return }
+        let taskID = backgroundTaskID
+        backgroundTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(taskID)
+    }
+
+    /// Re-checks both photos on device before uploading (restored drafts and
+    /// guided captures skip the import check), naming every photo that fails.
+    @MainActor
+    private func preflightScanPhotos() async throws {
+        var issues: [ScanPhotoIssue] = []
+        for (slot, image) in [(ScanPhotoSlot.front, frontPreview), (.side, sidePreview)] {
+            guard let image else { continue }
+            if let message = await ScanPhotoLocalCheck.issue(in: image, slot: slot) {
+                issues.append(ScanPhotoIssue(slot: slot, message: message))
+            }
+        }
+        try Task.checkCancellation()
+
+        if !issues.isEmpty {
+            throw ScanAnalysisError.photoRejected(issues)
         }
     }
 
@@ -481,56 +750,67 @@ struct ScanCaptureFlowView: View {
             return
         }
 
-        if !effectivePremiumAccess {
-            AIScendPaywallAnalytics.trackPaywallRequest(
-                feature: .scanTransformation,
-                accessPlan: .free,
-                source: "post-scan-before-results"
-            )
-            activePostScanPaywall = AIScendPremiumPaywallPresentation(
-                variant: .transformation,
-                offer: .threeDayTrial
-            )
-            return
-        }
-
-        showingResults = true
-    }
-
-    @MainActor
-    private func showResultsAfterPostScanGate() {
-        guard scanResult != nil else {
-            return
-        }
-
-        showingResults = true
+        showingResults = scanResult != nil
     }
 
     private func presentScanError(_ error: Error) {
-        let title: String
-        let message: String
-
+        let nsError = error as NSError
+        let code: String
         if let scanError = error as? ScanAnalysisError {
-            title = "Analysis could not be completed"
-            message = [scanError.alertTitle, scanError.errorDescription, scanError.recoverySuggestion]
-                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
-                .joined(separator: "\n\n")
+            switch scanError {
+            case .backend(let status, _): code = "SCAN_HTTP_\(status)"
+            case .server(let backendCode, let status): code = "SCAN_\(backendCode.rawValue)_\(status)"
+            case .photoUploadFailed(_, _, let supportCode): code = supportCode
+            case .photoRejected(let issues):
+                let slots = Set(issues.map(\.slot))
+                if slots.count == 1, let slot = slots.first {
+                    code = "SCAN_PHOTO_\(slot.rawValue.uppercased())_REJECTED"
+                } else {
+                    code = "SCAN_PHOTOS_REJECTED"
+                }
+            default: code = "SCAN_\(nsError.code)"
+            }
         } else {
-            title = "Analysis could not be completed"
-            message = "AIScend could not finish the analysis. Check your connection and try again."
+            code = "SCAN_\(nsError.code)"
         }
-
-        presentScanError(title: title, message: message, canRetry: true)
+        let recovery = ScanRecoveryPresentation(error: error, activeStep: activeStep, supportCode: code)
+        presentScanError(recovery.alert)
     }
 
     private func presentScanError(title: String, message: String, canRetry: Bool = false) {
-        if canRetry || title.localizedCaseInsensitiveContains("failed") {
+        presentScanError(
+            ScanFlowErrorAlert(
+                title: title,
+                message: message,
+                supportCode: nil,
+                kind: .general,
+                issues: [],
+                canRetry: canRetry
+            )
+        )
+    }
+
+    private func presentScanError(_ alert: ScanFlowErrorAlert) {
+        photoIssues = Dictionary(alert.issues.map { ($0.slot, $0.message) }, uniquingKeysWith: { first, _ in first })
+        if alert.canRetry || alert.title.localizedCaseInsensitiveContains("failed") {
             AIscendHaptics.error()
         } else {
             AIscendHaptics.warning()
         }
-        scanErrorMessage = message
-        scanErrorAlert = ScanFlowErrorAlert(title: title, message: message, canRetry: canRetry)
+        scanErrorMessage = alert.message
+        scanErrorAlert = alert
+    }
+
+    private func moveToRecoveryPhoto(_ slot: ScanCaptureImageSlot?) {
+        guard let slot else { return }
+        switch slot {
+        case .front:
+            captureStepDirection = .backward
+            activeStep = .front
+        case .side:
+            captureStepDirection = .forward
+            activeStep = .side
+        }
     }
 }
 
@@ -568,15 +848,15 @@ extension ScanAnalysisRequestPhase {
     var loadingDetail: String {
         switch self {
         case .preparing:
-            return "AIScend is preparing your front and side photos for a secure analysis."
+            return "AIscend is preparing your front and side photos for a secure analysis."
         case .uploading:
             return "Your prepared images are being sent securely while the interface stays responsive."
         case .analysing:
-            return "AIScend is measuring facial balance, symmetry, and lower-face structure."
+            return "AIscend is measuring facial balance, symmetry, and lower-face structure."
         case .complete:
-            return "The analysis is ready. AIScend is preparing your result pages now."
+            return "The analysis is ready. AIscend is preparing your result pages now."
         case .idle, .error:
-            return "AIScend is measuring facial balance, symmetry, and lower-face structure."
+            return "AIscend is measuring facial balance, symmetry, and lower-face structure."
         }
     }
 }
@@ -591,10 +871,7 @@ private enum ScanCaptureStepDirection {
     case backward
 }
 
-private enum ScanCaptureImageSlot {
-    case front
-    case side
-}
+private typealias ScanCaptureImageSlot = ScanPhotoSlot
 
 private enum ScanCaptureLocalImageStore {
     static func resultBySavingImages(
@@ -607,14 +884,12 @@ private enum ScanCaptureLocalImageStore {
                 ?? "scan-\(UUID().uuidString)"
 
             var copy = result
-            if shouldReplaceImageURL(copy.meta.frontUrl),
-               let frontPath = save(frontImageData, scanID: scanID, kind: "front") {
-                copy.meta.frontUrl = frontPath
+            if let frontPath = save(frontImageData, scanID: scanID, kind: "front") {
+                if shouldReplaceImageURL(copy.meta.frontUrl) { copy.meta.frontUrl = frontPath }
             }
 
-            if shouldReplaceImageURL(copy.meta.sideUrl),
-               let sidePath = save(sideImageData, scanID: scanID, kind: "side") {
-                copy.meta.sideUrl = sidePath
+            if let sidePath = save(sideImageData, scanID: scanID, kind: "side") {
+                if shouldReplaceImageURL(copy.meta.sideUrl) { copy.meta.sideUrl = sidePath }
             }
 
             copy.savedAt = copy.savedAt ?? .now
@@ -648,8 +923,9 @@ private enum ScanCaptureLocalImageStore {
                 .filter { !$0.isEmpty }
                 .joined(separator: "-")
                 .nilIfEmpty ?? UUID().uuidString
-            let url = directory.appendingPathComponent("\(safeScanID)-\(kind).jpg")
-            try data.write(to: url, options: [.atomic])
+            let fileExtension = ScanPhotoUploadEncoding.png.matches(data) ? "png" : "jpg"
+            let url = directory.appendingPathComponent("\(safeScanID)-\(kind).\(fileExtension)")
+            try data.write(to: url, options: [.atomic, .completeFileProtection])
             return url.path
         } catch {
             return nil
@@ -665,24 +941,617 @@ private enum ScanCaptureLocalImageStore {
     }
 }
 
+private enum ScanRecoveryKind {
+    case frontPhoto
+    case sidePhoto
+    case bothPhotos
+    case frontUpload
+    case sideUpload
+    case connection
+    case session
+    case service
+    case general
+
+    var photoToReview: ScanCaptureImageSlot? {
+        switch self {
+        case .frontPhoto, .frontUpload: .front
+        case .sidePhoto, .sideUpload: .side
+        case .bothPhotos: .front
+        case .connection, .session, .service, .general: nil
+        }
+    }
+
+    var showsPhotoExamples: Bool {
+        switch self {
+        case .frontPhoto, .sidePhoto, .bothPhotos, .frontUpload, .sideUpload: true
+        case .connection, .session, .service, .general: false
+        }
+    }
+}
+
 private struct ScanFlowErrorAlert: Identifiable {
     let id = UUID()
     let title: String
     let message: String
+    let supportCode: String?
+    let kind: ScanRecoveryKind
+    /// Exactly which photos failed and why. Empty when the server did not say.
+    let issues: [ScanPhotoIssue]
     let canRetry: Bool
+
+    var photoToReview: ScanCaptureImageSlot? { issues.first?.slot ?? kind.photoToReview }
+
+    func issue(for slot: ScanPhotoSlot) -> ScanPhotoIssue? {
+        issues.first { $0.slot == slot }
+    }
+
+    var reviewButtonTitle: String {
+        switch kind {
+        case .frontPhoto: "Retake front photo"
+        case .sidePhoto: "Retake side photo"
+        case .bothPhotos: issues.isEmpty ? "Review both photos" : "Retake front photo first"
+        case .frontUpload: "Review front photo"
+        case .sideUpload: "Review side photo"
+        case .connection, .session, .service, .general: "Review photos"
+        }
+    }
+}
+
+private struct ScanRecoveryPresentation {
+    let alert: ScanFlowErrorAlert
+
+    init(error: Error, activeStep: ScanCaptureStep, supportCode: String) {
+        guard let scanError = error as? ScanAnalysisError else {
+            alert = ScanFlowErrorAlert(
+                title: "The scan did not finish",
+                message: "Your photos are still here. Check your connection, then try again.",
+                supportCode: supportCode,
+                kind: .service,
+                issues: [],
+                canRetry: true
+            )
+            return
+        }
+
+        let rawMessage = scanError.errorDescription ?? ""
+        let combinedMessage: String
+        if case let .backend(_, backendMessage) = scanError {
+            combinedMessage = rawMessage + " " + backendMessage
+        } else {
+            combinedMessage = rawMessage
+        }
+        let normalized = combinedMessage.lowercased()
+
+        var issues: [ScanPhotoIssue] = []
+        let kind: ScanRecoveryKind
+        switch scanError {
+        case .photoRejected(let rejected):
+            issues = rejected
+            let slots = Set(rejected.map(\.slot))
+            kind = slots.count > 1 ? .bothPhotos : (slots.first == .side ? .sidePhoto : .frontPhoto)
+        case .photoUploadFailed(let slot, let message, _):
+            issues = [ScanPhotoIssue(slot: slot, message: message)]
+            kind = slot == .front ? .frontUpload : .sideUpload
+        case .localFaceValidation(let message):
+            kind = activeStep == .front ? .frontPhoto : .sidePhoto
+            issues = [ScanPhotoIssue(slot: activeStep == .front ? .front : .side, message: message)]
+        case .missingImageURL(let label), .uploadURLNotResolved(let label):
+            kind = label.lowercased().contains("side") ? .sidePhoto : .frontPhoto
+        case .backend(let status, _):
+            if status == 400 || Self.looksLikePhotoQualityError(normalized) {
+                if normalized.contains("side") || normalized.contains("profile") {
+                    kind = .sidePhoto
+                } else if normalized.contains("front") || normalized.contains("frontal") {
+                    kind = .frontPhoto
+                } else {
+                    kind = .bothPhotos
+                }
+            } else if status == 409 {
+                kind = .bothPhotos
+            } else if status == 401 || status == 403 {
+                kind = .session
+            } else {
+                kind = .service
+            }
+        case .server(let code, _):
+            switch code.group {
+            case .photo: kind = .bothPhotos
+            case .session: kind = .session
+            case .request: kind = .general
+            case .storage: kind = .connection
+            case .server: kind = .service
+            }
+        case .upload, .transport:
+            kind = .connection
+        case .notAuthenticated, .missingEmail, .faceDataConsentRequired:
+            kind = .session
+        case .missingBaseURL, .invalidEndpointURL, .emptyResponse, .decodingFailed, .invalidResponse:
+            kind = .service
+        }
+
+        let title: String
+        let message: String
+        let canRetry: Bool
+        switch kind {
+        case .frontPhoto:
+            title = "Your front photo needs a retake"
+            message = issues.first?.message
+                ?? "Look straight at the camera. Keep your whole face visible, in focus, and evenly lit."
+            canRetry = false
+        case .sidePhoto:
+            title = "Your side photo needs a retake"
+            message = issues.first?.message
+                ?? "Turn fully sideways. Keep your forehead, nose, lips, chin, and jaw edge visible without blur."
+            canRetry = false
+        case .bothPhotos:
+            if !issues.isEmpty {
+                title = "Both photos need a retake"
+                message = "Neither photo could be used. Fix the problems marked below, starting with your front photo."
+            } else if case .backend(409, _) = scanError {
+                title = "These photos were already scanned"
+                message = "At least one of these photos was used in a recent scan. Take fresh front and side photos."
+            } else {
+                title = "Please check both photos"
+                message = "Use one straight-on photo and one full side profile. Keep one face in frame with even light and no blur."
+            }
+            canRetry = false
+        case .frontUpload:
+            title = "Your front photo did not upload"
+            message = issues.first?.message ?? "Try the same front photo again."
+            canRetry = true
+        case .sideUpload:
+            title = "Your side photo did not upload"
+            message = issues.first?.message ?? "Try the same side photo again."
+            canRetry = true
+        case .connection:
+            title = "Your photos could not upload"
+            message = "Your photos are still saved. Check Wi-Fi or cellular, then try the same photos again."
+            canRetry = true
+        case .session:
+            title = scanError.alertTitle
+            message = scanError.recoverySuggestion ?? "Return to the scan and try again."
+            canRetry = false
+        case .service:
+            if case .backend(429, _) = scanError {
+                title = "Too many scan attempts"
+                message = "Your photos are still saved. Wait a minute, then try the same photos again."
+            } else {
+                title = "The scan service needs another try"
+                message = "Your photos are still saved. Wait a moment, then try again—there is no need to retake them."
+            }
+            canRetry = true
+        case .general:
+            title = "The scan did not finish"
+            message = "Review your photos, then try again."
+            canRetry = true
+        }
+
+        // A coded backend failure says exactly what went wrong, so use its wording
+        // over the generic copy for its recovery kind.
+        if case .server(let code, _) = scanError {
+            alert = ScanFlowErrorAlert(
+                title: code.title,
+                message: code.message,
+                supportCode: supportCode,
+                kind: kind,
+                issues: issues,
+                canRetry: code.isRetryable
+            )
+            return
+        }
+
+        alert = ScanFlowErrorAlert(
+            title: title,
+            message: message,
+            supportCode: supportCode,
+            kind: kind,
+            issues: issues,
+            canRetry: canRetry
+        )
+    }
+
+    private static func looksLikePhotoQualityError(_ message: String) -> Bool {
+        ["blur", "blurry", "too dark", "poor light", "no face", "face not", "multiple face", "profile", "frontal", "out of frame", "too small", "occluded", "quality"]
+            .contains { message.contains($0) }
+    }
+}
+
+private struct ScanRecoverySheet: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var network = NetworkStatusMonitor()
+
+    let alert: ScanFlowErrorAlert
+    let frontImage: UIImage?
+    let sideImage: UIImage?
+    /// Whether this sheet may retry on its own (connection/service failures only,
+    /// capped by the caller so a persistent outage cannot loop forever).
+    let allowsAutoRetry: Bool
+    let onRetry: (_ isAutomatic: Bool) -> Void
+    let onReviewPhotos: () -> Void
+
+    @State private var showsDetails = false
+    @State private var countdown: Int?
+    @State private var countdownTask: Task<Void, Never>?
+    @State private var iconPulse = false
+
+    private var isNetworkKind: Bool {
+        alert.kind == .connection || alert.kind == .service
+    }
+
+    private var isOffline: Bool {
+        isNetworkKind && !network.isOnline
+    }
+
+    private var title: String {
+        isOffline ? "You’re offline" : alert.title
+    }
+
+    private var message: String {
+        if isOffline {
+            return "Your photos are saved on this phone. AIscend will pick up automatically the moment you’re back online."
+        }
+        return alert.message
+    }
+
+    private var symbol: String {
+        if isOffline { return "wifi.slash" }
+        switch alert.kind {
+        case .connection: return "antenna.radiowaves.left.and.right"
+        case .service, .general: return "arrow.triangle.2.circlepath"
+        case .session: return "person.crop.circle.badge.exclamationmark"
+        default: return "camera.fill"
+        }
+    }
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .top, spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .fill(AIscendTheme.Colors.accentPrimary.opacity(0.22))
+                            .frame(width: 56, height: 56)
+                            .scaleEffect(iconPulse ? 1.08 : 0.96)
+                        Image(systemName: symbol)
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(title)
+                            .font(.system(size: 22, weight: .bold, design: .rounded))
+                            .fixedSize(horizontal: false, vertical: true)
+                            .contentTransition(.opacity)
+                        Text(message)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .contentTransition(.opacity)
+                    }
+                }
+
+                if isNetworkKind {
+                    savedPhotosStrip
+                    statusRow
+                } else if alert.kind.showsPhotoExamples {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(alert.issues.isEmpty ? "Use these as your guide" : "Your photos")
+                            .font(.headline)
+                        HStack(alignment: .top, spacing: 10) {
+                            ScanRecoveryPhotoCard(
+                                slot: .front,
+                                image: frontImage,
+                                issue: alert.issue(for: .front),
+                                isFlagged: alert.issues.isEmpty
+                                    ? alert.kind == .frontPhoto || alert.kind == .bothPhotos
+                                    : alert.issue(for: .front) != nil,
+                                hasSpecificResult: !alert.issues.isEmpty
+                            )
+                            ScanRecoveryPhotoCard(
+                                slot: .side,
+                                image: sideImage,
+                                issue: alert.issue(for: .side),
+                                isFlagged: alert.issues.isEmpty
+                                    ? alert.kind == .sidePhoto || alert.kind == .bothPhotos
+                                    : alert.issue(for: .side) != nil,
+                                hasSpecificResult: !alert.issues.isEmpty
+                            )
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                }
+
+                VStack(spacing: 10) {
+                    if alert.kind.showsPhotoExamples {
+                        Button(alert.reviewButtonTitle, action: onReviewPhotos)
+                            .buttonStyle(AIscendButtonStyle(variant: .primary))
+                            .accessibilityIdentifier("scan-recovery-review-photo")
+                    }
+                    if alert.canRetry {
+                        Button {
+                            cancelCountdown()
+                            onRetry(false)
+                        } label: {
+                            Text(isOffline ? "Waiting for connection…" : "Try again now")
+                        }
+                        .buttonStyle(AIscendButtonStyle(variant: alert.kind.showsPhotoExamples ? .secondary : .primary))
+                        .disabled(isOffline)
+                        .accessibilityIdentifier("scan-recovery-retry")
+                    }
+                    if !alert.kind.showsPhotoExamples {
+                        Button(alert.reviewButtonTitle) {
+                            cancelCountdown()
+                            onReviewPhotos()
+                        }
+                        .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                    }
+                }
+
+                if let supportCode = alert.supportCode {
+                    VStack(spacing: 6) {
+                        Button {
+                            withAnimation(.smooth(duration: 0.2)) { showsDetails.toggle() }
+                        } label: {
+                            Label(showsDetails ? "Hide details" : "Details", systemImage: "info.circle")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+
+                        if showsDetails {
+                            Text("Support code: \(supportCode)")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.tertiary)
+                                .textSelection(.enabled)
+                                .transition(.opacity)
+                                .accessibilityLabel("Support code \(supportCode)")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                }
+            }
+            .padding(24)
+            .animation(.smooth(duration: 0.25), value: isOffline)
+            .animation(.smooth(duration: 0.25), value: countdown)
+        }
+        .background(
+            LinearGradient(
+                colors: [AIscendTheme.Colors.accentDeep.opacity(0.28), AIscendTheme.Colors.appBackground],
+                startPoint: .top,
+                endPoint: .center
+            )
+            .ignoresSafeArea()
+        )
+        .background(AIscendTheme.Colors.appBackground.ignoresSafeArea())
+        .onAppear {
+            network.refreshNow()
+            if !reduceMotion {
+                withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: true)) {
+                    iconPulse = true
+                }
+            }
+            scheduleAutoRetryIfAllowed(delay: alert.supportCode == "SCAN_HTTP_429" ? 20 : 6)
+        }
+        .onChange(of: network.isOnline) { wasOnline, isOnline in
+            if isOnline, !wasOnline {
+                scheduleAutoRetryIfAllowed(delay: 3)
+            } else if !isOnline {
+                cancelCountdown()
+            }
+        }
+        .onDisappear(perform: cancelCountdown)
+    }
+
+    private var savedPhotosStrip: some View {
+        HStack(spacing: 12) {
+            savedThumb(frontImage, label: "Front")
+            savedThumb(sideImage, label: "Side")
+            VStack(alignment: .leading, spacing: 3) {
+                Label("Photos saved", systemImage: "checkmark.seal.fill")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(AIscendTheme.Colors.success)
+                Text("No need to retake anything.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.08)))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func savedThumb(_ image: UIImage?, label: String) -> some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Image(systemName: "photo").foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 48, height: 60)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(alignment: .bottomTrailing) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(.white, AIscendTheme.Colors.success)
+                .offset(x: 4, y: 4)
+        }
+        .accessibilityLabel("\(label) photo saved")
+    }
+
+    @ViewBuilder
+    private var statusRow: some View {
+        if isOffline {
+            HStack(spacing: 10) {
+                SwiftUI.ProgressView().tint(AIscendTheme.Colors.accentGlow)
+                Text("Waiting for Wi-Fi or cellular…")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .transition(.opacity)
+        } else if let countdown {
+            HStack(spacing: 10) {
+                SwiftUI.ProgressView().tint(AIscendTheme.Colors.accentGlow)
+                Text("Retrying automatically in \(countdown)s")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                    .contentTransition(.numericText(countsDown: true))
+                Spacer(minLength: 0)
+                Button("Stop", action: cancelCountdown)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+            }
+            .transition(.opacity)
+        }
+    }
+
+    private func scheduleAutoRetryIfAllowed(delay: Int) {
+        guard allowsAutoRetry, alert.canRetry, isNetworkKind, network.isOnline else { return }
+        cancelCountdown()
+        countdown = delay
+        countdownTask = Task { @MainActor in
+            for remaining in stride(from: delay, to: 0, by: -1) {
+                countdown = remaining
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+            }
+            countdown = nil
+            guard network.isOnline else { return }
+            onRetry(true)
+        }
+    }
+
+    private func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        countdown = nil
+    }
+}
+
+/// One of the user's own scan photos, marked as usable or as the one to retake.
+private struct ScanRecoveryPhotoCard: View {
+    let slot: ScanPhotoSlot
+    let image: UIImage?
+    let issue: ScanPhotoIssue?
+    let isFlagged: Bool
+    /// True when the server said exactly which photo failed, so an unflagged
+    /// photo can be shown as confirmed fine rather than just "not flagged".
+    let hasSpecificResult: Bool
+
+    private var tint: Color {
+        isFlagged ? AIscendTheme.Colors.error : AIscendTheme.Colors.success
+    }
+
+    private var statusTitle: String {
+        if isFlagged { return "Retake" }
+        return hasSpecificResult ? "Looks good" : slot.title
+    }
+
+    private var guidance: String {
+        switch slot {
+        case .front: "Straight · centered · even light"
+        case .side: "Full profile · jaw visible · sharp"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .topTrailing) {
+                Group {
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        Image(systemName: slot == .front ? "face.smiling" : "person.crop.square")
+                            .font(.system(size: 34, weight: .light))
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .frame(height: 132)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(isFlagged || hasSpecificResult ? tint : Color.white.opacity(0.18), lineWidth: isFlagged ? 2.5 : 1)
+                )
+
+                if isFlagged || hasSpecificResult {
+                    Image(systemName: isFlagged ? "xmark.circle.fill" : "checkmark.circle.fill")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(.white, tint)
+                        .padding(6)
+                }
+            }
+
+            Text(slot.title)
+                .font(.subheadline.bold())
+            Label(statusTitle, systemImage: isFlagged ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .font(.caption.bold())
+                .foregroundStyle(isFlagged || hasSpecificResult ? tint : .secondary)
+            Text(issue?.message ?? guidance)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 18).fill(isFlagged ? tint.opacity(0.10) : Color.white.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.08)))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(slot.title). \(statusTitle). \(issue?.message ?? guidance)")
+    }
 }
 
 private struct ScanAnalysisLoadingView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    let frontImage: UIImage?
+    let sideImage: UIImage?
     let phase: ScanAnalysisRequestPhase
+    let notificationState: NotificationManager.AuthorizationState
+    let onEnableNotifications: () -> Void
     let onCancel: () -> Void
 
-    private let steps = ScanAnalysisStep.defaultSteps
+    private let steps = ScanAnalysisStep.journeySteps
 
-    @State private var scanPosition = 0.12
-    @State private var pulse = false
-    @State private var orbit = false
+    private var showsNotificationPrompt: Bool {
+        phase != .complete && (notificationState == .unknown || notificationState == .denied)
+    }
+
+    @State private var analysisStageIndex = 0
+    @State private var stageProgressTask: Task<Void, Never>?
+    @State private var analysisStartedAt = Date()
+    @State private var mappingProgress: CGFloat = 0.04
+    @State private var showsLockScreenHint = false
+
+    private var activeStepIndex: Int {
+        switch phase {
+        case .preparing, .uploading:
+            return 0
+        case .analysing:
+            return min(max(analysisStageIndex, 1), steps.count - 2)
+        case .complete:
+            return steps.count - 1
+        case .idle, .error:
+            return 0
+        }
+    }
+
+    private var activeStep: ScanAnalysisStep {
+        steps[activeStepIndex]
+    }
+
+    /// How much of the face the scanner shows as mapped for each stage.
+    private func mapping(for index: Int) -> CGFloat {
+        [0.14, 0.42, 0.68, 0.88, 1][min(max(index, 0), 4)]
+    }
 
     var body: some View {
         ZStack {
@@ -690,91 +1559,254 @@ private struct ScanAnalysisLoadingView: View {
                 .equatable()
 
             GeometryReader { geometry in
-                let horizontalPadding = geometry.size.width < 390
-                    ? AIscendTheme.Spacing.medium
-                    : AIscendTheme.Spacing.large
-                let contentWidth = min(560, max(0, geometry.size.width - (horizontalPadding * 2)))
-                let graphicWidth = min(360, contentWidth)
-                let minContentHeight = max(0, geometry.size.height - geometry.safeAreaInsets.top - geometry.safeAreaInsets.bottom)
+                let compact = geometry.size.height < 760
+                let scannerWidth = min(compact ? 220 : 262, geometry.size.width - 96)
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: AIscendTheme.Spacing.large) {
-                        ScanAnalysisCoreGraphic(progress: scanPosition, pulse: pulse, orbit: orbit)
-                            .equatable()
-                            .frame(width: graphicWidth)
+                    VStack(spacing: compact ? 18 : 24) {
+                        ZStack(alignment: .bottomTrailing) {
+                            FaceScanPhotoScanner(image: frontImage, progress: mappingProgress, cornerRadius: 32)
+                                .frame(width: scannerWidth)
 
-                        VStack(spacing: AIscendTheme.Spacing.small) {
-                            HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 14, weight: .bold))
-                                Text("AIscend analysis")
-                                    .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
+                            if let sideImage {
+                                sideThumbnail(sideImage)
+                                    .offset(x: 26, y: 18)
                             }
+                        }
+                        .padding(.top, 8)
 
-                            Text(phase.loadingTitle)
-                                .font(.system(size: 31, weight: .bold, design: .rounded))
+                        VStack(spacing: 8) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "sparkles")
+                                Text("AISCEND ANALYSIS")
+                                    .tracking(1.6)
+                            }
+                            .font(.system(size: 11, weight: .black, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+
+                            Text(activeStep.title)
+                                .font(.system(size: compact ? 26 : 30, weight: .black, design: .rounded))
                                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
                                 .multilineTextAlignment(.center)
+                                .contentTransition(.opacity)
+                                .id(activeStep.id)
+                                .transition(.opacity.combined(with: .offset(y: 6)))
 
-                            Text(phase.loadingDetail)
-                                .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                            Text(activeStep.shortDetail)
+                                .font(.system(size: 15, weight: .medium, design: .rounded))
+                                .foregroundStyle(AIscendTheme.Colors.textSecondary)
                                 .multilineTextAlignment(.center)
-                                .fixedSize(horizontal: false, vertical: true)
+                                .contentTransition(.opacity)
+                        }
+                        .animation(.easeInOut(duration: 0.3), value: activeStepIndex)
+
+                        VStack(alignment: .leading, spacing: 14) {
+                            HStack {
+                                Text("Stage \(activeStepIndex + 1) of \(steps.count)")
+                                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                                Spacer()
+                                TimelineView(.periodic(from: analysisStartedAt, by: 1)) { context in
+                                    let eta = ScanAnalysisTiming.etaLabel(
+                                        phase: phase,
+                                        elapsed: context.date.timeIntervalSince(analysisStartedAt)
+                                    )
+                                    Text(eta)
+                                        .font(.system(size: 12, weight: .heavy, design: .rounded))
+                                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                                        .monospacedDigit()
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(AIscendTheme.Colors.accentGlow.opacity(0.14), in: Capsule())
+                                        .accessibilityLabel("Estimated time remaining, \(eta)")
+                                }
+                            }
+
+                            FaceScanStageList(titles: steps.map(\.title), activeIndex: activeStepIndex)
+                        }
+                        .padding(18)
+                        .background(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.7))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+                        )
+
+                        if showsLockScreenHint {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Label("Locking your phone? Tap Allow when iOS asks.", systemImage: "lock.iphone")
+                                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                                LiveActivityAllowPrimer(compact: true)
+                            }
+                            .padding(14)
+                            .background(
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.86))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.28), lineWidth: 1)
+                            )
                         }
 
-                        ScanAnalysisProgressPanel(
-                            steps: steps
-                        )
-                        .equatable()
+                        if showsNotificationPrompt {
+                            ScanNotifyWhenReadyCard(
+                                isDenied: notificationState == .denied,
+                                onEnable: onEnableNotifications
+                            )
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        }
 
                         Button(action: onCancel) {
-                            Label("Cancel scan", systemImage: "xmark.circle.fill")
-                                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                                .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, AIscendTheme.Spacing.medium)
-                                .background(
-                                    Capsule()
-                                        .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.72))
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                                )
+                            Text("Cancel scan")
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                                .frame(maxWidth: .infinity, minHeight: 40)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Cancel scan")
                     }
-                    .frame(width: contentWidth)
-                    .frame(minHeight: minContentHeight, alignment: .center)
-                    .padding(.horizontal, horizontalPadding)
-                    .padding(.vertical, AIscendTheme.Spacing.xLarge)
+                    .animation(.easeInOut(duration: 0.24), value: showsNotificationPrompt)
+                    .frame(maxWidth: 460)
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, compact ? 12 : 24)
                     .frame(maxWidth: .infinity)
+                    .frame(minHeight: geometry.size.height, alignment: .center)
                 }
             }
         }
         .onAppear {
-            guard !reduceMotion else {
-                scanPosition = 0.55
-                pulse = false
-                orbit = false
-                return
-            }
-
-            withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
-                pulse = true
-            }
-
-            withAnimation(.linear(duration: 3.2).repeatForever(autoreverses: false)) {
-                orbit = true
-            }
-
-            withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) {
-                scanPosition = 0.88
+            analysisStartedAt = Date()
+            updateAnalysisStage(for: phase)
+            if ScanLiveActivityController.shared.areActivitiesEnabled {
+                showsLockScreenHint = LiveActivityPrimerStore.takeLoaderHint()
             }
         }
+        .onChange(of: phase) { _, newPhase in
+            analysisStartedAt = Date()
+            updateAnalysisStage(for: newPhase)
+        }
+        .onChange(of: activeStepIndex) { _, index in
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 1.4)) {
+                mappingProgress = mapping(for: index)
+            }
+        }
+        .task {
+            // Ease into the first stage instead of starting fully lit.
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 1.6)) {
+                mappingProgress = mapping(for: activeStepIndex)
+            }
+        }
+        .onDisappear {
+            stageProgressTask?.cancel()
+            stageProgressTask = nil
+        }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(phase.loadingTitle)
+        .accessibilityLabel(activeStep.title)
+    }
+
+    private func sideThumbnail(_ image: UIImage) -> some View {
+        Image(uiImage: image)
+            .resizable()
+            .scaledToFill()
+            .frame(width: 62, height: 82)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.white.opacity(0.7), lineWidth: 2)
+            )
+            .overlay(alignment: .topTrailing) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentMint, Color(hex: "100822"))
+                    .offset(x: 7, y: -7)
+            }
+            .shadow(color: .black.opacity(0.45), radius: 12, y: 6)
+            .rotationEffect(.degrees(6))
+            .accessibilityHidden(true)
+    }
+
+    private func updateAnalysisStage(for phase: ScanAnalysisRequestPhase) {
+        stageProgressTask?.cancel()
+        stageProgressTask = nil
+
+        switch phase {
+        case .preparing, .uploading:
+            analysisStageIndex = 0
+        case .analysing:
+            analysisStageIndex = 1
+            guard !reduceMotion else { return }
+
+            stageProgressTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 1_700_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: 0.32)) {
+                    analysisStageIndex = 2
+                }
+
+                try? await Task.sleep(nanoseconds: 1_900_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: 0.32)) {
+                    analysisStageIndex = 3
+                }
+            }
+        case .complete:
+            analysisStageIndex = steps.count - 1
+        case .idle, .error:
+            analysisStageIndex = 0
+        }
+    }
+}
+
+/// Asks people who haven't enabled notifications to turn them on, so they
+/// can leave the app mid-scan and still hear when results are ready.
+private struct ScanNotifyWhenReadyCard: View {
+    let isDenied: Bool
+    let onEnable: () -> Void
+
+    var body: some View {
+        HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+            Image(systemName: "bell.badge.fill")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                .frame(width: 36, height: 36)
+                .background(AIscendTheme.Colors.accentGlow.opacity(0.14), in: Circle())
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Leave anytime")
+                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                Text(isDenied
+                     ? "Notifications are off. Turn them on in Settings and we'll tell you when your scan is ready."
+                     : "Turn on notifications and we'll tell you the moment your scan is ready.")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
+
+            Button(action: onEnable) {
+                Text(isDenied ? "Settings" : "Turn on")
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, AIscendTheme.Spacing.medium)
+                    .padding(.vertical, AIscendTheme.Spacing.xSmall)
+                    .background(Capsule().fill(AIscendTheme.Colors.accentGlow))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isDenied ? "Open notification settings" : "Turn on notifications")
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.86))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.28), lineWidth: 1)
+        )
     }
 }
 
@@ -787,244 +1819,75 @@ private struct ScanAnalysisLoadingBackdrop: View, Equatable {
     }
 }
 
-private struct ScanAnalysisCoreGraphic: View, Equatable {
-    let progress: Double
-    let pulse: Bool
-    let orbit: Bool
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            AIscendTheme.Colors.surfaceHighlight.opacity(0.92),
-                            AIscendTheme.Colors.surfaceGlass.opacity(0.72),
-                            AIscendTheme.Colors.accentDeep.opacity(0.24)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 30, style: .continuous)
-                        .stroke(
-                            LinearGradient(
-                                colors: [
-                                    AIscendTheme.Colors.borderStrong,
-                                    AIscendTheme.Colors.accentGlow.opacity(0.42),
-                                    AIscendTheme.Colors.borderSubtle
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            lineWidth: 1
-                        )
-                )
-
-            VStack(spacing: AIscendTheme.Spacing.medium) {
-                ZStack {
-                    Circle()
-                        .fill(AIscendTheme.Colors.accentPrimary.opacity(0.12))
-                        .frame(width: 168, height: 168)
-                        .scaleEffect(pulse ? 1.05 : 0.94)
-
-                    Circle()
-                        .stroke(AIscendTheme.Colors.accentGlow.opacity(0.20), lineWidth: 16)
-                        .frame(width: 162, height: 162)
-                        .scaleEffect(pulse ? 1.14 : 0.90)
-                        .opacity(pulse ? 0.20 : 0.72)
-
-                    Circle()
-                        .trim(from: 0.06, to: 0.78)
-                        .stroke(
-                            LinearGradient(
-                                colors: [
-                                    AIscendTheme.Colors.accentGlow,
-                                    AIscendTheme.Colors.accentCyan,
-                                    AIscendTheme.Colors.accentMint
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            style: StrokeStyle(lineWidth: 10, lineCap: .round)
-                        )
-                        .frame(width: 138, height: 138)
-                        .rotationEffect(.degrees(orbit ? 360 : 0))
-                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.22), radius: 10, x: 0, y: 6)
-
-                    ScanFaceMap(progress: progress)
-                        .frame(width: 124, height: 124)
-                }
-
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    ScanSignalPill(title: "Front", value: "locked", symbol: "checkmark.seal.fill", accent: .mint)
-                    ScanSignalPill(title: "Side", value: "aligned", symbol: "viewfinder", accent: .sky)
-                    ScanSignalPill(title: "Analysis", value: "active", symbol: "waveform.path.ecg", accent: .dawn)
-                }
-            }
-            .padding(AIscendTheme.Spacing.large)
+enum ScanAnalysisTiming {
+    static func etaLabel(phase: ScanAnalysisRequestPhase, elapsed: TimeInterval) -> String {
+        let baseline: TimeInterval
+        switch phase {
+        case .preparing:
+            baseline = 55
+        case .uploading:
+            baseline = 45
+        case .analysing:
+            baseline = 32
+        case .complete:
+            return "Ready"
+        case .idle, .error:
+            baseline = 55
         }
-        .frame(maxWidth: 360)
-        .fixedSize(horizontal: false, vertical: true)
-        .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.16), radius: 18, x: 0, y: 12)
-    }
-}
 
-private struct ScanFaceMap: View, Equatable {
-    let progress: Double
-
-    var body: some View {
-        GeometryReader { proxy in
-            let size = min(proxy.size.width, proxy.size.height)
-            let scanY = size * (0.16 + (0.68 * progress))
-
-            ZStack {
-                Image(systemName: "face.smiling.inverse")
-                    .font(.system(size: size * 0.55, weight: .semibold))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .symbolRenderingMode(.hierarchical)
-
-                ForEach(ScanLandmarkPoint.points, id: \.id) { point in
-                    Circle()
-                        .fill(point.isPrimary ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.accentCyan)
-                        .frame(width: point.isPrimary ? 6 : 4, height: point.isPrimary ? 6 : 4)
-                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.32), radius: 3, x: 0, y: 0)
-                        .position(x: size * point.x, y: size * point.y)
-                        .opacity(progress > point.revealThreshold ? 1 : 0.18)
-                }
-
-                RoundedRectangle(cornerRadius: 3, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                .clear,
-                                AIscendTheme.Colors.accentGlow.opacity(0.86),
-                                .clear
-                            ],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                    )
-                    .frame(width: size * 0.82, height: 3)
-                    .position(x: size * 0.5, y: min(size * 0.86, scanY))
-            }
-            .frame(width: size, height: size)
-        }
-    }
-}
-
-private struct ScanAnalysisProgressPanel: View, Equatable {
-    let steps: [ScanAnalysisStep]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                Text("Analysis in progress")
-                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-                Text("Each measurement completes at its own pace.")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-            }
-
-            VStack(spacing: AIscendTheme.Spacing.xSmall) {
-                ForEach(steps) { step in
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        Image(systemName: "waveform.path.ecg")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                            .frame(width: 28, height: 28)
-                            .background(AIscendTheme.Colors.accentGlow.opacity(0.14), in: Circle())
-
-                        Text(step.title)
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, AIscendTheme.Spacing.small)
-                    .padding(.vertical, AIscendTheme.Spacing.xSmall)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.32))
-                    )
-                }
-            }
-        }
-        .padding(AIscendTheme.Spacing.large)
-        .background(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.86))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-
-}
-
-private struct ScanSignalPill: View {
-    let title: String
-    let value: String
-    let symbol: String
-    let accent: RoutineAccent
-
-    var body: some View {
-        VStack(spacing: AIscendTheme.Spacing.xxSmall) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(accent.tint)
-            Text(title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-            Text(value)
-                .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.82)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, AIscendTheme.Spacing.small)
-        .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.64))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(accent.tint.opacity(0.24), lineWidth: 1)
-        )
+        // The API exposes phases rather than an exact model percentage, so keep
+        // this visibly approximate and never count a slow response down to zero.
+        let remaining = max(8, Int((baseline - min(elapsed, baseline * 0.72)).rounded()))
+        return remaining >= 60 ? "About 1 min" : "~\(remaining)s left"
     }
 }
 
 struct ScanAnalysisStep: Identifiable, Equatable {
     let id: String
     let title: String
+    let detail: String
+    let shortDetail: String
+    let symbol: String
 
-    static let defaultSteps: [ScanAnalysisStep] = [
-        ScanAnalysisStep(id: "balance", title: "Analyzing facial balance"),
-        ScanAnalysisStep(id: "symmetry", title: "Measuring symmetry"),
-        ScanAnalysisStep(id: "lower-face", title: "Evaluating lower-face structure"),
-        ScanAnalysisStep(id: "dimorphism", title: "Calculating dimorphism")
+    static let journeySteps: [ScanAnalysisStep] = [
+        ScanAnalysisStep(
+            id: "secure-upload",
+            title: "Securing your photos",
+            detail: "Your front and side photos are being prepared and uploaded securely for analysis.",
+            shortDetail: "Preparing a private analysis",
+            symbol: "lock.fill"
+        ),
+        ScanAnalysisStep(
+            id: "measurements",
+            title: "Reading facial measurements",
+            detail: "AIscend is mapping facial landmarks, balance, symmetry, proportions, and lower-face structure.",
+            shortDetail: "Mapping landmarks and proportions",
+            symbol: "ruler.fill"
+        ),
+        ScanAnalysisStep(
+            id: "signals",
+            title: "Comparing facial harmony",
+            detail: "We’re comparing symmetry, feature spacing, profile balance, and facial harmony across your photos.",
+            shortDetail: "Comparing balance and symmetry",
+            symbol: "face.smiling.inverse"
+        ),
+        ScanAnalysisStep(
+            id: "insights",
+            title: "Building facial insights",
+            detail: "Your measurements are being organized into clear strengths and focused areas for improvement.",
+            shortDetail: "Organizing your facial insights",
+            symbol: "waveform.path.ecg"
+        ),
+        ScanAnalysisStep(
+            id: "reveal",
+            title: "Preparing your reveal",
+            detail: "Your analysis is ready. AIscend is assembling the final result pages now.",
+            shortDetail: "Opening your results",
+            symbol: "checkmark.seal.fill"
+        )
     ]
-}
 
-private struct ScanLandmarkPoint: Identifiable {
-    let id: Int
-    let x: CGFloat
-    let y: CGFloat
-    let isPrimary: Bool
-    let revealThreshold: Double
-
-    static let points: [ScanLandmarkPoint] = [
-        ScanLandmarkPoint(id: 0, x: 0.35, y: 0.35, isPrimary: true, revealThreshold: 0.05),
-        ScanLandmarkPoint(id: 1, x: 0.65, y: 0.35, isPrimary: true, revealThreshold: 0.08),
-        ScanLandmarkPoint(id: 2, x: 0.50, y: 0.48, isPrimary: false, revealThreshold: 0.18),
-        ScanLandmarkPoint(id: 3, x: 0.38, y: 0.58, isPrimary: false, revealThreshold: 0.28),
-        ScanLandmarkPoint(id: 4, x: 0.62, y: 0.58, isPrimary: false, revealThreshold: 0.34),
-        ScanLandmarkPoint(id: 5, x: 0.50, y: 0.68, isPrimary: true, revealThreshold: 0.42),
-        ScanLandmarkPoint(id: 6, x: 0.28, y: 0.50, isPrimary: false, revealThreshold: 0.52),
-        ScanLandmarkPoint(id: 7, x: 0.72, y: 0.50, isPrimary: false, revealThreshold: 0.58),
-        ScanLandmarkPoint(id: 8, x: 0.42, y: 0.76, isPrimary: false, revealThreshold: 0.68),
-        ScanLandmarkPoint(id: 9, x: 0.58, y: 0.76, isPrimary: false, revealThreshold: 0.74)
-    ]
+    static let defaultSteps = journeySteps
 }
 
 private extension String {

@@ -136,10 +136,7 @@ struct ResultsFullscreenShell<TopRight: View, BottomCTA: View, Content: View>: V
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.horizontal, AIscendTheme.Spacing.screenInset)
             .padding(.vertical, 10)
-            .background(
-                AIscendTheme.Colors.appBackground.opacity(0.92)
-                    .background(.ultraThinMaterial)
-            )
+            .background(AIscendTheme.Colors.appBackground.opacity(0.98).ignoresSafeArea(edges: .bottom))
             .overlay(alignment: .top) {
                 Rectangle()
                     .fill(AIscendTheme.Colors.borderSubtle)
@@ -167,35 +164,32 @@ private struct ResultsFullscreenBackground: View {
                     AIscendTheme.Colors.accentPrimary.opacity(0.12),
                     .clear
                 ],
-                center: .topTrailing,
+                center: UnitPoint(x: 1.05, y: -0.05),
                 startRadius: 12,
                 endRadius: 390
             )
-            .scaleEffect(1.02)
-            .offset(x: 142, y: -164)
 
             RadialGradient(
                 colors: [
                     Color(hex: "E858FF").opacity(0.16),
                     .clear
                 ],
-                center: .topLeading,
+                center: UnitPoint(x: -0.15, y: 0.02),
                 startRadius: 0,
                 endRadius: 320
             )
-            .scaleEffect(1.01)
-            .offset(x: -160, y: -106)
 
             RadialGradient(
                 colors: [
                     AIscendTheme.Colors.accentCyan.opacity(0.08),
                     .clear
                 ],
-                center: .bottomTrailing,
+                // Centres are UnitPoints, not offsets: an offset gradient leaves a hard
+                // seam where its frame ends, which showed as a dark block mid-swipe.
+                center: UnitPoint(x: 1.1, y: 1.05),
                 startRadius: 20,
                 endRadius: 360
             )
-            .offset(x: 150, y: 205)
 
             LinearGradient(
                 colors: [

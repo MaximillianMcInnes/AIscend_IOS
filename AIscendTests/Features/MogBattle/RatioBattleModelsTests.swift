@@ -87,6 +87,61 @@ struct RatioBattleModelsTests {
         #expect(battle.summary.countedComparisons == 13)
     }
 
+    @Test func valueOnlyGeometryResponseBuildsCategorizedPagerResults() throws {
+        let battle = try battleFromJSON("""
+        {
+          "success": true,
+          "winner": "image_1",
+          "confidence": 0.51,
+          "breakdown": {
+            "image_1": {
+              "metric_groups": {
+                "harmony": {
+                  "canthal_tilt": {"value": -0.432816},
+                  "fwhr": {"value": 1.681809}
+                }
+              },
+              "scores": {"overall": 30.73}
+            },
+            "image_2": {
+              "metric_groups": {
+                "harmony": {
+                  "canthal_tilt": {"value": 2.22818},
+                  "fwhr": {"value": 1.539321}
+                }
+              },
+              "scores": {"overall": 29.28}
+            }
+          }
+        }
+        """)
+
+        #expect(battle.comparisons.count == 2)
+        // Built-in harmony bands score bare geometry values.
+        #expect(try comparison("canthal_tilt", in: battle).winner == .personB)
+        #expect(try comparison("fwhr", in: battle).winner == .personA)
+        #expect(battle.comparisons.allSatisfy { $0.outcome.strategy == .lowerDistanceFromIdealWins })
+        #expect(battle.comparisons.allSatisfy { $0.category != .unsupported })
+        #expect(battle.summary.countedComparisons == 2)
+        #expect(battle.summary.unsupported == 0)
+        #expect(battle.summary.overallWinner == .personA)
+        #expect(battle.summary.overallMethod == .landmarkOverallScore)
+
+        let slides = RatioBattleFlowSlide.make(from: battle)
+        #expect(slides.filter { slide in
+            if case .comparison = slide.content { return true }
+            return false
+        }.count == 2)
+        #expect(slides.contains { slide in
+            if case .categorySummary(.eyesAndBrows, _, _) = slide.content { return true }
+            return false
+        })
+        #expect(slides.contains { slide in
+            if case .categorySummary(.facialStructure, _, _) = slide.content { return true }
+            return false
+        })
+    }
+
     @Test func personAWinsClearlyFromBackendPoints() throws {
         let comparison = try comparison("canthal_tilt", in: fixtureBattle())
 
@@ -249,6 +304,136 @@ struct RatioBattleModelsTests {
 
         #expect(battle.summary.overallWinner == .personA)
         #expect(battle.summary.overallMethod == .landmarkOverallScore)
+    }
+
+    @Test func geometryMetricGroupsDedupeScoreSymmetryAndFollowBackendOverall() throws {
+        // Trimmed from a real `/api/mog_battle` response (2026-09-24).
+        let battle = try battleFromJSON("""
+        {
+          "success": true,
+          "winner": "image_2",
+          "breakdown": {
+            "image_1": {
+              "metric_groups": {
+                "angularity": {"zygomatic_angle": {"value": 179.116421}},
+                "dimorphism": {"fwhr": {"value": 1.65105}, "jaw_frontal_angle": {"value": 112.548684}},
+                "harmony": {
+                  "fwhr": {"value": 1.65105},
+                  "jaw_frontal_angle": {"value": 79.011119},
+                  "eyebrow_tilt": {"value": 4.093986},
+                  "midface_ratio": {"value": 0.517439},
+                  "lower_upper_lip_ratio": {"value": 1.098942}
+                },
+                "symmetry": {"eyebrow_tilt": {"value": 1.265387}, "nose": {"value": 0.006579}}
+              },
+              "scores": {"overall": 26.56}
+            },
+            "image_2": {
+              "metric_groups": {
+                "angularity": {"zygomatic_angle": {"value": 178.227334}},
+                "dimorphism": {"fwhr": {"value": 1.678363}, "jaw_frontal_angle": {"value": 124.963499}},
+                "harmony": {
+                  "fwhr": {"value": 1.678363},
+                  "jaw_frontal_angle": {"value": 85.400623},
+                  "eyebrow_tilt": {"value": -2.522839},
+                  "midface_ratio": {"value": 0.522672},
+                  "lower_upper_lip_ratio": {"value": 1.275008}
+                },
+                "symmetry": {"eyebrow_tilt": {"value": 2.401636}, "nose": {"value": 0.004268}}
+              },
+              "scores": {"overall": 31.19}
+            }
+          }
+        }
+        """)
+
+        // Harmony wins the cross-group overlap; its jaw angle is the one the band describes.
+        let jaw = try comparison("jaw_frontal_angle", in: battle)
+        #expect(jaw.personA.value == 79.011119)
+        #expect(jaw.winner == .personB)
+
+        // Symmetry entries are separate, lower-is-better deviation metrics.
+        let browTilt = try comparison("eyebrow_tilt", in: battle)
+        let browSymmetry = try comparison("symmetry_eyebrow_tilt", in: battle)
+        #expect(browTilt.personA.value == 4.093986)
+        #expect(browSymmetry.category == .symmetry)
+        #expect(browSymmetry.outcome.strategy == .lowerValueWins)
+        #expect(browSymmetry.winner == .personA)
+        #expect(try comparison("symmetry_nose", in: battle).winner == .personB)
+
+        // Geometry key aliases map onto the reference catalog.
+        #expect(try comparison("lower_lip_to_upper_lip_ratio", in: battle).winner == .personB)
+
+        // No validated rule: measured, not scored, and not given a slide.
+        let midface = try comparison("midface_ratio", in: battle)
+        let zygomatic = try comparison("zygomatic_angle", in: battle)
+        #expect(midface.winner == .inconclusive)
+        #expect(zygomatic.winner == .inconclusive)
+
+        #expect(battle.summary.overallWinner == .personB)
+        #expect(battle.summary.overallMethod == .landmarkOverallScore)
+
+        let slideIDs = RatioBattleFlowSlide.make(from: battle).map(\.id)
+        #expect(slideIDs.contains("ratio-symmetry_nose"))
+        #expect(slideIDs.contains("category-Symmetry"))
+        #expect(!slideIDs.contains("ratio-midface_ratio"))
+        #expect(!slideIDs.contains("ratio-zygomatic_angle"))
+    }
+
+    @Test func requestedGenderSelectsTheGenderSpecificBandWhenBackendOmitsIt() throws {
+        let json = """
+        {"breakdown":{
+          "image_1":{"metric_groups":{"harmony":{"canthal_tilt":{"value":5.2}}}},
+          "image_2":{"metric_groups":{"harmony":{"canthal_tilt":{"value":9.2}}}}
+        }}
+        """
+        let response = try JSONDecoder().decode(MogBattleAPIResponse.self, from: Data(json.utf8))
+
+        let male = try #require(MogBattleResultNormalizer.normalize(response, requestedGenderProfiles: ("male", "male"))?.ratioBattleResult)
+        let female = try #require(MogBattleResultNormalizer.normalize(response, requestedGenderProfiles: ("female", "female"))?.ratioBattleResult)
+
+        #expect(try comparison("canthal_tilt", in: male).winner == .personA)
+        #expect(try comparison("canthal_tilt", in: female).winner == .personB)
+        #expect(male.personA.genderProfile == "male")
+    }
+
+    @Test func metricGroupScoringMetadataOverridesBuiltInRules() throws {
+        let battle = try battleFromJSON("""
+        {"breakdown":{
+          "image_1":{"metric_groups":{"harmony":{"custom_metric":{"value":0.5,"ideal_range":[0,1]}}}},
+          "image_2":{"metric_groups":{"harmony":{"custom_metric":{"value":2,"ideal_range":[0,1]}}}}
+        }}
+        """)
+        let metric = try comparison("custom_metric", in: battle)
+
+        #expect(metric.outcome.strategy == .lowerDistanceFromIdealWins)
+        #expect(metric.winner == .personA)
+
+        let directional = try battleFromJSON("""
+        {"breakdown":{
+          "image_1":{"metric_groups":{"angularity":{"chin_angle":{"value":150,"scoring_direction":"lower_is_better"}}}},
+          "image_2":{"metric_groups":{"angularity":{"chin_angle":{"value":160,"scoring_direction":"lower_is_better"}}}}
+        }}
+        """)
+        #expect(try comparison("chin_angle", in: directional).winner == .personA)
+    }
+
+    @Test func topLevelAnalysisWrapperIsReadWhenBreakdownIsAbsent() throws {
+        let battle = try battleFromJSON("""
+        {"winner":"image_1",
+         "image_1":{"analysis":{"metric_groups":{"symmetry":{"nose":{"value":0.004}}},"scores":{"overall":40}}},
+         "image_2":{"analysis":{"metric_groups":{"symmetry":{"nose":{"value":0.009}}},"scores":{"overall":35}}}}
+        """)
+
+        #expect(try comparison("symmetry_nose", in: battle).winner == .personA)
+        #expect(battle.summary.overallWinner == .personA)
+    }
+
+    @Test func attributeScoresPinnedAtTheScaleLimitAreFlagged() {
+        #expect(RatioBattleAttributeScores.isSaturatedPair(0, 0))
+        #expect(RatioBattleAttributeScores.isSaturatedPair(100, 100))
+        #expect(!RatioBattleAttributeScores.isSaturatedPair(0, 6.25))
+        #expect(!RatioBattleAttributeScores.isSaturatedPair(nil, 0))
     }
 
     @Test func scoreSummaryCountsOnlyValidOutcomesAndDoesNotSynthesizePointTotals() throws {

@@ -550,11 +550,11 @@ struct RoutineLifestyleProfile: Codable, Equatable {
         return items
     }
 
-    private var wakeMinutes: Int? {
+    var wakeMinutes: Int? {
         minutes(hour: wakeUpHour, minute: wakeUpMinute)
     }
 
-    private var bedMinutes: Int? {
+    var bedMinutes: Int? {
         minutes(hour: bedTimeHour, minute: bedTimeMinute)
     }
 
@@ -604,7 +604,7 @@ struct RoutineLifestyleProfile: Codable, Equatable {
         return label(forMinutes: minutes)
     }
 
-    private func label(forMinutes minutes: Int) -> String {
+    func label(forMinutes minutes: Int) -> String {
         let normalized = ((minutes % 1440) + 1440) % 1440
         let date = Calendar.current.date(
             from: DateComponents(
@@ -633,8 +633,14 @@ struct RoutineProfile: Codable, Equatable {
     var anchors: [HabitAnchor] = [.movement, .reflection]
     var avatarRelativePath: String?
     var lifestyle = RoutineLifestyleProfile()
+    var behavioralContextPlan: BehavioralContextPlan?
+    /// From onboarding; hydration and electrolyte targets are sized from these.
+    var heightCm: Double?
+    var weightKg: Double?
 
     private enum CodingKeys: String, CodingKey {
+        case heightCm
+        case weightKg
         case name
         case intention
         case wakeUpHour
@@ -643,6 +649,7 @@ struct RoutineProfile: Codable, Equatable {
         case anchors
         case avatarRelativePath
         case lifestyle
+        case behavioralContextPlan
     }
 
     init() {}
@@ -657,6 +664,9 @@ struct RoutineProfile: Codable, Equatable {
         anchors = try container.decodeIfPresent([HabitAnchor].self, forKey: .anchors) ?? [.movement, .reflection]
         avatarRelativePath = try container.decodeIfPresent(String.self, forKey: .avatarRelativePath)
         lifestyle = try container.decodeIfPresent(RoutineLifestyleProfile.self, forKey: .lifestyle) ?? RoutineLifestyleProfile()
+        behavioralContextPlan = try container.decodeIfPresent(BehavioralContextPlan.self, forKey: .behavioralContextPlan)
+        heightCm = try container.decodeIfPresent(Double.self, forKey: .heightCm)
+        weightKg = try container.decodeIfPresent(Double.self, forKey: .weightKg)
     }
 
     private static let wakeFormatter: DateFormatter = {
@@ -684,6 +694,15 @@ struct RoutineProfile: Codable, Equatable {
         RoutineProfile.wakeFormatter.string(from: wakeDate)
     }
 
+    /// Stores the schedule and mirrors wake time into the legacy fields skincare still reads.
+    mutating func applySchedule(_ schedule: RoutineLifestyleProfile) {
+        lifestyle = schedule
+        if let hour = schedule.wakeUpHour, let minute = schedule.wakeUpMinute {
+            wakeUpHour = hour
+            wakeUpMinute = minute
+        }
+    }
+
     var anchorSummary: String {
         guard !anchors.isEmpty else {
             return "Choose at least one steady habit anchor."
@@ -694,20 +713,12 @@ struct RoutineProfile: Codable, Equatable {
 }
 
 struct RoutineTrackerState: Codable, Equatable {
-    var waterIntake: Int = 0
-    var waterGoal: Int = 8
-    var electrolyteIntake: Int = 0
-    var electrolyteGoal: Int = 1
     var caloriesLogged: Int = 0
     var calorieGoal: Int = 2200
     var exerciseMinutes: Int = 0
     var exerciseGoalMinutes: Int = 45
 
     private enum CodingKeys: String, CodingKey {
-        case waterIntake
-        case waterGoal
-        case electrolyteIntake
-        case electrolyteGoal
         case caloriesLogged
         case calorieGoal
         case exerciseMinutes
@@ -718,10 +729,6 @@ struct RoutineTrackerState: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        waterIntake = try container.decodeIfPresent(Int.self, forKey: .waterIntake) ?? 0
-        waterGoal = try container.decodeIfPresent(Int.self, forKey: .waterGoal) ?? 8
-        electrolyteIntake = try container.decodeIfPresent(Int.self, forKey: .electrolyteIntake) ?? 0
-        electrolyteGoal = try container.decodeIfPresent(Int.self, forKey: .electrolyteGoal) ?? 1
         caloriesLogged = try container.decodeIfPresent(Int.self, forKey: .caloriesLogged) ?? 0
         calorieGoal = try container.decodeIfPresent(Int.self, forKey: .calorieGoal) ?? 2200
         exerciseMinutes = try container.decodeIfPresent(Int.self, forKey: .exerciseMinutes) ?? 0
@@ -897,15 +904,22 @@ final class AppModel {
         storageNamespace = initialNamespace
 
         if arguments.contains("--uitest-reset-onboarding") {
+            let uiTestNamespace = Self.namespace(for: "ui-test-user")
             defaults.removeObject(forKey: GlobalKeys.hasCompletedEntryIntro)
             defaults.removeObject(forKey: GlobalKeys.hasCompletedEntryOnboarding)
             defaults.removeObject(forKey: GlobalKeys.analysisGoals)
+            EntryWelcomeProgressStore.clear(defaults: defaults)
+            EntryOnboardingProgressStore.clear(defaults: defaults)
             defaults.removeObject(forKey: Keys.hasCompletedOnboarding)
             defaults.removeObject(forKey: Keys.routineProfile)
             defaults.removeObject(forKey: Keys.trackerState)
             defaults.removeObject(forKey: Self.namespacedKey(Keys.hasCompletedOnboarding, namespace: initialNamespace))
             defaults.removeObject(forKey: Self.namespacedKey(Keys.routineProfile, namespace: initialNamespace))
             defaults.removeObject(forKey: Self.namespacedKey(Keys.trackerState, namespace: initialNamespace))
+            defaults.removeObject(forKey: Self.namespacedKey(Keys.hasCompletedOnboarding, namespace: uiTestNamespace))
+            defaults.removeObject(forKey: Self.namespacedKey(Keys.routineProfile, namespace: uiTestNamespace))
+            defaults.removeObject(forKey: Self.namespacedKey(Keys.trackerState, namespace: uiTestNamespace))
+            PostSignInActivationProgressStore.reset(for: "ui-test-user", defaults: defaults)
         }
 
         hasCompletedEntryIntro = false
@@ -930,6 +944,7 @@ final class AppModel {
             hasCompletedEntryIntro = true
             hasCompletedEntryOnboarding = true
             hasCompletedOnboarding = true
+            PostSignInActivationProgressStore.complete(for: "ui-test-user", defaults: defaults)
         }
     }
 
@@ -1000,15 +1015,6 @@ final class AppModel {
         }
     }
 
-    var trackerCompletionCount: Int {
-        [
-            trackerState.waterIntake >= trackerState.waterGoal,
-            trackerState.electrolyteIntake >= trackerState.electrolyteGoal
-        ]
-        .filter { $0 }
-        .count
-    }
-
     var habitStreakSummaries: [HabitStreakSummary] {
         let routineHabitSummaries = routineSections
             .flatMap(\.steps)
@@ -1029,22 +1035,22 @@ final class AppModel {
             HabitStreakSummary(
                 id: Self.waterHabitID,
                 title: "Water",
-                detail: trackerState.waterIntake >= trackerState.waterGoal ? "Goal hit today" : "Keep hydration moving",
+                detail: didCompleteHabitToday(Self.waterHabitID) ? "Goal hit today" : "Keep hydration moving",
                 symbol: "drop.fill",
                 accent: .mint,
                 currentStreak: habitStreak(for: Self.waterHabitID),
                 isCompletedToday: didCompleteHabitToday(Self.waterHabitID),
-                progressLabel: "\(trackerState.waterIntake)/\(trackerState.waterGoal) cups"
+                progressLabel: nil
             ),
             HabitStreakSummary(
                 id: Self.electrolyteHabitID,
                 title: "Electrolytes",
-                detail: trackerState.electrolyteIntake >= trackerState.electrolyteGoal ? "Goal hit today" : "Add your electrolyte check-in",
+                detail: didCompleteHabitToday(Self.electrolyteHabitID) ? "Balanced today" : "Add your electrolyte check-in",
                 symbol: "bolt.heart.fill",
                 accent: .dawn,
                 currentStreak: habitStreak(for: Self.electrolyteHabitID),
                 isCompletedToday: didCompleteHabitToday(Self.electrolyteHabitID),
-                progressLabel: "\(trackerState.electrolyteIntake)/\(trackerState.electrolyteGoal) servings"
+                progressLabel: nil
             )
         ]
 
@@ -1255,26 +1261,40 @@ final class AppModel {
     }
 
     func completeOnboardingExperience() {
-        hasCompletedEntryIntro = true
-        hasCompletedEntryOnboarding = true
+        completeEntryOnboarding()
         completeOnboarding()
     }
 
     func completeEntryIntro() {
         hasCompletedEntryIntro = true
+        EntryWelcomeProgressStore.clear(defaults: defaults)
     }
 
     func completeEntryOnboarding() {
         hasCompletedEntryIntro = true
         hasCompletedEntryOnboarding = true
+        EntryWelcomeProgressStore.clear(defaults: defaults)
+        EntryOnboardingProgressStore.clear(defaults: defaults)
     }
 
     func resetEntryIntro() {
         hasCompletedEntryIntro = false
         hasCompletedEntryOnboarding = false
+        EntryWelcomeProgressStore.clear(defaults: defaults)
+        EntryOnboardingProgressStore.clear(defaults: defaults)
+    }
+
+    private(set) var appliedUserID: String?
+
+    /// Re-reads UserDefaults. A launch before the first unlock (iOS prewarming) sees empty
+    /// defaults, which would otherwise leave this model believing onboarding never happened.
+    func reloadPersistedStateFromDisk() {
+        restoreGlobalState()
+        restorePersistedState()
     }
 
     func applyAuthenticatedUserID(_ userID: String?) {
+        appliedUserID = userID
         let newNamespace = Self.namespace(for: userID)
         guard newNamespace != storageNamespace else {
             return
@@ -1286,15 +1306,9 @@ final class AppModel {
         restorePersistedState()
     }
 
-    func resetOnboarding() {
-        hasCompletedOnboarding = false
-        hasCompletedEntryIntro = false
-        hasCompletedEntryOnboarding = false
-        completedStepIDs.removeAll()
-    }
-
     func resetEntryOnboarding() {
         hasCompletedEntryOnboarding = false
+        EntryOnboardingProgressStore.clear(defaults: defaults)
     }
 
     func resetRoutineProgress() {
@@ -1327,16 +1341,12 @@ final class AppModel {
         isRestoringPersistedState = false
     }
 
-    func adjustWaterIntake(by amount: Int) {
-        refreshForCurrentDate()
-        trackerState.waterIntake = max(0, trackerState.waterIntake + amount)
-        syncTrackerHabitHistory()
-    }
-
-    func adjustElectrolyteIntake(by amount: Int) {
-        refreshForCurrentDate()
-        trackerState.electrolyteIntake = max(0, trackerState.electrolyteIntake + amount)
-        syncTrackerHabitHistory()
+    /// Records the water/electrolyte habit for today from the hydration tracker,
+    /// which is the single source of truth for intake.
+    func syncHydrationHabits(waterGoalMet: Bool, electrolytesBalanced: Bool, now: Date = .now) {
+        refreshForCurrentDate(now: now)
+        updateHabitHistory(for: Self.waterHabitID, isCompleted: waterGoalMet, now: now)
+        updateHabitHistory(for: Self.electrolyteHabitID, isCompleted: electrolytesBalanced, now: now)
     }
 
     func adjustCalories(by amount: Int) {
@@ -1356,8 +1366,6 @@ final class AppModel {
         }
 
         completedStepIDs.removeAll()
-        trackerState.waterIntake = 0
-        trackerState.electrolyteIntake = 0
         trackerState.caloriesLogged = 0
         trackerState.exerciseMinutes = 0
         lastRoutineDay = todayKey
@@ -1573,7 +1581,6 @@ final class AppModel {
         }
 
         refreshForCurrentDate()
-        syncTrackerHabitHistory()
     }
 
     private func migrateLegacyStateIfNeeded(to userID: String?) {
@@ -1693,19 +1700,6 @@ final class AppModel {
         } else {
             habitHistoryByDay[dayKey] = completedHabits.sorted()
         }
-    }
-
-    private func syncTrackerHabitHistory(now: Date = .now) {
-        updateHabitHistory(
-            for: Self.waterHabitID,
-            isCompleted: trackerState.waterIntake >= trackerState.waterGoal,
-            now: now
-        )
-        updateHabitHistory(
-            for: Self.electrolyteHabitID,
-            isCompleted: trackerState.electrolyteIntake >= trackerState.electrolyteGoal,
-            now: now
-        )
     }
 
     private static let waterHabitID = "water"

@@ -54,12 +54,7 @@ struct RatingsLeaguesView: View {
     }
 
     private var loadingContent: some View {
-        VStack(spacing: 14) {
-            SwiftUI.ProgressView().tint(AIscendTheme.Colors.accentGlow)
-            Text("Calculating your current league…").aiscendTextStyle(.body)
-        }
-        .frame(maxWidth: .infinity, minHeight: 180)
-        .aiscendPanel(.hero)
+        RatingsSummarySkeleton()
         .accessibilityLabel("Loading your Ratings league")
     }
 

@@ -111,6 +111,52 @@ struct SkinAnalysisFoundationTests {
         #expect(visual.contains { $0.region == .rightUnderEye })
     }
 
+    @Test func responseDecodesFaceRegionsReturnedAsAnArray() throws {
+        let json = """
+        {
+          "success": true,
+          "scores": { "pores": { "score": 4.2 } },
+          "analysis": {
+            "face_regions": [
+              { "region": "nose", "primary_concern": "pores", "score": 4.2, "severity": "moderate", "reliability": 0.88 }
+            ]
+          }
+        }
+        """
+
+        let response = try JSONDecoder().decode(SkinAnalysisResponse.self, from: Data(json.utf8))
+        let nose = try #require(response.faceRegionResults.first)
+        #expect(nose.region == .nose)
+        #expect(nose.primaryConcern == .pores)
+        #expect(nose.confidence == 0.88)
+    }
+
+    @Test func displayableDownloadURLWinsOverBackendStoragePath() throws {
+        let response = try JSONDecoder().decode(
+            SkinAnalysisResponse.self,
+            from: Data(
+                """
+                {
+                  "success": true,
+                  "scan_id": "scan-image-url",
+                  "original_image_url": "users/user-1/uploads/skin-photo.jpg",
+                  "scores": { "pores": { "score": 4.2 } }
+                }
+                """.utf8
+            )
+        )
+        let downloadURL = try #require(URL(string: "https://firebasestorage.example/skin-photo.jpg?token=private"))
+        let scan = try #require(
+            SkinAnalysisResponseMapper.savedScan(
+                from: response,
+                authenticatedUserUID: "user-1",
+                fallbackOriginalURL: downloadURL
+            )
+        )
+
+        #expect(scan.originalImageURL == downloadURL)
+    }
+
     private static func metric(_ type: SkinMetricType, _ raw: Double, confidence: Double = 0.9) -> SkinMetric {
         SkinMetric(type: type, rawSeverityScore: raw, confidence: confidence)
     }

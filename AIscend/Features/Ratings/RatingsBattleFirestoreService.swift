@@ -47,16 +47,40 @@ actor RatingsBattleFirestoreService: RatingsBattleServiceProtocol {
     ) async throws -> RatingsBattlePair? {
         #if canImport(FirebaseAuth) && canImport(FirebaseFirestore)
         let raterId = try await authenticatedUserId()
+        RatingsDiagnostics.info(
+            "stage=pair_load_started recent_users=\(excludingRecentUserIds.count) recent_pairs=\(excludingRecentPairKeys.count)"
+        )
         let database = Firestore.firestore()
-        let clock = try await synchronizeServerClock(userId: raterId, database: database)
+        let clock: ServerClock
+        do {
+            clock = try await synchronizeServerClock(userId: raterId, database: database)
+            RatingsDiagnostics.info("stage=server_clock_ready")
+        } catch {
+            RatingsDiagnostics.error("server_clock_failed", error: error)
+            throw error
+        }
         try throwIfBlocked(rateData: clock.rateData, now: clock.now)
 
-        let raterSnapshot = try await getDocument(
-            database.collection("ratingsProfiles").document(raterId),
-            source: .server
-        )
+        let raterSnapshot: DocumentSnapshot
+        do {
+            raterSnapshot = try await getDocument(
+                database.collection("ratingsProfiles").document(raterId),
+                source: .server
+            )
+            RatingsDiagnostics.info(
+                "stage=rater_profile_loaded exists=\(raterSnapshot.exists)"
+            )
+        } catch {
+            RatingsDiagnostics.error("rater_profile_failed", error: error)
+            throw error
+        }
         let raterElo = RatingsBattleFirestoreCodec.int(raterSnapshot.data()?["elo"], default: 1000)
-        try await refreshPairHistoryIfNeeded(userId: raterId, now: clock.now, database: database)
+        do {
+            try await refreshPairHistoryIfNeeded(userId: raterId, now: clock.now, database: database)
+        } catch {
+            RatingsDiagnostics.error("pair_history_failed", error: error)
+            throw error
+        }
 
         candidatePool.removeAll {
             $0.id == raterId || excludingRecentUserIds.contains($0.id)
@@ -84,7 +108,12 @@ actor RatingsBattleFirestoreService: RatingsBattleServiceProtocol {
                 .compactMap { $0.value.first }
                 .prefix(Self.targetPoolSize)
         )
-        guard uniqueCandidates.count >= 2 else { return nil }
+        guard uniqueCandidates.count >= 2 else {
+            RatingsDiagnostics.warning(
+                "stage=pair_load_empty eligible_candidates=\(uniqueCandidates.count)"
+            )
+            return nil
+        }
 
         var possiblePairs: [(RatingsBattleCandidate, RatingsBattleCandidate, String, Double)] = []
         for firstIndex in uniqueCandidates.indices {
@@ -109,6 +138,9 @@ actor RatingsBattleFirestoreService: RatingsBattleServiceProtocol {
         let randomized = Bool.random()
         let left = randomized ? selected.0 : selected.1
         let right = randomized ? selected.1 : selected.0
+        RatingsDiagnostics.info(
+            "stage=pair_selected left=\(left.id) right=\(right.id) pool_remaining=\(candidatePool.count)"
+        )
         return RatingsBattlePair(
             id: UUID().uuidString.lowercased(),
             left: left,
@@ -189,6 +221,9 @@ private extension RatingsBattleFirestoreService {
         let snapshot = try await getDocuments(query, source: .server)
         serverPairHistory = Set(snapshot.documents.map(\.documentID))
         pairHistoryLoadedAt = now
+        RatingsDiagnostics.info(
+            "stage=pair_history_loaded count=\(serverPairHistory.count)"
+        )
     }
 
     func refillCandidatePool(
@@ -220,24 +255,51 @@ private extension RatingsBattleFirestoreService {
 
             let page: QuerySnapshot
             do {
+                RatingsDiagnostics.info(
+                    "stage=candidate_query_started band=\(key) elo_min=\(range.lowerBound) elo_max=\(range.upperBound) has_cursor=\(pageCursors[key] != nil)"
+                )
                 page = try await getDocuments(query, source: .server)
             } catch {
+                RatingsDiagnostics.error("candidate_query_failed band=\(key)", error: error)
                 if key == "broad" { throw RatingsBattleError.serverUnavailable }
                 continue
             }
+            RatingsDiagnostics.info(
+                "stage=candidate_query_completed band=\(key) documents=\(page.documents.count)"
+            )
             if let cursor = page.documents.last { pageCursors[key] = cursor }
             if page.documents.isEmpty { pageCursors[key] = nil }
 
             for document in page.documents.shuffled() {
-                guard !seen.contains(document.documentID),
-                      let candidate = RatingsBattleFirestoreCodec.candidate(from: document) else {
+                guard !seen.contains(document.documentID) else {
+                    RatingsDiagnostics.info(
+                        "stage=candidate_rejected candidate=\(document.documentID) reason=already_seen"
+                    )
+                    continue
+                }
+                let decoded = RatingsBattleCandidateDecoder.decode(
+                    documentID: document.documentID,
+                    data: document.data()
+                )
+                guard case .success(let candidate) = decoded else {
+                    if case .failure(let failure) = decoded {
+                        RatingsDiagnostics.warning(
+                            "stage=candidate_rejected candidate=\(document.documentID) reason=\(failure.rawValue) fields=\(RatingsBattleCandidateDecoder.diagnosticFieldSummary(document.data()))"
+                        )
+                    }
                     continue
                 }
                 seen.insert(candidate.id)
                 candidatePool.append(candidate)
+                RatingsDiagnostics.info(
+                    "stage=candidate_accepted candidate=\(candidate.id) elo=\(candidate.elo) comparisons=\(candidate.comparisonsReceived)"
+                )
                 if candidatePool.count >= Self.targetPoolSize { break }
             }
         }
+        RatingsDiagnostics.info(
+            "stage=candidate_pool_ready count=\(candidatePool.count)"
+        )
     }
 
     func commitVote(
@@ -348,12 +410,24 @@ private extension RatingsBattleFirestoreService {
                     let loserData = winnerIsLeft ? rightData : leftData
                     let winnerElo = RatingsBattleFirestoreCodec.int(winnerData["elo"], default: 1000)
                     let loserElo = RatingsBattleFirestoreCodec.int(loserData["elo"], default: 1000)
-                    let winnerReceived = RatingsBattleFirestoreCodec.int(
-                        winnerData["comparisonsReceivedCount"],
+                    let winnerReceived = RatingsBattleFirestoreCodec.maximumInt(
+                        in: winnerData,
+                        keys: [
+                            "receivedRatingCount",
+                            "comparisonsReceivedCount",
+                            "comparisonsReceived",
+                            "ratingsReceived"
+                        ],
                         default: 0
                     )
-                    let loserReceived = RatingsBattleFirestoreCodec.int(
-                        loserData["comparisonsReceivedCount"],
+                    let loserReceived = RatingsBattleFirestoreCodec.maximumInt(
+                        in: loserData,
+                        keys: [
+                            "receivedRatingCount",
+                            "comparisonsReceivedCount",
+                            "comparisonsReceived",
+                            "ratingsReceived"
+                        ],
                         default: 0
                     )
                     let eloUpdate = RatingsEloService.update(
@@ -504,29 +578,6 @@ private extension RatingsBattleFirestoreService {
 }
 
 private enum RatingsBattleFirestoreCodec {
-    static func candidate(from snapshot: DocumentSnapshot) -> RatingsBattleCandidate? {
-        let data = snapshot.data() ?? [:]
-        guard isEligible(data),
-              let photoId = (data["activePhotoId"] as? String)?.nonempty,
-              let urlString = (data["activePhotoURL"] as? String)?.nonempty,
-              let imageURL = URL(string: urlString) else {
-            return nil
-        }
-        let elo = int(data["elo"], default: 1000)
-        let comparisons = int(
-            data["receivedRatingCount"] ?? data["comparisonsReceivedCount"],
-            default: 0
-        )
-        return RatingsBattleCandidate(
-            id: snapshot.documentID,
-            activePhotoId: photoId,
-            imageURL: imageURL,
-            elo: elo,
-            comparisonsReceived: comparisons,
-            league: RatingsEloService.league(for: elo)
-        )
-    }
-
     static func isEligible(_ data: [String: Any]) -> Bool {
         data["eligibleForRatings"] as? Bool == true
             && data["isActive"] as? Bool == true
@@ -538,6 +589,16 @@ private enum RatingsBattleFirestoreCodec {
         if let value = value as? Int64 { return Int(value) }
         if let value = value as? NSNumber { return value.intValue }
         return defaultValue
+    }
+
+    static func maximumInt(
+        in data: [String: Any],
+        keys: [String],
+        default defaultValue: Int
+    ) -> Int {
+        keys.reduce(defaultValue) { maximum, key in
+            max(maximum, int(data[key], default: defaultValue))
+        }
     }
 
     static func rateState(from data: [String: Any], now: Date) -> RatingsRateLimitState {
@@ -745,6 +806,83 @@ private enum RatingsBattleFirestoreCodec {
         ]
         if let blockedUntil { payload["blockedUntil"] = Timestamp(date: blockedUntil) }
         return payload
+    }
+}
+
+enum RatingsBattleCandidateDecodeFailure: String, Error, Equatable {
+    case ineligible
+    case missingActivePhotoId = "missing_active_photo_id"
+    case missingPhotoURL = "missing_photo_url"
+    case invalidPhotoURL = "invalid_photo_url"
+}
+
+enum RatingsBattleCandidateDecoder {
+    static func decode(
+        documentID: String,
+        data: [String: Any]
+    ) -> Result<RatingsBattleCandidate, RatingsBattleCandidateDecodeFailure> {
+        guard data["eligibleForRatings"] as? Bool == true,
+              data["isActive"] as? Bool == true else {
+            return .failure(.ineligible)
+        }
+        guard let photoId = (data["activePhotoId"] as? String)?.nonempty else {
+            return .failure(.missingActivePhotoId)
+        }
+        guard let urlString = photoURLString(data) else {
+            return .failure(.missingPhotoURL)
+        }
+        guard let imageURL = URL(string: urlString),
+              let scheme = imageURL.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else {
+            return .failure(.invalidPhotoURL)
+        }
+
+        let elo = RatingsBattleFirestoreCodec.int(data["elo"], default: 1000)
+        let comparisons = RatingsBattleFirestoreCodec.maximumInt(
+            in: data,
+            keys: [
+                "receivedRatingCount",
+                "comparisonsReceivedCount",
+                "comparisonsReceived",
+                "ratingsReceived"
+            ],
+            default: 0
+        )
+        return .success(
+            RatingsBattleCandidate(
+                id: documentID,
+                activePhotoId: photoId,
+                imageURL: imageURL,
+                elo: elo,
+                comparisonsReceived: comparisons,
+                league: RatingsEloService.league(for: elo)
+            )
+        )
+    }
+
+    static func diagnosticFieldSummary(_ data: [String: Any]) -> String {
+        let fields = [
+            "eligibleForRatings",
+            "isActive",
+            "activePhotoId",
+            "activePhotoURL",
+            "imageURL",
+            "photoURL",
+            "elo",
+            "receivedRatingCount",
+            "comparisonsReceivedCount",
+            "comparisonsReceived",
+            "ratingsReceived"
+        ]
+        return fields
+            .filter { data[$0] != nil }
+            .joined(separator: ",")
+    }
+
+    private static func photoURLString(_ data: [String: Any]) -> String? {
+        ["activePhotoURL", "imageURL", "photoURL"]
+            .compactMap { (data[$0] as? String)?.nonempty }
+            .first
     }
 }
 

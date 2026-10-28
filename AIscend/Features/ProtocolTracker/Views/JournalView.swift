@@ -228,7 +228,7 @@ private struct WellbeingLogView: View {
                 }
 
                 Section {
-                    Text("Track subjective markers only. AIScend does not diagnose symptoms or recommend protocol changes.")
+                    Text("Track subjective markers only. AIscend does not diagnose symptoms or recommend protocol changes.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

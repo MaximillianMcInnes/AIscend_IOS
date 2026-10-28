@@ -60,7 +60,7 @@ enum MogBattleRunStage: String, CaseIterable, Equatable, Sendable {
         case .uploading:
             "Sending both battle photos in parallel."
         case .comparing:
-            "AIScend is scoring the matchup."
+            "AIscend is scoring the matchup."
         case .revealing:
             "Building the final verdict."
         }
@@ -158,6 +158,8 @@ enum MogBattleSubmissionError: LocalizedError, Equatable {
     case network(String)
     case timeout
     case backend(statusCode: Int, code: String?, message: String)
+    /// The server rejected one contender's photo specifically.
+    case photoRejected(slot: MogBattleParticipantSlot, code: String?, message: String)
     case invalidResponse
 
     var errorDescription: String? {
@@ -174,8 +176,10 @@ enum MogBattleSubmissionError: LocalizedError, Equatable {
             "The battle is taking longer than expected. Try again with a stable connection."
         case .backend(_, let code, let message):
             Self.userMessage(for: code, fallback: message)
+        case .photoRejected(let slot, let code, let message):
+            "\(slot.contenderTitle)'s photo was rejected. \(Self.userMessage(for: code, fallback: message))"
         case .invalidResponse:
-            "AIScend could not read the battle result. Please try again."
+            "AIscend could not read the battle result. Please try again."
         }
     }
 
@@ -187,6 +191,34 @@ enum MogBattleSubmissionError: LocalizedError, Equatable {
         }
 
         return "Mog Battle failed. Please try again."
+    }
+
+    private static let photoErrorCodes: Set<String> = [
+        "INVALID_INPUT", "INVALID_IMAGE", "NO_FACE_DETECTED", "MULTIPLE_FACES_DETECTED", "LANDMARK_EXTRACTION_FAILED"
+    ]
+
+    /// Works out which contender a backend photo error is about from its code,
+    /// message, and details (e.g. `image_2`, `Image2URL`, `person 1`). Returns nil
+    /// when it is not a photo error or the server named both/neither image.
+    static func rejectedSlot(statusCode: Int, code: String?, message: String, details: String?) -> MogBattleParticipantSlot? {
+        let isPhotoError = code.map { photoErrorCodes.contains($0.uppercased()) } ?? [400, 422].contains(statusCode)
+        guard isPhotoError else { return nil }
+
+        let text = [code, message, details].compactMap { $0 }.joined(separator: " ").lowercased()
+        let mentionsFirst = text.range(
+            of: #"\b(image|person|contender|photo|face|img)[\s_-]?(1|one)(?![0-9])|\bfirst (image|photo|face|person)\b"#,
+            options: .regularExpression
+        ) != nil
+        let mentionsSecond = text.range(
+            of: #"\b(image|person|contender|photo|face|img)[\s_-]?(2|two)(?![0-9])|\bsecond (image|photo|face|person)\b"#,
+            options: .regularExpression
+        ) != nil
+
+        switch (mentionsFirst, mentionsSecond) {
+        case (true, false): return .person1
+        case (false, true): return .person2
+        default: return nil
+        }
     }
 
     private static func userMessage(for code: String?, fallback: String) -> String {
@@ -290,11 +322,11 @@ actor MogBattleAPIClient {
             MogBattleDiagnostics.error("uploads_failed", error: error)
             throw MogBattleSubmissionError.upload(
                 error.errorDescription?.trimmedNonEmpty
-                    ?? "AIScend could not upload your battle photos. Check your connection and try again."
+                    ?? "AIscend could not upload your battle photos. Check your connection and try again."
             )
         } catch {
             MogBattleDiagnostics.error("uploads_failed", error: error)
-            throw MogBattleSubmissionError.upload("AIScend could not upload your battle photos. Check your connection and try again.")
+            throw MogBattleSubmissionError.upload("AIscend could not upload your battle photos. Check your connection and try again.")
         }
 
         let body = MogBattleAPIRequest(
@@ -307,7 +339,10 @@ actor MogBattleAPIClient {
         await onStageChange?(.comparing)
         MogBattleDiagnostics.info("stage=model_request_started")
         let data = try await sendBattleRequest(body, authToken: authToken)
-        let result = try Self.decodeResult(from: data)
+        let result = try Self.decodeResult(
+            from: data,
+            requestedGenderProfiles: (body.gender1, body.gender2)
+        )
         MogBattleDiagnostics.info(
             "stage=model_response_decoded winner=\(result.winner) scores=\(Self.diagnosticMap(result.scores)) overall_scores=\(Self.diagnosticMap(result.overallScores)) score_difference=\(Self.diagnosticNumber(result.scoreDifference)) confidence=\(Self.diagnosticNumber(result.confidence))"
         )
@@ -418,7 +453,9 @@ private extension MogBattleAPIClient {
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 180
         configuration.timeoutIntervalForResource = 240
-        configuration.waitsForConnectivity = true
+        // Fail fast when offline so the battle screen shows a clear error instead
+        // of sitting on "Comparing faces" for minutes waiting for a connection.
+        configuration.waitsForConnectivity = false
         return URLSession(configuration: configuration)
     }
 
@@ -487,7 +524,7 @@ private extension MogBattleAPIClient {
             throw error
         } catch {
             MogBattleDiagnostics.error("model_request_failed", error: error)
-            throw MogBattleSubmissionError.network("Mog Battle could not reach AIScend right now. Check your connection and try again.")
+            throw MogBattleSubmissionError.network("Mog Battle could not reach AIscend right now. Check your connection and try again.")
         }
 
         guard let httpResponse = response as? HTTPURLResponse else {
@@ -496,13 +533,27 @@ private extension MogBattleAPIClient {
         }
 
         MogBattleDiagnostics.info("stage=model_response_received status=\(httpResponse.statusCode) bytes=\(data.count)")
-        MogBattleDiagnostics.responseBody(stage: "model_response_body", data: data)
+        MogBattleDiagnostics.responseBody(
+            stage: "model_response_body",
+            statusCode: httpResponse.statusCode,
+            data: data
+        )
 
         guard (200..<300).contains(httpResponse.statusCode) else {
             let backendError = Self.backendError(from: data)
-            MogBattleDiagnostics.warning(
-                "stage=model_response_failed status=\(httpResponse.statusCode) code=\(backendError.code ?? "none")"
+            let message = backendError.message ?? Self.fallbackMessage(statusCode: httpResponse.statusCode)
+            let rejectedSlot = MogBattleSubmissionError.rejectedSlot(
+                statusCode: httpResponse.statusCode,
+                code: backendError.code,
+                message: message,
+                details: backendError.details
             )
+            MogBattleDiagnostics.warning(
+                "stage=model_response_failed status=\(httpResponse.statusCode) code=\(backendError.code ?? "none") rejected_slot=\(rejectedSlot?.rawValue ?? "none")"
+            )
+            if let rejectedSlot {
+                throw MogBattleSubmissionError.photoRejected(slot: rejectedSlot, code: backendError.code, message: message)
+            }
             throw MogBattleSubmissionError.backend(
                 statusCode: httpResponse.statusCode,
                 code: backendError.code,
@@ -533,14 +584,20 @@ private extension MogBattleAPIClient {
         }
     }
 
-    static func decodeResult(from data: Data) throws -> MogBattleResult {
+    static func decodeResult(
+        from data: Data,
+        requestedGenderProfiles: (String?, String?) = (nil, nil)
+    ) throws -> MogBattleResult {
         do {
             let decoded = try JSONDecoder().decode(MogBattleAPIResponse.self, from: data)
             guard decoded.success != false else {
                 throw MogBattleSubmissionError.invalidResponse
             }
 
-            guard let result = MogBattleResultNormalizer.normalize(decoded) else {
+            guard let result = MogBattleResultNormalizer.normalize(
+                decoded,
+                requestedGenderProfiles: requestedGenderProfiles
+            ) else {
                 throw MogBattleSubmissionError.invalidResponse
             }
             return result
@@ -548,6 +605,7 @@ private extension MogBattleAPIClient {
             MogBattleDiagnostics.error("model_decode_failed", error: error)
             throw error
         } catch {
+            MogBattleDiagnostics.decodingFailure(stage: "model_decode_failed", error: error)
             MogBattleDiagnostics.error("model_decode_failed", error: error)
             throw MogBattleSubmissionError.invalidResponse
         }
@@ -565,28 +623,42 @@ private extension MogBattleAPIClient {
         }
     }
 
-    static func backendError(from data: Data) -> (code: String?, message: String?) {
+    static func backendError(from data: Data) -> (code: String?, message: String?, details: String?) {
         if let envelope = try? JSONDecoder().decode(ErrorEnvelope.self, from: data),
            let error = envelope.error {
-            return (error.code?.trimmedNonEmpty, error.message?.trimmedNonEmpty)
+            let details = error.details
+                .flatMap { try? JSONEncoder().encode($0) }
+                .flatMap { String(data: $0, encoding: .utf8) }
+            return (error.code?.trimmedNonEmpty, error.message?.trimmedNonEmpty, details)
         }
 
         if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             if let error = object["error"] as? [String: Any] {
                 let code = error["code"] as? String
                 let message = error["message"] as? String
-                return (code?.trimmedNonEmpty, message?.trimmedNonEmpty)
+                return (code?.trimmedNonEmpty, message?.trimmedNonEmpty, Self.jsonString(error["details"]))
             }
 
             for key in ["detail", "message", "error"] {
                 if let message = object[key] as? String,
                    let trimmed = message.trimmedNonEmpty {
-                    return (nil, trimmed)
+                    return (nil, trimmed, nil)
                 }
             }
         }
 
-        return (nil, nil)
+        return (nil, nil, nil)
+    }
+
+    static func jsonString(_ value: Any?) -> String? {
+        guard let value, !(value is NSNull) else { return nil }
+        if let string = value as? String { return string }
+        guard JSONSerialization.isValidJSONObject(value),
+              let data = try? JSONSerialization.data(withJSONObject: value)
+        else {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
     }
 
     static func requestID(from data: Data) -> String? {
@@ -636,9 +708,9 @@ private extension MogBattleAPIClient {
         case .timedOut:
             "The battle took longer than expected. Try again with a stronger connection."
         case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed:
-            "AIScend could not reach the Mog Battle server. Check the API URL and try again."
+            "AIscend could not reach the Mog Battle server. Check the API URL and try again."
         default:
-            "Mog Battle could not reach AIScend right now. Check your connection and try again."
+            "Mog Battle could not reach AIscend right now. Check your connection and try again."
         }
     }
 

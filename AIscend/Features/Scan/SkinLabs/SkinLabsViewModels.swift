@@ -46,6 +46,10 @@ final class SkinLabsViewModel: ObservableObject {
         return nil
     }
 
+    var weeklyAllowance: SkinAnalysisWeeklyAllowance {
+        SkinAnalysisWeeklyLimitPolicy.appDefault.allowance(for: history)
+    }
+
     func load(force: Bool = false) async {
         guard force || !hasLoaded else { return }
         state = .loading
@@ -70,6 +74,17 @@ final class SkinLabsViewModel: ObservableObject {
         }
 
         // The backend result is presented before persistence completes.
+        let prior = history.first { $0.scanID != scan.scanID && $0.createdAt < scan.createdAt }
+        state = .loaded(scan)
+        previousScan = prior
+        comparison = prior.flatMap { comparisonService.comparison(current: scan, previous: $0) }
+        comparisonState = prior == nil ? .noPreviousScan : .loaded
+        topConcerns = concernService.topConcerns(for: scan)
+        history = Self.merged([scan] + history)
+        await save(scan)
+    }
+
+    func accept(scan: SavedSkinScan) async {
         let prior = history.first { $0.scanID != scan.scanID && $0.createdAt < scan.createdAt }
         state = .loaded(scan)
         previousScan = prior
@@ -105,21 +120,34 @@ final class SkinLabsViewModel: ObservableObject {
     }
 
     func processFacePresentation(for scan: SavedSkinScan) async {
-        guard processedFaceScanID != scan.scanID else { return }
+        guard processedFaceScanID != scan.scanID else {
+            SkinAnalysisDiagnostics.landmark("view_model_processing_skipped", "owner=dashboard scan_id=\(scan.scanID) reason=already_processed")
+            return
+        }
         processedFaceScanID = scan.scanID
         facePresentation = nil
         regionAnchors = []
         visionProcessingState = .processing
+        SkinAnalysisDiagnostics.landmark(
+            "view_model_processing_started",
+            "owner=dashboard scan_id=\(scan.scanID) result_regions=\(Self.regionList(scan.faceRegionResults.map(\.region)))"
+        )
         do {
             for try await presentation in facePipeline.presentations(for: scan) {
                 facePresentation = presentation
                 regionAnchors = Self.anchors(from: presentation)
+                Self.logLandmarkDisplay(scan: scan, presentation: presentation, anchors: regionAnchors, owner: "dashboard")
             }
             visionProcessingState = regionAnchors.isEmpty ? .unavailable : .ready
+            SkinAnalysisDiagnostics.landmark(
+                "view_model_processing_finished",
+                "owner=dashboard scan_id=\(scan.scanID) state=\(regionAnchors.isEmpty ? "unavailable" : "ready") anchors=\(regionAnchors.count)"
+            )
         } catch {
             facePresentation = nil
             regionAnchors = []
             visionProcessingState = .failed(message: (error as? LocalizedError)?.errorDescription ?? "Face mapping could not be prepared.")
+            SkinAnalysisDiagnostics.error("landmark_view_model_failed", error: error, details: "owner=dashboard scan_id=\(scan.scanID)")
         }
     }
 
@@ -179,6 +207,32 @@ final class SkinLabsViewModel: ObservableObject {
         .filter(\.isReliable)
         .sorted { $0.region.backendKey < $1.region.backendKey }
     }
+
+    static func logLandmarkDisplay(
+        scan: SavedSkinScan,
+        presentation: ProcessedFacePresentation,
+        anchors: [SkinFaceRegionAnchor],
+        owner: String
+    ) {
+        let results = SkinRegionPresentationService.visualResults(from: scan.faceRegionResults)
+        let resolved = SkinFaceMapAnchorService.resolvedAnchors(detected: anchors, results: results)
+        let detectedRegions = Set(anchors.map(\.region))
+        let resultRegions = Set(results.map(\.region))
+        let unmatchedLandmarks = detectedRegions.subtracting(resultRegions)
+        let fallbackRegions = Set(resolved.map(\.region)).subtracting(detectedRegions)
+        SkinAnalysisDiagnostics.landmark(
+            "display_mapping_resolved",
+            "owner=\(owner) scan_id=\(scan.scanID) mode=\(presentation.extractionMode.rawValue) "
+                + "detected=\(regionList(detectedRegions)) results=\(regionList(resultRegions)) "
+                + "resolved=\(regionList(resolved.map(\.region))) fallbacks=\(regionList(fallbackRegions)) "
+                + "landmarks_without_results=\(regionList(unmatchedLandmarks))"
+        )
+    }
+
+    static func regionList<S: Sequence>(_ regions: S) -> String where S.Element == FaceSkinRegion {
+        let values = Set(regions).map(\.backendKey).sorted()
+        return values.isEmpty ? "none" : values.joined(separator: ",")
+    }
 }
 
 @MainActor
@@ -205,13 +259,20 @@ final class SkinScanResultViewModel: ObservableObject {
         scan: SavedSkinScan,
         repository: SkinScanRepositoryProtocol = FirestoreSkinScanRepository(),
         comparisonService: SkinScanComparisonService = SkinScanComparisonService(),
-        facePipeline: SkinFacePresentationPipeline = .shared
+        facePipeline: SkinFacePresentationPipeline = .shared,
+        initialFacePresentation: ProcessedFacePresentation? = nil
     ) {
         self.scan = scan
         self.repository = repository
         self.comparisonService = comparisonService
         self.facePipeline = facePipeline
         self.topConcerns = SkinConcernRankingService().topConcerns(for: scan)
+        if let initialFacePresentation {
+            self.facePresentation = initialFacePresentation
+            self.regionAnchors = SkinLabsViewModel.anchors(from: initialFacePresentation)
+            self.visionProcessingState = self.regionAnchors.isEmpty ? .unavailable : .ready
+            self.didProcessFace = !self.regionAnchors.isEmpty
+        }
     }
 
     func prepareAndSave() async {
@@ -240,19 +301,32 @@ final class SkinScanResultViewModel: ObservableObject {
 
 
     func processFacePresentation() async {
-        guard !didProcessFace else { return }
+        guard !didProcessFace else {
+            SkinAnalysisDiagnostics.landmark("view_model_processing_skipped", "owner=result scan_id=\(scan.scanID) reason=already_processed")
+            return
+        }
         didProcessFace = true
         visionProcessingState = .processing
+        SkinAnalysisDiagnostics.landmark(
+            "view_model_processing_started",
+            "owner=result scan_id=\(scan.scanID) result_regions=\(SkinLabsViewModel.regionList(scan.faceRegionResults.map(\.region)))"
+        )
         do {
             for try await presentation in facePipeline.presentations(for: scan) {
                 facePresentation = presentation
                 regionAnchors = SkinLabsViewModel.anchors(from: presentation)
+                SkinLabsViewModel.logLandmarkDisplay(scan: scan, presentation: presentation, anchors: regionAnchors, owner: "result")
             }
             visionProcessingState = regionAnchors.isEmpty ? .unavailable : .ready
+            SkinAnalysisDiagnostics.landmark(
+                "view_model_processing_finished",
+                "owner=result scan_id=\(scan.scanID) state=\(regionAnchors.isEmpty ? "unavailable" : "ready") anchors=\(regionAnchors.count)"
+            )
         } catch {
             facePresentation = nil
             regionAnchors = []
             visionProcessingState = .failed(message: (error as? LocalizedError)?.errorDescription ?? "Face mapping could not be prepared.")
+            SkinAnalysisDiagnostics.error("landmark_view_model_failed", error: error, details: "owner=result scan_id=\(scan.scanID)")
         }
     }
 
@@ -426,19 +500,32 @@ final class SkinScanDetailViewModel: ObservableObject {
 
 
     func processFacePresentation(for scan: SavedSkinScan) async {
-        guard !didProcessFace else { return }
+        guard !didProcessFace else {
+            SkinAnalysisDiagnostics.landmark("view_model_processing_skipped", "owner=detail scan_id=\(scan.scanID) reason=already_processed")
+            return
+        }
         didProcessFace = true
         visionProcessingState = .processing
+        SkinAnalysisDiagnostics.landmark(
+            "view_model_processing_started",
+            "owner=detail scan_id=\(scan.scanID) result_regions=\(SkinLabsViewModel.regionList(scan.faceRegionResults.map(\.region)))"
+        )
         do {
             for try await presentation in facePipeline.presentations(for: scan) {
                 facePresentation = presentation
                 regionAnchors = SkinLabsViewModel.anchors(from: presentation)
+                SkinLabsViewModel.logLandmarkDisplay(scan: scan, presentation: presentation, anchors: regionAnchors, owner: "detail")
             }
             visionProcessingState = regionAnchors.isEmpty ? .unavailable : .ready
+            SkinAnalysisDiagnostics.landmark(
+                "view_model_processing_finished",
+                "owner=detail scan_id=\(scan.scanID) state=\(regionAnchors.isEmpty ? "unavailable" : "ready") anchors=\(regionAnchors.count)"
+            )
         } catch {
             facePresentation = nil
             regionAnchors = []
             visionProcessingState = .failed(message: (error as? LocalizedError)?.errorDescription ?? "Face mapping could not be prepared.")
+            SkinAnalysisDiagnostics.error("landmark_view_model_failed", error: error, details: "owner=detail scan_id=\(scan.scanID)")
         }
     }
 

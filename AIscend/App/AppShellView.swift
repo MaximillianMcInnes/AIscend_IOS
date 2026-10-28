@@ -18,65 +18,37 @@ struct AppShellView: View {
     }
 }
 
-private enum RoutineWorkspaceTab: String, CaseIterable, Identifiable {
-    case routine
-    case exercises
-    case tracking
+private enum RoutineSectionDestination: String, CaseIterable, Identifiable {
+    case today
+    case plan
+    case progress
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .routine:
-            "Routine"
-        case .exercises:
-            "Exercises"
-        case .tracking:
-            "Tracking"
+        case .today: "Today"
+        case .plan: "Plan"
+        case .progress: "Insights"
         }
     }
 }
 
-private enum RoutinePlanTab: String, CaseIterable, Identifiable {
+private enum RoutinePlanDetail: String, Identifiable {
     case daily
     case skinCare
     case weekly
-    case badges
 
     var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .daily:
-            "Daily"
-        case .skinCare:
-            "Skin Care"
-        case .weekly:
-            "Weekly"
-        case .badges:
-            "Badges"
-        }
-    }
 }
 
-private enum RoutineTrackerTab: String, CaseIterable, Identifiable {
+private enum RoutineQuickLogDestination: String, Identifiable {
     case hydration
     case electrolytes
-    case calories
 
     var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .hydration:
-            "Hydration"
-        case .electrolytes:
-            "Electrolytes"
-        case .calories:
-            "Calories"
-        }
-    }
 }
+
 
 struct RoutineCleanSlateView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -89,48 +61,82 @@ struct RoutineCleanSlateView: View {
     @ObservedObject var gamificationStore: GamificationStore
     @ObservedObject var routineIntelligenceStore: RoutineIntelligenceStore
     @ObservedObject var notificationManager: NotificationManager
+    @ObservedObject var growthJourneyCoordinator: GrowthJourneyCoordinator
+    @ObservedObject private var healthData = HealthDataManager.shared
+    let growthSystemService: GrowthSystemService
     let authenticatedUserID: String?
     let isPremium: Bool
     @Binding var isProtocolTrackerPresented: Bool
+    @Binding var pendingSkinCareSession: SkinCareSessionPeriod?
     let onOpenCheckIn: () -> Void
     let onOpenConsistency: () -> Void
     let onOpenHydrationChat: (String) -> Void
-    let onOpenNutrition: () -> Void
     let onOpenGlowUpRoutine: () -> Void
+    let onOpenScan: () -> Void
     let hydrationNavigationRequest: Int
     let onRequestPremiumFeature: (AIScendPremiumFeature, String) -> Void
     let onRefine: () -> Void
+    @Binding var showsScheduleReveal: Bool
+    @Binding var pendingSkinCarePlanOpen: Bool
+    var onBuildSkinCareRoutine: () -> Void = {}
+    var onRetakeScheduleQuiz: () -> Void = {}
+    var onStartSkinScan: () -> Void = {}
+    @ObservedObject var glowPlanStore: GlowPlanStore
+    var onOpenGlowPlan: () -> Void = {}
+    var onUnlockGlowPlan: () -> Void = {}
 
-    @State private var selectedTab: RoutineWorkspaceTab = .routine
-    @State private var selectedRoutinePlanTab: RoutinePlanTab = .daily
-    @State private var selectedTrackerTab: RoutineTrackerTab = .hydration
+    @State private var showingGlowPlanIntake = false
+    @State private var selectedTab: RoutineSectionDestination = .today
+    @State private var showingScheduleSettings = false
     @State private var selectedDailySectionID: String?
     @State private var selectedWeeklySectionID: String?
     @State private var showingJawTraining = false
     @State private var showingFacialTraining = false
+    @State private var focusShieldConfig: FocusShieldConfig?
     @State private var showingRoutineAnalytics = false
     @State private var routineConfettiEvent: RoutineCompletionConfettiEvent?
+    @State private var selectedPlanDetail: RoutinePlanDetail?
+    @State private var quickLogDestination: RoutineQuickLogDestination?
     @StateObject private var jawTrainingStore = JawTrainingStore()
     @StateObject private var facialTrainingStore = FacialTrainingStore()
     @StateObject private var scanRoutineTaskStore = ScanGeneratedRoutineTaskStore()
+    @StateObject private var todayRoutineStore = TodayRoutineStore()
+    @StateObject private var routineLongTermStore = RoutineLongTermStore()
+    @StateObject private var presentationModel = RoutinePresentationModel()
+    @State private var longTermScanArchive: [PersistedScanRecord] = []
+    private let longTermScanRepository = ScanResultsRepository()
+    @State private var showingElectrolytesFromHydration = false
+    @State private var activeSkinCareSession: SkinCareSessionPeriod?
+    @State private var showingReminders = false
+    @StateObject private var reminderStore = RoutineReminderStore()
     @AppStorage("aiscend.skinCare.completedStepIDs") private var completedSkinCareStepIDsData = ""
     @AppStorage("aiscend.weeklyRoutine.completedStepIDs") private var completedWeeklyRoutineStepIDsData = ""
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var todayPlanStore = TodayPlanStore()
+    @State private var guidedSession: TodayGuidedSession?
+    @State private var feedbackItem: TodayStep?
+    @State private var showingPlanSettings = false
+    @State private var showingWeeklyPlanReview = false
+    @State private var todayCendiEvent: CendiEvent?
+    @State private var hasLoadedScanArchive = false
+    /// Bumped at midnight and on returning to the app so "today" is re-read.
+    @State private var dayRolloverToken = 0
+    var onAskCoach: (String) -> Void = { _ in }
+    /// Saved progress photos, nil while unknown. Feeds the progress overview only.
+    var progressPhotoCount: Int?
+    var onOpenProgressPhotos: () -> Void = {}
+    var onCaptureProgressPhoto: () -> Void = {}
 
     private var hydrationDrinkSummary: HydrationDaySummary {
         hydrationStore.todayHydrationSummary
     }
 
     private var hydrationElectrolyteSummary: ElectrolyteDailySummary {
-        let base = electrolyteStore.todaySummary(waterIntakeMl: hydrationDrinkSummary.hydrationCreditMl)
-        return HydrationGoalEngine().combinedElectrolyteSummary(
-            base: base,
-            drinkSummary: hydrationDrinkSummary,
-            waterIntakeMl: hydrationDrinkSummary.hydrationCreditMl
-        )
+        hydrationStore.todayElectrolyteSummary
     }
 
     private var hydrationWaterSummary: WaterDailySummary {
-        hydrationStore.todaySummary(electrolyteSummary: hydrationElectrolyteSummary)
+        hydrationStore.waterSummary()
     }
 
     private var hydrationCompletionCount: Int {
@@ -151,7 +157,7 @@ struct RoutineCleanSlateView: View {
     }
 
     private var hydrationHeroDetail: String {
-        hydrationStore.combinedInsight(electrolyteSummary: hydrationElectrolyteSummary)
+        hydrationStore.combinedInsight()
     }
 
     private var hydrationBalanceMetricDetail: String {
@@ -161,7 +167,8 @@ struct RoutineCleanSlateView: View {
     }
 
     private var routineSectionsForAnalytics: [RoutineSection] {
-        let generatedSections = ScanRoutineTaskCategory.allCases.compactMap { category -> RoutineSection? in
+        // Non-skincare scan actions now live in the glow-up plan, which tracks its own completion.
+        let generatedSections = ScanRoutineTaskCategory.allCases.filter(\.isSkincare).compactMap { category -> RoutineSection? in
             let tasks = scanRoutineTaskStore.tasks
                 .filter { $0.category == category }
                 .sorted { lhs, rhs in
@@ -210,13 +217,20 @@ struct RoutineCleanSlateView: View {
     }
 
     private var routineSuggestions: [RoutineSuggestion] {
-        RoutinePersonalisationEngine.generateSuggestions(
+        let suggestions = RoutinePersonalisationEngine.generateSuggestions(
             analytics: routineAnalyticsSnapshot,
             records: routineIntelligenceStore.completionRecords,
             activeGoals: activeRoutineGoals,
             dismissedSuggestionIDs: routineIntelligenceStore.dismissedSuggestionIDs,
             notificationAuthorization: notificationManager.authorizationState
         )
+        let allowsRoutineReminder = AdaptiveNotificationService().shouldSchedule(
+            category: AIScendNotificationCategory.routineReminder.rawValue,
+            events: notificationManager.effectivenessEvents
+        )
+        return suggestions.filter {
+            allowsRoutineReminder || ($0.type != .addReminder && $0.type != .enableNotifications)
+        }
     }
 
     private var goalAdaptedDailySections: [RoutineSection] {
@@ -240,9 +254,8 @@ struct RoutineCleanSlateView: View {
     }
 
     private var dailyDisplaySections: [RoutineDisplaySection] {
+        // Scan-derived grooming and style actions are scheduled by the glow-up plan instead.
         availableDailyRoutineSections.map(routineDisplaySection)
-        + [dietDisplaySection]
-        + scanGeneratedDisplaySections(allowedFrequencies: [.daily], includesSkincare: false)
     }
 
     private var selectedDailyDisplaySection: RoutineDisplaySection? {
@@ -251,7 +264,6 @@ struct RoutineCleanSlateView: View {
 
     private var weeklyDisplaySections: [RoutineDisplaySection] {
         [weeklyReviewDisplaySection]
-        + scanGeneratedDisplaySections(allowedFrequencies: [.weekly], includesSkincare: false)
     }
 
     private var weeklyNavigationItems: [RoutineSectionJumpItem] {
@@ -289,18 +301,45 @@ struct RoutineCleanSlateView: View {
         ZStack {
             AIscendBackdrop()
             DashboardAmbientLayer()
+            todayPlanPresentationHost
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                    routineHeader
+                // One header for Today, Plan and Insights, so the switch never moves.
+                LazyVStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                    RoutineHomeHeader(
+                        name: model.profile.displayName,
+                        streakDays: max(
+                            todayRoutineStore.streakHistory.currentStreak,
+                            dailyCheckInStore.snapshot.currentStreak
+                        ),
+                        remindersOn: reminderStore.preferences.anyScheduledEnabled,
+                        onOpenReminders: { showingReminders = true },
+                        onOpenStreak: onOpenConsistency
+                    )
                     routineTabBar
+                    if selectedTab == .today,
+                       !KickstartChallenge.isComplete(bestStreak: dailyCheckInStore.snapshot.bestStreak) {
+                        RoutineKickstartCard(
+                            currentStreak: dailyCheckInStore.snapshot.currentStreak,
+                            checkedInToday: dailyCheckInStore.snapshot.checkedInToday,
+                            onOpenStreak: onOpenConsistency
+                        )
+                    }
                     selectedRoutineContent
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                .padding(.bottom, AIscendTheme.Spacing.xxLarge)
             }
+            .aiscendPausesAnimationsWhileScrolling()
             .contentMargins(.top, AIscendTheme.Spacing.large, for: .scrollContent)
             .safeAreaPadding(.top, AIscendTheme.Spacing.medium)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Color.clear
+                    .frame(
+                        height: AIscendTheme.Layout.floatingTabBarClearance
+                            + AIscendTheme.Spacing.large
+                    )
+            }
+            .overlay(alignment: .top) { AIscendStatusBarScrim() }
 
             if let routineConfettiEvent {
                 RoutineCompletionConfettiOverlay(
@@ -310,33 +349,194 @@ struct RoutineCleanSlateView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 .zIndex(3)
             }
+
+            if let popup = activeGamificationPopup {
+                RewardUnlockedOverlay(
+                    config: popup.rewardConfig,
+                    onPrimary: { dismissGamificationPopup(popup) },
+                    onSecondary: popup.secondaryCTATitle != nil
+                        ? {
+                            dismissGamificationPopup(popup)
+                            selectedPlanDetail = .daily
+                        }
+                        : nil,
+                    onDismissBackdrop: { dismissGamificationPopup(popup) }
+                )
+                .transition(.opacity)
+                .zIndex(4)
+            }
         }
         .toolbar(.hidden, for: .navigationBar)
+        // Training is finished but not launched yet; both entry points show a
+        // "coming soon" screen with a live preview of the posture demo.
         .sheet(isPresented: $showingJawTraining) {
-            JawTrainingView(store: jawTrainingStore)
+            ComingSoonFeatureView(
+                title: "Jaw Training",
+                detail: "Guided jaw, neck and tongue-posture sessions with streaks and progress tracking.",
+                symbol: "waveform.path.ecg",
+                highlights: [
+                    "Daily 5–10 minute guided sessions",
+                    "Tongue posture (mewing) coaching",
+                    "Streaks that feed your routine score"
+                ],
+                preview: AnyView(MewingTongueAnimationView()),
+                onClose: { showingJawTraining = false }
+            )
         }
         .fullScreenCover(isPresented: $showingFacialTraining) {
-            FacialTrainingView(store: facialTrainingStore) {
-                showingFacialTraining = false
+            ComingSoonFeatureView(
+                title: "Facial Training",
+                detail: "Personalised facial exercise programs built from your scan, with animated form guides.",
+                symbol: "figure.mind.and.body",
+                highlights: [
+                    "Programs matched to your weakest scan areas",
+                    "Animated form guides for every exercise",
+                    "Progress tracked alongside your scans"
+                ],
+                preview: AnyView(MewingTongueAnimationView()),
+                onClose: { showingFacialTraining = false }
+            )
+        }
+        .fullScreenCover(item: $focusShieldConfig) { config in
+            FocusShieldSessionView(config: config) { completed in
+                if completed, let routineTaskID = config.routineTaskID {
+                    completeTodayTask(byID: routineTaskID)
+                }
+                focusShieldConfig = nil
+            }
+        }
+        .sheet(isPresented: $showingGlowPlanIntake) {
+            GlowPlanIntakeView(initial: glowPlanStore.preferences) { preferences in
+                glowPlanStore.savePreferences(preferences)
+                showingGlowPlanIntake = false
+            } onCancel: {
+                showingGlowPlanIntake = false
             }
         }
         .sheet(isPresented: $showingRoutineAnalytics) {
             RoutineWeeklySummaryView(snapshot: routineAnalyticsSnapshot) {
+                RoutineTodayAnalytics.track(
+                    .weeklyReviewCompleted,
+                    routine: resolvedTodayRoutine,
+                    extra: [
+                        "week_number": routineMaturitySnapshot.weeklyReview.weekNumber,
+                        "routine_adherence": routineMaturitySnapshot.weeklyReview.adherence,
+                        "meaningful_actions": routineMaturitySnapshot.weeklyReview.meaningfulActions,
+                        "scan_due": routineMaturitySnapshot.weeklyReview.scanIsDue
+                    ]
+                )
                 showingRoutineAnalytics = false
             }
         }
-        .sheet(item: gamificationPopupBinding) { popup in
-            RoutineGamificationPopupSheet(popup: popup) {
-                dismissGamificationPopup(popup)
+        .sheet(item: $selectedPlanDetail) { detail in
+            routinePlanDetail(detail)
+        }
+        .sheet(item: $quickLogDestination, onDismiss: { showingElectrolytesFromHydration = false }) { destination in
+            routineQuickLog(destination)
+        }
+        .sheet(isPresented: $showingScheduleSettings) {
+            RoutineScheduleSettingsSheet(
+                lifestyle: model.profile.lifestyle,
+                onSave: applyRoutineSchedule,
+                onRetakeQuiz: onRetakeScheduleQuiz
+            )
+        }
+        .sheet(isPresented: $showingReminders) {
+            RoutineRemindersSheet(
+                preferences: $reminderStore.preferences,
+                authorizationState: notificationManager.authorizationState,
+                onRequestPermission: requestReminderPermission
+            )
+        }
+        .fullScreenCover(item: $activeSkinCareSession) { period in
+            let section = skinCareSessionSection(for: period)
+            SkinCareSessionView(
+                period: period,
+                steps: section.steps.map { step in
+                    SkinCareSessionStep(
+                        id: step.id,
+                        title: step.title,
+                        detail: step.detail,
+                        symbol: step.symbol,
+                        timeLabel: step.timeLabel,
+                        isComplete: step.isComplete,
+                        guide: step.guide
+                    )
+                },
+                brief: section.steps.contains(where: \.isGenerated) ? nil : skinCareRoutinePlan(for: period).brief,
+                isPersonalised: skinCareSessionIsPersonalised(period),
+                onToggleStep: { sessionStep in
+                    let current = skinCareSessionSection(for: period)
+                    guard let step = current.steps.first(where: { $0.id == sessionStep.id }) else { return }
+                    toggleSkinCareStep(step, section: current)
+                },
+                onPersonalise: {
+                    activeSkinCareSession = nil
+                    if isPremium {
+                        // The routine personalises from the face scan.
+                        onOpenScan()
+                    } else {
+                        onRequestPremiumFeature(.routineSkinCare, "routine-skincare-session")
+                    }
+                },
+                isPremium: isPremium,
+                onUnlockWidgets: {
+                    activeSkinCareSession = nil
+                    onRequestPremiumFeature(.glowUpProgress, "routine-widget-picker")
+                },
+                onClose: { activeSkinCareSession = nil }
+            )
+        }
+        .task(id: reminderPlan) {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            await notificationManager.rescheduleRoutineReminders(reminderPlan)
+        }
+        .onAppear(perform: openPendingSkinCareSession)
+        .onChange(of: pendingSkinCareSession) { _, _ in
+            openPendingSkinCareSession()
+        }
+        .onAppear(perform: openSkinCarePlanIfRequested)
+        .onChange(of: pendingSkinCarePlanOpen) { _, _ in
+            openSkinCarePlanIfRequested()
+        }
+        .onChange(of: showsScheduleReveal) { _, isRevealing in
+            // The reveal follows a fresh scan; its tasks are generated server-side
+            // after the scan saves, so pull them in now instead of on next launch.
+            guard isRevealing else { return }
+            Task {
+                await scanRoutineTaskStore.load(userId: authenticatedUserID)
+                refreshLongTermSummary()
             }
-            .presentationDetents([.height(300), .medium])
-            .presentationDragIndicator(.visible)
         }
         .task(id: authenticatedUserID) {
-            await facialTrainingStore.applyAuthenticatedUserID(authenticatedUserID)
-            await scanRoutineTaskStore.load(userId: authenticatedUserID)
-            await notificationManager.refreshAuthorizationStatus()
+            // Nil only while sign-out or deletion tears the shell down; skip the reload.
+            guard authenticatedUserID != nil else { return }
+            todayRoutineStore.applyAuthenticatedUserID(authenticatedUserID)
+            todayPlanStore.applyAuthenticatedUserID(authenticatedUserID)
+            routineLongTermStore.applyAuthenticatedUserID(authenticatedUserID)
+            refreshLongTermSummary()
             gamificationStore.refreshForCurrentDate(streakSnapshot: dailyCheckInStore.snapshot)
+
+            async let facialLoad: Void = facialTrainingStore.applyAuthenticatedUserID(authenticatedUserID)
+            async let generatedRoutineLoad: Void = scanRoutineTaskStore.load(userId: authenticatedUserID)
+            async let cachedArchiveLoad = longTermScanRepository.loadCachedPersistedArchive()
+            async let notificationLoad: Void = notificationManager.refreshAuthorizationStatus()
+            let (_, _, cachedArchive, _) = await (
+                facialLoad,
+                generatedRoutineLoad,
+                cachedArchiveLoad,
+                notificationLoad
+            )
+            longTermScanArchive = cachedArchive
+            hasLoadedScanArchive = true
+            refreshLongTermSummary()
+            await scanRoutineTaskStore.loadGenericSkinCareCompletion()
+            reconcileGenericSkinCareCompletion()
+            await notificationManager.updateSleepAccountability(
+                for: model.profile.lifestyle,
+                requestsPermission: false
+            )
         }
         .onAppear {
             gamificationStore.refreshForCurrentDate(streakSnapshot: dailyCheckInStore.snapshot)
@@ -345,50 +545,318 @@ struct RoutineCleanSlateView: View {
         .onChange(of: hydrationNavigationRequest) { _, newValue in
             openHydrationTrackerIfRequested(newValue)
         }
+        .onChange(of: selectedTab) { _, destination in
+            RoutineTodayAnalytics.track(
+                .routineSectionSelected,
+                routine: resolvedTodayRoutine,
+                extra: ["destination": destination.rawValue]
+            )
+        }
+        // A new local day starts a fresh plan without needing a relaunch.
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: RunLoop.main)) { _ in
+            dayRolloverToken &+= 1
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            dayRolloverToken &+= 1
+        }
     }
 
-    private var routineHeader: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            AIscendBadge(
-                title: "Routine OS",
-                symbol: "sparkles",
-                style: .accent
+    @ViewBuilder
+    private var routineScheduleSection: some View {
+        if showsScheduleReveal {
+            RoutineScheduleRevealCard(
+                lifestyle: model.profile.lifestyle,
+                onBuildSkinCare: {
+                    AnalyticsManager.logRaw("skincare_builder_opened_from_routine", parameters: [
+                        "source_screen": "routine_schedule_reveal"
+                    ])
+                    showsScheduleReveal = false
+                    onBuildSkinCareRoutine()
+                },
+                onDismiss: {
+                    withAnimation(AIscendTheme.Motion.reveal) { showsScheduleReveal = false }
+                }
             )
+            .transition(.opacity.combined(with: .move(edge: .top)))
+        }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
-                    routineTitle
-                    routineStreakButton
-                }
+        if let sleep = model.profile.lifestyle.sleepAccountability, sleep.needsNudge {
+            SleepNudgeBanner(
+                accountability: sleep,
+                actionTitle: "Fix my schedule",
+                action: { showingScheduleSettings = true }
+            )
+        }
+    }
 
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    routineTitle
-                    routineStreakButton
-                }
+    // MARK: Today home
+
+    @ViewBuilder
+    private var todayHomeContent: some View {
+        let summary = todayPlanSummary
+        let actions = todayPlanActions
+
+        if todayRoutineStore.hasSyncProblem || glowPlanStore.hasSyncProblem || todayPlanStore.lastSaveFailed {
+            TodayPlanSyncNotice(onRetry: retryTodayPlanSaving)
+        }
+
+        TodayPlanHeroCard(
+            summary: summary,
+            hasScan: !hasLoadedScanArchive || !longTermScanArchive.isEmpty || glowPlanStore.scanStatus != .none,
+            isWeeklyReviewDue: routineMaturitySnapshot.weeklyReview.isDue,
+            cendiLine: todayCendiLine(summary),
+            cendiEvent: todayCendiEvent,
+            actions: actions,
+            onToggleShortVersion: toggleShortVersion,
+            onOpenSettings: { showingPlanSettings = true },
+            onStartScan: onOpenScan,
+            onOpenWeeklyReview: openWeeklyPlanReview
+        )
+
+        if summary.totalCount > 0 {
+            TodayPlanChecklist(summary: summary, actions: actions)
+        }
+
+        routineScheduleSection
+
+        // Today stays to the plan and water. The glow-up plan, schedule and settings
+        // live under Plan; the week, electrolytes and calories under Insights.
+        RoutineWaterRow(
+            totalMl: hydrationWaterSummary.totalWaterMl,
+            targetMl: hydrationWaterSummary.targetWaterMl,
+            glassMl: waterGlassMl,
+            onAdd: addWaterGlass,
+            onOpen: { openQuickLog(.hydration) }
+        )
+    }
+
+    private var suggestedSkinCarePeriod: SkinCareSessionPeriod? {
+        switch RoutineTaskTimeWindow.current(at: .now) {
+        case .morning: .morning
+        case .evening: .evening
+        case .today, .flexible: nil
+        }
+    }
+
+    /// A product routine from Skin Labs wins for premium users. Otherwise the session runs
+    /// the face-scan routine (premium) or the general routine.
+    private func skinCareSessionSection(for period: SkinCareSessionPeriod) -> SkinCareSimpleSection {
+        let sectionID = period == .morning ? "skincare-am" : "skincare-pm"
+        if isPremium,
+           let section = skinCareRoutineSections.first(where: { $0.id == sectionID }),
+           section.steps.contains(where: { $0.sourceTask?.linkedFeature == Self.skinLabsRoutineFeature }) {
+            return section
+        }
+
+        return SkinCareSimpleSection(
+            id: sectionID,
+            title: period == .morning ? "AM Skin Care" : "PM Skin Care",
+            subtitle: period == .morning ? "Morning steps, kept light." : "Evening reset and recovery.",
+            cadence: period == .morning ? "AM" : "PM",
+            symbol: period.symbol,
+            accent: period == .morning ? .sky : .mint,
+            steps: period == .morning ? morningSkinCareFallbackSteps : eveningSkinCareFallbackSteps
+        )
+    }
+
+    private static let skinLabsRoutineFeature = "skin.skincare_routine"
+
+    private func skinCareSessionIsPersonalised(_ period: SkinCareSessionPeriod) -> Bool {
+        skinCareSessionSection(for: period).steps.contains(where: \.isGenerated)
+            || skinCareRoutinePlan(for: period).brief.isPersonalised
+    }
+
+    private func openSkinCareSession(_ period: SkinCareSessionPeriod) {
+        AIscendHaptics.mediumImpact()
+        AnalyticsManager.logRaw("skincare_session_opened", parameters: [
+            "period": period.rawValue,
+            "personalised": skinCareSessionIsPersonalised(period) ? "true" : "false"
+        ])
+        activeSkinCareSession = period
+    }
+
+    private func openPendingSkinCareSession() {
+        guard let period = pendingSkinCareSession else { return }
+        pendingSkinCareSession = nil
+        selectedTab = .today
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            activeSkinCareSession = period
+        }
+    }
+
+    // MARK: Daily check-in trackers
+
+    private var dailyCheckInSection: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            RoutineHomeSectionTitle(title: "Daily check-in", detail: nil)
+
+            HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+                RoutineWaterTrackerCard(
+                    totalMl: hydrationWaterSummary.totalWaterMl,
+                    targetMl: hydrationWaterSummary.targetWaterMl,
+                    glassMl: waterGlassMl,
+                    canRemove: latestTodayWaterLog != nil,
+                    onAdd: addWaterGlass,
+                    onRemove: removeLatestWaterLog,
+                    onOpen: { openQuickLog(.hydration) }
+                )
+                RoutineElectrolyteTrackerCard(
+                    progress: electrolyteTargetProgress,
+                    stateTitle: hydrationElectrolyteSummary.balanceState == .unknown
+                        ? "Nothing logged yet"
+                        : hydrationElectrolyteSummary.balanceState.title,
+                    presetTitle: electrolyteStore.defaultPreset.title,
+                    onQuickAdd: {
+                        electrolyteStore.addPreset(electrolyteStore.defaultPreset)
+                        AIscendHaptics.lightTap()
+                    },
+                    onOpen: { openQuickLog(.electrolytes) }
+                )
             }
 
-            Text("Daily execution, facial exercise planning, and health tracking in one calmer routine workspace.")
-                .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-        }
-    }
-
-    private var routineTitle: some View {
-        Text("Routine")
-            .font(.system(size: 40, weight: .bold, design: .rounded))
-            .foregroundStyle(AIscendTheme.Colors.textPrimary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.82)
-    }
-
-    private var routineStreakButton: some View {
-        Button(action: onOpenConsistency) {
-            RoutineStreakBadge(
-                streakDays: dailyCheckInStore.snapshot.currentStreak,
-                checkedInToday: dailyCheckInStore.hasCheckedInToday
+            RoutineHealthCaloriesRow(
+                isConnected: healthData.isConnected,
+                isAvailable: healthData.isAvailable,
+                eaten: Int((healthData.dietaryEnergyToday ?? 0).rounded()),
+                burned: Int(healthData.totalEnergyBurnedToday.rounded()),
+                onConnect: {
+                    RoutineTodayAnalytics.track(
+                        .routineQuickLogOpened,
+                        routine: resolvedTodayRoutine,
+                        extra: ["tracker": "health_calories"]
+                    )
+                    Task { await healthData.connect() }
+                }
             )
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Open daily streak")
+        .task { await healthData.refresh() }
+    }
+
+    private var waterGlassMl: Int {
+        hydrationStore.quickAddAmountsMl.first ?? 250
+    }
+
+    private var latestTodayWaterLog: DrinkLogEntry? {
+        hydrationStore.todayDrinkLogs().first { hydrationStore.goalEngine.isWaterLog($0) }
+    }
+
+    private var electrolyteTargetProgress: Double {
+        let summary = hydrationElectrolyteSummary
+        let progress = summary.targets.progress(
+            sodiumMg: summary.totalSodiumMg,
+            potassiumMg: summary.totalPotassiumMg,
+            magnesiumMg: summary.totalMagnesiumMg
+        )
+        return (min(progress.sodium, 1) + min(progress.potassium, 1) + min(progress.magnesium, 1)) / 3
+    }
+
+    private func addWaterGlass() {
+        hydrationStore.addWater(amountMl: waterGlassMl)
+        AIscendHaptics.lightTap()
+        if hydrationStore.todayHydrationSummary.hasReachedGoal {
+            RoutineFeedbackService.progressImproved(
+                preferences: .standard(soundEnabled: routineIntelligenceStore.isSoundFeedbackEnabled)
+            )
+        }
+    }
+
+    private func removeLatestWaterLog() {
+        guard let latestTodayWaterLog else { return }
+        hydrationStore.deleteLog(latestTodayWaterLog)
+        AIscendHaptics.selection()
+    }
+
+    // MARK: Week progress
+
+    private var routineWeekProgress: [RoutineWeekDayProgress] {
+        let calendar = Calendar.current
+        return routineWeekDates.map { date in
+            if calendar.isDateInToday(date) {
+                return RoutineWeekDayProgress(date: date, progress: todayPlanSummary.progress)
+            }
+            guard date < .now,
+                  let day = todayRoutineStore.state.daysByKey[RoutineDateKey.value(for: date)],
+                  day.totalScheduledTaskCount > 0
+            else {
+                return RoutineWeekDayProgress(date: date, progress: 0)
+            }
+            let progress = Double(day.completedMeaningfulTaskCount) / Double(day.totalScheduledTaskCount)
+            return RoutineWeekDayProgress(date: date, progress: min(progress, 1))
+        }
+    }
+
+    // MARK: Reminders
+
+    private var reminderPlan: RoutineReminderPlan {
+        let morning = skinCareSessionSection(for: .morning)
+        let evening = skinCareSessionSection(for: .evening)
+        let todayKey = RoutineDateKey.value(for: .now)
+        let laterDates = todayRoutineStore.state.daysByKey[todayKey]?.reminderDates ?? [:]
+        let laterTasks = resolvedTodayRoutine.tasks.compactMap { task -> RoutineReminderPlan.LaterTask? in
+            guard !task.isComplete, let fireDate = laterDates[task.id] else { return nil }
+            return RoutineReminderPlan.LaterTask(id: task.id, title: task.title, fireDate: fireDate)
+        }
+
+        return RoutineReminderPlan(
+            preferences: reminderStore.preferences,
+            morning: .init(
+                stepCount: morning.steps.count,
+                firstStepTitle: morning.steps.first(where: { !$0.isComplete })?.title ?? morning.steps.first?.title,
+                isCompleteToday: !morning.steps.isEmpty && morning.completedCount == morning.steps.count
+            ),
+            evening: .init(
+                stepCount: evening.steps.count,
+                firstStepTitle: evening.steps.first(where: { !$0.isComplete })?.title ?? evening.steps.first?.title,
+                isCompleteToday: !evening.steps.isEmpty && evening.completedCount == evening.steps.count
+            ),
+            waterTargetMl: hydrationWaterSummary.targetWaterMl,
+            waterGoalMetToday: hydrationDrinkSummary.hasReachedGoal,
+            laterTasks: laterTasks.sorted { $0.fireDate < $1.fireDate }
+        )
+    }
+
+    private func seedReminderPreferencesIfNeeded() {
+        guard !reminderStore.preferences.hasConfigured else { return }
+        var preferences = RoutineReminderPreferences.suggested(
+            wakeMinutes: model.profile.lifestyle.wakeMinutes,
+            bedMinutes: model.profile.lifestyle.bedMinutes
+        )
+        preferences.taskRemindersEnabled = reminderStore.preferences.taskRemindersEnabled
+        reminderStore.preferences = preferences
+    }
+
+    private func enableSuggestedReminders() {
+        seedReminderPreferencesIfNeeded()
+        withAnimation(AIscendTheme.Motion.reveal) {
+            reminderStore.preferences.hasConfigured = true
+            reminderStore.preferences.skinCareMorningEnabled = true
+            reminderStore.preferences.skinCareEveningEnabled = true
+            reminderStore.preferences.waterEnabled = true
+        }
+        AIscendHaptics.success()
+        requestReminderPermission()
+    }
+
+    private func requestReminderPermission() {
+        Task {
+            guard await notificationManager.requestPermission() else { return }
+            await notificationManager.rescheduleRoutineReminders(reminderPlan)
+        }
+    }
+
+    private func applyRoutineSchedule(_ lifestyle: RoutineLifestyleProfile) {
+        model.profile.applySchedule(lifestyle)
+        Task { await notificationManager.updateSleepAccountability(for: lifestyle) }
+    }
+
+    private func openSkinCarePlanIfRequested() {
+        guard pendingSkinCarePlanOpen else { return }
+        pendingSkinCarePlanOpen = false
+        selectedTab = .plan
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            selectedPlanDetail = .skinCare
+        }
     }
 
     private var routineTabBar: some View {
@@ -398,307 +866,12 @@ struct RoutineCleanSlateView: View {
     @ViewBuilder
     private var selectedRoutineContent: some View {
         switch selectedTab {
-        case .routine:
-            routineHero
-            RoutinePlanToggle(selection: $selectedRoutinePlanTab)
-            selectedRoutinePlanContent
-        case .exercises:
-            exerciseRoutinePlaceholderTab
-        case .tracking:
-            routineHero
-            trackersTab
-        }
-    }
-
-    @ViewBuilder
-    private var selectedRoutinePlanContent: some View {
-        switch selectedRoutinePlanTab {
-        case .daily:
-            dailyRoutineTab
-        case .skinCare:
-            if isPremium {
-                skinCareRoutineTab
-            } else {
-                routinePremiumGate(
-                    feature: .routineSkinCare,
-                    source: "routine-skin-care-tab",
-                    eyebrow: "Premium skin care",
-                    title: "Unlock the skin care layer",
-                    subtitle: "Skin care routines are part of Premium so the AM, PM, and texture-support actions stay connected to your scan and routine history.",
-                    symbol: "sparkles",
-                    accent: .mint
-                )
-            }
-        case .weekly:
-            if isPremium {
-                weeklyRoutineTab
-            } else {
-                routinePremiumGate(
-                    feature: .routineWeekly,
-                    source: "routine-weekly-tab",
-                    eyebrow: "Premium weekly loop",
-                    title: "Unlock weekly planning",
-                    subtitle: "Weekly reviews, progress photo checks, and routine tune-ups are Premium tools for users actively compounding progress.",
-                    symbol: "calendar.badge.clock",
-                    accent: .dawn
-                )
-            }
-        case .badges:
-            badgesRoutineTab
-        }
-    }
-
-    private var nutritionEntryCard: some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-            onOpenNutrition()
-        } label: {
-            HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    AIscendTheme.Colors.accentPrimary.opacity(0.28),
-                                    AIscendTheme.Colors.accentCyan.opacity(0.14)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(width: 64, height: 64)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.34), lineWidth: 1)
-                        )
-
-                    Image(systemName: "fork.knife.circle.fill")
-                        .font(.system(size: 25, weight: .semibold))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                        AIscendBadge(
-                            title: "Nutrition OS",
-                            symbol: "sparkles",
-                            style: .accent
-                        )
-
-                        AIscendBadge(
-                            title: "AI facial impact",
-                            symbol: "face.smiling.inverse",
-                            style: .neutral
-                        )
-                    }
-
-                    Text("Aesthetic nutrition intelligence")
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .multilineTextAlignment(.leading)
-
-                    Text("Calories, macros, sodium, hydration, and recovery mapped to puffiness risk, skin support, and jawline sharpness.")
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                        .multilineTextAlignment(.leading)
-                }
-
-                Spacer(minLength: 0)
-
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-            }
-            .padding(AIscendTheme.Spacing.large)
-            .background(
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                AIscendTheme.Colors.cardGradientStart.opacity(0.97),
-                                AIscendTheme.Colors.accentPrimary.opacity(0.18),
-                                AIscendTheme.Colors.cardGradientEnd.opacity(0.98)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.24), lineWidth: 1)
-            )
-            .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.14), radius: 26, x: 0, y: 14)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var jawTrainingEntryCard: some View {
-        Button {
-            showingJawTraining = true
-        } label: {
-            HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(RoutineAccent.sky.gradient.opacity(0.24))
-                        .frame(width: 64, height: 64)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.34), lineWidth: 1)
-                        )
-
-                    Image(systemName: "waveform.path.ecg")
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                        AIscendBadge(
-                            title: jawTrainingStore.hasCompletedToday ? "Completed today" : "Jaw Training",
-                            symbol: jawTrainingStore.hasCompletedToday ? "checkmark.seal.fill" : "sparkles",
-                            style: jawTrainingStore.hasCompletedToday ? .success : .accent
-                        )
-
-                        AIscendBadge(
-                            title: "\(jawTrainingStore.currentStreak)d streak",
-                            symbol: "flame.fill",
-                            style: .neutral
-                        )
-                    }
-
-                    Text("Facial posture and tension reset")
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .multilineTextAlignment(.leading)
-
-                    Text("Gentle jaw, neck, and tongue posture routines with safety notes and local completion tracking.")
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                        .multilineTextAlignment(.leading)
-                }
-
-                Spacer(minLength: 0)
-
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-            }
-            .padding(AIscendTheme.Spacing.large)
-            .background(
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                AIscendTheme.Colors.cardGradientStart.opacity(0.96),
-                                AIscendTheme.Colors.accentDeep.opacity(0.28),
-                                AIscendTheme.Colors.cardGradientEnd.opacity(0.98)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.24), lineWidth: 1)
-            )
-            .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.12), radius: 24, x: 0, y: 12)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Open Jaw Training")
-    }
-
-    private var routineHero: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    Text(routineHeroEyebrow)
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                    Text(routineHeroTitle)
-                        .font(.system(size: 30, weight: .bold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-
-                    Text(routineHeroDetail)
-                        .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                }
-
-                Spacer(minLength: 0)
-
-                VStack(alignment: .trailing, spacing: AIscendTheme.Spacing.xSmall) {
-                    Text("LVL \(model.routineLevel)")
-                        .font(.system(size: 24, weight: .bold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-
-                    Text("\(model.routineXP) XP")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                HStack {
-                    Text("XP progress")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
-                    Spacer()
-
-                    Text("\(model.xpIntoCurrentLevel)/\(model.xpRequiredForNextLevel)")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                }
-
-                RoutineSlateProgressBar(progress: max(model.xpProgress, 0.04))
-            }
-        }
-        .padding(AIscendTheme.Spacing.xLarge)
-        .background(
-            RoundedRectangle(cornerRadius: 34, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(hex: "111114").opacity(0.96),
-                            AIscendTheme.Colors.secondaryBackground.opacity(0.98)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 34, style: .continuous)
-                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.18), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.42), radius: 28, x: 0, y: 18)
-    }
-
-    private var routineHeroEyebrow: String {
-        switch selectedTab {
-        case .routine:
-            "Today's progress"
-        case .exercises:
-            "Facial exercise"
-        case .tracking:
-            selectedTrackerTab.title
-        }
-    }
-
-    private var routineHeroTitle: String {
-        switch selectedTab {
-        case .routine:
-            "\(model.completedRoutineCount)/\(max(model.totalRoutineCount, 1)) complete"
-        case .exercises:
-            "Build exercise history"
-        case .tracking:
-            hydrationHeroTitle
-        }
-    }
-
-    private var routineHeroDetail: String {
-        switch selectedTab {
-        case .routine:
-            model.nextOpenStep?.detail ?? "Everything is handled. Keep the streak protected and close the day cleanly."
-        case .exercises:
-            "A guided facial exercise routine space is being staged for jaw, posture, and tension work."
-        case .tracking:
-            hydrationHeroDetail
+        case .today:
+            todayHomeContent
+        case .plan:
+            habitFirstPlanTab
+        case .progress:
+            habitFirstProgressTab
         }
     }
 
@@ -787,34 +960,34 @@ struct RoutineCleanSlateView: View {
         return sections
     }
 
-    private var skinCareRoutineProgress: Double {
-        let generatedSteps = skinCareRoutineSections
+    private var trackableSkinCareSteps: [SkinCareSimpleStep] {
+        skinCareRoutineSections
             .flatMap(\.steps)
-            .filter(\.isGenerated)
+            .filter { $0.completionKey != nil }
+    }
 
-        guard !generatedSteps.isEmpty else {
+    private var skinCareRoutineProgress: Double {
+        let steps = trackableSkinCareSteps
+        guard !steps.isEmpty else {
             return 0
         }
 
-        let completedSteps = generatedSteps.filter(\.isComplete).count
-        return Double(completedSteps) / Double(max(generatedSteps.count, 1))
+        let completedSteps = steps.filter(\.isComplete).count
+        return Double(completedSteps) / Double(max(steps.count, 1))
     }
 
     private var skinCareProgressSubtitle: String {
-        let generatedSteps = skinCareRoutineSections
-            .flatMap(\.steps)
-            .filter(\.isGenerated)
-
-        guard !generatedSteps.isEmpty else {
-            return "Complete a scan to personalise these steps."
+        let steps = trackableSkinCareSteps
+        guard !steps.isEmpty else {
+            return "No skin care steps yet."
         }
 
-        let completedSteps = generatedSteps.filter(\.isComplete).count
-        if completedSteps == generatedSteps.count {
+        let completedSteps = steps.filter(\.isComplete).count
+        if completedSteps == steps.count {
             return "Skin care routine complete."
         }
 
-        return "\(completedSteps)/\(generatedSteps.count) skin care steps complete."
+        return "\(completedSteps)/\(steps.count) skin care steps complete."
     }
 
     private func skinCareRoutineSection(
@@ -1138,52 +1311,705 @@ struct RoutineCleanSlateView: View {
         return .mint
     }
 
+    private var skinCareWakeHour: Int { model.profile.wakeUpHour }
+    private var skinCareWakeMinute: Int { model.profile.wakeUpMinute }
+    private var skinCareBedHour: Int { model.profile.lifestyle.bedTimeHour ?? 22 }
+    private var skinCareBedMinute: Int { model.profile.lifestyle.bedTimeMinute ?? 30 }
+
+    private var skinCareWakeLabel: String {
+        skinCareTimeLabel(hour: skinCareWakeHour, minute: skinCareWakeMinute, offsetMinutes: 0)
+    }
+
+    private var skinCareBedLabel: String {
+        skinCareTimeLabel(hour: skinCareBedHour, minute: skinCareBedMinute, offsetMinutes: 0)
+    }
+
+    private var skinCareTodayDateLabel: String {
+        Self.skinCareDateFormatter.string(from: .now)
+    }
+
+    private static let skinCareDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEEE, d MMMM"
+        return formatter
+    }()
+
+    private var skinCareCompletionSummary: String {
+        let steps = trackableSkinCareSteps
+        guard !steps.isEmpty else {
+            return "Nothing to complete yet"
+        }
+
+        let completed = steps.filter(\.isComplete).count
+        if completed == steps.count {
+            return "All \(steps.count) complete"
+        }
+
+        return "\(completed) of \(steps.count) complete"
+    }
+
+    private var skinCarePriorityHighlight: (title: String, detail: String)? {
+        guard let insight = skinCareInsightSection?.steps.first else {
+            return nil
+        }
+
+        return (insight.title, insight.detail)
+    }
+
     private var morningSkinCareFallbackSteps: [SkinCareSimpleStep] {
-        [
-            staticSkinCareStep(id: "fallback-am-cleanse", title: "Gentle cleanse", detail: "Reset oil and sleep buildup before the day starts.", symbol: "drop.fill", accent: .sky),
-            staticSkinCareStep(id: "fallback-am-moisturise", title: "Moisturiser", detail: "Keep the barrier supported before training or outdoor time.", symbol: "shield.lefthalf.filled", accent: .mint),
-            staticSkinCareStep(id: "fallback-am-spf", title: "SPF 30+", detail: "Protect progress from UV exposure and texture drift.", symbol: "sun.max.fill", accent: .dawn)
-        ]
+        plannedSkinCareSteps(skinCareRoutinePlan(for: .morning))
     }
 
     private var eveningSkinCareFallbackSteps: [SkinCareSimpleStep] {
-        [
-            staticSkinCareStep(id: "fallback-pm-cleanse", title: "Evening cleanse", detail: "Remove sweat, sunscreen, and day buildup.", symbol: "drop.fill", accent: .sky),
-            staticSkinCareStep(id: "fallback-pm-repair", title: "Barrier support", detail: "Moisturise and keep the night routine low-irritation.", symbol: "moon.stars.fill", accent: .mint)
-        ]
+        plannedSkinCareSteps(skinCareRoutinePlan(for: .evening))
+    }
+
+    /// Premium users get a routine built from their latest face scan; everyone else
+    /// gets the general routine under the same step ids.
+    private func skinCareRoutinePlan(for period: SkinCareSessionPeriod) -> SkinCareRoutinePlan {
+        let payload = isPremium ? LatestCompletedScanSelector.latest(in: longTermScanArchive)?.payload : nil
+        return SkinCareRoutinePlanner.plan(for: period, payload: payload)
+    }
+
+    private func plannedSkinCareSteps(_ plan: SkinCareRoutinePlan) -> [SkinCareSimpleStep] {
+        plan.steps.map { step in
+            staticSkinCareStep(
+                id: step.id,
+                timeLabel: plan.period == .morning
+                    ? skinCareTimeLabel(hour: skinCareWakeHour, minute: skinCareWakeMinute, offsetMinutes: step.offsetMinutes)
+                    : skinCareTimeLabel(hour: skinCareBedHour, minute: skinCareBedMinute, offsetMinutes: step.offsetMinutes - 30),
+                title: step.title,
+                detail: step.detail,
+                symbol: step.symbol,
+                accent: step.accent,
+                guide: step.guide
+            )
+        }
     }
 
     private var weeklySkinCareFallbackSteps: [SkinCareSimpleStep] {
-        [
-            staticSkinCareStep(id: "fallback-weekly-review", title: "Progress review", detail: "Check texture, redness, shave irritation, and product reactions once a week.", symbol: "calendar.badge.clock", accent: .dawn),
-            staticSkinCareStep(id: "fallback-weekly-recovery", title: "Recovery night", detail: "Keep one night simple if the skin feels dry or irritated.", symbol: "leaf.fill", accent: .mint)
+        let weekBucket = ScanGeneratedRoutineTask.currentWeekDateKeys().first ?? ScanGeneratedRoutineTask.todayKey()
+        return [
+            staticSkinCareStep(
+                id: "fallback-weekly-review",
+                title: "Progress review",
+                detail: "Check texture, redness, shave irritation, and product reactions once a week.",
+                symbol: "calendar.badge.clock",
+                accent: .dawn,
+                completionBucket: weekBucket
+            ),
+            staticSkinCareStep(
+                id: "fallback-weekly-recovery",
+                title: "Recovery night",
+                detail: "Keep one night simple if the skin feels dry or irritated.",
+                symbol: "leaf.fill",
+                accent: .mint,
+                completionBucket: weekBucket
+            )
         ]
     }
 
     private func staticSkinCareStep(
         id: String,
+        timeLabel: String? = nil,
         title: String,
         detail: String,
         symbol: String,
-        accent: RoutineAccent
+        accent: RoutineAccent,
+        completionBucket: String = ScanGeneratedRoutineTask.todayKey(),
+        guide: SkinCareStepGuide? = nil
     ) -> SkinCareSimpleStep {
-        SkinCareSimpleStep(
+        let completionKey = "\(id)|\(completionBucket)"
+        return SkinCareSimpleStep(
             id: id,
             title: title,
             detail: detail,
             symbol: symbol,
             accent: accent,
-            isComplete: false,
+            isComplete: completedSkinCareStepIDs().contains(completionKey),
             sourceTask: nil,
             sourceStepCount: 1,
-            completionKey: nil
+            completionKey: completionKey,
+            timeLabel: timeLabel,
+            guide: guide
         )
     }
 
-    private var dailyRoutineTab: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            routineWeekStrip
+    private func skinCareTimeLabel(hour: Int, minute: Int, offsetMinutes: Int) -> String {
+        let totalMinutes = hour * 60 + minute + offsetMinutes
+        let normalized = ((totalMinutes % 1440) + 1440) % 1440
+        let date = Calendar.current.date(
+            from: DateComponents(calendar: .current, hour: normalized / 60, minute: normalized % 60)
+        ) ?? .now
+        return Self.skinCareTimeFormatter.string(from: date)
+    }
 
+    private static let skinCareTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "h:mm a"
+        return formatter
+    }()
+
+    private var baseTodayRoutine: Routine {
+        let now = Date.now
+        let tasks = dailyDisplaySections.flatMap { section in
+            section.steps.compactMap { todayRoutineTask(from: $0, section: section, now: now) }
+        }
+
+        return Routine(
+            id: "today-\(authenticatedUserID ?? "guest")-\(RoutineDateKey.value(for: now))",
+            userID: authenticatedUserID ?? "guest",
+            journeyDay: currentJourneyDay,
+            scheduledDate: Calendar.current.startOfDay(for: now),
+            goals: activeRoutineGoals.map { goal in
+                AscensionGoal(
+                    id: goal.id,
+                    title: goal.title,
+                    category: goal.rawValue,
+                    relevanceWeight: 1,
+                    source: "routine_profile"
+                )
+            },
+            schedule: .standard,
+            mode: .standard,
+            tasks: tasks
+        )
+    }
+
+    private var currentJourneyDay: Int {
+        max(
+            max(
+            dailyCheckInStore.snapshot.totalCheckIns + 1,
+                RetentionAnalyticsManager.shared.daysSinceInstall + 1
+            ),
+            1
+        )
+    }
+
+    private var resolvedTodayRoutine: Routine {
+        todayRoutineStore.resolvedRoutine(from: executionTodayRoutine)
+    }
+
+    private var executionTodayRoutine: Routine {
+        var routine = baseTodayRoutine
+        let recovery = RoutineRecoveryService().state(
+            lastActivityAt: routineLongTermStore.summary.lastActivityAt
+        )
+        guard recovery != .active else { return routine }
+        routine.tasks = RoutineLifecycleService().lightweightRecoveryTasks(
+            from: routine.tasks,
+            maximumCount: 3
+        )
+        return routine
+    }
+
+    private var nextTodayTask: RoutineTask? {
+        NextAscensionTaskEngine().nextTask(in: resolvedTodayRoutine)
+    }
+
+    private var minimumRoutineCandidates: [RoutineTask] {
+        MinimumRoutineEngine().tasks(from: resolvedTodayRoutine)
+    }
+
+    private var routineMaturitySnapshot: RoutineMaturitySnapshot {
+        let journeyDay = currentJourneyDay
+        let phaseService = HabitPhaseService()
+        let scanPoints = ProgressService().points(from: longTermScanArchive)
+        let ninetyDayProgress = ProgressService().comparison(
+            points: scanPoints,
+            window: .ninetyDays
+        )
+        let latestScanDate = scanPoints.map(\.date).max()
+        let daysSinceScan = latestScanDate.map {
+            Calendar.current.dateComponents([.day], from: $0, to: .now).day ?? 0
+        }
+        let scanIsDue = daysSinceScan.map { $0 >= 14 } ?? true
+        let weeklyReview = WeeklyRoutineReviewService().review(
+            from: routineAnalyticsSnapshot,
+            journeyDay: journeyDay,
+            scanIsDue: scanIsDue
+        )
+        let recovery = RoutineRecoveryService().state(
+            lastActivityAt: routineLongTermStore.summary.lastActivityAt
+        )
+        let nextAction = NextBestActionService().action(
+            routine: resolvedTodayRoutine,
+            nextRoutineTask: nextTodayTask,
+            recoveryState: recovery,
+            weeklyReview: weeklyReview,
+            scanIsDue: scanIsDue,
+            hasUnreviewedProgress: longTermScanArchive.count >= 2
+        )
+        let nextCheck = Calendar.current.nextDate(
+            after: .now,
+            matching: DateComponents(weekday: 1),
+            matchingPolicy: .nextTime
+        ) ?? .now.addingTimeInterval(7 * 86_400)
+
+        return RoutineMaturitySnapshot(
+            journeyDay: journeyDay,
+            phase: phaseService.phase(onJourneyDay: journeyDay),
+            gamificationIntensity: phaseService.gamificationIntensity(onJourneyDay: journeyDay),
+            history: routineLongTermStore.summary,
+            ninetyDayStatistics: RoutineHistoryService().statistics(
+                for: .ninetyDays,
+                summary: routineLongTermStore.summary
+            ),
+            weeklyReview: weeklyReview,
+            recoveryState: recovery,
+            nextBestAction: nextAction,
+            ninetyDayScoreDelta: ninetyDayProgress?.overallDelta,
+            nextCheckDate: nextCheck,
+            newlyReachedMilestones: routineLongTermStore.latestMilestones
+        )
+    }
+
+    private func refreshLongTermSummary() {
+        routineLongTermStore.ingest(
+            days: Array(todayRoutineStore.state.daysByKey.values),
+            journeyDay: currentJourneyDay,
+            longestStreak: todayRoutineStore.streakHistory.longestStreak
+        )
+    }
+
+    private func todayRoutineTask(
+        from step: RoutineDisplayStep,
+        section: RoutineDisplaySection,
+        now: Date
+    ) -> RoutineTask? {
+        switch step.action {
+        case .routineStep(let routineStep, let routineSection):
+            let category = RoutineAnalyticsEngine.category(for: routineStep, section: routineSection)
+            let minutes = RoutineDurationEstimator.estimatedDuration(for: routineStep.id, category: category)
+            let priority: RoutineTaskPriority = activeRoutineGoals.contains(category.goal) ? .high : .medium
+            return RoutineTask(
+                id: todayTaskID(for: step.action),
+                sourceTaskID: routineStep.id,
+                title: routineStep.title,
+                description: routineStep.detail,
+                category: category.rawValue,
+                reason: routineStep.detail,
+                estimatedDuration: max(minutes * 60, 20),
+                scheduledDate: Calendar.current.startOfDay(for: now),
+                timeWindow: todayTimeWindow(forSectionID: routineSection.id),
+                priority: priority,
+                status: routineStep.isComplete ? .completed : .available,
+                completionTimestamp: nil,
+                source: .appRoutine,
+                goalID: category.goal.id,
+                optionalDeepLink: nil,
+                xpValue: XPSystem.baseXP(forRoutineItemID: routineStep.id),
+                isMinimumRoutineEligible: minutes <= 5,
+                dependencyIDs: [],
+                goalRelevance: priority == .high ? 1 : 0.65,
+                isCurrentlyAppropriate: true
+            )
+        case .scanTask(let scanTask):
+            let source: RoutineTaskSource = scanTask.linkedFeature.hasPrefix("ascension_plan.")
+                ? .ascensionPlan
+                : .scanGenerated
+            let priority: RoutineTaskPriority
+            switch scanTask.priority {
+            case .high: priority = .high
+            case .medium: priority = .medium
+            case .low: priority = .low
+            }
+            let window: RoutineTaskTimeWindow
+            switch scanTask.frequency {
+            case .am: window = .morning
+            case .pm: window = .evening
+            case .daily, .weekly, .insight: window = .today
+            }
+            return RoutineTask(
+                id: todayTaskID(for: step.action),
+                sourceTaskID: scanTask.id,
+                title: scanTask.title,
+                description: scanTask.description,
+                category: scanTask.category.rawValue,
+                reason: scanTask.description,
+                estimatedDuration: max(scanTask.estimatedMinutes * 60, 20),
+                scheduledDate: Calendar.current.startOfDay(for: now),
+                timeWindow: window,
+                priority: priority,
+                status: scanTask.isCompleteForCurrentCadence ? .completed : .available,
+                completionTimestamp: nil,
+                source: source,
+                goalID: scanTask.linkedFeature,
+                optionalDeepLink: nil,
+                xpValue: scanTask.xpReward,
+                isMinimumRoutineEligible: scanTask.estimatedMinutes <= 5,
+                dependencyIDs: [],
+                goalRelevance: priority == .high ? 1 : 0.75,
+                isCurrentlyAppropriate: scanTask.frequency != .insight
+            )
+        case .weeklyStatic:
+            return nil
+        }
+    }
+
+    private func todayTaskID(for action: RoutineDisplayAction) -> String {
+        switch action {
+        case .routineStep(let step, _): "app|\(step.id)"
+        case .scanTask(let task): "scan|\(task.id)"
+        case .weeklyStatic(let key): "weekly|\(key)"
+        }
+    }
+
+    private func todayTimeWindow(forSectionID sectionID: String) -> RoutineTaskTimeWindow {
+        let key = sectionID.lowercased()
+        if key.contains("morning") || key.contains("launch") { return .morning }
+        if key.contains("evening") || key.contains("recovery") || key.contains("wind") { return .evening }
+        return .today
+    }
+
+    private func sourceDisplayStep(for task: RoutineTask) -> RoutineDisplayStep? {
+        dailyDisplaySections
+            .flatMap(\.steps)
+            .first { todayTaskID(for: $0.action) == task.id }
+    }
+
+    private func completeTodayTask(byID taskID: String) {
+        guard let task = resolvedTodayRoutine.tasks.first(where: { $0.id == taskID }) else {
+            return
+        }
+        completeTodayTask(task)
+    }
+
+    private func completeTodayTask(_ task: RoutineTask, mode: TodayPlanAnalytics.Mode = .checklist) {
+        let sourceStep = sourceDisplayStep(for: task)
+        guard let outcome = todayRoutineStore.complete(taskID: task.id, in: executionTodayRoutine) else {
+            return
+        }
+
+        if let sourceStep, outcome.didCreateCompletion {
+            handleRoutineDisplayStep(sourceStep, providesFeedback: false)
+        }
+
+        guard outcome.didCreateCompletion else { return }
+        RoutineTodayAnalytics.track(.taskCompleted, task: task, routine: resolvedTodayRoutine, extra: ["mode": mode.rawValue])
+        RoutineTodayAnalytics.track(
+            .nextBestActionCompleted,
+            task: task,
+            routine: resolvedTodayRoutine,
+            extra: ["next_best_action_type": NextBestActionKind.routineTask.rawValue]
+        )
+        RetentionAnalyticsManager.shared.recordMeaningfulAction(
+            category: task.category,
+            usedMinimumRoutine: resolvedTodayRoutine.mode == .minimum
+        )
+        notificationManager.recordMeaningfulActionCompleted(
+            wasPrompted: notificationManager.wasRecentlyPrompted(category: .routineReminder)
+        )
+        refreshLongTermSummary()
+        let preferences = RoutineFeedbackPreferences.standard(
+            soundEnabled: routineIntelligenceStore.isSoundFeedbackEnabled
+        )
+        if outcome.didCompleteRoutine {
+            RoutineFeedbackService.routineComplete(preferences: preferences)
+            RoutineTodayAnalytics.track(.dailyRoutineCompleted, task: task, routine: resolvedTodayRoutine)
+            RoutineTodayAnalytics.track(.streakExtended, task: task, routine: resolvedTodayRoutine)
+            if resolvedTodayRoutine.mode == .minimum {
+                RoutineTodayAnalytics.track(.minimumRoutineCompleted, task: task, routine: resolvedTodayRoutine)
+            }
+            showRoutineCompletionConfetti(accent: sourceStep?.accent ?? .sky)
+        } else {
+            RoutineFeedbackService.taskComplete(preferences: preferences)
+        }
+        // Cendi reacts beside the list (small success or, once a day, the big celebration),
+        // so there's no blocking "reward" popup here any more.
+    }
+
+    private func skipTodayTask(_ task: RoutineTask, mode: TodayPlanAnalytics.Mode = .checklist) {
+        todayRoutineStore.skip(taskID: task.id, in: executionTodayRoutine)
+        if let source = sourceDisplayStep(for: task),
+           case .routineStep(let step, let section) = source.action {
+            routineIntelligenceStore.recordSkippedOrRemoved(step: step, section: section)
+        }
+        RoutineTodayAnalytics.track(.taskSkipped, task: task, routine: resolvedTodayRoutine, extra: ["mode": mode.rawValue])
+        refreshLongTermSummary()
+        AIscendHaptics.selection()
+    }
+
+    private func remindTodayTaskLater(_ task: RoutineTask) {
+        let reminderDate = Calendar.current.date(byAdding: .hour, value: 1, to: .now)
+            ?? .now.addingTimeInterval(3_600)
+        todayRoutineStore.remindLater(
+            taskID: task.id,
+            in: executionTodayRoutine,
+            reminderDate: reminderDate
+        )
+        RoutineTodayAnalytics.track(
+            .taskRemindLater,
+            task: task,
+            routine: resolvedTodayRoutine,
+            extra: ["reminder_delay_minutes": 60]
+        )
+        AIscendHaptics.selection()
+    }
+
+
+    private func openQuickLog(_ destination: RoutineQuickLogDestination) {
+        RoutineTodayAnalytics.track(
+            .routineQuickLogOpened,
+            routine: resolvedTodayRoutine,
+            extra: ["tracker": destination.rawValue]
+        )
+        quickLogDestination = destination
+    }
+
+    private var habitFirstPlanTab: some View {
+        LazyVStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+            GlowPlanTodaySection(
+                store: glowPlanStore,
+                onStartScan: onOpenScan,
+                onUnlock: onUnlockGlowPlan,
+                onOpenFullPlan: onOpenGlowPlan,
+                onOpenIntake: { showingGlowPlanIntake = true },
+                showsDailyHabits: false
+            )
+
+            RoutineDayTimelineCard(
+                lifestyle: model.profile.lifestyle,
+                onOpenSettings: { showingScheduleSettings = true }
+            )
+
+            // The plans that feed Today, as one list rather than a card per row.
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                RoutineHomeSectionTitle(title: "Plans")
+                RoutinePlanList {
+                    planButton(
+                        title: "Today's plan settings",
+                        detail: "Your priority, budget and the products you own.",
+                        symbol: "slider.horizontal.3",
+                        action: { showingPlanSettings = true }
+                    )
+                    RoutinePlanDivider()
+                    planButton(
+                        title: "Daily plan",
+                        detail: "Review every action and refine your daily structure.",
+                        symbol: "checklist",
+                        action: { selectedPlanDetail = .daily }
+                    )
+                    RoutinePlanDivider()
+                    planButton(
+                        title: "Skin Care",
+                        detail: isPremium ? skinCareProgressSubtitle : "Premium, personalised from your scan",
+                        symbol: isPremium ? "sparkles" : "lock.fill"
+                    ) {
+                        if isPremium {
+                            selectedPlanDetail = .skinCare
+                        } else {
+                            onRequestPremiumFeature(.routineSkinCare, "routine-plan-skin-care")
+                        }
+                    }
+                    RoutinePlanDivider()
+                    planButton(
+                        title: "Weekly plan",
+                        detail: isPremium ? weeklyProgressSubtitle : "Premium, review and tune your week",
+                        symbol: isPremium ? "calendar.badge.clock" : "lock.fill"
+                    ) {
+                        if isPremium {
+                            selectedPlanDetail = .weekly
+                        } else {
+                            onRequestPremiumFeature(.routineWeekly, "routine-plan-weekly")
+                        }
+                    }
+                }
+            }
+
+            // Jaw and Facial Training are finished but unlaunched; their
+            // "coming soon" entry points stay hidden for App Review (2.1).
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                RoutineHomeSectionTitle(title: "Training")
+                RoutinePlanList {
+                    planButton(
+                        title: "Focus Shield",
+                        detail: "Lock in on one task behind a distraction shield.",
+                        symbol: "shield.checkerboard",
+                        action: {
+                            focusShieldConfig = FocusShieldConfig(
+                                taskTitle: "Deep focus block",
+                                durationMinutes: 25,
+                                restSeconds: 300
+                            )
+                        }
+                    )
+                    RoutinePlanDivider()
+                    planButton(
+                        title: "Glow-Up routine",
+                        detail: isPremium ? "Open your saved scan-generated plan." : "Premium, turn scan insights into action",
+                        symbol: isPremium ? "scope" : "lock.fill",
+                        action: onOpenGlowUpRoutine
+                    )
+                    RoutinePlanDivider()
+                    NavigationLink {
+                        ProtocolTrackerRootView(
+                            authenticatedUserID: authenticatedUserID,
+                            userDisplayName: model.profile.displayName,
+                            notificationManager: notificationManager
+                        )
+                        .onAppear { isProtocolTrackerPresented = true }
+                        .onDisappear { isProtocolTrackerPresented = false }
+                    } label: {
+                        RoutinePlanRow(
+                            title: "Protocol Tracker",
+                            detail: "Open active protocols, inventory, journal, and health metrics.",
+                            symbol: "cross.case.fill"
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Button(action: onRefine) {
+                AIscendButtonLabel(title: "Refine Plan", leadingSymbol: "slider.horizontal.3")
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .secondary))
+        }
+        .accessibilityIdentifier("routine-plan-content")
+    }
+
+    private func planButton(
+        title: String,
+        detail: String,
+        symbol: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            RoutinePlanRow(
+                title: title,
+                detail: detail,
+                symbol: symbol
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens \(title)")
+    }
+
+    /// Kept to the essentials: this week, one trend, skin care, steps and long-term
+    /// momentum. The full charts live behind the analytics card.
+    private var habitFirstProgressTab: some View {
+        LazyVStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+            honestProgressOverview
+
+            RoutineWeekProgressStrip(days: routineWeekProgress)
+
+            dailyCheckInSection
+
+            routineAnalyticsEntryCard
+
+            if routineAnalyticsSnapshot.hasEnoughData {
+                RoutineConsistencyGraph(days: routineAnalyticsSnapshot.daySummaries)
+            } else {
+                RoutineEmptyProgressCard()
+            }
+
+            skinCareInsightCard
+
+            HealthStepInsightsCard()
+
+            routineLongTermProgressCard
+
+            LevelProgressCard(xpState: gamificationStore.xpState)
+
+            Button(action: onOpenConsistency) {
+                AIscendButtonLabel(title: "Streaks & badges", leadingSymbol: "flame.fill")
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .secondary))
+        }
+        .accessibilityIdentifier("routine-progress-content")
+    }
+
+    private var skinCareInsightCard: some View {
+        let morning = skinCareSessionSection(for: .morning)
+        let evening = skinCareSessionSection(for: .evening)
+        let streak = scanRoutineTaskStore.genericSkinCareCompletion.currentStreak
+        let longest = scanRoutineTaskStore.genericSkinCareCompletion.longestStreak
+
+        return VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            RoutineHomeSectionTitle(title: "Skin care", detail: streak > 0 ? "\(streak)d streak" : nil)
+
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                progressMetric("Morning today", "\(morning.completedCount)/\(morning.steps.count)")
+                progressMetric("Evening today", "\(evening.completedCount)/\(evening.steps.count)")
+                progressMetric("Best streak", "\(max(longest, streak))d")
+            }
+
+            Text(skinCarePriorityHighlight.map { "Priority from your scan: \($0.title). \($0.detail)" }
+                ?? "Finishing both sessions on the same day extends your skin care streak.")
+                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .routineHomeCard(padding: AIscendTheme.Spacing.mediumLarge)
+    }
+
+    private var routineLongTermProgressCard: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(routineMaturitySnapshot.phase.userFacingTitle)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    Text("Long-term momentum")
+                        .aiscendTextStyle(.cardTitle)
+                }
+                Spacer()
+                Text("DAY \(routineMaturitySnapshot.journeyDay)")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: AIscendTheme.Spacing.small) {
+                    progressMetric("90-day", "\(Int((routineMaturitySnapshot.ninetyDayStatistics.adherence * 100).rounded()))%")
+                    progressMetric("Actions", "\(routineMaturitySnapshot.history.meaningfulActions)")
+                    progressMetric("Next check", routineMaturitySnapshot.nextCheckDate.formatted(.dateTime.weekday(.abbreviated)))
+                }
+                VStack(spacing: AIscendTheme.Spacing.small) {
+                    progressMetric("90-day adherence", "\(Int((routineMaturitySnapshot.ninetyDayStatistics.adherence * 100).rounded()))%")
+                    progressMetric("Meaningful actions", "\(routineMaturitySnapshot.history.meaningfulActions)")
+                    progressMetric("Next check", routineMaturitySnapshot.nextCheckDate.formatted(.dateTime.weekday(.abbreviated)))
+                }
+            }
+        }
+        .padding(AIscendTheme.Spacing.large)
+        .aiscendPanel(.standard)
+    }
+
+    private func progressMetric(_ title: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(value)
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .monospacedDigit()
+            Text(title)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+        }
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .padding(.horizontal, AIscendTheme.Spacing.small)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func routinePlanDetail(_ detail: RoutinePlanDetail) -> some View {
+        RoutineDrillDownShell(
+            title: detail == .daily ? "Daily Plan" : detail == .skinCare ? "Skin Care" : "Weekly Plan"
+        ) {
+            switch detail {
+            case .daily:
+                fullDailyPlanContent
+            case .skinCare:
+                skinCareRoutineTab
+            case .weekly:
+                weeklyRoutineTab
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var fullDailyPlanContent: some View {
+        LazyVStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+            routineWeekStrip
             RoutineSimpleProgressCard(
                 title: "Daily Progress",
                 subtitle: dailyProgressSubtitle,
@@ -1191,27 +2017,22 @@ struct RoutineCleanSlateView: View {
                 percentText: "\(Int((combinedRoutineProgress * 100).rounded()))%",
                 accent: .sky
             )
-
             RoutineSectionJumpBar(
                 items: dailyDisplaySections.map(RoutineSectionJumpItem.init(section:)),
                 selectedID: selectedDailyDisplaySection?.id
-            ) { id in
-                selectedDailySectionID = id
-            }
-
+            ) { selectedDailySectionID = $0 }
             if let section = selectedDailyDisplaySection {
                 RoutineDisplaySectionCard(section: section) { step in
                     handleRoutineDisplayStep(step)
                 }
             }
-
             if !isPremium && goalAdaptedDailySections.count > availableDailyRoutineSections.count {
                 routinePremiumGate(
                     feature: .dailyRoutineAdvanced,
                     source: "routine-daily-advanced",
                     eyebrow: "Premium daily stack",
                     title: "Unlock the rest of Daily",
-                    subtitle: "The first routine block stays free. Premium opens the remaining daily sections, deeper habit structure, and stronger consistency loops.",
+                    subtitle: "Premium opens the remaining daily sections and deeper habit structure.",
                     symbol: "lock.shield.fill",
                     accent: .sky
                 )
@@ -1219,50 +2040,35 @@ struct RoutineCleanSlateView: View {
         }
     }
 
-    private var badgesRoutineTab: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            LevelProgressCard(xpState: gamificationStore.xpState)
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    RoutineSlateMetric(
-                        title: "Unlocked",
-                        value: "\(gamificationStore.achievements.count)",
-                        detail: "Badges earned",
-                        accent: .dawn
-                    )
-
-                    RoutineSlateMetric(
-                        title: "Weekly XP",
-                        value: "\(gamificationStore.xpState.weeklyXP)",
-                        detail: "This week",
-                        accent: .mint
-                    )
+    @ViewBuilder
+    private func routineQuickLog(_ destination: RoutineQuickLogDestination) -> some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                Group {
+                    switch destination {
+                    case .hydration:
+                        hydrationTrackerCard
+                    case .electrolytes:
+                        electrolyteTrackerCard
+                    }
                 }
-
-                VStack(spacing: AIscendTheme.Spacing.small) {
-                    RoutineSlateMetric(
-                        title: "Unlocked",
-                        value: "\(gamificationStore.achievements.count)",
-                        detail: "Badges earned",
-                        accent: .dawn
-                    )
-
-                    RoutineSlateMetric(
-                        title: "Weekly XP",
-                        value: "\(gamificationStore.xpState.weeklyXP)",
-                        detail: "This week",
-                        accent: .mint
-                    )
-                }
+                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                .padding(.top, AIscendTheme.Spacing.medium)
+                .padding(.bottom, AIscendTheme.Spacing.xxLarge)
             }
-
-            AchievementGrid(items: gamificationStore.achievementDisplayItems)
-                .padding(AIscendTheme.Spacing.large)
-                .aiscendPanel(.elevated)
-
-            WeeklyRewardCard(xpState: gamificationStore.xpState)
+            .navigationTitle(destination == .hydration ? "Hydration" : "Electrolytes")
+            .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(isPresented: $showingElectrolytesFromHydration) {
+                ScrollView(showsIndicators: false) {
+                    electrolyteTrackerCard
+                        .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                        .padding(.vertical, AIscendTheme.Spacing.medium)
+                }
+                .navigationTitle("Electrolytes")
+            }
         }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
     }
 
     private var routinePersonalisationSection: some View {
@@ -1306,28 +2112,6 @@ struct RoutineCleanSlateView: View {
                     action: .routineStep(step, section)
                 )
             }
-        )
-    }
-
-    private var dietDisplaySection: RoutineDisplaySection {
-        RoutineDisplaySection(
-            id: "routine-diet",
-            title: "Diet",
-            subtitle: "Meal logging and facial-impact nutrition live here.",
-            cadence: "Tracker",
-            symbol: "fork.knife.circle.fill",
-            accent: .dawn,
-            steps: [
-                RoutineDisplayStep(
-                    id: "open-nutrition",
-                    title: "Open nutrition tracker",
-                    detail: "Log meals, calories, hydration context, and skin-support signals.",
-                    symbol: "fork.knife.circle.fill",
-                    accent: .dawn,
-                    isComplete: false,
-                    action: .openNutrition
-                )
-            ]
         )
     }
 
@@ -1384,57 +2168,17 @@ struct RoutineCleanSlateView: View {
         )
     }
 
-    private func scanGeneratedDisplaySections(
-        allowedFrequencies: Set<ScanRoutineTaskFrequency>,
-        includesSkincare: Bool
-    ) -> [RoutineDisplaySection] {
-        scanRoutineTaskStore.groupedSections
-            .filter { allowedFrequencies.contains($0.frequency) }
-            .flatMap { section in
-                section.categoryGroups.compactMap { group -> RoutineDisplaySection? in
-                    guard includesSkincare || !group.category.isSkincare else {
-                        return nil
-                    }
-
-                    let tasks = group.tasks
-                    guard !tasks.isEmpty else {
-                        return nil
-                    }
-
-                    return RoutineDisplaySection(
-                        id: "scan-\(section.frequency.rawValue)-\(group.categoryKey)",
-                        title: group.title,
-                        subtitle: "\(section.frequency.title) actions from your latest scan.",
-                        cadence: section.frequency.title,
-                        symbol: group.icon,
-                        accent: group.accent,
-                        steps: tasks.map { task in
-                            RoutineDisplayStep(
-                                id: task.id,
-                                title: task.title,
-                                detail: task.description,
-                                symbol: task.symbol,
-                                accent: task.accent,
-                                isComplete: task.isCompleteForCurrentCadence,
-                                action: .scanTask(task)
-                            )
-                        }
-                    )
-                }
-            }
-    }
-
-    private func handleRoutineDisplayStep(_ step: RoutineDisplayStep) {
+    private func handleRoutineDisplayStep(
+        _ step: RoutineDisplayStep,
+        providesFeedback: Bool = true
+    ) {
         switch step.action {
         case .routineStep(let routineStep, let section):
-            toggleRoutineStep(routineStep, section: section)
+            toggleRoutineStep(routineStep, section: section, providesFeedback: providesFeedback)
         case .scanTask(let task):
-            toggleScanGeneratedTask(task)
+            toggleScanGeneratedTask(task, providesFeedback: providesFeedback)
         case .weeklyStatic(let completionKey):
             toggleWeeklyRoutineStep(completionKey)
-        case .openNutrition:
-            AIscendHaptics.selection()
-            onOpenNutrition()
         }
     }
 
@@ -1469,47 +2213,6 @@ struct RoutineCleanSlateView: View {
         }
 
         storeCompletedWeeklyRoutineStepIDs(completedIDs)
-    }
-
-    private func routinePremiumBreakdownCard(_ section: RoutineSection) -> some View {
-        DashboardGlassCard(tone: .standard) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                    AIscendIconOrb(symbol: section.steps.first?.symbol ?? "checklist", accent: section.accent, size: 44)
-
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                        AIscendBadge(title: "\(section.steps.filter(\.isComplete).count)/\(max(section.steps.count, 1)) complete", symbol: "checkmark.seal.fill", style: .neutral)
-
-                        Text(section.title)
-                            .aiscendTextStyle(.cardTitle)
-
-                        Text(section.subtitle)
-                            .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer(minLength: 0)
-                }
-
-                RoutineSlateProgressBar(progress: sectionProgress(section))
-
-                VStack(spacing: AIscendTheme.Spacing.small) {
-                    ForEach(section.steps) { step in
-                        let category = RoutineAnalyticsEngine.category(for: step, section: section)
-
-                        PremiumRoutineCard(
-                            step: step,
-                            category: category,
-                            difficulty: adaptiveDifficulty(for: step, section: section),
-                            estimatedMinutes: RoutineDurationEstimator.estimatedDuration(for: step.id, category: category),
-                            xpReward: XPSystem.baseXP(forRoutineItemID: step.id)
-                        ) {
-                            toggleRoutineStep(step, section: section)
-                        }
-                    }
-                }
-            }
-        }
     }
 
     private var routineAnalyticsEntryCard: some View {
@@ -1577,65 +2280,6 @@ struct RoutineCleanSlateView: View {
         .buttonStyle(.plain)
     }
 
-    private var glowUpRoutineEntryCard: some View {
-        Button {
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-            onOpenGlowUpRoutine()
-        } label: {
-            HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
-                AIscendIconOrb(symbol: "scope", accent: .sky, size: 56)
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                        AIscendBadge(title: "Glow-Up", symbol: "sparkles", style: .accent)
-                        AIscendBadge(
-                            title: isPremium ? "Saved plan" : "Premium",
-                            symbol: isPremium ? "tray.full.fill" : "lock.fill",
-                            style: .neutral
-                        )
-                    }
-
-                    Text(isPremium ? "Open Glow-Up routine" : "Unlock Glow-Up routine")
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .multilineTextAlignment(.leading)
-
-                    Text(isPremium ? "Load your saved personalised scan-generated plan, then swipe through haircut, brows, jaw, lips, side profile, skin, and general actions." : "Premium opens the saved scan-generated plan and turns scan insights into action.")
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                        .multilineTextAlignment(.leading)
-                }
-
-                Spacer(minLength: 0)
-
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-            }
-            .padding(AIscendTheme.Spacing.large)
-            .background(
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                AIscendTheme.Colors.cardGradientStart.opacity(0.98),
-                                AIscendTheme.Colors.accentDeep.opacity(0.30),
-                                AIscendTheme.Colors.cardGradientEnd.opacity(0.98)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.24), lineWidth: 1)
-            )
-            .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.14), radius: 26, x: 0, y: 14)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Open Glow-Up routine")
-    }
-
     private func routinePremiumGate(
         feature: AIScendPremiumFeature,
         source: String,
@@ -1696,19 +2340,40 @@ struct RoutineCleanSlateView: View {
 
     private var skinCareRoutineTab: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            routineWeekStrip
+            VStack(alignment: .leading, spacing: 2) {
+                Text(skinCareTodayDateLabel)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
 
-            RoutineSimpleProgressCard(
-                title: "Skin Care Progress",
-                subtitle: skinCareProgressSubtitle,
-                progress: skinCareRoutineProgress,
-                percentText: "\(Int((skinCareRoutineProgress * 100).rounded()))%",
-                accent: .mint
-            )
+                Text(skinCareCompletionSummary)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            }
 
-            ForEach(skinCareRoutineSections) { section in
-                SkinCareSimpleBreakdownCard(section: section) { step in
-                    toggleSkinCareStep(step, section: section)
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                ForEach(skinCareRoutineSections.filter { $0.id != "skincare-insights" && !$0.steps.isEmpty }) { section in
+                    RoutineProtocolSection(title: section.title, steps: section.steps) { step in
+                        toggleSkinCareStep(step, section: section)
+                    }
+                }
+            }
+
+            if let highlight = skinCarePriorityHighlight {
+                Divider().overlay(AIscendTheme.Colors.borderSubtle)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Priority")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+
+                    Text(highlight.title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+
+                    Text(highlight.detail)
+                        .font(.system(size: 13, weight: .regular))
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
@@ -1785,169 +2450,11 @@ struct RoutineCleanSlateView: View {
         }
     }
 
-    private var leaderboardComingSoonTab: some View {
-        RoutineComingSoonCard(
-            eyebrow: "Leaderboard",
-            title: "Build consistency history",
-            subtitle: "Complete routines and check-ins to unlock rank, streak context, and consistency comparisons from real activity.",
-            symbol: "trophy.fill",
-            accent: .dawn
-        )
-    }
-
-    private var exerciseRoutinePlaceholderTab: some View {
-        RoutineComingSoonCard(
-            eyebrow: "Exercise tracking",
-            title: "Log exercises to unlock tracking",
-            subtitle: "Start recording completed sessions to build adherence, recovery, and progression history.",
-            symbol: "figure.mind.and.body",
-            accent: .mint
-        )
-    }
-
-    private var planTab: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            AIscendEditorialHeroCard(
-                eyebrow: "Plan",
-                title: "What today is built around",
-                subtitle: "Keep the planning layer brief so it guides the day instead of replacing action.",
-                accent: .sky
-            ) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        AIscendStatChip(title: "Focus", value: model.profile.focusTrack.title, symbol: model.profile.focusTrack.symbol, accent: .sky)
-                        AIscendStatChip(title: "Wake", value: model.profile.wakeLabel, symbol: "alarm.fill", accent: .dawn)
-                        AIscendStatChip(title: "XP title", value: gamificationStore.currentLevel.title, symbol: "sparkles.rectangle.stack", accent: .mint)
-                    }
-
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                        AIscendStatChip(title: "Focus", value: model.profile.focusTrack.title, symbol: model.profile.focusTrack.symbol, accent: .sky)
-                        AIscendStatChip(title: "Wake", value: model.profile.wakeLabel, symbol: "alarm.fill", accent: .dawn)
-                        AIscendStatChip(title: "XP title", value: gamificationStore.currentLevel.title, symbol: "sparkles.rectangle.stack", accent: .mint)
-                    }
-                }
-            }
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                AIscendSectionHeader(
-                    eyebrow: "Intent",
-                    title: "Main directive",
-                    subtitle: model.profile.intention
-                )
-            }
-            .padding(AIscendTheme.Spacing.large)
-            .aiscendPanel(.elevated)
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                AIscendSectionHeader(
-                    eyebrow: "Anchors",
-                    title: "Stability drivers",
-                    subtitle: "These are the behaviors supporting the day when motivation is inconsistent."
-                )
-
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: AIscendTheme.Spacing.small) {
-                    ForEach(model.profile.anchors, id: \.self) { anchor in
-                        AIscendCapsule(title: anchor.title, symbol: anchor.symbol, isActive: true)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, AIscendTheme.Spacing.xSmall)
-                    }
-                }
-            }
-            .padding(AIscendTheme.Spacing.large)
-            .aiscendPanel(.standard)
-
-            VStack(spacing: AIscendTheme.Spacing.small) {
-                Button(action: onOpenCheckIn) {
-                    AIscendButtonLabel(
-                        title: dailyCheckInStore.hasCheckedInToday ? "Review Daily Check-In" : "Complete Daily Check-In",
-                        leadingSymbol: "calendar.badge.checkmark"
-                    )
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
-
-                Button(action: onOpenConsistency) {
-                    AIscendButtonLabel(title: "Open Streaks", leadingSymbol: "flame.fill")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .secondary))
-
-                Button(action: onRefine) {
-                    AIscendButtonLabel(title: "Refine Plan", leadingSymbol: "slider.horizontal.3")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .ghost))
-            }
-        }
-    }
-
-    private var trackersTab: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            NavigationLink {
-                ProtocolTrackerRootView(
-                    authenticatedUserID: authenticatedUserID,
-                    userDisplayName: model.profile.displayName,
-                    notificationManager: notificationManager
-                )
-                    .onAppear {
-                        isProtocolTrackerPresented = true
-                    }
-                    .onDisappear {
-                        isProtocolTrackerPresented = false
-                    }
-            } label: {
-                ProtocolTrackerEntryCard()
-            }
-            .buttonStyle(.plain)
-
-            RoutineTrackerToggle(selection: $selectedTrackerTab)
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    RoutineSlateMetric(
-                        title: "Water",
-                        value: HydrationTrackingEngine.formatWater(hydrationWaterSummary.totalWaterMl, prefersCompact: true),
-                        detail: "Target \(HydrationTrackingEngine.formatWater(hydrationWaterSummary.targetWaterMl, prefersCompact: true))",
-                        accent: .mint
-                    )
-
-                    RoutineSlateMetric(
-                        title: "Balance",
-                        value: hydrationElectrolyteSummary.balanceState.title,
-                        detail: hydrationBalanceMetricDetail,
-                        accent: .dawn
-                    )
-                }
-
-                VStack(spacing: AIscendTheme.Spacing.small) {
-                    RoutineSlateMetric(
-                        title: "Water",
-                        value: HydrationTrackingEngine.formatWater(hydrationWaterSummary.totalWaterMl, prefersCompact: true),
-                        detail: "Target \(HydrationTrackingEngine.formatWater(hydrationWaterSummary.targetWaterMl, prefersCompact: true))",
-                        accent: .mint
-                    )
-
-                    RoutineSlateMetric(
-                        title: "Balance",
-                        value: hydrationElectrolyteSummary.balanceState.title,
-                        detail: hydrationBalanceMetricDetail,
-                        accent: .dawn
-                    )
-                }
-            }
-
-            switch selectedTrackerTab {
-            case .hydration:
-                hydrationTrackerCard
-            case .electrolytes:
-                electrolyteTrackerCard
-            case .calories:
-                caloriesComingSoonCard
-            }
-        }
-    }
-
     private var hydrationTrackerCard: some View {
         HydrationTrackingView(
             store: hydrationStore,
             electrolyteStore: electrolyteStore,
+            onOpenElectrolytes: { showingElectrolytesFromHydration = true },
             onOpenChat: onOpenHydrationChat
         )
     }
@@ -1955,66 +2462,18 @@ struct RoutineCleanSlateView: View {
     private var electrolyteTrackerCard: some View {
         ElectrolyteTrackingView(
             store: electrolyteStore,
-            waterIntakeMl: hydrationDrinkSummary.hydrationCreditMl,
-            drinkSummary: hydrationDrinkSummary,
             onOpenChat: onOpenHydrationChat
         )
     }
 
-    private var caloriesComingSoonCard: some View {
-        RoutineComingSoonCard(
-            eyebrow: "Calories",
-            title: "Log meals to unlock calories",
-            subtitle: "Upload or capture meals to build nutrition history from real food entries.",
-            symbol: "fork.knife.circle.fill",
-            accent: .dawn
-        )
-    }
-
+    /// Average of sodium, potassium and magnesium against today's (activity-adjusted) targets.
     private var electrolyteProgress: Double {
-        switch hydrationElectrolyteSummary.balanceState {
-        case .balanced:
-            1
-        case .moderate:
-            0.66
-        case .low, .lowSodiumHighWater, .highSodiumLowPotassium:
-            0.38
-        case .unknown:
-            0.08
-        }
-    }
-
-    private var electrolyteQuickActions: [RoutineTrackerAction] {
-        Array(electrolyteStore.presets.prefix(2)).enumerated().map { index, preset in
-            RoutineTrackerAction(
-                id: "electrolyte-\(preset.id)",
-                title: "Add \(preset.title)",
-                symbol: preset.iconName,
-                variant: index == 0 ? .primary : .secondary,
-                action: { electrolyteStore.addPreset(preset) }
-            )
-        }
-    }
-
-    private var calorieProgressLabel: String {
-        let remaining = model.trackerState.calorieGoal - model.trackerState.caloriesLogged
-        return remaining >= 0 ? "\(remaining) kcal remaining" : "\(abs(remaining)) kcal above target"
-    }
-
-    private var calorieStatusLabel: String {
-        if model.trackerState.caloriesLogged == 0 {
-            return "Not started"
-        }
-
-        return model.trackerState.caloriesLogged > model.trackerState.calorieGoal ? "Above target" : "On track"
-    }
-
-    private func trackerProgress(_ value: Int, goal: Int) -> Double {
-        guard goal > 0 else {
-            return 0
-        }
-
-        return min(max(Double(value) / Double(goal), 0), 1)
+        let summary = hydrationElectrolyteSummary
+        return summary.targets.overallProgress(
+            sodiumMg: summary.totalSodiumMg,
+            potassiumMg: summary.totalPotassiumMg,
+            magnesiumMg: summary.totalMagnesiumMg
+        )
     }
 
     private func scanGeneratedRoutineGroupedSections(
@@ -2181,19 +2640,16 @@ struct RoutineCleanSlateView: View {
     }
 
     private func toggleSkinCareStep(_ step: SkinCareSimpleStep, section: SkinCareSimpleSection) {
-        guard let task = step.sourceTask, let completionKey = step.completionKey else {
+        guard let completionKey = step.completionKey else {
+            return
+        }
+
+        guard let task = step.sourceTask else {
+            toggleGenericSkinCareStep(step, completionKey: completionKey)
             return
         }
 
         let wasComplete = step.isComplete
-        var completedIDs = completedSkinCareStepIDs()
-        if wasComplete {
-            completedIDs.remove(completionKey)
-        } else {
-            completedIDs.insert(completionKey)
-        }
-        storeCompletedSkinCareStepIDs(completedIDs)
-
         let routineStep = RoutineStep(
             id: step.id,
             title: step.title,
@@ -2219,28 +2675,127 @@ struct RoutineCleanSlateView: View {
             }
         )
 
-        if !wasComplete {
-            routineIntelligenceStore.recordCompletion(step: routineStep, section: routineSection)
-            gamificationStore.completeRoutineItem(
-                stepID: step.id,
-                title: step.title,
-                completedCount: combinedCompletedRoutineCount,
-                totalCount: combinedRoutineCount,
-                streakSnapshot: dailyCheckInStore.snapshot
-            )
-            playRoutineCompletionFeedback(accent: step.accent)
-        } else {
+        if wasComplete {
+            var completedIDs = completedSkinCareStepIDs()
+            completedIDs.remove(completionKey)
+            storeCompletedSkinCareStepIDs(completedIDs)
             routineIntelligenceStore.recordSkippedOrRemoved(step: routineStep, section: routineSection)
             AIscendHaptics.selection()
             playRoutineSound(.undo)
+            syncSkinCareSourceTask(task, from: section, completedIDs: completedIDs)
+            badgeManager.recordRoutineProgress(
+                progress: combinedRoutineProgress,
+                streak: dailyCheckInStore.snapshot.currentStreak
+            )
+            NotificationCenter.default.post(name: .aiscendRoutineStateChanged, object: nil)
+            return
         }
 
+        // Saved locally first, so the step is done the moment it's ticked. The growth
+        // call below only awards XP and syncs; it dedupes a same-day redo after an undo,
+        // which used to leave the step unticked.
+        var completedIDs = completedSkinCareStepIDs()
+        guard !completedIDs.contains(completionKey) else { return }
+        completedIDs.insert(completionKey)
+        storeCompletedSkinCareStepIDs(completedIDs)
+        routineIntelligenceStore.recordCompletion(step: routineStep, section: routineSection)
+        playRoutineCompletionFeedback(accent: step.accent)
         syncSkinCareSourceTask(task, from: section, completedIDs: completedIDs)
         badgeManager.recordRoutineProgress(
             progress: combinedRoutineProgress,
             streak: dailyCheckInStore.snapshot.currentStreak
         )
         NotificationCenter.default.post(name: .aiscendRoutineStateChanged, object: nil)
+
+        let action = growthAction(from: routineStep, section: routineSection, sectionIndex: 1)
+        Task {
+            await completeGrowthAction(action, sourceSurface: "routine_skin_care") { _ in
+                let result = gamificationStore.completeRoutineItem(
+                    stepID: step.id,
+                    title: step.title,
+                    completedCount: combinedCompletedRoutineCount,
+                    totalCount: combinedRoutineCount,
+                    streakSnapshot: dailyCheckInStore.snapshot
+                )
+                return result.xpEvents.reduce(0) { $0 + $1.awardedXP }
+            }
+        }
+    }
+
+    private func toggleGenericSkinCareStep(_ step: SkinCareSimpleStep, completionKey: String) {
+        var completedIDs = completedSkinCareStepIDs()
+        let wasComplete = completedIDs.contains(completionKey)
+
+        if wasComplete {
+            completedIDs.remove(completionKey)
+        } else {
+            completedIDs.insert(completionKey)
+        }
+
+        storeCompletedSkinCareStepIDs(completedIDs)
+        AIscendHaptics.selection()
+
+        if wasComplete {
+            playRoutineSound(.undo)
+        } else {
+            playRoutineCompletionFeedback(accent: step.accent)
+        }
+
+        badgeManager.recordRoutineProgress(
+            progress: combinedRoutineProgress,
+            streak: dailyCheckInStore.snapshot.currentStreak
+        )
+        NotificationCenter.default.post(name: .aiscendRoutineStateChanged, object: nil)
+        persistGenericSkinCareCompletion(completedIDs)
+    }
+
+    private func persistGenericSkinCareCompletion(_ completedIDs: Set<String>) {
+        guard authenticatedUserID != nil else {
+            return
+        }
+
+        let todayKey = ScanGeneratedRoutineTask.todayKey()
+        let todaysStepKeys = (skinCareSessionSection(for: .morning).steps + skinCareSessionSection(for: .evening).steps)
+            .filter { !$0.isGenerated }
+            .compactMap(\.completionKey)
+        let allCompleteToday = !todaysStepKeys.isEmpty && todaysStepKeys.allSatisfy { completedIDs.contains($0) }
+
+        var state = scanRoutineTaskStore.genericSkinCareCompletion
+        state.dateKey = todayKey
+        state.completedStepIDs = completedIDs.filter { $0.hasSuffix("|\(todayKey)") }.sorted()
+
+        if allCompleteToday, state.lastCompletedDateKey != todayKey {
+            let calendar = Calendar.current
+            let today = calendar.startOfDay(for: .now)
+            if let yesterday = calendar.date(byAdding: .day, value: -1, to: today),
+               state.lastCompletedDateKey == RoutineDateKey.value(for: yesterday) {
+                state.currentStreak += 1
+            } else {
+                state.currentStreak = 1
+            }
+            state.longestStreak = max(state.longestStreak, state.currentStreak)
+            state.lastCompletedDateKey = todayKey
+        }
+
+        Task {
+            await scanRoutineTaskStore.setGenericSkinCareCompletion(state)
+        }
+    }
+
+    private func reconcileGenericSkinCareCompletion() {
+        let remoteState = scanRoutineTaskStore.genericSkinCareCompletion
+        guard remoteState.dateKey == ScanGeneratedRoutineTask.todayKey(), !remoteState.completedStepIDs.isEmpty else {
+            return
+        }
+
+        var completedIDs = completedSkinCareStepIDs()
+        let countBefore = completedIDs.count
+        completedIDs.formUnion(remoteState.completedStepIDs)
+        guard completedIDs.count != countBefore else {
+            return
+        }
+
+        storeCompletedSkinCareStepIDs(completedIDs)
     }
 
     private func syncSkinCareSourceTask(
@@ -2262,56 +2817,67 @@ struct RoutineCleanSlateView: View {
         }
     }
 
-    private func toggleScanGeneratedTask(_ task: ScanGeneratedRoutineTask) {
+    private func toggleScanGeneratedTask(
+        _ task: ScanGeneratedRoutineTask,
+        providesFeedback: Bool = true
+    ) {
         let wasComplete = task.isCompleteForCurrentCadence
 
         Task {
-            let updatedTask = await scanRoutineTaskStore.toggleCompletion(task)
-            let step = updatedTask.routineStep
+            let step = task.routineStep
             let section = RoutineSection(
-                id: "scan-generated-\(updatedTask.category.rawValue)",
-                title: updatedTask.category.title,
+                id: "scan-generated-\(task.category.rawValue)",
+                title: task.category.title,
                 subtitle: "Generated from scan",
-                accent: updatedTask.accent,
+                accent: task.accent,
                 steps: [step]
             )
 
-            if !wasComplete {
-                routineIntelligenceStore.recordCompletion(step: step, section: section)
-                gamificationStore.completeRoutineItem(
+            if wasComplete {
+                let updatedTask = await scanRoutineTaskStore.toggleCompletion(task)
+                routineIntelligenceStore.recordSkippedOrRemoved(step: updatedTask.routineStep, section: section)
+                AIscendHaptics.selection()
+                playRoutineSound(.undo)
+                badgeManager.recordRoutineProgress(
+                    progress: combinedRoutineProgress,
+                    streak: dailyCheckInStore.snapshot.currentStreak
+                )
+                NotificationCenter.default.post(name: .aiscendRoutineStateChanged, object: nil)
+                return
+            }
+
+            let action = growthAction(from: step, section: section, sectionIndex: 1)
+            await completeGrowthAction(action, sourceSurface: "routine_scan_generated") { _ in
+                let updatedTask = await scanRoutineTaskStore.toggleCompletion(task)
+                let completedStep = updatedTask.routineStep
+                routineIntelligenceStore.recordCompletion(step: completedStep, section: section)
+                let result = gamificationStore.completeRoutineItem(
                     stepID: updatedTask.id,
                     title: updatedTask.title,
                     completedCount: combinedCompletedRoutineCount,
                     totalCount: combinedRoutineCount,
                     streakSnapshot: dailyCheckInStore.snapshot
                 )
-                playRoutineCompletionFeedback(accent: updatedTask.accent)
-            } else {
-                routineIntelligenceStore.recordSkippedOrRemoved(step: step, section: section)
-                AIscendHaptics.selection()
-                playRoutineSound(.undo)
+                if providesFeedback {
+                    playRoutineCompletionFeedback(accent: updatedTask.accent)
+                }
+                badgeManager.recordRoutineProgress(
+                    progress: combinedRoutineProgress,
+                    streak: dailyCheckInStore.snapshot.currentStreak
+                )
+                NotificationCenter.default.post(name: .aiscendRoutineStateChanged, object: nil)
+                return result.xpEvents.reduce(0) { $0 + $1.awardedXP }
             }
-
-            badgeManager.recordRoutineProgress(
-                progress: combinedRoutineProgress,
-                streak: dailyCheckInStore.snapshot.currentStreak
-            )
-            NotificationCenter.default.post(name: .aiscendRoutineStateChanged, object: nil)
         }
     }
 
     private var combinedCompletedRoutineCount: Int {
         model.completedRoutineCount
-        + generatedNonSkinCareTasks.filter(\.isCompleteForCurrentCadence).count
         + generatedSkinCareSteps.filter(\.isComplete).count
     }
 
     private var combinedRoutineCount: Int {
-        model.totalRoutineCount + generatedNonSkinCareTasks.count + generatedSkinCareSteps.count
-    }
-
-    private var generatedNonSkinCareTasks: [ScanGeneratedRoutineTask] {
-        scanRoutineTaskStore.tasks.filter { !$0.category.isSkincare }
+        model.totalRoutineCount + generatedSkinCareSteps.count
     }
 
     private var generatedSkinCareSteps: [SkinCareSimpleStep] {
@@ -2370,9 +2936,15 @@ struct RoutineCleanSlateView: View {
     }
 
     private func playRoutineCompletionFeedback(accent: RoutineAccent) {
-        AIscendHaptics.success()
-        playRoutineSound(.completion)
-        showRoutineCompletionConfetti(accent: accent)
+        let preferences = RoutineFeedbackPreferences.standard(
+            soundEnabled: routineIntelligenceStore.isSoundFeedbackEnabled
+        )
+        if combinedRoutineProgress >= 1 {
+            RoutineFeedbackService.routineComplete(preferences: preferences)
+            showRoutineCompletionConfetti(accent: accent)
+        } else {
+            RoutineFeedbackService.taskComplete(preferences: preferences)
+        }
     }
 
     private func showRoutineCompletionConfetti(accent: RoutineAccent) {
@@ -2410,33 +2982,126 @@ struct RoutineCleanSlateView: View {
         }
     }
 
-    private func toggleRoutineStep(_ step: RoutineStep, section: RoutineSection) {
+    private func toggleRoutineStep(
+        _ step: RoutineStep,
+        section: RoutineSection,
+        providesFeedback: Bool = true
+    ) {
         let wasComplete = step.isComplete
-        withAnimation(AIscendTheme.Motion.reveal) {
-            model.toggleStep(step.id)
-        }
-
-        if !wasComplete {
-            routineIntelligenceStore.recordCompletion(step: step, section: section)
-            gamificationStore.completeRoutineItem(
-                stepID: step.id,
-                title: step.title,
-                completedCount: combinedCompletedRoutineCount,
-                totalCount: combinedRoutineCount,
-                streakSnapshot: dailyCheckInStore.snapshot
-            )
-            playRoutineCompletionFeedback(accent: step.accent)
-        } else {
+        if wasComplete {
+            withAnimation(AIscendTheme.Motion.reveal) {
+                model.toggleStep(step.id)
+            }
             routineIntelligenceStore.recordSkippedOrRemoved(step: step, section: section)
             AIscendHaptics.selection()
             playRoutineSound(.undo)
+            badgeManager.recordRoutineProgress(
+                progress: combinedRoutineProgress,
+                streak: dailyCheckInStore.snapshot.currentStreak
+            )
+            NotificationCenter.default.post(name: .aiscendRoutineStateChanged, object: nil)
+            return
         }
 
-        badgeManager.recordRoutineProgress(
-            progress: combinedRoutineProgress,
-            streak: dailyCheckInStore.snapshot.currentStreak
+        let sectionIndex = model.dailyRoutineSections.firstIndex(where: { $0.id == section.id }) ?? 1
+        let action = growthAction(from: step, section: section, sectionIndex: sectionIndex)
+        Task {
+            await completeGrowthAction(action, sourceSurface: "routine_daily") { _ in
+                guard model.dailyRoutineSections
+                    .flatMap(\.steps)
+                    .first(where: { $0.id == step.id })?.isComplete != true
+                else { return 0 }
+                withAnimation(AIscendTheme.Motion.reveal) {
+                    model.toggleStep(step.id)
+                }
+                routineIntelligenceStore.recordCompletion(step: step, section: section)
+                let result = gamificationStore.completeRoutineItem(
+                    stepID: step.id,
+                    title: step.title,
+                    completedCount: combinedCompletedRoutineCount,
+                    totalCount: combinedRoutineCount,
+                    streakSnapshot: dailyCheckInStore.snapshot
+                )
+                if providesFeedback {
+                    playRoutineCompletionFeedback(accent: step.accent)
+                }
+                badgeManager.recordRoutineProgress(
+                    progress: combinedRoutineProgress,
+                    streak: dailyCheckInStore.snapshot.currentStreak
+                )
+                NotificationCenter.default.post(name: .aiscendRoutineStateChanged, object: nil)
+                return result.xpEvents.reduce(0) { $0 + $1.awardedXP }
+            }
+        }
+    }
+
+    private func growthAction(
+        from step: RoutineStep,
+        section: RoutineSection,
+        sectionIndex: Int
+    ) -> GrowthAction {
+        NextMoveRoutineAdapter.action(
+            from: step,
+            section: section,
+            sectionIndex: sectionIndex,
+            userID: authenticatedUserID ?? "signed-out",
+            timeZoneIdentifier: TimeZone.current.identifier
         )
-        NotificationCenter.default.post(name: .aiscendRoutineStateChanged, object: nil)
+    }
+
+    private func completeGrowthAction(
+        _ action: GrowthAction,
+        sourceSurface: String,
+        projectLocal: @MainActor @Sendable (GrowthActionCompletion) async throws -> Int
+    ) async {
+        guard let userID = authenticatedUserID, !userID.isEmpty else { return }
+        let timeZoneIdentifier = GrowthCalendar.validatedTimeZoneIdentifier(TimeZone.current.identifier)
+        let now = Date.now
+        let dateKey = GrowthCalendar(timeZoneIdentifier: timeZoneIdentifier).dateKey(for: now)
+        let request = GrowthCompletionRequest(
+            userID: userID,
+            action: action,
+            planID: dateKey,
+            plannedOpportunityID: action.extensionData["plannedOpportunityID"],
+            timeZoneIdentifier: timeZoneIdentifier,
+            timestamp: now,
+            mode: .full,
+            initiatedFromPushNotification: false,
+            initiatedUnprompted: true,
+            appOpenedAt: nil,
+            sourceSurface: sourceSurface,
+            outcomeMetadata: ["routine_step_id": action.extensionData["routineStepID"] ?? action.id],
+            xpGained: nil
+        )
+
+        do {
+            let outcome = try await GrowthCompletionCoordinator.shared.complete(
+                request,
+                service: growthSystemService,
+                projectLocal: projectLocal
+            )
+            if let canonicalTotalXP = outcome.canonicalTotalXP {
+                gamificationStore.reconcileCanonicalGrowthXP(confirmedTotalXP: canonicalTotalXP)
+            }
+            if outcome.didProjectLocally {
+                notificationManager.cancelIntelligentNotification(opportunityID: request.idempotencyKey)
+                notificationManager.cancelIntelligentNotification(opportunityID: action.id)
+            }
+            await growthJourneyCoordinator.reconcile(
+                trigger: .completion,
+                userID: userID,
+                service: growthSystemService,
+                notificationManager: notificationManager,
+                gamificationStore: gamificationStore,
+                currentActions: [action],
+                now: now,
+                timeZoneIdentifier: timeZoneIdentifier
+            )
+        } catch {
+            #if DEBUG
+            print("AIscend routine Growth completion failed:", error.localizedDescription)
+            #endif
+        }
     }
 
     private func applyRoutineSuggestion(_ suggestion: RoutineSuggestion) {
@@ -2488,52 +3153,12 @@ struct RoutineCleanSlateView: View {
         let title = "\(categoryTitle) reminder"
         let body: String
         if let category = suggestion.category {
-            body = "\(category.title) has been the routine lane to protect this week. Open AIScend and make the next version lighter."
+            body = "\(category.title) has been the routine lane to protect this week. Open AIscend and make the next version lighter."
         } else {
-            body = "Open AIScend for a quick routine nudge shaped around your recent completion rhythm."
+            body = "Open AIscend for a quick routine nudge shaped around your recent completion rhythm."
         }
 
         return (time.hour, time.minute, title, body)
-    }
-
-    private func routineCareRow(title: String, detail: String, symbol: String, accent: RoutineAccent) -> some View {
-        HStack(spacing: AIscendTheme.Spacing.medium) {
-            AIscendIconOrb(symbol: symbol, accent: accent, size: 38)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-
-                Text(detail)
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                    .lineLimit(2)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(accent.tint.opacity(0.18), lineWidth: 1)
-        )
-    }
-
-    private func xpRewardLabel(for stepID: String) -> Int {
-        switch stepID {
-        case "mission", "pace":
-            12
-        case "deep-work", "noise-down":
-            18
-        case "primary-anchor", "secondary-anchor":
-            14
-        default:
-            10
-        }
     }
 
     private func openHydrationTrackerIfRequested(_ request: Int) {
@@ -2542,8 +3167,8 @@ struct RoutineCleanSlateView: View {
         }
 
         withAnimation(AIscendTheme.Motion.reveal) {
-            selectedTab = .tracking
-            selectedTrackerTab = .hydration
+            selectedTab = .today
+            quickLogDestination = .hydration
         }
     }
 
@@ -2563,17 +3188,6 @@ struct RoutineCleanSlateView: View {
         return nil
     }
 
-    private var gamificationPopupBinding: Binding<RoutineGamificationPopup?> {
-        Binding(
-            get: { activeGamificationPopup },
-            set: { newValue in
-                if newValue == nil {
-                    clearGamificationPopups()
-                }
-            }
-        )
-    }
-
     private func dismissGamificationPopup(_ popup: RoutineGamificationPopup) {
         switch popup {
         case .level:
@@ -2585,11 +3199,773 @@ struct RoutineCleanSlateView: View {
         }
     }
 
-    private func clearGamificationPopups() {
-        gamificationStore.latestLevelUp = nil
-        gamificationStore.latestAchievementUnlock = nil
-        gamificationStore.latestStreakMilestone = nil
+}
+
+// MARK: - Today plan
+
+/// Builds Today's unified plan from the lifestyle routine, skin care and glow-up plan,
+/// and routes every tick, skip and undo back to the store that owns that item.
+extension RoutineCleanSlateView {
+    fileprivate var todayDateKey: String {
+        _ = dayRolloverToken
+        return RoutineDateKey.value(for: .now)
     }
+
+    fileprivate var todayPlanSummary: TodayPlanSummary {
+        _ = dayRolloverToken
+        return TodayPlanSummary.make(
+            items: todayRoutinePlanItems + todaySkinCarePlanItems + todayGlowPlanItems,
+            shortVersion: todayPlanStore.isShortVersion(on: todayDateKey)
+        )
+    }
+
+    // MARK: Items
+
+    private static func planStatus(_ status: RoutineTaskStatus) -> TodayStepStatus {
+        switch status {
+        case .completed: .done
+        case .skipped: .skipped
+        case .upcoming, .available, .inProgress: .open
+        }
+    }
+
+    /// Personalised steps are titled "7:00 AM - Wake + hydrate"; show the time separately.
+    private static func splitTimeLabel(_ title: String) -> (String?, String) {
+        let parts = title.components(separatedBy: " - ")
+        guard parts.count >= 2, let first = parts.first, first.contains(where: \.isNumber), first.count <= 18 else {
+            return (nil, title)
+        }
+        return (first, parts.dropFirst().joined(separator: " - "))
+    }
+
+    private var todayRoutinePlanItems: [TodayStep] {
+        let routine = resolvedTodayRoutine
+        let lifestyle = model.profile.lifestyle
+        let minimumIDs = Set(routine.activeMinimumTaskIDs)
+        return routine.tasks.enumerated().map { index, task in
+            let (timeLabel, title) = Self.splitTimeLabel(task.title)
+            let isAnchor = LifestyleRoutineRationale.isScheduleAnchor(stepID: task.sourceTaskID)
+            let why = task.source == .appRoutine
+                ? LifestyleRoutineRationale.why(stepID: task.sourceTaskID, lifestyle: lifestyle)
+                : TodayPlanWhy(basis: .scan, text: "Added to your routine from your latest scan.")
+            let essential = routine.mode == .minimum && !minimumIDs.isEmpty
+                ? minimumIDs.contains(task.id)
+                : task.isMinimumRoutineEligible
+            return TodayStep(
+                id: "routine:\(task.id)",
+                kind: .routine,
+                sourceID: task.id,
+                title: title,
+                summary: task.description,
+                instructions: [],
+                why: why,
+                period: TodayPlanPeriod(task.timeWindow),
+                order: index,
+                estimatedSeconds: task.estimatedDuration,
+                timerSeconds: nil,
+                status: Self.planStatus(task.status),
+                analyticsCategory: task.category,
+                timeLabel: timeLabel,
+                isEssential: essential,
+                isScheduleAnchor: isAnchor
+            )
+        }
+    }
+
+    private var todaySkinCarePlanItems: [TodayStep] {
+        let dateKey = todayDateKey
+        return SkinCareSessionPeriod.allCases.flatMap { period -> [TodayStep] in
+            let section = skinCareSessionSection(for: period)
+            let brief = skinCareRoutinePlan(for: period).brief
+            return section.steps.enumerated().map { index, step in
+                todaySkinCareItem(step, period: period, index: index, brief: brief, dateKey: dateKey)
+            }
+        }
+    }
+
+    private func todaySkinCareItemID(_ step: SkinCareSimpleStep, period: SkinCareSessionPeriod) -> String {
+        "skin:\(period.rawValue):\(step.id)"
+    }
+
+    private func todaySkinCareItem(
+        _ step: SkinCareSimpleStep,
+        period: SkinCareSessionPeriod,
+        index: Int,
+        brief: SkinCareRoutineBrief,
+        dateKey: String
+    ) -> TodayStep {
+        let id = todaySkinCareItemID(step, period: period)
+        let guide = step.guide
+        let caveat = "Photo lighting and angle can change a reading, and a scan isn't a diagnosis."
+        let why: TodayPlanWhy
+        if let task = step.sourceTask {
+            let trigger = task.triggerValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            why = TodayPlanWhy(
+                basis: .scan,
+                text: "Added to your skin care from your latest scan.",
+                evidence: trigger.isEmpty ? [] : ["Linked scan reading: \(trigger). \(caveat)"],
+                review: "Compare progress photos taken in the same light every couple of weeks, not day to day."
+            )
+        } else if let guide, brief.isPersonalised,
+                  let focus = guide.focusID.flatMap({ focusID in brief.focuses.first { $0.id == focusID } }) {
+            why = TodayPlanWhy(
+                basis: .scan,
+                text: guide.why,
+                evidence: ["Scan reading: \(focus.reading). \(caveat)"],
+                review: "Compare progress photos taken in the same light every couple of weeks, not day to day."
+            )
+        } else {
+            why = TodayPlanWhy(
+                basis: .general,
+                text: guide?.why ?? "A core step most skin care routines share. It isn't based on your scan."
+            )
+        }
+
+        let isOptional = guide?.isOptional ?? false
+        let isTreatment = step.id.contains("treat") && guide != nil && !isOptional
+        let status: TodayStepStatus = step.isComplete
+            ? .done
+            : (todayPlanStore.isSkipped(id, on: dateKey) ? .skipped : .open)
+
+        return TodayStep(
+            id: id,
+            kind: .skinCare,
+            sourceID: step.id,
+            title: step.title,
+            summary: step.detail,
+            instructions: guide?.howTo ?? [],
+            why: why,
+            period: period == .morning ? .morning : .evening,
+            order: index,
+            estimatedSeconds: guide?.timer.totalSeconds ?? 60,
+            timerSeconds: guide?.timer.totalSeconds,
+            status: status,
+            analyticsCategory: "skin_care",
+            groupTitle: "\(period.shortTitle) skin care",
+            timeLabel: step.timeLabel,
+            amount: guide?.amount,
+            isEssential: !isOptional,
+            isTreatment: isTreatment,
+            isOptional: isOptional,
+            safetyNote: isTreatment ? brief.safetyNote : nil,
+            productKind: TodayProductKind.inferred(from: step.title)
+        )
+    }
+
+    private var todayGlowPlanItems: [TodayStep] {
+        _ = glowPlanStore.tick
+        guard let plan = glowPlanStore.plan else { return [] }
+        return glowPlanStore.occurrences(on: glowPlanStore.todayKey).enumerated().compactMap { index, occurrence in
+            guard GlowPlanTodayFilter.isSimpleHabit(occurrence, in: plan),
+                  let action = plan.action(occurrence.actionID),
+                  let template = GlowPlanCatalogue.template(action.templateID) else { return nil }
+
+            let basis: TodayPlanBasis
+            switch action.basis {
+            case .scanAndPreference: basis = .scanAndPreference
+            case .preference: basis = .preference
+            case .general: basis = .general
+            }
+            let evidence: [String] = action.observationIDs.compactMap { id in
+                guard let observation = plan.assessment?.observation(id: id) else { return nil }
+                var line = "From your scan"
+                if let scanned = plan.assessment?.scannedAt {
+                    line += " on \(scanned.formatted(date: .abbreviated, time: .omitted))"
+                }
+                return line + ": \(observation.label.lowercased()) read as “\(observation.value)”. Lighting, angle and distance can affect this reading."
+            }
+            let period: TodayPlanPeriod
+            switch occurrence.slot {
+            case .morning: period = .morning
+            case .evening: period = .evening
+            case .daytime, .appointment: period = .daytime
+            }
+            let status: TodayStepStatus
+            switch occurrence.status {
+            case .completed: status = .done
+            case .skipped: status = .skipped
+            default: status = .open
+            }
+            var summaryLines: [String] = []
+            if let note = action.personalNote { summaryLines.append(note) }
+            summaryLines.append("Done when: \(template.completionCriterion)")
+
+            return TodayStep(
+                id: "glow:\(occurrence.id)",
+                kind: .glowPlan,
+                sourceID: occurrence.id,
+                title: template.title,
+                summary: summaryLines.joined(separator: "\n"),
+                instructions: action.tailoredSteps ?? template.steps,
+                why: TodayPlanWhy(basis: basis, text: action.reason, evidence: evidence, review: template.reviewCriteria),
+                period: period,
+                order: index,
+                estimatedSeconds: max(action.estimatedMinutes, 1) * 60,
+                timerSeconds: nil,
+                status: status,
+                analyticsCategory: template.category.rawValue,
+                groupTitle: "Glow-up plan",
+                isEssential: action.estimatedMinutes <= 5,
+                materials: template.materials,
+                noPurchaseAlternative: template.noPurchaseAlternative,
+                safetyNote: template.safety,
+                hasEasierOption: template.easierAlternativeID != nil,
+                productKind: TodayProductKind.inferred(from: template.materials.joined(separator: " "))
+            )
+        }
+    }
+
+    // MARK: Actions
+
+    fileprivate var todayPlanActions: TodayPlanActions {
+        TodayPlanActions(
+            complete: { item, mode in completeTodayPlanItem(item, mode: mode) },
+            skip: { item, mode in skipTodayPlanItem(item, mode: mode) },
+            reopen: { item in reopenTodayPlanItem(item) },
+            startGuided: { item in startGuidedRoutine(at: item) },
+            openFeedback: { item in feedbackItem = item },
+            askCoach: { request in askCoach(request) },
+            openSkinCareSession: { period in openSkinCareSession(period) },
+            isMissingProduct: { item in todayPlanStore.isMissing(item.productKind) },
+            remindLater: { item in remindTodayPlanItemLater(item) }
+        )
+    }
+
+    private func glowOccurrence(for item: TodayStep) -> GlowPlanOccurrence? {
+        glowPlanStore.occurrences(on: glowPlanStore.todayKey).first { $0.id == item.sourceID }
+    }
+
+    private func skinCareStep(for item: TodayStep) -> (SkinCareSimpleStep, SkinCareSimpleSection)? {
+        let period: SkinCareSessionPeriod = item.period == .evening ? .evening : .morning
+        let section = skinCareSessionSection(for: period)
+        guard let step = section.steps.first(where: { todaySkinCareItemID($0, period: period) == item.id }) else {
+            return nil
+        }
+        return (step, section)
+    }
+
+    /// Returns whether the owning store now holds the completion, read back after writing.
+    @discardableResult
+    fileprivate func completeTodayPlanItem(_ item: TodayStep, mode: TodayPlanAnalytics.Mode) -> Bool {
+        let before = todayPlanSummary
+        guard let current = before.item(id: item.id) ?? before.setAside.first(where: { $0.id == item.id }) else {
+            return false
+        }
+        guard current.status != .done else { return true }
+        noteRoutineStarted(mode: mode, summary: before)
+
+        let saved: Bool
+        switch item.kind {
+        case .routine:
+            guard let task = resolvedTodayRoutine.tasks.first(where: { $0.id == item.sourceID }) else { return false }
+            completeTodayTask(task, mode: mode)
+            saved = resolvedTodayRoutine.tasks.first(where: { $0.id == item.sourceID })?.isComplete == true
+        case .skinCare:
+            guard let match = skinCareStep(for: item), let key = match.0.completionKey else { return false }
+            todayPlanStore.unskip(item.id, on: todayDateKey)
+            if !match.0.isComplete {
+                toggleSkinCareStep(match.0, section: match.1)
+            }
+            saved = completedSkinCareStepIDs().contains(key)
+            if saved { TodayPlanAnalytics.step(.taskCompleted, item: item, mode: mode, summary: before) }
+        case .glowPlan:
+            guard let occurrence = glowOccurrence(for: item) else { return false }
+            glowPlanStore.complete(occurrence)
+            saved = glowPlanStore.plan?.records[occurrence.id]?.status == .completed
+            if saved { TodayPlanAnalytics.step(.taskCompleted, item: item, mode: mode, summary: before) }
+        }
+
+        guard saved else { return false }
+        reactToTodayCompletion(item, previousProgress: before.progress)
+        return true
+    }
+
+    fileprivate func skipTodayPlanItem(_ item: TodayStep, mode: TodayPlanAnalytics.Mode) {
+        let summary = todayPlanSummary
+        guard summary.item(id: item.id)?.isOpen == true else { return }
+        noteRoutineStarted(mode: mode, summary: summary)
+        switch item.kind {
+        case .routine:
+            guard let task = resolvedTodayRoutine.tasks.first(where: { $0.id == item.sourceID }) else { return }
+            skipTodayTask(task, mode: mode)
+        case .skinCare:
+            todayPlanStore.skip(item.id, on: todayDateKey)
+            TodayPlanAnalytics.step(.taskSkipped, item: item, mode: mode, summary: summary)
+        case .glowPlan:
+            guard let occurrence = glowOccurrence(for: item) else { return }
+            glowPlanStore.skip(occurrence)
+            TodayPlanAnalytics.step(.taskSkipped, item: item, mode: mode, summary: summary)
+        }
+        refreshLongTermSummary()
+    }
+
+    /// Undo for a tick or a skip. The item is simply open again today.
+    fileprivate func reopenTodayPlanItem(_ item: TodayStep) {
+        switch item.kind {
+        case .routine:
+            todayRoutineStore.reopen(taskID: item.sourceID, in: executionTodayRoutine)
+            if item.status == .done,
+               let source = dailyDisplaySections.flatMap(\.steps).first(where: { todayTaskID(for: $0.action) == item.sourceID }),
+               case .routineStep(let step, let section) = source.action,
+               step.isComplete {
+                toggleRoutineStep(step, section: section)
+            }
+            refreshLongTermSummary()
+        case .skinCare:
+            if item.status == .skipped {
+                todayPlanStore.unskip(item.id, on: todayDateKey)
+            } else if let match = skinCareStep(for: item), match.0.isComplete {
+                toggleSkinCareStep(match.0, section: match.1)
+            }
+        case .glowPlan:
+            if let occurrence = glowOccurrence(for: item) {
+                glowPlanStore.reopen(occurrence)
+            }
+        }
+    }
+
+    private func remindTodayPlanItemLater(_ item: TodayStep) {
+        switch item.kind {
+        case .routine:
+            if let task = resolvedTodayRoutine.tasks.first(where: { $0.id == item.sourceID }) {
+                remindTodayTaskLater(task)
+            }
+        case .glowPlan:
+            if let occurrence = glowOccurrence(for: item) {
+                glowPlanStore.snooze(occurrence)
+                AIscendHaptics.selection()
+            }
+        case .skinCare:
+            break
+        }
+    }
+
+    fileprivate func startGuidedRoutine(at item: TodayStep?) {
+        let summary = todayPlanSummary
+        guard summary.openCount > 0 else { return }
+        noteRoutineStarted(mode: .guided, summary: summary)
+        // Skin care always runs in the full session with its big step graphics.
+        let target = item.flatMap { $0.isOpen ? $0 : nil } ?? summary.nextItem
+        if let target, target.kind == .skinCare {
+            openSkinCareSession(target.period == .evening ? .evening : .morning)
+            return
+        }
+        AIscendHaptics.mediumImpact()
+        guidedSession = TodayGuidedSession(startItemID: item?.id)
+    }
+
+    /// Once per local day, whichever mode the user starts in.
+    private func noteRoutineStarted(mode: TodayPlanAnalytics.Mode, summary: TodayPlanSummary) {
+        guard todayPlanStore.claimRoutineStarted(on: todayDateKey) else { return }
+        TodayPlanAnalytics.routineStarted(mode: mode, summary: summary)
+    }
+
+    /// Runs only after a completion the store actually recorded (never on undo or a
+    /// failed save). The big celebration needs progress to go from under 100% to 100%
+    /// and is claimed once a day; the event id stops re-renders replaying it.
+    private func reactToTodayCompletion(_ item: TodayStep, previousProgress: Double) {
+        let summary = todayPlanSummary
+        if summary.isComplete, todayPlanStore.claimPlanCompleted(on: todayDateKey) {
+            TodayPlanAnalytics.planCompleted(summary: summary)
+        }
+        let reachedFull = previousProgress < 1 && summary.progress >= 1
+        let celebrate = reachedFull && CendiCompanionStore.shared.claimRoutineCelebration()
+        todayCendiEvent = CendiEvent(celebrate ? .routineComplete : .smallSuccess, id: "\(todayDateKey)|\(item.id)")
+    }
+
+    fileprivate func todayCendiLine(_ summary: TodayPlanSummary) -> CendiLine {
+        let period = summary.nextItem?.period ?? summary.currentPeriod
+        let periodItems = summary.items(in: period)
+        return CendiDialogue.routineLine(.init(
+            isRestDay: false,
+            totalSteps: summary.totalCount,
+            remainingSteps: summary.openCount,
+            isEvening: period == .evening,
+            periodTotal: period == .daytime ? 0 : periodItems.count,
+            periodRemaining: periodItems.filter(\.isOpen).count,
+            nextStepTitle: summary.nextItem?.title,
+            isReturning: routineMaturitySnapshot.recoveryState != .active,
+            fullDaysThisWeek: todayRoutineStore.fullyCompletedDays()
+        ))
+    }
+
+    fileprivate func toggleShortVersion() {
+        let key = todayDateKey
+        let enable = !todayPlanStore.isShortVersion(on: key)
+        todayPlanStore.setShortVersion(enable, on: key)
+        // The lifestyle store's minimum mode keeps streak rules fair on a short day.
+        if enable {
+            _ = todayRoutineStore.startMinimumRoutine(in: executionTodayRoutine)
+        } else {
+            todayRoutineStore.exitMinimumRoutine(in: executionTodayRoutine)
+        }
+        TodayPlanAnalytics.shortVersion(enabled: enable, summary: todayPlanSummary)
+        AIscendHaptics.selection()
+    }
+
+    fileprivate func retryTodayPlanSaving() {
+        todayRoutineStore.retrySync()
+        glowPlanStore.retrySync()
+        if todayPlanStore.lastSaveFailed {
+            todayPlanStore.retrySave()
+        }
+        AIscendHaptics.selection()
+    }
+
+    /// Logged from the tap that opens it, so re-renders never count as views.
+    fileprivate func openWeeklyPlanReview() {
+        RoutineTodayAnalytics.track(
+            .weeklyReviewViewed,
+            routine: resolvedTodayRoutine,
+            extra: [
+                "week_number": routineMaturitySnapshot.weeklyReview.weekNumber,
+                "has_proposal": weeklyPlanProposal != nil
+            ]
+        )
+        if let proposal = weeklyPlanProposal, !todayPlanStore.isProposalResolved(for: currentWeekKey) {
+            AnalyticsManager.log(.routineAdaptationProposed, parameters: [
+                "adaptation": proposal.kind.analyticsName,
+                "app_area": "routine"
+            ])
+        }
+        showingWeeklyPlanReview = true
+    }
+
+    private var weeklyProposalInput: WeeklyPlanProposalEngine.Input {
+        let plan = glowPlanStore.plan
+        let easierIDs = Set((plan?.activeActions ?? []).filter {
+            GlowPlanCatalogue.template($0.templateID)?.easierAlternativeID != nil
+        }.map(\.id))
+        let reminders = reminderStore.preferences
+        return WeeklyPlanProposalEngine.Input(
+            skipped: weeklyPlanActivity.skipped,
+            easierActionIDs: easierIDs,
+            difficulty: todayPlanStore.weeklyDifficulty(for: currentWeekKey),
+            feedbackReasons: todayPlanStore.feedback(on: Set(lastSevenDateKeys)).map(\.reason),
+            hasGlowPlan: plan != nil,
+            dailyMinutes: glowPlanStore.preferences.dailyMinutes,
+            budget: glowPlanStore.preferences.budget,
+            remindersOn: reminders.hasConfigured && (reminders.skinCareMorningEnabled || reminders.skinCareEveningEnabled)
+        )
+    }
+
+    fileprivate var weeklyPlanProposal: WeeklyPlanProposal? {
+        WeeklyPlanProposalEngine.proposal(for: weeklyProposalInput)
+    }
+
+    /// Changes the plan only after the user taps "Make this change".
+    private func acceptWeeklyProposal(_ proposal: WeeklyPlanProposal) {
+        switch proposal.kind {
+        case .easierOption(let actionID):
+            glowPlanStore.replaceWithEasier(actionID: actionID)
+        case .lowerDailyMinutes(let minutes):
+            var preferences = glowPlanStore.preferences
+            preferences.dailyMinutes = minutes
+            preferences.capacity = .low
+            glowPlanStore.savePreferences(preferences, markIntakeComplete: false)
+        case .enableReminders:
+            enableSuggestedReminders()
+        case .freeStepsOnly:
+            var preferences = glowPlanStore.preferences
+            preferences.budget = GlowPlanBudget.none
+            glowPlanStore.savePreferences(preferences, markIntakeComplete: false)
+        }
+        todayPlanStore.resolveProposal(for: currentWeekKey)
+        AnalyticsManager.log(.routineAdaptationApplied, parameters: [
+            "adaptation": proposal.kind.analyticsName,
+            "source": "weekly_review",
+            "app_area": "routine"
+        ])
+        AIscendHaptics.success()
+    }
+
+    private func keepPlan(after proposal: WeeklyPlanProposal) {
+        todayPlanStore.resolveProposal(for: currentWeekKey)
+        AnalyticsManager.logRaw("routine_adaptation_dismissed", parameters: [
+            "adaptation": proposal.kind.analyticsName,
+            "app_area": "routine"
+        ])
+        AIscendHaptics.selection()
+    }
+
+    private var weeklyPlanReviewSheet: some View {
+        let input = weeklyProposalInput
+        let weekKey = currentWeekKey
+        let keys = Set(lastSevenDateKeys)
+        return WeeklyPlanReviewView(
+            activity: weeklyPlanActivity,
+            reported: WeeklyReportedChanges.topics(from: CendiCheckInStore.shared.records(inLast: 7)),
+            flagged: todayPlanStore.feedback(on: keys),
+            difficulty: todayPlanStore.weeklyDifficulty(for: weekKey),
+            proposal: WeeklyPlanProposalEngine.proposal(for: input),
+            proposalResolved: todayPlanStore.isProposalResolved(for: weekKey),
+            mentionsDiscomfort: WeeklyPlanProposalEngine.mentionsDiscomfort(input),
+            onAnswer: { answer in
+                todayPlanStore.setWeeklyDifficulty(answer, for: weekKey)
+                AnalyticsManager.log(.weeklyReviewCompleted, parameters: [
+                    "difficulty": answer.rawValue,
+                    "app_area": "routine"
+                ])
+                AIscendHaptics.selection()
+            },
+            onAccept: acceptWeeklyProposal,
+            onKeepPlan: keepPlan(after:),
+            onAskCoach: {
+                showingWeeklyPlanReview = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { askCoach(.adjustPlan) }
+            },
+            onOpenCharts: {
+                showingWeeklyPlanReview = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showingRoutineAnalytics = true }
+            },
+            onClose: { showingWeeklyPlanReview = false }
+        )
+    }
+
+    fileprivate var honestProgressOverview: some View {
+        HonestProgressOverviewCard(
+            activity: weeklyPlanActivity,
+            reportedCount: CendiCheckInStore.shared.records(inLast: 7).count,
+            photoCount: progressPhotoCount,
+            scanCount: ProgressService().points(from: longTermScanArchive).count,
+            scanDelta: routineMaturitySnapshot.ninetyDayScoreDelta,
+            onOpenWeeklyReview: openWeeklyPlanReview,
+            onOpenPhotos: onOpenProgressPhotos,
+            onCapturePhoto: onCaptureProgressPhoto,
+            onStartScan: onOpenScan
+        )
+    }
+
+    // MARK: Coach
+
+    fileprivate func askCoach(_ request: TodayCoachRequest) {
+        let prompt: String
+        let entryPoint: String
+        switch request {
+        case .explainFinding(let item):
+            prompt = TodayCoachPrompt.explainFinding(item)
+            entryPoint = "explain_finding"
+        case .helpWithStep(let item):
+            prompt = TodayCoachPrompt.helpWithStep(item)
+            entryPoint = "help_with_step"
+        case .adjustPlan:
+            let preferences = glowPlanStore.preferences
+            let stated = preferences.completedIntake || preferences.budget != nil || !preferences.priorities.isEmpty
+            prompt = TodayCoachPrompt.adjustPlan(
+                summary: todayPlanSummary,
+                preferences: stated ? preferences : nil,
+                oftenSkipped: oftenSkippedTitlesThisWeek,
+                difficulty: todayPlanStore.weeklyDifficulty(for: currentWeekKey)
+            )
+            entryPoint = "adjust_plan"
+        }
+        AnalyticsManager.log(.routineCoachOpened, parameters: [
+            "entry_point": entryPoint,
+            "app_area": "routine",
+            "source_screen": guidedSession == nil ? "routine_today" : "routine_guided"
+        ])
+        let wasPresenting = guidedSession != nil || feedbackItem != nil || showingPlanSettings
+        guidedSession = nil
+        feedbackItem = nil
+        showingPlanSettings = false
+        // Let any cover or sheet finish closing before the tab switches to chat.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (wasPresenting ? 0.45 : 0)) {
+            onAskCoach(prompt)
+        }
+    }
+
+    // MARK: Week
+
+    fileprivate var currentWeekKey: String {
+        let calendar = Calendar.current
+        let start = calendar.dateInterval(of: .weekOfYear, for: .now)?.start ?? calendar.startOfDay(for: .now)
+        return RoutineDateKey.value(for: start, calendar: calendar)
+    }
+
+    /// The last seven local dates, today included.
+    fileprivate var lastSevenDateKeys: [String] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        return (0..<7).compactMap { offset in
+            calendar.date(byAdding: .day, value: -offset, to: today).map { RoutineDateKey.value(for: $0, calendar: calendar) }
+        }
+    }
+
+    /// Titles of steps skipped on two or more of the last seven days, most-skipped first.
+    fileprivate var oftenSkippedTitlesThisWeek: [String] {
+        Array(weeklyPlanActivity.skipped.filter { $0.count >= 2 }.map(\.title).prefix(3))
+    }
+
+    /// Completions and skips over the last seven days, read from each source store.
+    fileprivate var weeklyPlanActivity: WeeklyPlanActivity {
+        let keys = lastSevenDateKeys
+        let keySet = Set(keys)
+        var titles: [String: String] = [:]
+        for item in todayPlanSummary.items + todayPlanSummary.setAside {
+            titles[item.id] = item.title
+        }
+
+        var doneByDay: [String: Int] = [:]
+        var skipCounts: [String: Int] = [:]
+
+        // Lifestyle routine
+        for key in keys {
+            guard let day = todayRoutineStore.state.daysByKey[key] else { continue }
+            doneByDay[key, default: 0] += day.completions.count
+            for taskID in day.skippedTaskIDs {
+                skipCounts["routine:\(taskID)", default: 0] += 1
+            }
+        }
+        // Skin care: completion keys end with "|yyyy-MM-dd" (static) or contain "|yyyy-MM-dd|n" (generated).
+        for completion in completedSkinCareStepIDs() {
+            let parts = completion.split(separator: "|").map(String.init)
+            guard let date = parts.first(where: { keySet.contains($0) }) else { continue }
+            doneByDay[date, default: 0] += 1
+        }
+        for (id, count) in todayPlanStore.skipCounts(on: keySet) {
+            skipCounts[id, default: 0] += count
+        }
+        // Glow-up plan
+        if let plan = glowPlanStore.plan {
+            for record in plan.records.values where keySet.contains(record.localDate) {
+                switch record.status {
+                case .completed: doneByDay[record.localDate, default: 0] += 1
+                case .skipped:
+                    let actionKey = "glowAction:\(record.actionID)"
+                    skipCounts[actionKey, default: 0] += 1
+                    if titles[actionKey] == nil {
+                        titles[actionKey] = GlowPlanCatalogue.template(plan.action(record.actionID)?.templateID ?? "")?.title
+                    }
+                default: break
+                }
+            }
+        }
+
+        let skipped = skipCounts
+            .filter { $0.value > 0 }
+            .compactMap { id, count -> WeeklyPlanActivity.Skipped? in
+                guard let title = titles[id] else { return nil }
+                return WeeklyPlanActivity.Skipped(id: id, title: title, count: count)
+            }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.title < $1.title }
+
+        return WeeklyPlanActivity(
+            dateKeys: keys,
+            doneByDay: doneByDay,
+            skipped: skipped
+        )
+    }
+
+    // MARK: Presentations
+
+    /// Sheets and covers for the Today plan, attached to an invisible view so the
+    /// main body's long modifier chain stays easy for the compiler.
+    fileprivate var todayPlanPresentationHost: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .fullScreenCover(item: $guidedSession) { session in
+                TodayGuidedRoutineView(
+                    summary: todayPlanSummary,
+                    startItemID: session.startItemID,
+                    actions: todayPlanActions,
+                    feedbackContent: { item, dismiss in
+                        AnyView(todayFeedbackSheet(for: item, mode: .guided, dismiss: dismiss))
+                    },
+                    onClose: { guidedSession = nil }
+                )
+            }
+            .sheet(item: $feedbackItem) { item in
+                todayFeedbackSheet(for: item, mode: .checklist, dismiss: { feedbackItem = nil })
+            }
+            .sheet(isPresented: $showingWeeklyPlanReview) {
+                weeklyPlanReviewSheet
+                    .presentationDetents([.large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(isPresented: $showingPlanSettings) {
+                TodayPlanSettingsSheet(
+                    initialPreferences: glowPlanStore.preferences,
+                    initialOwnedProducts: todayPlanStore.ownedProducts,
+                    onSave: { preferences, owned in
+                        if preferences != glowPlanStore.preferences {
+                            glowPlanStore.savePreferences(preferences, markIntakeComplete: false)
+                        }
+                        if let owned {
+                            todayPlanStore.setOwnedProducts(owned)
+                        }
+                    },
+                    onOpenGlowUpQuestions: {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showingGlowPlanIntake = true }
+                    },
+                    onOpenSchedule: {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { onRefine() }
+                    },
+                    onClose: { showingPlanSettings = false }
+                )
+            }
+    }
+
+    private func todayFeedbackSheet(
+        for item: TodayStep,
+        mode: TodayPlanAnalytics.Mode,
+        dismiss: @escaping () -> Void
+    ) -> some View {
+        TodayStepFeedbackSheet(
+            item: item,
+            isShortVersion: todayPlanStore.isShortVersion(on: todayDateKey),
+            onRecord: { reason in
+                todayPlanStore.recordFeedback(TodayStepFeedbackRecord(
+                    itemID: item.id,
+                    title: item.title,
+                    reason: reason,
+                    dateKey: todayDateKey
+                ))
+                TodayPlanAnalytics.feedback(reason, item: item)
+            },
+            onSkipToday: { skipTodayPlanItem(item, mode: mode) },
+            onUseShortVersion: {
+                if !todayPlanStore.isShortVersion(on: todayDateKey) { toggleShortVersion() }
+            },
+            onEasierOption: item.kind == .glowPlan && item.hasEasierOption
+                ? {
+                    if let occurrence = glowOccurrence(for: item) {
+                        glowPlanStore.replaceWithEasier(actionID: occurrence.actionID)
+                        AnalyticsManager.log(.routineAdaptationApplied, parameters: [
+                            "adaptation": "easier_option",
+                            "source": "step_feedback",
+                            "app_area": "routine"
+                        ])
+                    }
+                }
+                : nil,
+            onMarkNotOwned: item.productKind == nil ? nil : { product in todayPlanStore.markNotOwned(product) },
+            onAskCoach: { askCoach(.helpWithStep(item)) },
+            onOpenSettings: {
+                guidedSession = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { showingPlanSettings = true }
+            },
+            onClose: dismiss
+        )
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+/// What the user actually did over the last seven days, across every source.
+struct WeeklyPlanActivity: Equatable {
+    struct Skipped: Equatable, Identifiable {
+        let id: String
+        let title: String
+        let count: Int
+    }
+
+    let dateKeys: [String]
+    let doneByDay: [String: Int]
+    let skipped: [Skipped]
+
+    var totalDone: Int { doneByDay.values.reduce(0, +) }
+    var activeDays: Int { doneByDay.values.filter { $0 > 0 }.count }
 }
 
 private struct ScanGeneratedRoutineCard: View {
@@ -2857,7 +4233,7 @@ private enum RoutineGamificationPopup: Identifiable, Equatable {
         case .achievement(let achievement):
             AchievementSystem.definition(for: achievement.id).title
         case .milestone(let milestone):
-            "\(milestone)-day streak"
+            milestone == KickstartChallenge.goalDays ? "Kickstart complete" : "\(milestone)-day streak"
         }
     }
 
@@ -2878,8 +4254,10 @@ private enum RoutineGamificationPopup: Identifiable, Equatable {
             "Your routine XP moved you into the next level."
         case .achievement(let achievement):
             AchievementSystem.definition(for: achievement.id).description
-        case .milestone:
-            "Your consistency streak hit a new marker."
+        case .milestone(let milestone):
+            milestone == KickstartChallenge.goalDays
+                ? "\(milestone) days straight. You earned a streak freeze. Next target: 14 days."
+                : "Your consistency streak hit a new marker."
         }
     }
 
@@ -2904,49 +4282,25 @@ private enum RoutineGamificationPopup: Identifiable, Equatable {
             .mint
         }
     }
-}
 
-private struct RoutineGamificationPopupSheet: View {
-    let popup: RoutineGamificationPopup
-    let onDismiss: () -> Void
+    var primaryCTATitle: String {
+        "Continue"
+    }
 
-    @Environment(\.dismiss) private var dismiss
+    var secondaryCTATitle: String? {
+        nil
+    }
 
-    var body: some View {
-        ZStack {
-            AIscendBackdrop()
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                    AIscendIconOrb(symbol: popup.symbol, accent: popup.accent, size: 56)
-
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                        AIscendBadge(title: popup.eyebrow, symbol: "sparkles", style: .accent)
-
-                        Text(popup.title)
-                            .font(.system(size: 27, weight: .black, design: .rounded))
-                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        Text(popup.detail)
-                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    Spacer(minLength: 0)
-                }
-
-                Button {
-                    onDismiss()
-                    dismiss()
-                } label: {
-                    AIscendButtonLabel(title: "Continue", leadingSymbol: "checkmark")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
-            }
-            .padding(AIscendTheme.Spacing.large)
-        }
-        .preferredColorScheme(.dark)
+    var rewardConfig: RewardUnlockedConfig {
+        RewardUnlockedConfig(
+            eyebrow: eyebrow,
+            symbol: symbol,
+            accent: accent,
+            title: title,
+            subtitle: detail,
+            primaryCTATitle: primaryCTATitle,
+            secondaryCTATitle: secondaryCTATitle
+        )
     }
 }
 
@@ -3200,7 +4554,6 @@ private enum RoutineDisplayAction {
     case routineStep(RoutineStep, RoutineSection)
     case scanTask(ScanGeneratedRoutineTask)
     case weeklyStatic(String)
-    case openNutrition
 }
 
 private struct RoutineSectionJumpItem: Identifiable {
@@ -3433,86 +4786,113 @@ private struct SkinCareSimpleStep: Identifiable {
     let sourceTask: ScanGeneratedRoutineTask?
     let sourceStepCount: Int
     let completionKey: String?
+    var timeLabel: String? = nil
+    /// Reason, technique and timer phases for the guided session.
+    var guide: SkinCareStepGuide? = nil
 
     var isGenerated: Bool {
         sourceTask != nil
     }
 }
 
-private struct SkinCareSimpleBreakdownCard: View {
-    let section: SkinCareSimpleSection
+private struct RoutineProtocolSection: View {
+    let title: String
+    let steps: [SkinCareSimpleStep]
     let onToggle: (SkinCareSimpleStep) -> Void
 
+    private var completedCount: Int {
+        steps.filter(\.isComplete).count
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                AIscendIconOrb(symbol: section.symbol, accent: section.accent, size: 42)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title.uppercased())
+                    .font(.system(size: 12, weight: .semibold))
+                    .tracking(0.6)
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
 
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                    AIscendBadge(
-                        title: "\(section.completedCount)/\(max(section.steps.count, 1)) complete",
-                        symbol: "checkmark.seal.fill",
-                        style: .neutral
-                    )
+                Spacer(minLength: AIscendTheme.Spacing.small)
 
-                    Text(section.title)
-                        .aiscendTextStyle(.cardTitle)
-
-                    Text(section.subtitle)
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                        .lineLimit(2)
-                }
-
-                Spacer(minLength: 0)
-
-                Text(section.cadence)
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundStyle(section.accent.tint)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(section.accent.tint.opacity(0.12))
-                    )
+                Text("\(completedCount)/\(steps.count)")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .monospacedDigit()
             }
+            .padding(.bottom, AIscendTheme.Spacing.small)
 
-            Divider()
-                .overlay(AIscendTheme.Colors.borderSubtle)
+            Divider().overlay(AIscendTheme.Colors.borderSubtle)
 
-            VStack(spacing: AIscendTheme.Spacing.small) {
-                ForEach(section.steps) { step in
-                    if step.sourceTask != nil {
-                        RoutineSimpleStepRow(
-                            title: step.title,
-                            detail: step.detail,
-                            symbol: step.symbol,
-                            accent: step.accent,
-                            isComplete: step.isComplete
-                        ) {
-                            onToggle(step)
-                        }
-                    } else {
-                        RoutineSimpleStepRow(
-                            title: step.title,
-                            detail: step.detail,
-                            symbol: step.symbol,
-                            accent: step.accent,
-                            isComplete: step.isComplete,
-                            action: nil
-                        )
+            VStack(spacing: 0) {
+                ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
+                    RoutineProtocolStepRow(
+                        title: step.title,
+                        detail: step.detail,
+                        isComplete: step.isComplete,
+                        timeLabel: step.timeLabel,
+                        action: step.completionKey != nil ? { onToggle(step) } : nil
+                    )
+
+                    if index < steps.count - 1 {
+                        Divider().overlay(AIscendTheme.Colors.borderSubtle.opacity(0.6))
                     }
                 }
             }
         }
-        .padding(AIscendTheme.Spacing.large)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceMuted.opacity(0.70))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(section.accent.tint.opacity(0.14), lineWidth: 1)
-        )
+    }
+}
+
+private struct RoutineProtocolStepRow: View {
+    let title: String
+    let detail: String
+    let isComplete: Bool
+    let timeLabel: String?
+    let action: (() -> Void)?
+
+    var body: some View {
+        Group {
+            if let action {
+                Button(action: action) { content }
+                    .buttonStyle(.plain)
+            } else {
+                content
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var content: some View {
+        HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(isComplete ? AIscendTheme.Colors.textMuted : AIscendTheme.Colors.textPrimary)
+                    .strikethrough(isComplete, pattern: .solid, color: AIscendTheme.Colors.textMuted)
+                    .lineLimit(1)
+
+                HStack(spacing: 5) {
+                    if let timeLabel {
+                        Text(timeLabel)
+                            .monospacedDigit()
+                        Text("·")
+                    }
+
+                    Text(detail)
+                        .lineLimit(2)
+                }
+                .font(.system(size: 13))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+            }
+
+            Spacer(minLength: AIscendTheme.Spacing.small)
+
+            Image(systemName: isComplete ? "checkmark" : "circle")
+                .font(.system(size: isComplete ? 14 : 16, weight: .semibold))
+                .foregroundStyle(isComplete ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textMuted.opacity(0.45))
+                .frame(width: 20)
+        }
+        .padding(.vertical, 11)
+        .contentShape(Rectangle())
     }
 }
 
@@ -3566,6 +4946,7 @@ private struct RoutineSimpleStepRow: View {
     let symbol: String
     let accent: RoutineAccent
     let isComplete: Bool
+    let timeLabel: String?
     let action: (() -> Void)?
 
     init(
@@ -3574,6 +4955,7 @@ private struct RoutineSimpleStepRow: View {
         symbol: String,
         accent: RoutineAccent,
         isComplete: Bool,
+        timeLabel: String? = nil,
         action: (() -> Void)? = nil
     ) {
         self.title = title
@@ -3581,6 +4963,7 @@ private struct RoutineSimpleStepRow: View {
         self.symbol = symbol
         self.accent = accent
         self.isComplete = isComplete
+        self.timeLabel = timeLabel
         self.action = action
     }
 
@@ -3606,10 +4989,19 @@ private struct RoutineSimpleStepRow: View {
                 .frame(width: 28)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                    .foregroundStyle(isComplete ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textSecondary)
-                    .lineLimit(2)
+                HStack(spacing: AIscendTheme.Spacing.xSmall) {
+                    Text(title)
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .foregroundStyle(isComplete ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textSecondary)
+                        .lineLimit(2)
+
+                    if let timeLabel {
+                        Text(timeLabel)
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundStyle(accent.tint)
+                            .monospacedDigit()
+                    }
+                }
 
                 Text(detail)
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
@@ -3634,12 +5026,176 @@ private extension String {
     }
 }
 
+private struct RoutineQuickLogButton: View {
+    let title: String
+    let value: String
+    let symbol: String
+    let accent: RoutineAccent
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 7) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(accent.tint)
+                Text(value)
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Text(title)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 78, alignment: .leading)
+            .padding(AIscendTheme.Spacing.small)
+            .background(
+                Color.white.opacity(0.045),
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(accent.tint.opacity(0.14), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title), \(value)")
+        .accessibilityHint("Opens \(title) logging")
+    }
+}
+
+private struct RoutinePlanRow: View {
+    let title: String
+    let detail: String
+    let symbol: String
+
+    private var isLocked: Bool { symbol == "lock.fill" }
+
+    var body: some View {
+        HStack(spacing: AIscendTheme.Spacing.medium) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(isLocked ? AIscendTheme.Colors.textMuted : AIscendTheme.Colors.accentGlow)
+                .frame(width: 40, height: 40)
+                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                Text(detail)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .lineLimit(2)
+            }
+
+            Spacer(minLength: 0)
+
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+        }
+        .padding(.horizontal, AIscendTheme.Spacing.medium)
+        .padding(.vertical, AIscendTheme.Spacing.small)
+        .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Grouped surface for plan rows: one panel, rows split by hairlines.
+private struct RoutinePlanList<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content
+        }
+        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                .stroke(Color.white.opacity(0.07), lineWidth: 1)
+        )
+    }
+}
+
+private struct RoutinePlanDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(AIscendTheme.Colors.divider)
+            .frame(height: 1)
+            .padding(.leading, 72)
+    }
+}
+
+private struct RoutineEmptyProgressCard: View {
+    var body: some View {
+        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+            Image(systemName: "chart.line.uptrend.xyaxis")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                .frame(width: 44, height: 44)
+                .background(Color.white.opacity(0.05), in: Circle())
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Progress starts with real actions")
+                    .aiscendTextStyle(.cardTitle)
+                Text("Complete routine tasks to unlock weekly patterns and personalised insights.")
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+            }
+        }
+        .padding(AIscendTheme.Spacing.large)
+        .aiscendPanel(.standard)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct RoutineDrillDownShell<Content: View>: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let title: String
+    private let content: Content
+
+    init(title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                AIscendBackdrop()
+                ScrollView(showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                        content
+                    }
+                    .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                    .padding(.top, AIscendTheme.Spacing.medium)
+                    .padding(.bottom, AIscendTheme.Spacing.extraLarge)
+                }
+                .safeAreaInset(edge: .bottom) {
+                    Color.clear.frame(height: AIscendTheme.Spacing.large)
+                }
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }
+                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+}
+
 private struct RoutineWorkspaceToggle: View {
-    @Binding var selection: RoutineWorkspaceTab
+    @Binding var selection: RoutineSectionDestination
 
     var body: some View {
         HStack(spacing: 6) {
-            ForEach(RoutineWorkspaceTab.allCases) { tab in
+            ForEach(RoutineSectionDestination.allCases) { tab in
                 Button {
                     guard selection != tab else {
                         return
@@ -3673,6 +5229,8 @@ private struct RoutineWorkspaceToggle: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("routine-section-\(tab.rawValue)")
+                .accessibilityValue(selection == tab ? "Selected" : "")
             }
         }
         .padding(5)
@@ -3684,246 +5242,6 @@ private struct RoutineWorkspaceToggle: View {
             Capsule(style: .continuous)
                 .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
         )
-    }
-}
-
-private struct RoutinePlanToggle: View {
-    @Binding var selection: RoutinePlanTab
-
-    var body: some View {
-        HStack(spacing: 6) {
-            ForEach(RoutinePlanTab.allCases) { tab in
-                Button {
-                    guard selection != tab else {
-                        return
-                    }
-                    AIscendHaptics.selection()
-                    withAnimation(AIscendTheme.Motion.reveal) {
-                        selection = tab
-                    }
-                } label: {
-                    Text(tab.title)
-                        .aiscendTextStyle(.caption, color: selection == tab ? .white : AIscendTheme.Colors.textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.78)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 11)
-                        .padding(.horizontal, AIscendTheme.Spacing.xxSmall)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(
-                                    selection == tab
-                                        ? AnyShapeStyle(RoutineAccent.mint.gradient)
-                                        : AnyShapeStyle(Color.clear)
-                                )
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .stroke(
-                                    selection == tab ? AIscendTheme.Colors.accentGlow.opacity(0.46) : Color.clear,
-                                    lineWidth: 1
-                                )
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(5)
-        .background(
-            Capsule(style: .continuous)
-                .fill(Color.black.opacity(0.24))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-}
-
-private struct RoutineTrackerToggle: View {
-    @Binding var selection: RoutineTrackerTab
-
-    var body: some View {
-        HStack(spacing: 6) {
-            ForEach(RoutineTrackerTab.allCases) { tab in
-                Button {
-                    guard selection != tab else {
-                        return
-                    }
-                    AIscendHaptics.selection()
-                    withAnimation(AIscendTheme.Motion.reveal) {
-                        selection = tab
-                    }
-                } label: {
-                    Text(tab.title)
-                        .aiscendTextStyle(.caption, color: selection == tab ? .white : AIscendTheme.Colors.textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.78)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .padding(.horizontal, AIscendTheme.Spacing.xxSmall)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(
-                                    selection == tab
-                                        ? AnyShapeStyle(RoutineAccent.mint.gradient)
-                                        : AnyShapeStyle(Color.clear)
-                                )
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .stroke(
-                                    selection == tab ? AIscendTheme.Colors.accentGlow.opacity(0.5) : Color.clear,
-                                    lineWidth: 1
-                                )
-                        )
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(5)
-        .background(
-            Capsule(style: .continuous)
-                .fill(Color.black.opacity(0.24))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-}
-
-private struct RoutineTrackerStat: Identifiable {
-    let id: String
-    let title: String
-    let value: String
-    let symbol: String
-    let accent: RoutineAccent
-
-    init(title: String, value: String, symbol: String, accent: RoutineAccent) {
-        self.id = title
-        self.title = title
-        self.value = value
-        self.symbol = symbol
-        self.accent = accent
-    }
-}
-
-private struct RoutineTrackerAction: Identifiable {
-    let id: String
-    let title: String
-    let symbol: String
-    let variant: AIscendButtonVariant
-    let action: () -> Void
-}
-
-private struct RoutineTrackerDetailCard: View {
-    let eyebrow: String
-    let title: String
-    let subtitle: String
-    let accent: RoutineAccent
-    let progress: Double
-    let progressLabel: String
-    let stats: [RoutineTrackerStat]
-    let actions: [RoutineTrackerAction]
-
-    var body: some View {
-        AIscendEditorialHeroCard(
-            eyebrow: eyebrow,
-            title: title,
-            subtitle: subtitle,
-            accent: accent
-        ) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    HStack {
-                        Text("Progress")
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
-                        Spacer()
-
-                        Text(progressLabel)
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                    }
-
-                    RoutineSlateProgressBar(progress: max(progress, 0.04))
-                }
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        ForEach(stats) { stat in
-                            AIscendStatChip(
-                                title: stat.title,
-                                value: stat.value,
-                                symbol: stat.symbol,
-                                accent: stat.accent
-                            )
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                        ForEach(stats) { stat in
-                            AIscendStatChip(
-                                title: stat.title,
-                                value: stat.value,
-                                symbol: stat.symbol,
-                                accent: stat.accent
-                            )
-                        }
-                    }
-                }
-
-                VStack(spacing: AIscendTheme.Spacing.small) {
-                    ForEach(actions) { action in
-                        Button(action: action.action) {
-                            AIscendButtonLabel(title: action.title, leadingSymbol: action.symbol)
-                        }
-                        .buttonStyle(AIscendButtonStyle(variant: action.variant))
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct RoutineComingSoonCard: View {
-    let eyebrow: String
-    let title: String
-    let subtitle: String
-    let symbol: String
-    let accent: RoutineAccent
-
-    var body: some View {
-        AIscendEditorialHeroCard(
-            eyebrow: eyebrow,
-            title: title,
-            subtitle: subtitle,
-            accent: accent
-        ) {
-            HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(accent.gradient.opacity(0.22))
-                        .frame(width: 64, height: 64)
-
-                    Image(systemName: symbol)
-                        .font(.system(size: 25, weight: .semibold))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    AIscendBadge(title: "Coming soon", symbol: "clock.fill", style: .neutral)
-
-                    Text("Preview mode")
-                        .aiscendTextStyle(.cardTitle)
-
-                    Text("The space is ready for the finished flow without making the feature feel live too early.")
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                }
-
-                Spacer(minLength: 0)
-            }
-        }
     }
 }
 
@@ -3933,10 +5251,19 @@ struct MoreHubView: View {
     @ObservedObject var dailyCheckInStore: DailyCheckInStore
     @ObservedObject var badgeManager: BadgeManager
     @ObservedObject var notificationManager: NotificationManager
+    @ObservedObject var growthJourneyCoordinator: GrowthJourneyCoordinator
+    let growthSystemService: GrowthSystemService
     let isPremium: Bool
     @Binding var isProtocolTrackerPresented: Bool
+    let onStartFaceScan: () -> Void
+    let onStartSkinScan: () -> Void
     let onStartLookalikeScan: () -> Void
     let onStartStyleScan: () -> Void
+    let onBuildSkinCareRoutine: () -> Void
+    let onStartGrowthAction: () -> Void
+    let onOpenPreferences: () -> Void
+    let onOpenNotifications: () -> Void
+    let onOpenWidgets: () -> Void
     @State private var isVoiceMaxxingPresented = false
 
     var body: some View {
@@ -3954,6 +5281,20 @@ struct MoreHubView: View {
                         AIscendBadge(title: "Menu", symbol: "square.grid.2x2.fill", style: .neutral)
                     }
 
+                    if !isPremium {
+                        ValueLeftOnTableBanner()
+                    }
+
+                    Button(action: onStartFaceScan) {
+                        MoreFaceScanShortcut()
+                    }
+                    .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.985, pressedOpacity: 0.96))
+                    .accessibilityLabel("Start Face Scan")
+                    .accessibilityHint("Opens the camera and begins a new facial scan")
+                    .accessibilityIdentifier("more-start-face-scan")
+
+                    ShareAIscendCard(source: "more")
+
                     VStack(spacing: AIscendTheme.Spacing.small) {
                         NavigationLink {
                             destinationView(for: .profile)
@@ -3962,13 +5303,41 @@ struct MoreHubView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("more-profile")
+                    }
+
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                        MoreHubGroupLabel(title: "Your settings")
+
+                        ForEach(MoreHubTab.settingsTabs) { tab in
+                            Button {
+                                AIscendHaptics.selection()
+                                openSetting(tab)
+                            } label: {
+                                MoreHubTabChip(tab: tab)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier(tab.accessibilityIdentifier)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                        MoreHubGroupLabel(title: "Features")
 
                         ForEach(MoreHubTab.availableTabs) { tab in
-                            if tab == .voiceMaxxing {
+                            if tab.isComingSoon {
+                                Button(action: {}) {
+                                    MoreHubTabChip(tab: tab, isDisabled: true)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(true)
+                                .accessibilityLabel("\(tab.rawValue), coming soon")
+                                .accessibilityHint("This feature is currently unavailable")
+                                .accessibilityIdentifier(tab.accessibilityIdentifier)
+                            } else if tab == .voiceMaxxing {
                                 Button {
                                     isVoiceMaxxingPresented = true
                                 } label: {
-                                    MoreHubTabChip(tab: tab)
+                                    MoreHubTabChip(tab: tab, isPremiumLocked: !isPremium)
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("more-voice-maxxing")
@@ -3980,23 +5349,14 @@ struct MoreHubView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("more-peptide-tracking")
-                            } else if tab == .lookalike {
-                                Button(action: {}) {
-                                    MoreHubTabChip(tab: tab, isDisabled: true)
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(true)
-                                .accessibilityLabel("Lookalike, coming soon")
-                                .accessibilityHint("This feature is currently unavailable")
-                                .accessibilityIdentifier("more-lookalike")
                             } else {
                                 NavigationLink {
                                     destinationView(for: tab)
                                 } label: {
-                                    MoreHubTabChip(tab: tab)
+                                    MoreHubTabChip(tab: tab, isPremiumLocked: !isPremium && tab.isPremiumSection)
                                 }
                                 .buttonStyle(.plain)
-                                .accessibilityIdentifier("more-\(tab.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"))")
+                                .accessibilityIdentifier(tab.accessibilityIdentifier)
                             }
                         }
                     }
@@ -4005,6 +5365,7 @@ struct MoreHubView: View {
                 .padding(.top, AIscendTheme.Spacing.xLarge)
                 .padding(.bottom, AIscendTheme.Layout.floatingTabBarClearance)
             }
+            .aiscendPausesAnimationsWhileScrolling()
         }
         .toolbar(.hidden, for: .navigationBar)
         .fullScreenCover(isPresented: $isVoiceMaxxingPresented) {
@@ -4022,9 +5383,30 @@ struct MoreHubView: View {
         }
     }
 
+    private func openSetting(_ tab: MoreHubTab) {
+        switch tab {
+        case .preferences:
+            onOpenPreferences()
+        case .notifications:
+            onOpenNotifications()
+        case .widgets:
+            onOpenWidgets()
+        default:
+            break
+        }
+    }
+
     @ViewBuilder
     private func destinationView(for tab: MoreHubTab) -> some View {
         switch tab {
+        case .growth:
+            GrowthHubView(
+                userID: session.user?.id ?? "local-user",
+                journey: growthJourneyCoordinator,
+                service: growthSystemService,
+                notificationManager: notificationManager,
+                onStartNextAction: onStartGrowthAction
+            )
         case .profile:
             AccountView(
                 model: model,
@@ -4033,38 +5415,161 @@ struct MoreHubView: View {
                 badgeManager: badgeManager,
                 notificationManager: notificationManager
             )
+        case .skinLabs:
+            AIscendSkinLabsRouteView(
+                authenticatedUserUID: session.user?.id,
+                onStartSkinScan: onStartSkinScan,
+                onBuildSkinCareRoutine: onBuildSkinCareRoutine
+            )
         case .lookalike:
             CelebrityLookalikeView(onStartScan: onStartLookalikeScan)
         case .style:
-            AIscendStyleDashboardView(onStartScan: onStartStyleScan)
-        case .peptideTracking:
+            PremiumFeatureLockGate(feature: .styleAnalysis, content: .style) {
+                AIscendStyleDashboardView(onStartScan: onStartStyleScan)
+            }
+        case .peptideTracking, .gymaxxing, .hormones:
             EmptyView()
         case .ratings:
-            RatingsView()
-        case .voiceMaxxing:
+            PremiumFeatureLockGate(feature: .advancedRatings, content: .ratings) {
+                RatingsView()
+            }
+        case .voiceMaxxing, .preferences, .notifications, .widgets:
             EmptyView()
         }
     }
 }
 
+private struct MoreHubGroupLabel: View {
+    let title: String
+
+    var body: some View {
+        Text(title.uppercased())
+            .font(.system(size: 11, weight: .bold, design: .rounded))
+            .tracking(1.1)
+            .foregroundStyle(AIscendTheme.Colors.textMuted)
+            .padding(.leading, AIscendTheme.Spacing.xSmall)
+            .padding(.top, AIscendTheme.Spacing.xSmall)
+    }
+}
+
+private struct MoreFaceScanShortcut: View {
+    var body: some View {
+        HStack(spacing: AIscendTheme.Spacing.medium) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 17, style: .continuous)
+                    .fill(Color.white.opacity(0.14))
+
+                Image(systemName: "viewfinder.circle.fill")
+                    .font(.system(size: 23, weight: .semibold))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            }
+            .frame(width: 50, height: 50)
+
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                HStack(spacing: AIscendTheme.Spacing.xSmall) {
+                    Text("Start Face Scan")
+                        .aiscendTextStyle(.cardTitle)
+
+                    AIscendBadge(
+                        title: "Shortcut",
+                        symbol: "bolt.fill",
+                        style: .accent
+                    )
+                }
+
+                Text("Open the camera and begin a new facial analysis.")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: AIscendTheme.Spacing.small)
+
+            Image(systemName: "arrow.up.right")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .frame(width: 34, height: 34)
+                .background(Color.white.opacity(0.10), in: Circle())
+        }
+        .padding(AIscendTheme.Spacing.mediumLarge)
+        .frame(maxWidth: .infinity, minHeight: 92, alignment: .leading)
+        .background(
+            LinearGradient(
+                colors: [
+                    AIscendTheme.Colors.accentPrimary.opacity(0.58),
+                    AIscendTheme.Colors.accentDeep.opacity(0.42),
+                    AIscendTheme.Colors.surfaceMuted.opacity(0.96)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.34), lineWidth: 1)
+        )
+        .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.18), radius: 18, x: 0, y: 9)
+    }
+}
+
 private enum MoreHubTab: String, CaseIterable, Identifiable {
     case profile = "Profile"
+    case growth = "Growth"
+    case skinLabs = "Skin Labs"
     case lookalike = "Lookalike"
     case style = "Style"
     case peptideTracking = "Peptide Tracking"
     case ratings = "Ratings"
     case voiceMaxxing = "Voice Maxxing"
+    case gymaxxing = "Gymaxxing"
+    case hormones = "Hormones"
+    case preferences = "Preferences"
+    case notifications = "Notifications"
+    case widgets = "Widgets"
 
     var id: String { rawValue }
 
+    /// Opened as sheets from the "Your settings" group, not pushed.
+    static let settingsTabs: [MoreHubTab] = [.preferences, .notifications, .widgets]
+
     static var availableTabs: [MoreHubTab] {
-        [.ratings, .voiceMaxxing, .peptideTracking, .style, .lookalike]
+        // Unreleased sections stay hidden: App Review rejects "coming soon"
+        // placeholders (Guideline 2.1). Flip `isComingSoon` to ship one.
+        [.growth, .skinLabs, .ratings, .voiceMaxxing, .gymaxxing, .hormones, .peptideTracking, .style, .lookalike]
+            .filter { !$0.isComingSoon }
+    }
+
+    var accessibilityIdentifier: String {
+        "more-\(rawValue.lowercased().replacingOccurrences(of: " ", with: "-"))"
+    }
+
+    var isPremiumSection: Bool {
+        switch self {
+        case .style, .ratings, .voiceMaxxing:
+            true
+        default:
+            false
+        }
+    }
+
+    var isComingSoon: Bool {
+        switch self {
+        // Ratings and Voice Maxxing are closed for now, so `availableTabs` hides them.
+        case .lookalike, .gymaxxing, .hormones, .ratings, .voiceMaxxing:
+            true
+        default:
+            false
+        }
     }
 
     var symbol: String {
         switch self {
+        case .growth:
+            "arrow.up.right.circle.fill"
         case .profile:
             "person.crop.circle.fill"
+        case .skinLabs:
+            "face.dashed"
         case .lookalike:
             "person.2.fill"
         case .style:
@@ -4075,34 +5580,82 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
             "rectangle.split.2x1.fill"
         case .voiceMaxxing:
             "waveform.and.mic"
+        case .gymaxxing:
+            "dumbbell.fill"
+        case .hormones:
+            "cross.case.fill"
+        case .preferences:
+            "slider.horizontal.3"
+        case .notifications:
+            "bell.badge.fill"
+        case .widgets:
+            "square.grid.2x2.fill"
         }
     }
 
     var subtitle: String {
         switch self {
+        case .growth:
+            "Timeline, Weekly Ascend, habit plans, automaticity, recovery, and private accountability."
         case .profile:
             "Account, privacy, subscription, and routine controls."
+        case .skinLabs:
+            "Run up to two skin analyses each week and revisit previous results."
         case .lookalike:
             "Celebrity matching is temporarily unavailable."
         case .style:
             "Palette, grooming, and outfit guidance from face analysis."
         case .peptideTracking:
-            "Peptides, doses, inventory, active levels, bloodwork, documents, and daily notes inside AIScend."
+            "Peptides, doses, inventory, active levels, bloodwork, documents, and daily notes inside AIscend."
         case .ratings:
-            "Community comparisons, your private rating, leaderboards, and safety controls."
+            "Community ratings are closed for now."
         case .voiceMaxxing:
-            "Record your voice and track its average frequency in Hz across sessions."
+            "Voice training is locked for now while we rebuild it."
+        case .gymaxxing:
+            "Training, strength, recovery, and physique progress in one focused space."
+        case .hormones:
+            "A clear place for hormone education, bloodwork context, and health tracking."
+        case .preferences:
+            "Goals, focus, schedule, body and sounds. Change any onboarding answer."
+        case .notifications:
+            "Pick which reminders you get, when they arrive and how many."
+        case .widgets:
+            "Put your scan progress, streak and water on your Home and Lock Screen."
         }
     }
 
     var statusLabel: String {
+        isComingSoon ? "Coming soon" : "Open"
+    }
+
+    var accentColor: Color {
         switch self {
+        case .growth:
+            AIscendTheme.Colors.accentGlow
         case .profile:
-            "Open"
-        case .peptideTracking, .style, .ratings, .voiceMaxxing:
-            "Open"
+            Color(hex: "8B9CFF")
+        case .skinLabs:
+            Color(hex: "2DD4BF")
+        case .ratings:
+            Color(hex: "FACC15")
+        case .voiceMaxxing:
+            Color(hex: "38BDF8")
+        case .gymaxxing:
+            Color(hex: "A3E635")
+        case .hormones:
+            Color(hex: "FB7185")
+        case .peptideTracking:
+            Color(hex: "F472B6")
+        case .style:
+            Color(hex: "FB923C")
         case .lookalike:
-            "Coming soon"
+            Color(hex: "C084FC")
+        case .preferences:
+            Color(hex: "A78BFA")
+        case .notifications:
+            Color(hex: "F59E0B")
+        case .widgets:
+            Color(hex: "22D3EE")
         }
     }
 }
@@ -4110,20 +5663,21 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
 private struct MoreHubTabChip: View {
     let tab: MoreHubTab
     var isDisabled = false
+    var isPremiumLocked = false
 
     var body: some View {
         HStack(spacing: AIscendTheme.Spacing.medium) {
             ZStack {
                 RoundedRectangle(cornerRadius: 15, style: .continuous)
-                    .fill(Color.white.opacity(0.055))
+                    .fill(tab.accentColor.opacity(isDisabled ? 0.11 : 0.17))
                     .overlay(
                         RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+                            .stroke(tab.accentColor.opacity(isDisabled ? 0.25 : 0.40), lineWidth: 1)
                     )
 
                 Image(systemName: tab.symbol)
                     .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(isDisabled ? AIscendTheme.Colors.textMuted : AIscendTheme.Colors.textSecondary)
+                    .foregroundStyle(tab.accentColor.opacity(isDisabled ? 0.74 : 1))
             }
             .frame(width: 44, height: 44)
 
@@ -4136,11 +5690,15 @@ private struct MoreHubTabChip: View {
                         )
                         .lineLimit(1)
 
-                    AIscendBadge(
-                        title: tab.statusLabel,
-                        symbol: isDisabled ? "clock.fill" : "checkmark.circle.fill",
-                        style: .neutral
-                    )
+                    if isPremiumLocked {
+                        AIscendBadge(title: "Premium", symbol: "crown.fill", style: .accent)
+                    } else {
+                        AIscendBadge(
+                            title: tab.statusLabel,
+                            symbol: isDisabled ? "clock.fill" : "checkmark.circle.fill",
+                            style: .neutral
+                        )
+                    }
                 }
 
                 Text(tab.subtitle)
@@ -4154,23 +5712,28 @@ private struct MoreHubTabChip: View {
 
             Spacer(minLength: AIscendTheme.Spacing.small)
 
-            Image(systemName: isDisabled ? "lock.fill" : "chevron.right")
+            Image(systemName: isDisabled || isPremiumLocked ? "lock.fill" : "chevron.right")
                 .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                .foregroundStyle(tab.accentColor.opacity(isDisabled ? 0.72 : 0.92))
         }
         .padding(AIscendTheme.Spacing.mediumLarge)
         .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceMuted.opacity(0.90))
+            LinearGradient(
+                colors: [
+                    tab.accentColor.opacity(isDisabled ? 0.12 : 0.17),
+                    AIscendTheme.Colors.surfaceMuted.opacity(0.94)
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle.opacity(0.88), lineWidth: 1)
+                .stroke(tab.accentColor.opacity(isDisabled ? 0.22 : 0.32), lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.12), radius: 12, x: 0, y: 7)
-        .grayscale(isDisabled ? 1 : 0)
-        .opacity(isDisabled ? 0.52 : 1)
+        .shadow(color: tab.accentColor.opacity(isDisabled ? 0.04 : 0.09), radius: 12, x: 0, y: 7)
     }
 }
 
@@ -4181,6 +5744,16 @@ private struct MoreVoiceMaxxingRouteView: View {
     @ObservedObject var notificationManager: NotificationManager
 
     var body: some View {
+        PremiumFeatureLockGate(
+            feature: .voiceMaxxing,
+            content: .voiceMaxxing,
+            onClose: { dismiss() }
+        ) {
+            voiceDashboard
+        }
+    }
+
+    private var voiceDashboard: some View {
         VoiceMaxxingDashboardView(
             userId: userID,
             notificationManager: notificationManager
@@ -4290,7 +5863,7 @@ private enum MoreHubSection: String, CaseIterable, Identifiable {
         case .skinLab:
             "Skin Lab"
         case .peptideTracking:
-            "AIScend Peptide Tracking"
+            "AIscend Peptide Tracking"
         case .threeDLab:
             "3D Lab"
         }
@@ -4652,256 +6225,6 @@ private struct RoutineSlateMetric: View {
     }
 }
 
-private struct RoutineStreakBadge: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    let streakDays: Int
-    let checkedInToday: Bool
-
-    @State private var breathes = false
-    @State private var pulses = false
-
-    private var isAtRisk: Bool {
-        !checkedInToday && streakDays > 0
-    }
-
-    private var accent: Color {
-        if checkedInToday {
-            return AIscendTheme.Colors.success
-        }
-
-        return isAtRisk ? AIscendTheme.Colors.accentAmber : AIscendTheme.Colors.accentGlow
-    }
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.xSmall) {
-            ZStack {
-                Circle()
-                    .fill(accent.opacity(breathes && !reduceMotion ? 0.28 : 0.16))
-                    .frame(width: 25, height: 25)
-                    .blur(radius: 4)
-
-                Image(systemName: checkedInToday ? "flame.fill" : "flame")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentAmber)
-            }
-
-            Text("\(streakDays)")
-                .font(.system(size: 18, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-
-            if isAtRisk {
-                Image(systemName: "exclamationmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(accent)
-            }
-        }
-        .padding(.horizontal, AIscendTheme.Spacing.small)
-        .padding(.vertical, 8)
-        .background(
-            Capsule(style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.88))
-                .overlay(
-                    LinearGradient(
-                        colors: [
-                            accent.opacity(checkedInToday ? 0.18 : 0.10),
-                            .clear
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    .clipShape(Capsule(style: .continuous))
-                )
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(accent.opacity(isAtRisk ? 0.48 : 0.30), lineWidth: 1)
-        )
-        .shadow(color: accent.opacity(checkedInToday || isAtRisk ? 0.22 : 0.10), radius: breathes && !reduceMotion ? 16 : 10, x: 0, y: 0)
-        .scaleEffect(pulses && !reduceMotion ? 1.045 : 1)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
-                breathes = true
-            }
-        }
-        .onChange(of: streakDays) { oldValue, newValue in
-            guard newValue > oldValue, !reduceMotion else { return }
-            withAnimation(.spring(response: 0.22, dampingFraction: 0.62)) {
-                pulses = true
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) {
-                withAnimation(.easeOut(duration: 0.18)) {
-                    pulses = false
-                }
-            }
-        }
-    }
-}
-
-private struct RoutineSlateProgressBar: View {
-    let progress: Double
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var shimmerOffset: CGFloat = -0.8
-
-    private var clampedProgress: Double {
-        min(max(progress, 0), 1)
-    }
-
-    private var progressGradient: LinearGradient {
-        let colors: [Color]
-        if clampedProgress >= 0.92 {
-            colors = [
-                AIscendTheme.Colors.accentMint,
-                AIscendTheme.Colors.accentGlow,
-                AIscendTheme.Colors.accentAmber
-            ]
-        } else if clampedProgress >= 0.55 {
-            colors = [
-                AIscendTheme.Colors.accentCyan,
-                AIscendTheme.Colors.accentGlow,
-                AIscendTheme.Colors.accentPrimary
-            ]
-        } else {
-            colors = [
-                AIscendTheme.Colors.accentPrimary,
-                AIscendTheme.Colors.accentCyan
-            ]
-        }
-
-        return LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule(style: .continuous)
-                    .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.6))
-
-                Capsule(style: .continuous)
-                    .fill(progressGradient)
-                    .frame(width: max(14, geometry.size.width * clampedProgress))
-                    .overlay(alignment: .leading) {
-                        if !reduceMotion {
-                            Capsule(style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [
-                                            .clear,
-                                            Color.white.opacity(0.38),
-                                            .clear
-                                        ],
-                                        startPoint: .leading,
-                                        endPoint: .trailing
-                                    )
-                                )
-                                .frame(width: max(40, geometry.size.width * 0.22))
-                                .offset(x: geometry.size.width * shimmerOffset)
-                                .blendMode(.screen)
-                        }
-                    }
-                    .clipShape(Capsule(style: .continuous))
-                    .shadow(
-                        color: AIscendTheme.Colors.accentGlow.opacity(clampedProgress >= 0.92 ? 0.36 : 0.18),
-                        radius: clampedProgress >= 0.92 ? 14 : 8,
-                        x: 0,
-                        y: 0
-                    )
-            }
-        }
-        .frame(height: 10)
-        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.82), value: clampedProgress)
-        .onAppear {
-            guard !reduceMotion else {
-                return
-            }
-
-            withAnimation(.linear(duration: 1.9).repeatForever(autoreverses: false)) {
-                shimmerOffset = 1.12
-            }
-        }
-    }
-}
-
-private struct ProfileSignalCard: View {
-    let title: String
-    let value: String
-    let detail: String
-    let accent: RoutineAccent
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-            Text(title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
-            Text(value)
-                .font(.system(size: 26, weight: .bold, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-
-            Text(detail)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, AIscendTheme.Spacing.mediumLarge)
-        .padding(.vertical, AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.86))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(accent.tint.opacity(0.16), lineWidth: 1)
-        )
-    }
-}
-
-private struct ProfileActionRow: View {
-    let title: String
-    let detail: String
-    let symbol: String
-    let accent: RoutineAccent
-    var destructive: Bool = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: AIscendTheme.Spacing.medium) {
-                AIscendIconOrb(symbol: symbol, accent: accent, size: 40)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .foregroundStyle(destructive ? AIscendTheme.Colors.error : AIscendTheme.Colors.textPrimary)
-
-                    Text(detail)
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                }
-
-                Spacer(minLength: AIscendTheme.Spacing.small)
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-            }
-            .padding(.horizontal, AIscendTheme.Spacing.large)
-            .padding(.vertical, AIscendTheme.Spacing.mediumLarge)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct ProfileActionDivider: View {
-    var body: some View {
-        Rectangle()
-            .fill(AIscendTheme.Colors.borderSubtle)
-            .frame(height: 1)
-            .padding(.horizontal, AIscendTheme.Spacing.large)
-    }
-}
-
 struct RoutineBlueprintView: View {
     @Bindable var model: AppModel
     @ObservedObject var dailyCheckInStore: DailyCheckInStore
@@ -4935,7 +6258,7 @@ struct RoutineBlueprintView: View {
             AIscendSectionHeader(
                 eyebrow: "Consistency",
                 title: dailyCheckInStore.hasCheckedInToday ? "Today's chain is protected" : "Today's chain is still open",
-                subtitle: "AIScend keeps the routine tied to a daily accountability loop so the plan feels lived, not just admired."
+                subtitle: "AIscend keeps the routine tied to a daily accountability loop so the plan feels lived, not just admired."
             )
 
             HStack(spacing: AIscendTheme.Spacing.small) {
@@ -4971,14 +6294,6 @@ struct RoutineBlueprintView: View {
                 .buttonStyle(AIscendButtonStyle(variant: .secondary))
             }
 
-            Button {
-                withAnimation(AIscendTheme.Motion.reveal) {
-                    model.resetOnboarding()
-                }
-            } label: {
-                AIscendButtonLabel(title: "Refine routine", leadingSymbol: "slider.horizontal.3")
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .secondary))
         }
         .padding(AIscendTheme.Spacing.large)
         .aiscendPanel(.elevated)
@@ -4988,7 +6303,7 @@ struct RoutineBlueprintView: View {
         AIscendEditorialHeroCard(
             eyebrow: "Routine blueprint",
             title: "Your current operating structure",
-            subtitle: "AIScend is applying the following routine model. Refine onboarding any time you want to alter the tempo or intent.",
+            subtitle: "AIscend is applying the following routine model. Change it any time from Preferences.",
             accent: .sky
         ) {
             ViewThatFits(in: .horizontal) {
@@ -5172,49 +6487,59 @@ struct AccountView: View {
     @ObservedObject var dailyCheckInStore: DailyCheckInStore
     @ObservedObject var badgeManager: BadgeManager
     @ObservedObject var notificationManager: NotificationManager
-    @State private var showingDailyCheckIn = false
-    @State private var showingStreaks = false
     @State private var draftName = ""
-    @State private var draftIntention = ""
-    @State private var draftWakeTime = Date.now
-    @State private var draftFocusTrack: FocusTrack = .momentum
-    @State private var draftAnchors: [HabitAnchor] = []
+    @State private var hasHydratedNameDraft = false
     @State private var selectedAvatarItem: PhotosPickerItem?
     @State private var profileMessage: String?
-    @State private var isSavingProfile = false
     @State private var isDeletingAccount = false
     @State private var showingAccountExitForm = false
     @State private var showingFaceDataDisclosure = false
     @State private var showingNotificationSettings = false
     @State private var showingReferralDashboard = false
-    @State private var hasHydratedProfileEditor = false
+    @State private var showingFeatureBoard = false
+    @State private var showingPersonalization = false
+    @State private var showingScheduleSettings = false
+    @State private var showingSubscriptionDetail = false
+    @State private var showingHealthConnect = false
+    @State private var showingMyFitnessPalGuide = false
+    @State private var showingWidgetGallery = false
+    @ObservedObject private var healthDataManager = HealthDataManager.shared
     @State private var subscriptionQuota: AIscendChatQuota = .unknown
     @State private var isLoadingSubscription = true
     @State private var scanArchive: [PersistedScanRecord] = []
     @State private var isLoadingScanStats = true
     @State private var activePremiumPaywall: AIScendPremiumPaywallPresentation?
+    @State private var settingsQuery = ""
     @StateObject private var premiumAccessManager = PremiumAccessManager.shared
 
     var body: some View {
         ZStack {
             AIscendBackdrop()
-            DashboardAmbientLayer()
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                     topBar
-                    profileIdentitySection
-                    profileSubscriptionSection
-                    profileScanStatsSection
-                    profileProgressSection
-                    profileSettingsSection
-                    profilePrivacySection
-                    profileLogoutSection
+                    profileHeaderCard
+                    settingsSearchField
+                    settingsGroup(title: "Account", items: accountSettingsItems)
+                    settingsGroup(title: "Privacy & reset", items: privacySettingsItems)
+                    if settingsMatches("Delete account danger zone remove erase") {
+                        dangerZoneGroup
+                    }
+                    if isFilteringSettings, !hasAnySettingsMatch {
+                        Text("No settings match “\(settingsQuery)”.")
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .padding(.vertical, AIscendTheme.Spacing.small)
+                    }
+                    if !isFilteringSettings {
+                        profileLogoutSection
+                    }
 
                     if let errorMessage = session.errorMessage {
-                        profileMessageSection(title: "Auth status", message: errorMessage)
+                        messagePanel(title: "Auth status", message: errorMessage)
                     } else if let configurationMessage = session.configurationMessage {
-                        profileMessageSection(title: "Firebase setup", message: configurationMessage)
+                        messagePanel(title: "Firebase setup", message: configurationMessage)
                     }
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
@@ -5224,10 +6549,11 @@ struct AccountView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .task {
-            await notificationManager.refreshAuthorizationStatus()
-            hydrateProfileEditorIfNeeded()
-            await premiumAccessManager.refresh(userID: session.user?.id, email: session.user?.email)
-            await refreshProfileStatus()
+            hydrateNameDraftIfNeeded()
+            async let notificationRefresh: Void = notificationManager.refreshAuthorizationStatus()
+            async let premiumRefresh: Void = premiumAccessManager.refresh(userID: session.user?.id, email: session.user?.email)
+            async let statusRefresh: Void = refreshProfileStatus()
+            _ = await (notificationRefresh, premiumRefresh, statusRefresh)
         }
         .onChange(of: selectedAvatarItem) { _, newValue in
             guard let newValue else {
@@ -5238,39 +6564,15 @@ struct AccountView: View {
                 await importAvatar(from: newValue)
             }
         }
-        .sheet(isPresented: $showingDailyCheckIn) {
-            DailyCheckInView(
-                dailyCheckInStore: dailyCheckInStore,
-                badgeManager: badgeManager,
-                notificationManager: notificationManager,
-                isPremium: premiumAccessManager.isPremium,
-                onComplete: {},
-                onRequestPremiumFeature: { feature, _ in
-                    activePremiumPaywall = AIScendPremiumPaywallPresentation(
-                        variant: feature.paywallVariant,
-                        offer: feature.paywallOffer
-                    )
-                },
-                onDismiss: { showingDailyCheckIn = false }
-            )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
+        .sheet(isPresented: $showingPersonalization) {
+            PreferencesView(model: model, notificationManager: notificationManager)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
         }
-        .sheet(isPresented: $showingStreaks) {
-            StreaksView(
-                dailyCheckInStore: dailyCheckInStore,
-                badgeManager: badgeManager,
-                notificationManager: notificationManager,
-                onOpenCheckIn: {
-                    showingStreaks = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                        showingDailyCheckIn = true
-                    }
-                },
-                onDismiss: { showingStreaks = false }
-            )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
+        .sheet(isPresented: $showingSubscriptionDetail) {
+            subscriptionDetailSheet
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showingFaceDataDisclosure) {
             FaceDataDisclosureView(
@@ -5289,8 +6591,46 @@ struct AccountView: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showingHealthConnect) {
+            HealthConnectView(onDismiss: { showingHealthConnect = false })
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showingMyFitnessPalGuide) {
+            MyFitnessPalLinkGuideView(onDismiss: { showingMyFitnessPalGuide = false })
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showingWidgetGallery) {
+            WidgetGalleryView(
+                isPremium: hasPremiumAccess,
+                onUnlock: {
+                    showingWidgetGallery = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        activePremiumPaywall = PaywallRouter.shared.makePresentation(
+                            feature: .glowUpProgress,
+                            placement: .widgetUnlock,
+                            source: "widget_gallery"
+                        )
+                    }
+                },
+                onDismiss: { showingWidgetGallery = false }
+            )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showingScheduleSettings) {
+            RoutineScheduleSettingsSheet(lifestyle: model.profile.lifestyle) { lifestyle in
+                model.profile.applySchedule(lifestyle)
+                Task { await notificationManager.updateSleepAccountability(for: lifestyle) }
+                profileMessage = "Schedule updated."
+            }
+        }
         .fullScreenCover(isPresented: $showingReferralDashboard) {
             ReferralDashboardView()
+        }
+        .fullScreenCover(isPresented: $showingFeatureBoard) {
+            FeatureBoardView()
         }
         .fullScreenCover(isPresented: $showingAccountExitForm) {
             AccountExitFormView(
@@ -5299,7 +6639,11 @@ struct AccountView: View {
                 primaryEmail: primaryEmail,
                 isDeletingAccount: isDeletingAccount,
                 onOpenSubscriptionManagement: {
-                    premiumAccessManager.openManageSubscriptions()
+                    if premiumAccessManager.isWebSubscriber {
+                        premiumAccessManager.openWebBilling()
+                    } else {
+                        premiumAccessManager.openManageSubscriptions()
+                    }
                 },
                 onDeleteAccount: {
                     await deleteAccount()
@@ -5309,16 +6653,12 @@ struct AccountView: View {
         }
         .fullScreenCover(item: $activePremiumPaywall) { presentation in
             AIScendPremiumPaywallView(
-                variant: presentation.variant,
-                offer: presentation.offer,
-                baseplate: presentation.baseplate,
-                isDismissable: presentation.isDismissable,
+                presentation: presentation,
                 onDismiss: {
                     activePremiumPaywall = nil
                 },
                 onPurchase: { productId in
                     if await premiumAccessManager.purchase(productID: productId) {
-                        activePremiumPaywall = nil
                         await refreshProfileStatus()
                         return true
                     }
@@ -5326,12 +6666,17 @@ struct AccountView: View {
                 },
                 onRestore: {
                     if await premiumAccessManager.restorePurchases() {
-                        activePremiumPaywall = nil
                         await refreshProfileStatus()
                         return true
                     }
                     await refreshProfileStatus()
                     return false
+                },
+                onActivation: { action, _ in
+                    activePremiumPaywall = nil
+                    if action == .openToday {
+                        PremiumPurchaseSuccessRouting.openToday()
+                    }
                 }
             )
         }
@@ -5351,225 +6696,425 @@ struct AccountView: View {
         }
     }
 
-    private var profileIdentitySection: some View {
-        ProfileSectionCard(
-            eyebrow: "Identity",
-            title: displayName,
-            subtitle: primaryEmail,
-            symbol: "person.crop.circle.fill",
-            accent: .sky,
-            tone: .hero
-        ) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                HStack(alignment: .center, spacing: AIscendTheme.Spacing.mediumLarge) {
-                    ProfileAvatarView(
-                        localURL: model.profileAvatarURL,
-                        remoteURL: session.user?.photoURL,
-                        initials: session.user?.initials ?? String(model.profile.displayName.prefix(2)).uppercased(),
-                        size: 76
-                    )
+    /// The name they gave in onboarding, falling back to the sign-in name.
+    private var welcomeName: String {
+        let entered = model.profile.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = entered.isEmpty ? (session.user?.displayName ?? "") : entered
+        return source.split(separator: " ").first.map(String.init) ?? ""
+    }
 
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                        ProfileStatusPill(
-                            title: session.user == nil ? "Local profile" : "Signed in",
-                            symbol: session.user == nil ? "iphone" : "checkmark.seal.fill",
-                            accent: session.user == nil ? .dawn : .mint
-                        )
+    private var profileHeaderCard: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(welcomeName.isEmpty ? "Welcome to AIscend" : "Welcome, \(welcomeName)")
+                    .font(.system(size: 28, weight: .black, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("profile-welcome")
+                Text("Your account, plan and settings")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+            }
 
-                        Text(session.providerSummary)
-                            .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                            .lineLimit(2)
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.mediumLarge) {
+                avatarWithEditBadge
 
-                        Text("Your account identity, routine preferences, and private progress live here.")
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                            .lineLimit(3)
-                    }
-                }
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        PhotosPicker(selection: $selectedAvatarItem, matching: .images) {
-                            AIscendButtonLabel(title: "Change photo", leadingSymbol: "photo.badge.plus")
-                        }
-                        .buttonStyle(AIscendButtonStyle(variant: .secondary))
-
-                        if model.profileAvatarURL != nil {
-                            Button {
-                                model.removeProfileAvatar()
-                                profileMessage = "Profile photo removed."
-                            } label: {
-                                AIscendButtonLabel(title: "Remove", leadingSymbol: "trash")
-                            }
-                            .buttonStyle(AIscendButtonStyle(variant: .ghost))
-                        }
-                    }
-
-                    VStack(spacing: AIscendTheme.Spacing.small) {
-                        PhotosPicker(selection: $selectedAvatarItem, matching: .images) {
-                            AIscendButtonLabel(title: "Change photo", leadingSymbol: "photo.badge.plus")
-                        }
-                        .buttonStyle(AIscendButtonStyle(variant: .secondary))
-
-                        if model.profileAvatarURL != nil {
-                            Button {
-                                model.removeProfileAvatar()
-                                profileMessage = "Profile photo removed."
-                            } label: {
-                                AIscendButtonLabel(title: "Remove photo", leadingSymbol: "trash")
-                            }
-                            .buttonStyle(AIscendButtonStyle(variant: .ghost))
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Text("Display name")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
                     TextField("Your name", text: $draftName)
                         .textInputAutocapitalization(.words)
                         .disableAutocorrection(true)
-                        .aiscendInputField()
+                        .font(.system(size: 19, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .submitLabel(.done)
+                        .onSubmit { saveDisplayName() }
+
+                    Text(primaryEmail)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                        .lineLimit(1)
+
+                    ProfileStatusPill(
+                        title: session.user == nil ? "Local profile" : "Signed in",
+                        symbol: session.user == nil ? "iphone" : "checkmark.seal.fill",
+                        accent: session.user == nil ? .dawn : .mint
+                    )
                 }
 
-                if let profileMessage {
-                    Text(profileMessage)
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+            }
+
+            if let profileMessage {
+                Text(profileMessage)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Divider().overlay(Color.white.opacity(0.08))
+
+            profileStatStrip
+        }
+        .padding(AIscendTheme.Spacing.large)
+        .aiscendPanel(.hero)
+    }
+
+    private var avatarWithEditBadge: some View {
+        ZStack(alignment: .bottomTrailing) {
+            ProfileAvatarView(
+                localURL: model.profileAvatarURL,
+                remoteURL: session.user?.photoURL,
+                initials: session.user?.initials ?? String(model.profile.displayName.prefix(2)).uppercased(),
+                size: 64
+            )
+
+            Menu {
+                PhotosPicker(selection: $selectedAvatarItem, matching: .images) {
+                    Label("Change Photo", systemImage: "photo.badge.plus")
                 }
 
+                if model.profileAvatarURL != nil {
+                    Button(role: .destructive) {
+                        model.removeProfileAvatar()
+                        profileMessage = "Profile photo removed."
+                    } label: {
+                        Label("Remove Photo", systemImage: "trash")
+                    }
+                }
+            } label: {
+                Image(systemName: "pencil")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.black)
+                    .frame(width: 24, height: 24)
+                    .background(AIscendTheme.Colors.accentGlow, in: Circle())
+                    .overlay(Circle().stroke(AIscendTheme.Colors.appBackground, lineWidth: 2))
+            }
+            .accessibilityLabel("Edit profile photo")
+        }
+    }
+
+    private var profileStatStrip: some View {
+        HStack(alignment: .center, spacing: 0) {
+            profileStatItem(value: "\(dailyCheckInStore.snapshot.currentStreak)", label: "Day streak")
+
+            profileStatDivider
+
+            profileStatItem(value: isLoadingScanStats ? "—" : "\(scanArchive.count)", label: "Scans")
+
+            profileStatDivider
+
+            profileStatItem(value: model.progressLabel, label: "Routine")
+
+            profileStatDivider
+
+            profileStatItem(value: "\(badgeManager.earnedCount)", label: "Badges")
+        }
+    }
+
+    private var profileStatDivider: some View {
+        Rectangle()
+            .fill(Color.white.opacity(0.08))
+            .frame(width: 1)
+            .padding(.vertical, 2)
+    }
+
+    private func profileStatItem(value: String, label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value)
+                .font(.system(size: 17, weight: .bold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+
+            Text(label)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: Settings (filterable)
+
+    private struct SettingsItem: Identifiable {
+        let id: String
+        let title: String
+        let detail: String?
+        let symbol: String
+        /// Extra words people might search for.
+        var keywords: String = ""
+        var showsChevron = true
+        let action: () -> Void
+    }
+
+    private var accountSettingsItems: [SettingsItem] {
+        [
+            SettingsItem(
+                id: "plan",
+                title: hasPremiumAccess ? "Premium" : "Free plan",
+                detail: isLoadingSubscription ? "Loading…" : subscriptionQuota.compactLabel,
+                symbol: hasPremiumAccess ? "crown.fill" : "lock.open.fill",
+                keywords: "subscription premium billing upgrade restore weekly monthly yearly",
+                action: { showingSubscriptionDetail = true }
+            ),
+            SettingsItem(
+                id: "preferences",
+                title: "Preferences",
+                detail: "\(model.profile.wakeLabel) · \(model.profile.focusTrack.title)",
+                symbol: "slider.horizontal.3",
+                keywords: "focus goals routine preferences onboarding answers height weight units sounds personalize",
+                action: { showingPersonalization = true }
+            ),
+            SettingsItem(
+                id: "schedule",
+                title: "Schedule & sleep",
+                detail: scheduleSettingsDetail,
+                symbol: "moon.zzz.fill",
+                keywords: "wake bedtime sleep time",
+                action: { showingScheduleSettings = true }
+            ),
+            SettingsItem(
+                id: "health",
+                title: "Apple Health",
+                detail: healthDataManager.isConnected ? "Connected" : "Not connected",
+                symbol: "heart.fill",
+                keywords: "healthkit steps sleep connect",
+                action: { showingHealthConnect = true }
+            ),
+            SettingsItem(
+                id: "myfitnesspal",
+                title: "Link MyFitnessPal",
+                detail: "Via Apple Health",
+                symbol: "fork.knife",
+                keywords: "nutrition food calories",
+                action: { showingMyFitnessPalGuide = true }
+            ),
+            SettingsItem(
+                id: "widgets",
+                title: "Home Screen widgets",
+                detail: hasPremiumAccess ? "All unlocked" : "3 free · 6 Premium",
+                symbol: "square.grid.2x2.fill",
+                keywords: "widget home screen lock screen",
+                action: { showingWidgetGallery = true }
+            ),
+            SettingsItem(
+                id: "notifications",
+                title: "Notifications",
+                detail: "\(notificationManager.preferences.enabledCount) active",
+                symbol: "bell.badge.fill",
+                keywords: "reminders alerts push",
+                action: { showingNotificationSettings = true }
+            ),
+            SettingsItem(
+                id: "invite",
+                title: "Invite friends",
+                detail: nil,
+                symbol: "gift.fill",
+                keywords: "referral share friends",
+                action: { showingReferralDashboard = true }
+            ),
+            SettingsItem(
+                id: "features",
+                title: "Feature board",
+                detail: "Suggest & vote on ideas",
+                symbol: "lightbulb.fill",
+                keywords: "feedback ideas vote",
+                action: { showingFeatureBoard = true }
+            )
+        ]
+    }
+
+    private var privacySettingsItems: [SettingsItem] {
+        [
+            SettingsItem(
+                id: "face-data",
+                title: "AI data sharing",
+                detail: nil,
+                symbol: "faceid",
+                keywords: "privacy data consent face openai ai sharing withdraw",
+                action: { showingFaceDataDisclosure = true }
+            ),
+            SettingsItem(
+                id: "reset-today",
+                title: "Reset today's progress",
+                detail: nil,
+                symbol: "arrow.counterclockwise",
+                keywords: "reset progress clear today",
+                showsChevron: false,
+                action: {
+                    withAnimation(AIscendTheme.Motion.reveal) {
+                        model.resetRoutineProgress()
+                    }
+                }
+            )
+        ]
+    }
+
+    private var isFilteringSettings: Bool {
+        !settingsQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var hasAnySettingsMatch: Bool {
+        (accountSettingsItems + privacySettingsItems).contains { settingsMatches($0) }
+            || settingsMatches("Delete account danger zone remove erase")
+    }
+
+    private func settingsMatches(_ item: SettingsItem) -> Bool {
+        settingsMatches("\(item.title) \(item.detail ?? "") \(item.keywords)")
+    }
+
+    /// Every word typed must appear somewhere in the row's text.
+    private func settingsMatches(_ haystack: String) -> Bool {
+        let words = settingsQuery.lowercased().split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return true }
+        let text = haystack.lowercased()
+        return words.allSatisfy { text.contains($0) }
+    }
+
+    private var settingsSearchField: some View {
+        HStack(spacing: AIscendTheme.Spacing.small) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+            TextField("Search settings", text: $settingsQuery)
+                .textInputAutocapitalization(.never)
+                .disableAutocorrection(true)
+                .submitLabel(.search)
+                .font(.system(size: 15, weight: .medium, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .accessibilityIdentifier("profile-settings-search")
+            if isFilteringSettings {
+                Button {
+                    settingsQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, AIscendTheme.Spacing.medium)
+        .frame(height: 46)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private func settingsGroup(title: String, items: [SettingsItem]) -> some View {
+        let visible = items.filter { settingsMatches($0) }
+        if !visible.isEmpty {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                ProfileGroupLabel(title: title)
+
+                ProfileRowGroup {
+                    ForEach(Array(visible.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 {
+                            Divider().overlay(Color.white.opacity(0.08))
+                        }
+                        Button(action: item.action) {
+                            ProfileSettingsRow(
+                                title: item.title,
+                                detail: item.detail,
+                                symbol: item.symbol,
+                                accent: .sky,
+                                showsChevron: item.showsChevron
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("profile-setting-\(item.id)")
+                    }
+                }
             }
         }
     }
 
-    private var profileSubscriptionSection: some View {
-        ProfileSectionCard(
-            eyebrow: "Subscription",
-            title: hasPremiumAccess ? "Premium layer active" : "Free layer",
-            subtitle: subscriptionDetail,
-            symbol: hasPremiumAccess ? "crown.fill" : "lock.open.fill",
-            accent: hasPremiumAccess ? .sky : .dawn,
-            tone: hasPremiumAccess ? .hero : .standard
-        ) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                if isLoadingSubscription {
-                    ProfileLoadingRows()
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: AIscendTheme.Spacing.small) {
-                            ProfileMetricTile(
-                                title: "Status",
-                                value: hasPremiumAccess ? "Premium" : "Free",
-                                detail: hasPremiumAccess ? "Full access signal" : "Preview access",
-                                symbol: hasPremiumAccess ? "crown.fill" : "person.fill",
-                                accent: hasPremiumAccess ? .sky : .dawn
-                            )
+    private var dangerZoneGroup: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            ProfileGroupLabel(title: "Danger zone")
 
-                            ProfileMetricTile(
-                                title: "Advisor",
-                                value: subscriptionQuota.compactLabel,
-                                detail: subscriptionQuota.sourceDescription ?? "Current account limits",
-                                symbol: "message.fill",
-                                accent: .mint
-                            )
-                        }
-
-                        VStack(spacing: AIscendTheme.Spacing.small) {
-                            ProfileMetricTile(
-                                title: "Status",
-                                value: hasPremiumAccess ? "Premium" : "Free",
-                                detail: hasPremiumAccess ? "Full access signal" : "Preview access",
-                                symbol: hasPremiumAccess ? "crown.fill" : "person.fill",
-                                accent: hasPremiumAccess ? .sky : .dawn
-                            )
-
-                            ProfileMetricTile(
-                                title: "Advisor",
-                                value: subscriptionQuota.compactLabel,
-                                detail: subscriptionQuota.sourceDescription ?? "Current account limits",
-                                symbol: "message.fill",
-                                accent: .mint
-                            )
-                        }
-                    }
-
-                    subscriptionPlanSummary
+            ProfileRowGroup {
+                Button { showingAccountExitForm = true } label: {
+                    ProfileSettingsRow(
+                        title: isDeletingAccount ? "Deleting account" : "Delete account",
+                        detail: nil,
+                        symbol: "trash.fill",
+                        isDestructive: true
+                    )
                 }
+                .buttonStyle(.plain)
+                .disabled(isDeletingAccount || session.isPerformingAuthAction)
+                .accessibilityIdentifier("profile-delete-account-button")
+            }
+        }
+    }
 
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        premiumActionButtons
+    private var subscriptionDetailSheet: some View {
+        ZStack {
+            AIscendBackdrop()
+
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                    AIscendSectionHeader(
+                        eyebrow: "Subscription",
+                        title: hasPremiumAccess ? "Premium layer active" : "Free layer",
+                        subtitle: subscriptionDetail,
+                        prominence: .hero
+                    )
+
+                    if isLoadingSubscription {
+                        ProfileLoadingRows()
+                    } else {
+                        ProfileMetricTile(
+                            title: "Advisor",
+                            value: subscriptionQuota.compactLabel,
+                            detail: subscriptionQuota.sourceDescription ?? "Current account limits",
+                            symbol: "message.fill",
+                            accent: .mint
+                        )
+
+                        subscriptionPlanSummary
                     }
 
                     VStack(spacing: AIscendTheme.Spacing.small) {
                         premiumActionButtons
                     }
-                }
 
-                #if DEBUG
-                debugEntitlementStateCard
-                #endif
-            }
-        }
-    }
+                    #if DEBUG
+                    debugEntitlementStateCard
+                    #endif
 
-    private var profileScanStatsSection: some View {
-        ProfileSectionCard(
-            eyebrow: "Scan stats",
-            title: "Archive signal",
-            subtitle: latestScanSubtitle,
-            symbol: "viewfinder.circle.fill",
-            accent: .mint
-        ) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                if isLoadingScanStats {
-                    ProfileLoadingRows()
-                } else if scanArchive.isEmpty {
-                    ProfileEmptyState(
-                        title: "No scans archived yet",
-                        detail: "Run your first scan to build a private baseline and start tracking the read over time.",
-                        symbol: "viewfinder"
-                    )
-                } else {
-                    LazyVGrid(columns: profileMetricColumns, spacing: AIscendTheme.Spacing.small) {
-                        ProfileMetricTile(
-                            title: "Scans",
-                            value: "\(scanArchive.count)",
-                            detail: "Account archive",
-                            symbol: "tray.full.fill",
-                            accent: .sky
-                        )
-                        ProfileMetricTile(
-                            title: "Latest",
-                            value: latestScoreText,
-                            detail: latestScan?.tierTitle ?? "No score",
-                            symbol: "sparkles.rectangle.stack.fill",
-                            accent: .dawn
-                        )
-                        ProfileMetricTile(
-                            title: "Best",
-                            value: bestScoreText,
-                            detail: "Highest archived score",
-                            symbol: "arrow.up.right",
-                            accent: .mint
-                        )
-                        ProfileMetricTile(
-                            title: "Access",
-                            value: latestScan?.accessLevel.profileTitle ?? "None",
-                            detail: latestScanDateText,
-                            symbol: latestScan?.accessLevel == .premium ? "crown.fill" : "lock.open.fill",
-                            accent: latestScan?.accessLevel == .premium ? .sky : .dawn
-                        )
+                    Button {
+                        showingSubscriptionDetail = false
+                    } label: {
+                        AIscendButtonLabel(title: "Done", leadingSymbol: "checkmark.circle.fill")
                     }
+                    .buttonStyle(AIscendButtonStyle(variant: .primary))
                 }
+                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                .padding(.vertical, AIscendTheme.Spacing.xxLarge)
             }
         }
+        .preferredColorScheme(.dark)
     }
 
     private var premiumActionButtons: some View {
         Group {
+            if premiumAccessManager.isWebSubscriber {
+                Text("You subscribed on aiscend.co.uk, so your plan is billed and managed there, not by Apple.")
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button {
+                    premiumAccessManager.openWebBilling()
+                } label: {
+                    AIscendButtonLabel(title: "Manage Web Plan", leadingSymbol: "globe")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .secondary))
+            } else {
             Button {
-                activePremiumPaywall = AIScendPremiumPaywallPresentation(variant: .progress)
+                activePremiumPaywall = PaywallRouter.shared.makePresentation(
+                    feature: .glowUpProgress,
+                    placement: .profileUpgrade,
+                    source: "profile_upgrade"
+                )
                 AIScendPaywallAnalytics.track(
                     hasPremiumAccess ? "settings_change_premium_plan" : "settings_upgrade_to_premium",
                     params: ["access_plan": hasPremiumAccess ? "premium" : "free"]
@@ -5588,6 +7133,7 @@ struct AccountView: View {
                 AIscendButtonLabel(title: "Manage Apple Plan", leadingSymbol: "person.crop.circle.badge.checkmark")
             }
             .buttonStyle(AIscendButtonStyle(variant: .secondary))
+            }
 
             if hasPremiumAccess {
                 Button {
@@ -5662,287 +7208,6 @@ struct AccountView: View {
     }
     #endif
 
-    private var profileProgressSection: some View {
-        ProfileSectionCard(
-            eyebrow: "Progress",
-            title: "Streak and routine summary",
-            subtitle: dailyCheckInStore.snapshot.statusTitle,
-            symbol: dailyCheckInStore.hasCheckedInToday ? "checkmark.seal.fill" : "flame.fill",
-            accent: .dawn
-        ) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                LazyVGrid(columns: profileMetricColumns, spacing: AIscendTheme.Spacing.small) {
-                    ProfileMetricTile(
-                        title: "Current streak",
-                        value: "\(dailyCheckInStore.snapshot.currentStreak)d",
-                        detail: dailyCheckInStore.hasCheckedInToday ? "Protected today" : "Open today",
-                        symbol: "flame.fill",
-                        accent: .dawn
-                    )
-                    ProfileMetricTile(
-                        title: "Best streak",
-                        value: "\(dailyCheckInStore.snapshot.bestStreak)d",
-                        detail: "\(dailyCheckInStore.snapshot.totalCheckIns) check-ins",
-                        symbol: "scope",
-                        accent: .mint
-                    )
-                    ProfileMetricTile(
-                        title: "Routine",
-                        value: model.progressLabel,
-                        detail: "\(model.completedRoutineCount) of \(model.totalRoutineCount) steps",
-                        symbol: "square.grid.2x2.fill",
-                        accent: .sky
-                    )
-                    ProfileMetricTile(
-                        title: "Badges",
-                        value: "\(badgeManager.earnedCount)",
-                        detail: badgeManager.earnedBadges.first?.title ?? "No badges yet",
-                        symbol: "sparkles",
-                        accent: .mint
-                    )
-                }
-
-                ProfileWeeklyProgressStrip(
-                    title: "7-day check-in rate",
-                    completed: dailyCheckInStore.completionCount(days: 7),
-                    total: 7
-                )
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        Button {
-                            showingDailyCheckIn = true
-                        } label: {
-                            AIscendButtonLabel(
-                                title: dailyCheckInStore.hasCheckedInToday ? "Review Check-In" : "Complete Check-In",
-                                leadingSymbol: "calendar.badge.checkmark"
-                            )
-                        }
-                        .buttonStyle(AIscendButtonStyle(variant: .primary))
-
-                        Button {
-                            showingStreaks = true
-                        } label: {
-                            AIscendButtonLabel(title: "Open Streaks", leadingSymbol: "flame.fill")
-                        }
-                        .buttonStyle(AIscendButtonStyle(variant: .secondary))
-                    }
-
-                    VStack(spacing: AIscendTheme.Spacing.small) {
-                        Button {
-                            showingDailyCheckIn = true
-                        } label: {
-                            AIscendButtonLabel(
-                                title: dailyCheckInStore.hasCheckedInToday ? "Review Check-In" : "Complete Check-In",
-                                leadingSymbol: "calendar.badge.checkmark"
-                            )
-                        }
-                        .buttonStyle(AIscendButtonStyle(variant: .primary))
-
-                        Button {
-                            showingStreaks = true
-                        } label: {
-                            AIscendButtonLabel(title: "Open Streaks", leadingSymbol: "flame.fill")
-                        }
-                        .buttonStyle(AIscendButtonStyle(variant: .secondary))
-                    }
-                }
-            }
-        }
-    }
-
-    private var profileSettingsSection: some View {
-        ProfileSectionCard(
-            eyebrow: "Settings",
-            title: "Routine controls",
-            subtitle: "Keep the account surface clean and the daily system tuned.",
-            symbol: "slider.horizontal.3",
-            accent: .sky
-        ) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                Button {
-                    showingReferralDashboard = true
-                } label: {
-                    ProfileActionButton(
-                        title: "Invite Friends",
-                        detail: "Earn Premium, badges, profile glow, themes, and ambassador status.",
-                        symbol: "gift.fill",
-                        accent: .sky
-                    )
-                }
-                .buttonStyle(.plain)
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Text("Climb statement")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                    TextEditor(text: $draftIntention)
-                        .scrollContentBackground(.hidden)
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .font(.system(size: 15, weight: .regular))
-                        .frame(minHeight: 86)
-                        .padding(AIscendTheme.Spacing.small)
-                        .background(
-                            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                                .fill(AIscendTheme.Colors.fieldFill)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                        )
-                }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                    ProfileInfoRow(
-                        title: "Wake-up time",
-                        detail: model.profile.wakeLabel,
-                        symbol: "alarm.fill",
-                        accent: .dawn
-                    ) {
-                        DatePicker(
-                            "Wake-up time",
-                            selection: $draftWakeTime,
-                            displayedComponents: .hourAndMinute
-                        )
-                        .labelsHidden()
-                    }
-
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                        Text("Focus track")
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                        Picker("Focus track", selection: $draftFocusTrack) {
-                            ForEach(FocusTrack.allCases) { track in
-                                Text(track.title).tag(track)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-
-                        Text(draftFocusTrack.routinePrompt)
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    }
-                    .padding(AIscendTheme.Spacing.medium)
-                    .aiscendPanel(.muted)
-                }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Text("Habit anchors")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                    LazyVGrid(columns: profileMetricColumns, spacing: AIscendTheme.Spacing.small) {
-                        ForEach(HabitAnchor.allCases) { anchor in
-                            Button {
-                                toggleDraftAnchor(anchor)
-                            } label: {
-                                ProfileAnchorChip(
-                                    title: anchor.title,
-                                    symbol: anchor.symbol,
-                                    isSelected: draftAnchors.contains(anchor)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-
-                Button {
-                    Task {
-                        await saveProfile()
-                    }
-                } label: {
-                    AIscendButtonLabel(
-                        title: isSavingProfile ? "Saving Profile" : "Save Profile",
-                        leadingSymbol: "checkmark.circle.fill"
-                    )
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
-                .disabled(isSavingProfile)
-            }
-        }
-    }
-
-    private var profilePrivacySection: some View {
-        ProfileSectionCard(
-            eyebrow: "Privacy & security",
-            title: "Account controls",
-            subtitle: session.user == nil ? "Local profile mode" : "Firebase-authenticated session",
-            symbol: "lock.shield.fill",
-            accent: .mint
-        ) {
-            VStack(spacing: AIscendTheme.Spacing.small) {
-                ProfileInfoRow(
-                    title: "Provider",
-                    detail: session.providerSummary,
-                    symbol: "person.badge.key.fill",
-                    accent: .sky
-                )
-
-                Button {
-                    showingNotificationSettings = true
-                } label: {
-                    ProfileInfoRow(
-                        title: "Notifications",
-                        detail: "\(notificationManager.preferences.enabledCount) active · \(notificationManager.authorizationState.badgeTitle)",
-                        symbol: "bell.badge.fill",
-                        accent: .dawn
-                    )
-                }
-                .buttonStyle(.plain)
-
-                ProfileInfoRow(
-                    title: "Local data",
-                    detail: "Profile settings, streaks, and archived scan summaries stay on this device unless synced by an app feature.",
-                    symbol: "iphone.gen3",
-                    accent: .mint
-                )
-
-                Button {
-                    showingFaceDataDisclosure = true
-                } label: {
-                    ProfileActionButton(
-                        title: "Face data & AI processing",
-                        detail: "See what scan data is collected, where it is processed, retention, and deletion options.",
-                        symbol: "faceid",
-                        accent: .mint
-                    )
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    withAnimation(AIscendTheme.Motion.reveal) {
-                        model.resetOnboarding()
-                    }
-                } label: {
-                    ProfileActionButton(title: "Refine onboarding", detail: "Retune goals and first-run preferences.", symbol: "slider.horizontal.3", accent: .sky)
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    withAnimation(AIscendTheme.Motion.reveal) {
-                        model.resetRoutineProgress()
-                    }
-                } label: {
-                    ProfileActionButton(title: "Reset today's progress", detail: "Clear only the current routine completion state.", symbol: "arrow.counterclockwise", accent: .dawn)
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    showingAccountExitForm = true
-                } label: {
-                    ProfileActionButton(
-                        title: isDeletingAccount ? "Deleting account" : "Delete Account",
-                        detail: "Settings > Account > Delete Account. Initiate permanent account deletion in-app.",
-                        symbol: "trash.fill",
-                        accent: .dawn,
-                        destructive: true
-                    )
-                }
-                .buttonStyle(.plain)
-                .disabled(isDeletingAccount || session.isPerformingAuthAction)
-                .accessibilityIdentifier("profile-delete-account-button")
-            }
-        }
-    }
 
     private var profileLogoutSection: some View {
         Button {
@@ -5971,12 +7236,6 @@ struct AccountView: View {
         .buttonStyle(.plain)
     }
 
-    private var displayName: String {
-        let value = session.user?.displayName ?? model.profile.displayName
-        let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmedValue.isEmpty ? "AIScend profile" : trimmedValue
-    }
-
     private var primaryEmail: String {
         let value = session.user?.email ?? ""
         let trimmedValue = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5999,7 +7258,7 @@ struct AccountView: View {
 
     private var currentPlanDetail: String {
         guard hasPremiumAccess else {
-            return "Free preview access. Choose a weekly or yearly Premium plan when you are ready."
+            return "Free preview access. Choose a weekly, monthly or yearly Premium plan when you are ready."
         }
 
         let planName = readablePremiumPlanName(from: premiumAccessManager.premiumProductID)
@@ -6020,6 +7279,13 @@ struct AccountView: View {
             return "Premium"
         }
 
+        switch StoreProductID(rawValue: productID) {
+        case .weekly: return "Premium Weekly"
+        case .monthly: return "Premium Monthly"
+        case .yearly: return "Premium Yearly"
+        case .singleReport, nil: break
+        }
+
         let normalizedProductID = productID.lowercased()
         if normalizedProductID.contains("year") {
             return "Premium Yearly"
@@ -6034,69 +7300,6 @@ struct AccountView: View {
         }
 
         return "Premium"
-    }
-
-    private var latestScan: PersistedScanRecord? {
-        scanArchive
-            .filter(\.isDisplayable)
-            .max { lhs, rhs in
-                (lhs.savedAt ?? .distantPast) < (rhs.savedAt ?? .distantPast)
-            }
-    }
-
-    private var bestScan: PersistedScanRecord? {
-        scanArchive
-            .filter(\.isDisplayable)
-            .max { lhs, rhs in
-                lhs.overallScore < rhs.overallScore
-            }
-    }
-
-    private var latestScanSubtitle: String {
-        guard let latestScan else {
-            return "No archived scans yet."
-        }
-
-        return "Latest result saved \(formattedScanDate(latestScan.savedAt))."
-    }
-
-    private var latestScoreText: String {
-        scoreText(latestScan?.overallScore)
-    }
-
-    private var bestScoreText: String {
-        scoreText(bestScan?.overallScore)
-    }
-
-    private var latestScanDateText: String {
-        formattedScanDate(latestScan?.savedAt)
-    }
-
-    private var profileMetricColumns: [GridItem] {
-        [
-            GridItem(.flexible(), spacing: AIscendTheme.Spacing.small),
-            GridItem(.flexible(), spacing: AIscendTheme.Spacing.small)
-        ]
-    }
-
-    private func profileMessageSection(title: String, message: String) -> some View {
-        messagePanel(title: title, message: message)
-    }
-
-    private func formattedScanDate(_ date: Date?) -> String {
-        guard let date else {
-            return "No scan date"
-        }
-
-        return date.formatted(date: .abbreviated, time: .shortened)
-    }
-
-    private func scoreText(_ value: Double?) -> String {
-        guard let value, value.isFinite else {
-            return "Scan needed"
-        }
-
-        return "\(Int(value.rounded()))"
     }
 
     private func refreshProfileStatus() async {
@@ -6126,7 +7329,7 @@ struct AccountView: View {
 
     private func mergeQuota(repository: AIscendChatQuota, auth: AIscendChatQuota) -> AIscendChatQuota {
         var merged = repository
-        merged.isPremium = repository.isPremium || auth.isPremium
+        merged.isPremium = premiumAccessManager.isPremium
 
         if merged.remainingChats == nil {
             merged.remainingChats = auth.remainingChats
@@ -6149,435 +7352,6 @@ struct AccountView: View {
         return merged
     }
 
-    private var userPanel: some View {
-        AIscendEditorialHeroCard(
-            eyebrow: "Profile hub",
-            title: session.user?.displayName ?? model.profile.displayName,
-            subtitle: session.user?.subtitle ?? "Local profile",
-            accent: .sky
-        ) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                HStack(alignment: .top, spacing: AIscendTheme.Spacing.mediumLarge) {
-                    ProfileAvatarView(
-                        localURL: model.profileAvatarURL,
-                        remoteURL: session.user?.photoURL,
-                        initials: session.user?.initials ?? String(model.profile.displayName.prefix(2)).uppercased()
-                    )
-
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                        Text(session.providerSummary)
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                        Text("A cleaner identity surface for your account, routine posture, and personal operating settings.")
-                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: AIscendTheme.Spacing.small) {
-                                AIscendStatChip(title: "Mode", value: model.profile.focusTrack.title, symbol: model.profile.focusTrack.symbol, accent: .sky)
-                                AIscendStatChip(title: "Wake", value: model.profile.wakeLabel, symbol: "alarm.fill", accent: .dawn)
-                            }
-
-                            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                                AIscendStatChip(title: "Mode", value: model.profile.focusTrack.title, symbol: model.profile.focusTrack.symbol, accent: .sky)
-                                AIscendStatChip(title: "Wake", value: model.profile.wakeLabel, symbol: "alarm.fill", accent: .dawn)
-                            }
-                        }
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Text("Climb statement")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                    Text(model.profile.intention)
-                        .aiscendTextStyle(.body, color: AIscendTheme.Colors.textPrimary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(AIscendTheme.Spacing.mediumLarge)
-                        .background(
-                            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.78))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                        )
-                }
-
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    PhotosPicker(selection: $selectedAvatarItem, matching: .images) {
-                        AIscendButtonLabel(title: "Change photo", leadingSymbol: "photo.badge.plus")
-                    }
-                    .buttonStyle(AIscendButtonStyle(variant: .secondary))
-
-                    if model.profileAvatarURL != nil {
-                        Button {
-                            model.removeProfileAvatar()
-                            profileMessage = "Profile photo removed."
-                        } label: {
-                            AIscendButtonLabel(title: "Remove photo", leadingSymbol: "trash")
-                        }
-                        .buttonStyle(AIscendButtonStyle(variant: .destructive))
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Text("Display name")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                    TextField("Your name", text: $draftName)
-                        .textInputAutocapitalization(.words)
-                        .disableAutocorrection(true)
-                        .aiscendInputField()
-                }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Text("Climb statement")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                    TextEditor(text: $draftIntention)
-                        .scrollContentBackground(.hidden)
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .font(.system(size: 15, weight: .regular))
-                        .frame(minHeight: 108)
-                        .padding(AIscendTheme.Spacing.small)
-                        .background(
-                            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                                .fill(AIscendTheme.Colors.fieldFill)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                        )
-                }
-
-                if let profileMessage {
-                    Text(profileMessage)
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-                }
-            }
-        }
-    }
-
-    private var profileSnapshotPanel: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            AIscendSectionHeader(
-                eyebrow: "Snapshot",
-                title: "Your profile at a glance",
-                subtitle: "See the identity, consistency, and habit structure together before changing settings."
-            )
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    ProfileSignalCard(
-                        title: "Streak",
-                        value: "\(dailyCheckInStore.snapshot.currentStreak)d",
-                        detail: dailyCheckInStore.hasCheckedInToday ? "Protected today" : "Still open",
-                        accent: .dawn
-                    )
-                    ProfileSignalCard(
-                        title: "Badges",
-                        value: "\(badgeManager.earnedCount)",
-                        detail: badgeManager.earnedBadges.first?.title ?? "Quiet progress",
-                        accent: .mint
-                    )
-                    ProfileSignalCard(
-                        title: "Reminders",
-                        value: "\(notificationManager.preferences.enabledCount)",
-                        detail: notificationManager.authorizationState.badgeTitle,
-                        accent: .sky
-                    )
-                }
-
-                VStack(spacing: AIscendTheme.Spacing.small) {
-                    ProfileSignalCard(
-                        title: "Streak",
-                        value: "\(dailyCheckInStore.snapshot.currentStreak)d",
-                        detail: dailyCheckInStore.hasCheckedInToday ? "Protected today" : "Still open",
-                        accent: .dawn
-                    )
-                    ProfileSignalCard(
-                        title: "Badges",
-                        value: "\(badgeManager.earnedCount)",
-                        detail: badgeManager.earnedBadges.first?.title ?? "Quiet progress",
-                        accent: .mint
-                    )
-                    ProfileSignalCard(
-                        title: "Reminders",
-                        value: "\(notificationManager.preferences.enabledCount)",
-                        detail: notificationManager.authorizationState.badgeTitle,
-                        accent: .sky
-                    )
-                }
-            }
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                Text("Active anchors")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: AIscendTheme.Spacing.small) {
-                    ForEach(model.profile.anchors.isEmpty ? [.movement] : model.profile.anchors, id: \.self) { anchor in
-                        AIscendCapsule(title: anchor.title, symbol: anchor.symbol, isActive: true)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, AIscendTheme.Spacing.xSmall)
-                    }
-                }
-            }
-        }
-        .padding(AIscendTheme.Spacing.large)
-        .aiscendPanel(.standard)
-    }
-
-    private var routineStatePanel: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            AIscendSectionHeader(
-                eyebrow: "Preferences",
-                title: "Tune how your profile behaves",
-                subtitle: "Keep the account identity and routine layer aligned in one place."
-            )
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Text("Wake-up time")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                    DatePicker(
-                        "Wake-up time",
-                        selection: $draftWakeTime,
-                        displayedComponents: .hourAndMinute
-                    )
-                    .labelsHidden()
-                    .datePickerStyle(.wheel)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(AIscendTheme.Spacing.mediumLarge)
-                .aiscendPanel(.muted)
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Text("Focus track")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                    Picker("Focus track", selection: $draftFocusTrack) {
-                        ForEach(FocusTrack.allCases) { track in
-                            Text(track.title).tag(track)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-
-                    Text(draftFocusTrack.routinePrompt)
-                        .aiscendTextStyle(.secondaryBody)
-                }
-                .padding(AIscendTheme.Spacing.mediumLarge)
-                .aiscendPanel(.muted)
-            }
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                Text("Habit anchors")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: AIscendTheme.Spacing.small) {
-                    ForEach(HabitAnchor.allCases) { anchor in
-                        Button {
-                            toggleDraftAnchor(anchor)
-                        } label: {
-                            HStack(spacing: AIscendTheme.Spacing.small) {
-                                Image(systemName: anchor.symbol)
-                                    .font(.system(size: 14, weight: .semibold))
-
-                                Text(anchor.title)
-                                    .aiscendTextStyle(.buttonLabel, color: AIscendTheme.Colors.textPrimary)
-
-                                Spacer()
-                            }
-                            .padding(.horizontal, AIscendTheme.Spacing.medium)
-                            .padding(.vertical, AIscendTheme.Spacing.medium)
-                            .background(
-                                RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                                    .fill(
-                                        draftAnchors.contains(anchor)
-                                        ? AIscendTheme.Colors.accentPrimary.opacity(0.18)
-                                        : AIscendTheme.Colors.surfaceHighlight.opacity(0.78)
-                                    )
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                                    .stroke(
-                                        draftAnchors.contains(anchor)
-                                        ? AIscendTheme.Colors.accentGlow.opacity(0.38)
-                                        : AIscendTheme.Colors.borderSubtle,
-                                        lineWidth: 1
-                                    )
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-
-            Button {
-                Task {
-                    await saveProfile()
-                }
-            } label: {
-                AIscendButtonLabel(
-                    title: isSavingProfile ? "Saving Profile" : "Save Profile",
-                    leadingSymbol: "checkmark.circle.fill"
-                )
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .primary))
-            .disabled(isSavingProfile)
-        }
-        .padding(AIscendTheme.Spacing.large)
-        .aiscendPanel(.standard)
-    }
-
-    private var actionsPanel: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            AIscendSectionHeader(
-                eyebrow: "Actions",
-                title: "Manage this workspace",
-                subtitle: "Keep the environment current without losing your profile setup."
-            )
-
-            Button {
-                withAnimation(AIscendTheme.Motion.reveal) {
-                    model.resetOnboarding()
-                }
-            } label: {
-                AIscendButtonLabel(title: "Refine onboarding", leadingSymbol: "slider.horizontal.3")
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .secondary))
-
-            Button {
-                withAnimation(AIscendTheme.Motion.reveal) {
-                    model.resetRoutineProgress()
-                }
-            } label: {
-                AIscendButtonLabel(title: "Reset today's progress", leadingSymbol: "arrow.counterclockwise")
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .secondary))
-
-            Button {
-                session.signOut()
-            } label: {
-                AIscendButtonLabel(title: "Sign out", leadingSymbol: "rectangle.portrait.and.arrow.right")
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .destructive))
-
-            ProfileActionDivider()
-
-            Button {
-                showingAccountExitForm = true
-            } label: {
-                AIscendButtonLabel(
-                    title: isDeletingAccount ? "Deleting account" : "Delete account",
-                    leadingSymbol: "trash.fill"
-                )
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .destructive))
-            .disabled(isDeletingAccount || session.isPerformingAuthAction)
-            .accessibilityIdentifier("profile-delete-account-button")
-        }
-        .padding(AIscendTheme.Spacing.large)
-        .aiscendPanel(.elevated)
-    }
-
-    private var consistencyPanel: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            AIscendSectionHeader(
-                eyebrow: "Consistency",
-                title: "Your private discipline layer",
-                subtitle: "Streaks, badges, and daily accountability now sit inside the account hub instead of floating as isolated features."
-            )
-
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                AIscendMetricCard(
-                    title: "Current streak",
-                    value: "\(dailyCheckInStore.snapshot.currentStreak)d",
-                    detail: dailyCheckInStore.snapshot.statusTitle,
-                    symbol: dailyCheckInStore.hasCheckedInToday ? "checkmark.seal.fill" : "flame.fill",
-                    accent: .sky,
-                    highlighted: true
-                )
-                AIscendMetricCard(
-                    title: "Best streak",
-                    value: "\(dailyCheckInStore.snapshot.bestStreak)d",
-                    detail: "Highest sustained run so far.",
-                    symbol: "scope",
-                    accent: .mint
-                )
-            }
-
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                AIscendMetricCard(
-                    title: "Badges",
-                    value: "\(badgeManager.earnedCount)",
-                    detail: badgeManager.earnedBadges.first?.title ?? "No markers earned yet.",
-                    symbol: "sparkles",
-                    accent: .dawn
-                )
-                AIscendMetricCard(
-                    title: "Reminders",
-                    value: "\(notificationManager.preferences.enabledCount)",
-                    detail: notificationManager.authorizationState.badgeTitle,
-                    symbol: "bell.badge.fill",
-                    accent: .sky
-                )
-            }
-
-            if !badgeManager.earnedBadges.isEmpty {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Text("Latest badges")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                    ForEach(Array(badgeManager.earnedBadges.prefix(3))) { badge in
-                        HStack(spacing: AIscendTheme.Spacing.small) {
-                            AIscendIconOrb(symbol: badge.symbol, accent: badge.accent, size: 34)
-
-                            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                                Text(badge.title)
-                                    .aiscendTextStyle(.cardTitle)
-
-                                Text(badge.detail)
-                                    .aiscendTextStyle(.secondaryBody)
-                                    .lineLimit(2)
-                            }
-                        }
-                        .padding(AIscendTheme.Spacing.medium)
-                        .background(
-                            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.68))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                        )
-                    }
-                }
-            }
-
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                Button {
-                    showingDailyCheckIn = true
-                } label: {
-                    AIscendButtonLabel(
-                        title: dailyCheckInStore.hasCheckedInToday ? "Review Daily Check-In" : "Complete Daily Check-In",
-                        leadingSymbol: "calendar.badge.checkmark"
-                    )
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
-
-                Button {
-                    showingStreaks = true
-                } label: {
-                    AIscendButtonLabel(title: "Open Streaks", leadingSymbol: "flame.fill")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .secondary))
-            }
-        }
-        .padding(AIscendTheme.Spacing.large)
-        .aiscendPanel(.standard)
-    }
-
     private func messagePanel(title: String, message: String) -> some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             AIscendBadge(title: title, symbol: "info.circle.fill", style: .neutral)
@@ -6589,62 +7363,49 @@ struct AccountView: View {
         .aiscendPanel(.muted)
     }
 
-    private func hydrateProfileEditorIfNeeded() {
-        guard !hasHydratedProfileEditor else {
+    private func hydrateNameDraftIfNeeded() {
+        guard !hasHydratedNameDraft else {
             return
         }
 
         draftName = model.profile.name
-        draftIntention = model.profile.intention
-        draftWakeTime = model.profile.wakeDate
-        draftFocusTrack = model.profile.focusTrack
-        draftAnchors = model.profile.anchors
-        hasHydratedProfileEditor = true
+        hasHydratedNameDraft = true
     }
 
-    private func toggleDraftAnchor(_ anchor: HabitAnchor) {
-        if let index = draftAnchors.firstIndex(of: anchor) {
-            if draftAnchors.count > 1 {
-                draftAnchors.remove(at: index)
-            }
-        } else {
-            draftAnchors.append(anchor)
-        }
-    }
-
-    private func saveProfile() async {
+    private func saveDisplayName() {
         let trimmedName = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmedIntention = draftIntention.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !trimmedName.isEmpty else {
             profileMessage = "Add a name before saving."
+            draftName = model.profile.name
             return
         }
 
-        isSavingProfile = true
-        defer { isSavingProfile = false }
-
-        let calendar = Calendar.current
-        let components = calendar.dateComponents([.hour, .minute], from: draftWakeTime)
+        guard trimmedName != model.profile.name else {
+            return
+        }
 
         model.profile.name = trimmedName
-        model.profile.intention = trimmedIntention.isEmpty
-            ? "Move with clarity and make today's climb count."
-            : trimmedIntention
-        model.profile.focusTrack = draftFocusTrack
-        model.profile.anchors = draftAnchors.isEmpty ? [.movement] : draftAnchors
-        model.profile.wakeUpHour = components.hour ?? 7
-        model.profile.wakeUpMinute = components.minute ?? 0
 
-        if session.user != nil {
-            await session.updateDisplayName(trimmedName)
-        }
+        Task {
+            if session.user != nil {
+                await session.updateDisplayName(trimmedName)
+            }
 
-        if let errorMessage = session.errorMessage, !errorMessage.isEmpty {
-            profileMessage = errorMessage
-        } else {
-            profileMessage = "Profile updated."
+            if let errorMessage = session.errorMessage, !errorMessage.isEmpty {
+                profileMessage = errorMessage
+            } else {
+                profileMessage = "Name updated."
+            }
         }
+    }
+
+    private var scheduleSettingsDetail: String {
+        let lifestyle = model.profile.lifestyle
+        guard let sleep = lifestyle.sleepAccountability else {
+            return "Set wake and bed times"
+        }
+        return "\(lifestyle.wakeLabel) wake · \(sleep.plannedLabel) sleep"
     }
 
     private func deleteAccount() async -> Bool {
@@ -6659,10 +7420,12 @@ struct AccountView: View {
         }
 
         let deletingUser = session.user
-        let didDelete = await session.deleteAccount()
-        if didDelete {
+        let didDelete = await session.deleteAccount {
+            // Wipe local data before the session flips, while this screen is still showing.
             ScanLocalAccountDataStore.clear(user: deletingUser)
             model.clearLocalAccountData()
+        }
+        if didDelete {
             profileMessage = "Account deleted. You have been signed out."
             return true
         } else if let errorMessage = session.errorMessage, !errorMessage.isEmpty {
@@ -6696,6 +7459,74 @@ struct AccountView: View {
     }
 }
 
+private struct ProfileGroupLabel: View {
+    let title: String
+
+    var body: some View {
+        Text(title.uppercased())
+            .font(.system(size: 11, weight: .bold, design: .rounded))
+            .tracking(1.1)
+            .foregroundStyle(AIscendTheme.Colors.textMuted)
+            .padding(.leading, AIscendTheme.Spacing.xSmall)
+    }
+}
+
+private struct ProfileRowGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content
+        }
+        .padding(.horizontal, AIscendTheme.Spacing.medium)
+        .background(Color.white.opacity(0.035), in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+        )
+    }
+}
+
+private struct ProfileSettingsRow: View {
+    let title: String
+    let detail: String?
+    let symbol: String
+    var accent: RoutineAccent = .sky
+    var isDestructive: Bool = false
+    var showsChevron: Bool = true
+
+    var body: some View {
+        HStack(spacing: AIscendTheme.Spacing.medium) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(isDestructive ? AIscendTheme.Colors.error : accent.tint)
+                .frame(width: 28)
+
+            Text(title)
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(isDestructive ? AIscendTheme.Colors.error : AIscendTheme.Colors.textPrimary)
+                .lineLimit(1)
+
+            Spacer(minLength: AIscendTheme.Spacing.small)
+
+            if let detail {
+                Text(detail)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .lineLimit(1)
+            }
+
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+            }
+        }
+        .padding(.vertical, 13)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+}
+
 private enum AccountExitIntent: String, CaseIterable, Identifiable {
     case cancelSubscription
     case deleteAccount
@@ -6714,7 +7545,7 @@ private enum AccountExitIntent: String, CaseIterable, Identifiable {
     var detail: String {
         switch self {
         case .cancelSubscription:
-            "Stop future Apple billing while keeping your AIScend profile."
+            "Stop future Apple billing while keeping your AIscend profile."
         case .deleteAccount:
             "Remove your account and clear account data from this device."
         }
@@ -6730,53 +7561,96 @@ private enum AccountExitIntent: String, CaseIterable, Identifiable {
     }
 }
 
-private enum AccountExitReason: String, CaseIterable, Identifiable {
+private enum PremiumCancelReason: String, CaseIterable, Identifiable {
     case tooExpensive
-    case notUsing
-    case missingFeature
-    case appIssue
-    case privacy
-    case switching
+    case notUsingEnough
+    case noResults
+    case technicalIssue
     case other
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .tooExpensive:
-            "Too expensive"
-        case .notUsing:
-            "Not using it"
-        case .missingFeature:
-            "Missing feature"
-        case .appIssue:
-            "App issue"
-        case .privacy:
-            "Privacy concern"
-        case .switching:
-            "Switching tools"
-        case .other:
-            "Other"
+        case .tooExpensive: "Too expensive"
+        case .notUsingEnough: "Not using it enough"
+        case .noResults: "Not seeing results"
+        case .technicalIssue: "Something isn't working"
+        case .other: "Other"
+        }
+    }
+}
+
+/// Wraps chips onto as many rows as they need.
+private struct AccountExitChipFlow: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, maxWidth: proposal.width ?? .infinity)
+        let height = rows.map(\.height).reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0))
+        let width = rows.map(\.width).max() ?? 0
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(subviews, maxWidth: bounds.width) {
+            var x = bounds.minX
+            for index in row.indices {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
         }
     }
 
-    var symbol: String {
-        switch self {
-        case .tooExpensive:
-            "dollarsign.circle.fill"
-        case .notUsing:
-            "clock.badge.exclamationmark.fill"
-        case .missingFeature:
-            "sparkles.rectangle.stack.fill"
-        case .appIssue:
-            "exclamationmark.triangle.fill"
-        case .privacy:
-            "lock.shield.fill"
-        case .switching:
-            "arrow.triangle.2.circlepath"
-        case .other:
-            "ellipsis.circle.fill"
+    private func arrange(_ subviews: Subviews, maxWidth: CGFloat) -> [(indices: [Int], width: CGFloat, height: CGFloat)] {
+        var rows: [(indices: [Int], width: CGFloat, height: CGFloat)] = []
+        var current: (indices: [Int], width: CGFloat, height: CGFloat) = ([], 0, 0)
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            let proposedWidth = current.indices.isEmpty ? size.width : current.width + spacing + size.width
+            if proposedWidth > maxWidth, !current.indices.isEmpty {
+                rows.append(current)
+                current = ([index], size.width, size.height)
+            } else {
+                current = (current.indices + [index], proposedWidth, max(current.height, size.height))
+            }
         }
+        if !current.indices.isEmpty { rows.append(current) }
+        return rows
+    }
+}
+
+private struct AccountDeletionProgressOverlay: View {
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.62)
+                .ignoresSafeArea()
+
+            VStack(spacing: AIscendTheme.Spacing.medium) {
+                AIscendBrandMark(size: 56, showsWordmark: false)
+
+                Text("Deleting your account")
+                    .aiscendTextStyle(.sectionTitle)
+                    .multilineTextAlignment(.center)
+
+                Text("This can take a few seconds. Please keep the app open.")
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                AIscendSweepBar(width: 160)
+            }
+            .padding(AIscendTheme.Spacing.xLarge)
+            .frame(maxWidth: 320)
+            .aiscendPanel(.muted)
+            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Deleting your account. Please keep the app open.")
+        .accessibilityIdentifier("account-deletion-progress")
     }
 }
 
@@ -6791,14 +7665,19 @@ private struct AccountExitFormView: View {
     let onDeleteAccount: () async -> Bool
 
     @State private var selectedIntent: AccountExitIntent
-    @State private var selectedReason: AccountExitReason = .tooExpensive
-    @State private var notes = ""
+    @State private var cancelReason: PremiumCancelReason?
+    @State private var didSwitchToYearly = false
+    @ObservedObject private var premium = PremiumAccessManager.shared
     @State private var typedConfirmation = ""
     @State private var understandsAppleBilling = false
-    @State private var understandsDeletionPermanent = false
-    @State private var understandsSubscriptionSeparate = false
     @State private var statusMessage: String?
-    @State private var showingDeleteConfirmation = false
+    /// Set the moment deletion is confirmed so the loader appears immediately,
+    /// rather than waiting for the parent's state to flow back into this cover.
+    @State private var isDeletingLocally = false
+
+    private var showsDeletingState: Bool {
+        isDeletingAccount || isDeletingLocally
+    }
 
     init(
         isPremium: Bool,
@@ -6827,8 +7706,6 @@ private struct AccountExitFormView: View {
                     header
                     accountSummary
                     intentSection
-                    reasonSection
-                    notesSection
                     selectedIntentGuidance
                     finalActions
                 }
@@ -6836,26 +7713,28 @@ private struct AccountExitFormView: View {
                 .padding(.top, AIscendTheme.Spacing.xxLarge)
                 .padding(.bottom, AIscendTheme.Spacing.xxLarge)
             }
-        }
-        .confirmationDialog(
-            "Delete account after review?",
-            isPresented: $showingDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Delete account", role: .destructive) {
-                Task {
-                    let didDelete = await onDeleteAccount()
-                    if didDelete {
-                        statusMessage = "Account deleted successfully. You have been signed out."
-                    } else {
-                        statusMessage = "Account deletion could not be completed. If prompted, sign in again and retry deletion."
-                    }
-                }
-            }
+            .allowsHitTesting(!showsDeletingState)
 
-            Button("Keep account", role: .cancel) {}
-        } message: {
-            Text("This permanently deletes the AIScend account when signed in, clears account data from this device, and may require a fresh sign-in if the session is old.")
+            if showsDeletingState {
+                AccountDeletionProgressOverlay()
+                    .transition(.opacity)
+                    .zIndex(10)
+            }
+        }
+        .animation(.smooth(duration: 0.24), value: showsDeletingState)
+        .interactiveDismissDisabled(showsDeletingState)
+    }
+
+    /// Typing DELETE is the confirmation; a second dialog on top of it just felt broken.
+    private func startDeletion() {
+        guard canDeleteAccount, !showsDeletingState else { return }
+        isDeletingLocally = true
+        Task {
+            let didDelete = await onDeleteAccount()
+            // On success the app returns to sign-in and this cover goes away with it.
+            guard !didDelete else { return }
+            isDeletingLocally = false
+            statusMessage = "Account deletion couldn't finish. Sign in again, then retry."
         }
     }
 
@@ -6881,10 +7760,9 @@ private struct AccountExitFormView: View {
             }
 
             AIscendSectionHeader(
-                eyebrow: "Account request",
-                title: "Cancel or delete account",
-                subtitle: "Review the impact, leave context if useful, then choose the action you want to complete.",
-                prominence: .hero
+                eyebrow: "Account",
+                title: "Manage your account",
+                subtitle: "Cancel Premium or delete your account. They're separate."
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -6940,66 +7818,6 @@ private struct AccountExitFormView: View {
         .aiscendPanel(.standard)
     }
 
-    private var reasonSection: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            AIscendSectionHeader(
-                eyebrow: "Context",
-                title: "Reason",
-                subtitle: "This stays optional context for AIScend and does not block the action."
-            )
-
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(), spacing: AIscendTheme.Spacing.small),
-                    GridItem(.flexible(), spacing: AIscendTheme.Spacing.small)
-                ],
-                spacing: AIscendTheme.Spacing.small
-            ) {
-                ForEach(AccountExitReason.allCases) { reason in
-                    Button {
-                        selectedReason = reason
-                    } label: {
-                        AccountExitReasonChip(
-                            reason: reason,
-                            isSelected: selectedReason == reason
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .padding(AIscendTheme.Spacing.large)
-        .aiscendPanel(.standard)
-    }
-
-    private var notesSection: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            AIscendSectionHeader(
-                eyebrow: "Details",
-                title: "Anything else?",
-                subtitle: "Add details for support or leave this blank."
-            )
-
-            TextEditor(text: $notes)
-                .scrollContentBackground(.hidden)
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                .font(.system(size: 15, weight: .regular))
-                .frame(minHeight: 126)
-                .padding(AIscendTheme.Spacing.small)
-                .background(
-                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                        .fill(AIscendTheme.Colors.fieldFill)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                        .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                )
-                .accessibilityLabel("Cancellation or account deletion notes")
-        }
-        .padding(AIscendTheme.Spacing.large)
-        .aiscendPanel(.standard)
-    }
-
     @ViewBuilder
     private var selectedIntentGuidance: some View {
         switch selectedIntent {
@@ -7015,22 +7833,46 @@ private struct AccountExitFormView: View {
             AIscendSectionHeader(
                 eyebrow: "Apple billing",
                 title: "Cancel Premium",
-                subtitle: "AIScend can take you to Apple's subscription screen. Apple completes billing changes."
+                subtitle: premium.isWebSubscriber
+                    ? "You subscribed on our website, so billing changes happen on aiscend.co.uk."
+                    : "AIscend can take you to Apple's subscription screen. Apple completes billing changes."
             )
+
+            if isPremium {
+                AccountExitBulletCard(
+                    symbol: "lock.fill",
+                    accent: .dawn,
+                    title: "What you'll lose when Premium ends",
+                    bullets: [
+                        "Your full scan report: jaw, side profile, lips, harmony and colour analysis.",
+                        "Your personalised glow-up and Skin Labs routines.",
+                        "Unlimited AI coach chats and progress comparisons between scans."
+                    ]
+                )
+
+                cancelReasonPicker
+
+                if let cancelReason {
+                    cancelReasonResponse(for: cancelReason)
+                        .transition(.opacity)
+                }
+            }
 
             AccountExitBulletCard(
                 symbol: "checkmark.seal.fill",
                 accent: .mint,
                 title: "What stays",
                 bullets: [
-                    "Your AIScend account can remain active.",
+                    "Your AIscend account can remain active.",
                     "Local profile settings and progress stay on this device.",
                     "Premium access may continue until Apple's current paid period ends."
                 ]
             )
 
             AccountExitCheckbox(
-                title: "I understand Apple manages the active subscription and final cancellation.",
+                title: premium.isWebSubscriber
+                    ? "I understand my web subscription is cancelled on aiscend.co.uk."
+                    : "I understand Apple manages the active subscription and final cancellation.",
                 isOn: $understandsAppleBilling
             )
         }
@@ -7038,35 +7880,106 @@ private struct AccountExitFormView: View {
         .aiscendPanel(.standard)
     }
 
+    private var cancelReasonPicker: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            Text("Why are you thinking of cancelling?")
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
+
+            AccountExitChipFlow(spacing: 8) {
+                ForEach(PremiumCancelReason.allCases) { reason in
+                Button {
+                    AIscendHaptics.selection()
+                    withAnimation(AIscendTheme.Motion.reveal) { cancelReason = reason }
+                    AIScendPaywallAnalytics.track(
+                        "cancel_reason_selected",
+                        params: ["reason": reason.rawValue, "product_id": premium.premiumProductID ?? "unknown"]
+                    )
+                } label: {
+                    Text(reason.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 40)
+                        .background(
+                            Capsule().fill(cancelReason == reason
+                                ? AIscendTheme.Colors.accentGlow.opacity(0.34)
+                                : Color.white.opacity(0.07))
+                        )
+                        .overlay(
+                            Capsule().stroke(cancelReason == reason
+                                ? AIscendTheme.Colors.accentGlow
+                                : Color.white.opacity(0.12), lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(cancelReason == reason ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func cancelReasonResponse(for reason: PremiumCancelReason) -> some View {
+        switch reason {
+        case .tooExpensive:
+            if didSwitchToYearly {
+                Text("Done. You're on yearly now and Apple credits what was left of your old plan.")
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.accentMint)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let offer = PremiumPlanUpgradeOffer.make(
+                currentProductID: premium.premiumProductID,
+                products: premium.products
+            ) {
+                PremiumPlanSaveOfferCard(offer: offer) {
+                    withAnimation(AIscendTheme.Motion.reveal) { didSwitchToYearly = true }
+                }
+            }
+        case .notUsingEnough:
+            cancelSaveNote(
+                symbol: "bell.badge.fill",
+                text: "Five minutes a day is enough. The Premium checklist on Home shows where to start, and you can set a daily reminder in Notifications."
+            )
+        case .noResults:
+            cancelSaveNote(
+                symbol: "chart.line.uptrend.xyaxis",
+                text: "Visible changes usually take several weeks of consistency. Take a new scan and compare it with your first one before you decide."
+            )
+        case .technicalIssue, .other:
+            EmptyView()
+        }
+    }
+
+    private func cancelSaveNote(symbol: String, text: String) -> some View {
+        Label {
+            Text(text)
+                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: symbol)
+                .foregroundStyle(AIscendTheme.Colors.accentMint)
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
     private var accountDeletionGuidance: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             AIscendSectionHeader(
                 eyebrow: "Deletion",
-                title: "Delete AIScend account",
-                subtitle: "Account deletion clears local account data and attempts to delete the signed-in Firebase account."
+                title: "Delete your account",
+                subtitle: "This can't be undone. You'll be signed out straight away."
             )
 
             AccountExitBulletCard(
                 symbol: "exclamationmark.triangle.fill",
                 accent: .dawn,
-                title: "Before deleting",
+                title: "What gets deleted",
                 bullets: [
-                    "This removes the signed-in AIScend account when the session is current.",
-                    "Firestore profile and scan ownership are deleted or removed where available.",
-                    "Local account data on this device is cleared.",
-                    "Firebase Auth user deletion is attempted and you are signed out.",
-                    "Apple subscriptions are separate, so cancel Premium in Apple settings if needed."
+                    "Your account, scans, photos and progress.",
+                    "Everything AIscend saved on this device.",
+                    "An Apple subscription is not cancelled by this. Cancel it in Apple settings."
                 ]
-            )
-
-            AccountExitCheckbox(
-                title: "I understand account deletion is permanent.",
-                isOn: $understandsDeletionPermanent
-            )
-
-            AccountExitCheckbox(
-                title: "I understand subscription cancellation must be handled separately through Apple.",
-                isOn: $understandsSubscriptionSeparate
             )
 
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
@@ -7095,30 +8008,49 @@ private struct AccountExitFormView: View {
 
             if selectedIntent == .cancelSubscription {
                 Button {
+                    AIScendPaywallAnalytics.track(
+                        "cancel_opened_apple_settings",
+                        params: ["reason": cancelReason?.rawValue ?? "none", "product_id": premium.premiumProductID ?? "unknown"]
+                    )
                     onOpenSubscriptionManagement()
-                    statusMessage = "Apple subscription settings opened. Return here when you are done."
+                    statusMessage = premium.isWebSubscriber
+                        ? "aiscend.co.uk opened. Return here when you are done."
+                        : "Apple subscription settings opened. Return here when you are done."
                 } label: {
-                    AIscendButtonLabel(title: "Open Apple Subscription Settings", leadingSymbol: "arrow.up.right.square.fill")
+                    AIscendButtonLabel(
+                        title: premium.isWebSubscriber ? "Manage Plan on aiscend.co.uk" : "Open Apple Subscription Settings",
+                        leadingSymbol: "arrow.up.right.square.fill"
+                    )
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .primary))
                 .disabled(!understandsAppleBilling)
             } else {
                 Button(role: .destructive) {
-                    showingDeleteConfirmation = true
+                    startDeletion()
                 } label: {
                     AIscendButtonLabel(
-                        title: isDeletingAccount ? "Deleting Account" : "Delete AIScend Account",
+                        title: showsDeletingState ? "Deleting account…" : "Delete my account",
                         leadingSymbol: "trash.fill"
                     )
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .destructive))
-                .disabled(!canDeleteAccount || isDeletingAccount)
+                .disabled(!canDeleteAccount || showsDeletingState)
+                .opacity(canDeleteAccount ? 1 : 0.45)
             }
 
             Button {
+                if selectedIntent == .cancelSubscription && isPremium {
+                    AIScendPaywallAnalytics.track(
+                        "cancel_kept_premium",
+                        params: ["reason": cancelReason?.rawValue ?? "none", "switched_to_yearly": didSwitchToYearly ? "true" : "false"]
+                    )
+                }
                 dismiss()
             } label: {
-                AIscendButtonLabel(title: "Keep Account", leadingSymbol: "checkmark.circle.fill")
+                AIscendButtonLabel(
+                    title: selectedIntent == .cancelSubscription && isPremium ? "Keep Premium" : "Keep Account",
+                    leadingSymbol: "checkmark.circle.fill"
+                )
             }
             .buttonStyle(AIscendButtonStyle(variant: .secondary))
         }
@@ -7127,9 +8059,7 @@ private struct AccountExitFormView: View {
     }
 
     private var canDeleteAccount: Bool {
-        understandsDeletionPermanent
-            && understandsSubscriptionSeparate
-            && typedConfirmation.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "DELETE"
+        typedConfirmation.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() == "DELETE"
     }
 }
 
@@ -7168,35 +8098,6 @@ private struct AccountExitIntentRow: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(isSelected ? AIscendTheme.Colors.accentGlow.opacity(0.36) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-}
-
-private struct AccountExitReasonChip: View {
-    let reason: AccountExitReason
-    let isSelected: Bool
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.small) {
-            Image(systemName: reason.symbol)
-                .font(.system(size: 13, weight: .semibold))
-
-            Text(reason.title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.72)
-
-            Spacer(minLength: 0)
-        }
-        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .fill(isSelected ? AIscendTheme.Colors.accentPrimary.opacity(0.18) : AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
                 .stroke(isSelected ? AIscendTheme.Colors.accentGlow.opacity(0.36) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
         )
     }
@@ -7270,6 +8171,71 @@ private struct AccountExitCheckbox: View {
     }
 }
 
+/// Lets people see and withdraw the photo and chat data permissions they granted.
+private struct AIDataSharingPermissionsCard: View {
+    @State private var photoConsent = ScanFaceDataConsentStore.hasValidConsent(for: nil)
+    @State private var chatConsent = AIscendChatDataConsentStore.hasValidConsent
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            Label("AI data sharing", systemImage: "cpu.fill")
+                .font(.system(size: 16, weight: .heavy, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+
+            Text("AIscend asks before uploading photos or sending chat messages. Only face scan photos go to OpenAI, a third-party AI provider, to check they're real and not AI-generated or spam. Withdraw permission here and you'll be asked again before anything else is sent.")
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            permissionRow(
+                title: "Photos & scan measurements",
+                detail: "Face scan, Skin Labs, Best Version, Mog Battle",
+                isAllowed: photoConsent
+            ) {
+                ScanFaceDataConsentStore.withdrawConsent()
+                photoConsent = false
+            }
+
+            permissionRow(
+                title: "AI Coach messages",
+                detail: "Your chat messages and the scan context added to them",
+                isAllowed: chatConsent
+            ) {
+                AIscendChatDataConsentStore.withdrawConsent()
+                chatConsent = false
+            }
+        }
+        .padding(AIscendTheme.Spacing.large)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .aiscendPanel(.standard)
+        .onAppear {
+            photoConsent = ScanFaceDataConsentStore.hasValidConsent(for: nil)
+            chatConsent = AIscendChatDataConsentStore.hasValidConsent
+        }
+    }
+
+    private func permissionRow(title: String, detail: String, isAllowed: Bool, onWithdraw: @escaping () -> Void) -> some View {
+        HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                Text(isAllowed ? "Allowed · \(detail)" : "Not allowed · asked before next use")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 8)
+            if isAllowed {
+                Button("Withdraw", role: .destructive) {
+                    AIscendHaptics.selection()
+                    onWithdraw()
+                }
+                .font(.system(size: 13, weight: .heavy))
+                .buttonStyle(.bordered)
+            }
+        }
+    }
+}
+
 private struct FaceDataDisclosureView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -7304,7 +8270,7 @@ private struct FaceDataDisclosureView: View {
             AIscendSectionHeader(
                 eyebrow: "Privacy",
                 title: "Facial Data, Scan Images & Biometric-Related Information",
-                subtitle: "AIScend shows this disclosure in-app so scan processing is clear before face images are uploaded.",
+                subtitle: "AIscend shows this disclosure in-app so scan processing is clear before face images are uploaded.",
                 prominence: .hero
             )
         }
@@ -7315,6 +8281,8 @@ private struct FaceDataDisclosureView: View {
 
     private var disclosureSections: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            AIDataSharingPermissionsCard()
+
             FaceDataDisclosureCard(
                 title: "Scan consent wording",
                 symbol: "photo.stack.fill",
@@ -7328,7 +8296,7 @@ private struct FaceDataDisclosureView: View {
             FaceDataDisclosureCard(
                 title: "Why it is collected",
                 symbol: "sparkles",
-                detail: "AIScend uses face data to provide the requested scan result, display analysis inside the app, maintain scan history where enabled, operate app functionality, protect security, debug issues, and meet legal obligations.",
+                detail: "AIscend uses face data to provide the requested scan result, display analysis inside the app, maintain scan history where enabled, operate app functionality, protect security, debug issues, and meet legal obligations.",
                 bullets: [
                     "Generating user-requested facial scan analysis",
                     "Displaying results and saved scan history",
@@ -7343,13 +8311,24 @@ private struct FaceDataDisclosureView: View {
                 bullets: [
                     "Firebase Storage",
                     "Firebase Firestore",
-                    "AIScend backend infrastructure",
+                    "AIscend backend infrastructure",
                     "Google Cloud Run / Google Cloud infrastructure"
                 ]
             )
 
             FaceDataDisclosureCard(
-                title: "What AIScend does not do",
+                title: "Third-party AI",
+                symbol: "cpu.fill",
+                detail: ScanFaceDataConsentCopy.thirdPartyAIDisclosure,
+                bullets: [
+                    "OpenAI: checks face scan photos are real, not AI-generated or spam",
+                    "Not sent to OpenAI: Skin Labs, Best Version, Mog Battle or chat",
+                    "Asked before your first photo is uploaded"
+                ]
+            )
+
+            FaceDataDisclosureCard(
+                title: "What AIscend does not do",
                 symbol: "hand.raised.fill",
                 detail: ScanFaceDataConsentCopy.limitsDisclosure,
                 bullets: [
@@ -7444,40 +8423,6 @@ private struct FaceDataDisclosureCard: View {
     }
 }
 
-private struct ProfileSectionCard<Content: View>: View {
-    enum Tone {
-        case standard
-        case hero
-    }
-
-    let eyebrow: String
-    let title: String
-    let subtitle: String
-    let symbol: String
-    let accent: RoutineAccent
-    var tone: Tone = .standard
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                AIscendIconOrb(symbol: symbol, accent: accent, size: tone == .hero ? 50 : 42)
-
-                AIscendSectionHeader(
-                    eyebrow: eyebrow,
-                    title: title,
-                    subtitle: subtitle,
-                    prominence: tone == .hero ? .hero : .standard
-                )
-            }
-
-            content
-        }
-        .padding(AIscendTheme.Spacing.large)
-        .aiscendPanel(tone == .hero ? .hero : .standard)
-    }
-}
-
 private struct ProfileStatusPill: View {
     let title: String
     let symbol: String
@@ -7562,45 +8507,6 @@ private struct ProfileMetricTile: View {
     }
 }
 
-private struct ProfileWeeklyProgressStrip: View {
-    let title: String
-    let completed: Int
-    let total: Int
-
-    private var progress: CGFloat {
-        guard total > 0 else { return 0 }
-        return CGFloat(min(max(completed, 0), total)) / CGFloat(total)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            HStack {
-                Text(title)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
-                Spacer()
-
-                Text("\(min(max(completed, 0), total))/\(total)")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                    .monospacedDigit()
-            }
-
-            GeometryReader { geometry in
-                Capsule(style: .continuous)
-                    .fill(AIscendTheme.Colors.surfaceInteractive.opacity(0.66))
-                    .overlay(alignment: .leading) {
-                        Capsule(style: .continuous)
-                            .fill(AIscendTheme.Colors.accentGlow)
-                            .frame(width: max(8, geometry.size.width * progress))
-                    }
-            }
-            .frame(height: 8)
-        }
-        .padding(AIscendTheme.Spacing.medium)
-        .aiscendPanel(.muted)
-    }
-}
-
 private struct ProfileInfoRow<Trailing: View>: View {
     let title: String
     let detail: String
@@ -7652,84 +8558,6 @@ private struct ProfileInfoRow<Trailing: View>: View {
         }
         .padding(AIscendTheme.Spacing.medium)
         .aiscendPanel(.muted)
-    }
-}
-
-private struct ProfileAnchorChip: View {
-    let title: String
-    let symbol: String
-    let isSelected: Bool
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.small) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
-
-            Text(title)
-                .aiscendTextStyle(.buttonLabel, color: AIscendTheme.Colors.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.76)
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, AIscendTheme.Spacing.medium)
-        .padding(.vertical, AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .fill(isSelected ? AIscendTheme.Colors.accentPrimary.opacity(0.18) : AIscendTheme.Colors.surfaceHighlight.opacity(0.78))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .stroke(isSelected ? AIscendTheme.Colors.accentGlow.opacity(0.38) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-}
-
-private struct ProfileActionButton: View {
-    let title: String
-    let detail: String
-    let symbol: String
-    let accent: RoutineAccent
-    var destructive = false
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.medium) {
-            AIscendIconOrb(symbol: symbol, accent: accent, size: 38)
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                Text(title)
-                    .aiscendTextStyle(.buttonLabel, color: AIscendTheme.Colors.textPrimary)
-
-                Text(detail)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-            }
-
-            Spacer()
-
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(AIscendTheme.Colors.textMuted)
-        }
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill((destructive ? AIscendTheme.Colors.error : accent.tint).opacity(destructive ? 0.14 : 0.10))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke((destructive ? AIscendTheme.Colors.error : accent.tint).opacity(0.28), lineWidth: 1)
-        )
-    }
-}
-
-private extension ScanResultsAccess {
-    var profileTitle: String {
-        switch self {
-        case .free:
-            "Free"
-        case .premium:
-            "Premium"
-        }
     }
 }
 

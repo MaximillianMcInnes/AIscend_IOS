@@ -214,6 +214,13 @@ struct ScanGeneratedRoutineTask: Identifiable, Hashable, Sendable {
     var lastCompletedDate: String?
     let createdAt: Date?
     let updatedAt: Date?
+    /// How, when, why, done-when and benefit. Nil only on tasks saved before schema 2.
+    var guidance: RoutineActionGuidance? = nil
+    /// Set if the user ever edits the task; migrations never rewrite or retire those.
+    var isUserEdited: Bool = false
+
+    /// Tasks written with `guidance` carry this; older documents read as 1.
+    static let actionSchemaVersion = 2
 
     var accent: RoutineAccent {
         category.accent
@@ -221,6 +228,49 @@ struct ScanGeneratedRoutineTask: Identifiable, Hashable, Sendable {
 
     var symbol: String {
         category.symbol
+    }
+
+    /// Skin Labs steps are titled with the product the user picked, not a verb.
+    var actionKind: RoutineActionKind {
+        id.hasPrefix("skin_builder_") ? .productStep : .action
+    }
+
+    var actionViolations: [RoutineActionViolation] {
+        RoutineActionValidator.violations(title: title, guidance: guidance, kind: actionKind)
+    }
+
+    /// The same task (id, completion history, streaks) with a concrete action in place
+    /// of an older, vaguer one.
+    func replacingAction(
+        title: String,
+        description: String,
+        category: ScanRoutineTaskCategory,
+        guidance: RoutineActionGuidance
+    ) -> ScanGeneratedRoutineTask {
+        ScanGeneratedRoutineTask(
+            id: id,
+            scanId: scanId,
+            userId: userId,
+            title: title,
+            description: description,
+            category: category,
+            frequency: frequency,
+            priority: priority,
+            linkedFeature: linkedFeature,
+            triggerValue: triggerValue,
+            estimatedMinutes: estimatedMinutes,
+            xpReward: xpReward,
+            isActive: isActive,
+            isGeneratedFromScan: isGeneratedFromScan,
+            completedDates: completedDates,
+            currentStreak: currentStreak,
+            longestStreak: longestStreak,
+            lastCompletedDate: lastCompletedDate,
+            createdAt: createdAt,
+            updatedAt: updatedAt,
+            guidance: guidance,
+            isUserEdited: isUserEdited
+        )
     }
 
     var routineStep: RoutineStep {
@@ -271,6 +321,11 @@ struct ScanGeneratedRoutineTask: Identifiable, Hashable, Sendable {
             "createdAt": serverTimestampValue(),
             "updatedAt": serverTimestampValue()
         ]
+
+        if let guidance {
+            data["guidance"] = guidance.firestorePayload
+            data["actionSchemaVersion"] = Self.actionSchemaVersion
+        }
 
         if let lastCompletedDate {
             data["lastCompletedDate"] = lastCompletedDate
@@ -399,6 +454,7 @@ struct ScanGeneratedRoutineRecommendation: Identifiable, Hashable, Sendable {
             "linkedFeature": linkedFeature,
             "triggerValue": triggerValue,
             "isGeneratedFromScan": isGeneratedFromScan,
+            "isActive": true,
             "createdAt": serverTimestampValue(),
             "updatedAt": serverTimestampValue()
         ]
@@ -433,37 +489,56 @@ struct ScanGeneratedRoutineCategoryGroup: Identifiable, Hashable, Sendable {
 }
 
 enum ScanGeneratedRoutineGenerator {
+    /// A scan can flag 20+ things. Only the highest-priority ones become tasks so the
+    /// routine stays doable; the rest still show as insights.
+    static let maximumDailyTasks = 6
+    static let maximumWeeklyTasks = 6
+
     static func tasks(from record: PersistedScanRecord, userId: String) -> [ScanGeneratedRoutineTask] {
         guard let scanId = record.meta.scanId?.trimmedNonEmpty else {
             return []
         }
 
-        let generalTasks = recommendationRules.flatMap { rule -> [ScanGeneratedRoutineTask] in
-            guard let match = rule.firstMatch(in: record.payload) else {
-                return []
-            }
-
-            return [
-                makeTask(
-                    scanId: scanId,
-                    userId: userId,
-                    rule: rule,
-                    matchedTrigger: match,
-                    frequency: .daily,
-                    action: rule.dailyAction
-                ),
-                makeTask(
-                    scanId: scanId,
-                    userId: userId,
-                    rule: rule,
-                    matchedTrigger: match,
-                    frequency: .weekly,
-                    action: rule.weeklyAction
-                )
-            ]
+        // A real skin analysis (acne level / skin features) drives the skincare tasks
+        // below; the face scan's skin score only fills in when that is missing.
+        let hasSkinAnalysis = !matchedSkinRules(in: record.payload).isEmpty
+        let improvements = ScanGlowupFindings.findings(in: record.payload).filter { finding in
+            finding.kind == .improve && !(hasSkinAnalysis && finding.category.isSkincare)
         }
 
-        return generalTasks + skincareTasks(from: record, userId: userId, scanId: scanId)
+        var dailyTasks: [ScanGeneratedRoutineTask] = []
+        var weeklyTasks: [ScanGeneratedRoutineTask] = []
+        var seenActions = Set<String>()
+
+        for finding in improvements {
+            if let action = finding.daily,
+               dailyTasks.count < maximumDailyTasks,
+               seenActions.insert(action.dedupeKey).inserted,
+               let task = validated(makeTask(scanId: scanId, userId: userId, finding: finding, frequency: finding.dailyFrequency, action: action)) {
+                dailyTasks.append(task)
+            }
+
+            if let action = finding.weekly,
+               weeklyTasks.count < maximumWeeklyTasks,
+               seenActions.insert(action.dedupeKey).inserted,
+               let task = validated(makeTask(scanId: scanId, userId: userId, finding: finding, frequency: .weekly, action: action)) {
+                weeklyTasks.append(task)
+            }
+        }
+
+        return dailyTasks + weeklyTasks + skincareTasks(from: record, userId: userId, scanId: scanId).compactMap(validated)
+    }
+
+    /// The schema gate: a task the user couldn't act on never reaches the routine.
+    static func validated(_ task: ScanGeneratedRoutineTask) -> ScanGeneratedRoutineTask? {
+        let violations = task.actionViolations
+        guard violations.isEmpty else {
+            #if DEBUG
+            print("AIscend dropped non-actionable routine task \(task.id):", violations)
+            #endif
+            return nil
+        }
+        return task
     }
 
     static func recommendations(
@@ -474,25 +549,37 @@ enum ScanGeneratedRoutineGenerator {
             return []
         }
 
-        let generalRecommendations: [ScanGeneratedRoutineRecommendation] = recommendationRules.compactMap { rule in
-            guard
-                let generalAction = rule.generalAction?.trimmedNonEmpty,
-                let match = rule.firstMatch(in: record.payload)
-            else {
-                return nil
+        let generalRecommendations = ScanGlowupFindings.findings(in: record.payload).map { finding in
+            let title: String
+            let description: String
+            switch finding.kind {
+            case .improve:
+                title = "\(finding.feature): \(finding.value)"
+                let routineActions = [finding.daily, finding.weekly].compactMap { $0?.title }
+                let inRoutine = routineActions.isEmpty
+                    ? nil
+                    : "In your routine: \(routineActions.joined(separator: "; "))."
+                description = [finding.insight, finding.note, inRoutine]
+                    .compactMap { $0 }
+                    .joined(separator: " ")
+            case .keep:
+                title = "Strength: \(finding.feature)"
+                description = finding.insight
+            case .info:
+                title = "\(finding.feature): \(finding.value)"
+                description = finding.insight
             }
 
-            let linkedFeature = rule.linkedFeature
             return ScanGeneratedRoutineRecommendation(
-                id: "\(scanId)_\(safeIdentifier(linkedFeature))_general",
+                id: "\(scanId)_\(safeIdentifier(finding.linkedFeature))_general",
                 scanId: scanId,
                 userId: userId,
-                title: "\(rule.feature) insight",
-                description: generalAction,
-                category: rule.category,
-                priority: rule.priority,
-                linkedFeature: linkedFeature,
-                triggerValue: match,
+                title: title,
+                description: description,
+                category: finding.category.isSkincare ? .skincareInsights : finding.category,
+                priority: finding.priority,
+                linkedFeature: finding.linkedFeature,
+                triggerValue: finding.value,
                 isGeneratedFromScan: true,
                 createdAt: nil,
                 updatedAt: nil
@@ -556,46 +643,28 @@ enum ScanGeneratedRoutineGenerator {
         linkedFeature: String,
         triggerValue: String
     ) -> [ScanGeneratedRoutineTask] {
-        uniqueSteps(steps).enumerated().map { index, step in
+        // Cautions ("Avoid harsh scrubs") and optional extras aren't steps; the catalog
+        // folds them into the real steps' instructions and returns nil for them here.
+        let actions = uniqueSteps(steps).compactMap { SkinCareScanStepCatalog.action(for: $0, frequency: frequency) }
+        var seen = Set<String>()
+        return actions.filter { seen.insert($0.dedupeKey).inserted }.enumerated().map { index, action in
             makeSkincareTask(
                 scanId: scanId,
                 userId: userId,
-                title: step,
-                description: skincareStepDescription(
-                    stepIndex: index + 1,
-                    frequency: frequency,
-                    triggerValue: triggerValue
-                ),
+                title: action.title,
+                description: action.howTo,
                 category: category,
                 frequency: frequency,
                 priority: priority,
                 linkedFeature: linkedFeature,
                 triggerValue: triggerValue,
-                idSuffix: "\(frequency.rawValue)_\(index + 1)_\(safeIdentifier(step))"
+                idSuffix: "\(frequency.rawValue)_\(index + 1)_\(safeIdentifier(action.title))",
+                guidance: action.guidance(
+                    basis: SkinCareScanStepCatalog.basis(triggerValue: triggerValue),
+                    frequency: frequency
+                )
             )
         }
-    }
-
-    private static func skincareStepDescription(
-        stepIndex: Int,
-        frequency: ScanRoutineTaskFrequency,
-        triggerValue: String
-    ) -> String {
-        let cadence: String
-        switch frequency {
-        case .am:
-            cadence = "AM"
-        case .pm:
-            cadence = "PM"
-        case .weekly:
-            cadence = "weekly"
-        case .daily:
-            cadence = "daily"
-        case .insight:
-            cadence = "insight"
-        }
-
-        return "Step \(stepIndex) for the \(cadence) skincare routine. Personalised from: \(triggerValue)."
     }
 
     private static func skincareRecommendations(
@@ -625,27 +694,23 @@ enum ScanGeneratedRoutineGenerator {
     private static func makeTask(
         scanId: String,
         userId: String,
-        rule: RecommendationRule,
-        matchedTrigger: String,
+        finding: ScanGlowupFinding,
         frequency: ScanRoutineTaskFrequency,
-        action: String
+        action: GlowupAction
     ) -> ScanGeneratedRoutineTask {
-        let linkedFeature = rule.linkedFeature
-        let id = "\(scanId)_\(safeIdentifier(linkedFeature))_\(frequency.rawValue)"
-
-        return ScanGeneratedRoutineTask(
-            id: id,
+        ScanGeneratedRoutineTask(
+            id: "\(scanId)_\(safeIdentifier(finding.linkedFeature))_\(frequency.rawValue)",
             scanId: scanId,
             userId: userId,
-            title: "\(rule.feature) \(frequency.title)",
-            description: action,
-            category: rule.category,
+            title: action.title,
+            description: action.howTo,
+            category: finding.taskCategory(for: action),
             frequency: frequency,
-            priority: rule.priority,
-            linkedFeature: linkedFeature,
-            triggerValue: matchedTrigger,
-            estimatedMinutes: estimatedMinutes(for: frequency, priority: rule.priority),
-            xpReward: xpReward(for: frequency, priority: rule.priority),
+            priority: finding.priority,
+            linkedFeature: finding.linkedFeature,
+            triggerValue: finding.value,
+            estimatedMinutes: estimatedMinutes(for: frequency, priority: finding.priority),
+            xpReward: xpReward(for: frequency, priority: finding.priority),
             isActive: true,
             isGeneratedFromScan: true,
             completedDates: [],
@@ -653,7 +718,8 @@ enum ScanGeneratedRoutineGenerator {
             longestStreak: 0,
             lastCompletedDate: nil,
             createdAt: nil,
-            updatedAt: nil
+            updatedAt: nil,
+            guidance: action.guidance(basis: finding.basis, frequency: frequency)
         )
     }
 
@@ -667,7 +733,8 @@ enum ScanGeneratedRoutineGenerator {
         priority: ScanRoutineTaskPriority,
         linkedFeature: String,
         triggerValue: String,
-        idSuffix: String? = nil
+        idSuffix: String? = nil,
+        guidance: RoutineActionGuidance
     ) -> ScanGeneratedRoutineTask {
         let resolvedSuffix = idSuffix ?? safeIdentifier(title)
 
@@ -691,7 +758,8 @@ enum ScanGeneratedRoutineGenerator {
             longestStreak: 0,
             lastCompletedDate: nil,
             createdAt: nil,
-            updatedAt: nil
+            updatedAt: nil,
+            guidance: guidance
         )
     }
 
@@ -944,14 +1012,39 @@ enum ScanGeneratedRoutineGenerator {
     }
 }
 
+struct GenericSkinCareCompletionState: Codable, Equatable, Sendable {
+    var dateKey: String
+    var completedStepIDs: [String]
+    var currentStreak: Int
+    var longestStreak: Int
+    var lastCompletedDateKey: String?
+
+    static let empty = GenericSkinCareCompletionState(
+        dateKey: "",
+        completedStepIDs: [],
+        currentStreak: 0,
+        longestStreak: 0,
+        lastCompletedDateKey: nil
+    )
+}
+
 protocol ScanGeneratedRoutineTaskWriting: Sendable {
     func overwriteGeneratedTasks(for record: PersistedScanRecord, userId: String) async throws
     func loadActiveTasks(userId: String?) async throws -> [ScanGeneratedRoutineTask]
     func loadRecommendations(userId: String?) async throws -> [ScanGeneratedRoutineRecommendation]
     func updateCompletion(_ task: ScanGeneratedRoutineTask, userId: String) async throws
+    func loadGenericSkinCareCompletion(userId: String?) async throws -> GenericSkinCareCompletionState
+    func saveGenericSkinCareCompletion(_ state: GenericSkinCareCompletionState, userId: String) async throws
+    /// Writes a saved-plan migration: new action fields for upgraded tasks, `isActive: false`
+    /// for retired ones. Completion history is never part of the write.
+    func applyActionMigration(_ migration: ScanRoutineTaskMigration.Outcome, userId: String) async throws
 }
 
-actor ScanGeneratedRoutineTaskRepository: ScanGeneratedRoutineTaskWriting {
+extension ScanGeneratedRoutineTaskWriting {
+    func applyActionMigration(_ migration: ScanRoutineTaskMigration.Outcome, userId: String) async throws {}
+}
+
+actor ScanGeneratedRoutineTaskRepository: ScanGeneratedRoutineTaskWriting, BuiltSkinCareRoutinePersisting {
     #if canImport(FirebaseFirestore)
     private let firestore: Firestore
 
@@ -983,6 +1076,75 @@ actor ScanGeneratedRoutineTaskRepository: ScanGeneratedRoutineTaskWriting {
             let reference = recommendationReference(userId: uid, recommendationId: recommendation.id)
             try await setData(recommendation.firestorePayload, on: reference, merge: true)
         }
+
+        // The newest scan replaces the last one's plan: retire actions it no longer
+        // triggers (e.g. brows that now read neutral) instead of leaving them active.
+        // Skin-routine tasks are owned by the skin routine builder and left alone.
+        guard !tasks.isEmpty || !recommendations.isEmpty else { return }
+        let retired: [AnyHashable: Any] = ["isActive": false, "updatedAt": FieldValue.serverTimestamp()]
+
+        let taskIDs = Set(tasks.map(\.id))
+        for document in try await getDocuments(routineTasksQuery(userId: uid)).documents {
+            let data = document.data()
+            guard !taskIDs.contains(document.documentID),
+                  data["linkedFeature"] as? String != "skin.skincare_routine",
+                  (data["linkedFeature"] as? String)?.hasPrefix("ascension_plan.") != true
+            else { continue }
+            try await updateData(retired, on: taskReference(userId: uid, taskId: document.documentID))
+        }
+
+        let recommendationIDs = Set(recommendations.map(\.id))
+        for document in try await getDocuments(routineRecommendationsQuery(userId: uid)).documents
+        where !recommendationIDs.contains(document.documentID) && document.data()["isActive"] as? Bool != false {
+            try await updateData(retired, on: recommendationReference(userId: uid, recommendationId: document.documentID))
+        }
+        #endif
+    }
+
+    func saveBuiltSkinCareRoutine(
+        _ routine: BuiltSkinCareRoutine,
+        scanID: String?,
+        userID: String
+    ) async throws {
+        let uid = userID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !uid.isEmpty else { throw SkinCareRoutinePersistenceError.missingUserID }
+
+        let tasks = BuiltSkinCareRoutineTaskAdapter.tasks(
+            from: routine,
+            scanID: scanID,
+            userID: uid
+        )
+        guard !tasks.isEmpty else { throw SkinCareRoutinePersistenceError.noRecommendations }
+
+        #if canImport(FirebaseFirestore)
+        try await ensureRoutineDocument(userId: uid)
+
+        let replacementIDs = Set(tasks.map(\.id))
+        let existing = try await getDocuments(routineTasksQuery(userId: uid))
+        for document in existing.documents {
+            let data = document.data()
+            guard data["linkedFeature"] as? String == "skin.skincare_routine",
+                  !replacementIDs.contains(document.documentID)
+            else { continue }
+
+            try await updateData(
+                [
+                    "isActive": false,
+                    "updatedAt": FieldValue.serverTimestamp()
+                ],
+                on: taskReference(userId: uid, taskId: document.documentID)
+            )
+        }
+
+        for task in tasks {
+            try await setData(
+                task.firestorePayload,
+                on: taskReference(userId: uid, taskId: task.id),
+                merge: true
+            )
+        }
+        #else
+        throw SkinCareRoutinePersistenceError.firebaseUnavailable
         #endif
     }
 
@@ -1041,6 +1203,91 @@ actor ScanGeneratedRoutineTaskRepository: ScanGeneratedRoutineTaskWriting {
         } catch {
             try await updateData(data, on: legacyTaskReference(userId: uid, taskId: task.id))
         }
+        #endif
+    }
+
+    func applyActionMigration(_ migration: ScanRoutineTaskMigration.Outcome, userId: String) async throws {
+        let uid = userId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !uid.isEmpty, migration.needsWrite else { return }
+
+        #if canImport(FirebaseFirestore)
+        for task in migration.upgraded {
+            guard let guidance = task.guidance else { continue }
+            try await updateData(
+                [
+                    "title": task.title,
+                    "description": task.description,
+                    "category": task.category.rawValue,
+                    "guidance": guidance.firestorePayload,
+                    "actionSchemaVersion": ScanGeneratedRoutineTask.actionSchemaVersion,
+                    "updatedAt": FieldValue.serverTimestamp()
+                ],
+                on: taskReference(userId: uid, taskId: task.id)
+            )
+        }
+
+        for task in migration.retired {
+            try await updateData(
+                [
+                    "isActive": false,
+                    "retiredReason": "non_actionable",
+                    "retiredAt": FieldValue.serverTimestamp(),
+                    "actionSchemaVersion": ScanGeneratedRoutineTask.actionSchemaVersion,
+                    "updatedAt": FieldValue.serverTimestamp()
+                ],
+                on: taskReference(userId: uid, taskId: task.id)
+            )
+        }
+        #endif
+    }
+
+    func loadGenericSkinCareCompletion(userId: String?) async throws -> GenericSkinCareCompletionState {
+        guard let uid = userId?.trimmedNonEmpty else {
+            return .empty
+        }
+
+        #if canImport(FirebaseFirestore)
+        let snapshot = try await getDocument(genericSkinCareReference(userId: uid))
+        guard let data = snapshot.data() else {
+            return .empty
+        }
+
+        return GenericSkinCareCompletionState(
+            dateKey: data["dateKey"] as? String ?? "",
+            completedStepIDs: data["completedStepIDs"] as? [String] ?? [],
+            currentStreak: data["currentStreak"] as? Int ?? 0,
+            longestStreak: data["longestStreak"] as? Int ?? 0,
+            lastCompletedDateKey: data["lastCompletedDateKey"] as? String
+        )
+        #else
+        return .empty
+        #endif
+    }
+
+    func saveGenericSkinCareCompletion(_ state: GenericSkinCareCompletionState, userId: String) async throws {
+        let uid = userId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !uid.isEmpty else {
+            return
+        }
+
+        #if canImport(FirebaseFirestore)
+        try await ensureRoutineDocument(userId: uid)
+
+        var payload: [String: Any] = [
+            "dateKey": state.dateKey,
+            "completedStepIDs": state.completedStepIDs,
+            "currentStreak": state.currentStreak,
+            "longestStreak": state.longestStreak,
+            "updatedAt": FieldValue.serverTimestamp()
+        ]
+
+        if let lastCompletedDateKey = state.lastCompletedDateKey {
+            payload["lastCompletedDateKey"] = lastCompletedDateKey
+        } else {
+            payload["lastCompletedDateKey"] = FieldValue.delete()
+        }
+
+        try await setData(payload, on: genericSkinCareReference(userId: uid), merge: true)
         #endif
     }
 
@@ -1131,6 +1378,12 @@ actor ScanGeneratedRoutineTaskRepository: ScanGeneratedRoutineTaskWriting {
         routineReference(userId: userId)
             .collection("routineRecommendations")
             .document(recommendationId)
+    }
+
+    private func genericSkinCareReference(userId: String) -> DocumentReference {
+        routineReference(userId: userId)
+            .collection("genericSkinCare")
+            .document("state")
     }
 
     private func legacyTaskReference(userId: String, taskId: String) -> DocumentReference {
@@ -1224,6 +1477,20 @@ actor ScanGeneratedRoutineTaskRepository: ScanGeneratedRoutineTaskWriting {
         }
     }
 
+    private func getDocument(_ reference: DocumentReference) async throws -> DocumentSnapshot {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<DocumentSnapshot, Error>) in
+            reference.getDocument { snapshot, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let snapshot {
+                    continuation.resume(returning: snapshot)
+                } else {
+                    continuation.resume(throwing: ScanGeneratedRoutineTaskRepositoryError.missingSnapshot)
+                }
+            }
+        }
+    }
+
     private func getDocuments(_ query: Query) async throws -> QuerySnapshot {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<QuerySnapshot, Error>) in
             query.getDocuments { snapshot, error in
@@ -1275,7 +1542,9 @@ actor ScanGeneratedRoutineTaskRepository: ScanGeneratedRoutineTaskWriting {
             longestStreak: intValue(for: ["longestStreak"], in: data) ?? 0,
             lastCompletedDate: stringValue(for: ["lastCompletedDate"], in: data),
             createdAt: dateValue(for: ["createdAt"], in: data),
-            updatedAt: dateValue(for: ["updatedAt"], in: data)
+            updatedAt: dateValue(for: ["updatedAt"], in: data),
+            guidance: RoutineActionGuidance(firestore: data["guidance"]),
+            isUserEdited: boolValue(for: ["userEdited", "isUserEdited"], in: data) ?? false
         )
     }
 
@@ -1292,7 +1561,8 @@ actor ScanGeneratedRoutineTaskRepository: ScanGeneratedRoutineTaskWriting {
             let category = ScanRoutineTaskCategory(rawValue: stringValue(for: ["category"], in: data) ?? ""),
             let priority = ScanRoutineTaskPriority(rawValue: stringValue(for: ["priority"], in: data) ?? ""),
             let linkedFeature = stringValue(for: ["linkedFeature"], in: data),
-            let triggerValue = stringValue(for: ["triggerValue"], in: data)
+            let triggerValue = stringValue(for: ["triggerValue"], in: data),
+            boolValue(for: ["isActive"], in: data) != false
         else {
             return nil
         }
@@ -1400,14 +1670,39 @@ final class ScanGeneratedRoutineTaskStore: ObservableObject {
     }
 
     @Published private(set) var loadState: LoadState = .idle
-    @Published private(set) var tasks: [ScanGeneratedRoutineTask] = []
-    @Published private(set) var recommendations: [ScanGeneratedRoutineRecommendation] = []
+    @Published private(set) var tasks: [ScanGeneratedRoutineTask] = [] {
+        didSet { groupedSectionsCache = nil }
+    }
+    @Published private(set) var recommendations: [ScanGeneratedRoutineRecommendation] = [] {
+        didSet { groupedSectionsCache = nil }
+    }
+    @Published private(set) var genericSkinCareCompletion: GenericSkinCareCompletionState = .empty
 
     private let repository: ScanGeneratedRoutineTaskWriting
     private var userId: String?
+    private var lastLoadedAt: Date?
+    private var groupedSectionsCache: [ScanGeneratedRoutineMainSection]?
 
+    /// Read several times per Routine render; rebuilt only when the tasks change.
     var groupedSections: [ScanGeneratedRoutineMainSection] {
-        Self.makeGroupedSections(tasks: tasks, recommendations: recommendations)
+        if let groupedSectionsCache { return groupedSectionsCache }
+        let sections = Self.makeGroupedSections(tasks: tasks, recommendations: recommendations)
+        groupedSectionsCache = sections
+        return sections
+    }
+
+    /// Tasks only change when a scan is saved or the user builds a skin routine, and both
+    /// paths reload explicitly. Revisiting the Routine tab within this window reuses them.
+    static let freshnessWindow: TimeInterval = 10 * 60
+
+    func loadIfStale(userId: String?) async {
+        if let lastLoadedAt,
+           self.userId == userId,
+           loadState == .loaded || loadState == .empty,
+           Date().timeIntervalSince(lastLoadedAt) < Self.freshnessWindow {
+            return
+        }
+        await load(userId: userId)
     }
 
     init(repository: ScanGeneratedRoutineTaskWriting = ScanGeneratedRoutineTaskRepository()) {
@@ -1423,21 +1718,36 @@ final class ScanGeneratedRoutineTaskStore: ObservableObject {
             return
         }
 
-        loadState = .loading
+        // Keep what's on screen while refreshing; only a first load shows the loading state.
+        if tasks.isEmpty && recommendations.isEmpty {
+            loadState = .loading
+        }
 
         do {
             async let loadedTasks = repository.loadActiveTasks(userId: userId)
             async let loadedRecommendations = repository.loadRecommendations(userId: userId)
             let (resolvedTasks, resolvedRecommendations) = try await (loadedTasks, loadedRecommendations)
+            guard !Task.isCancelled else { return }
 
-            let deduplicatedTasks = Self.deduplicatedTasks(resolvedTasks)
+            // Plans saved by older versions can hold tasks nobody could act on
+            // ("Facial Harmony Daily"). Upgrade or retire them before they're shown.
+            let migration = ScanRoutineTaskMigration.migrate(resolvedTasks)
+            let deduplicatedTasks = Self.deduplicatedTasks(migration.kept)
             let deduplicatedRecommendations = Self.deduplicatedRecommendations(resolvedRecommendations)
             tasks = deduplicatedTasks
             recommendations = deduplicatedRecommendations
             loadState = deduplicatedTasks.isEmpty && deduplicatedRecommendations.isEmpty ? .empty : .loaded
+            lastLoadedAt = Date()
+
+            if migration.needsWrite {
+                let repository = repository
+                Task.detached(priority: .utility) {
+                    try? await repository.applyActionMigration(migration, userId: userId)
+                }
+            }
         } catch {
-            tasks = []
-            recommendations = []
+            // A failed refresh keeps the routine the user already has on screen.
+            guard tasks.isEmpty && recommendations.isEmpty else { return }
             loadState = .failed("Scan-generated routine tasks could not load right now.")
         }
     }
@@ -1586,6 +1896,11 @@ final class ScanGeneratedRoutineTaskStore: ObservableObject {
             }
 
             return "skincare|\(task.frequency.rawValue)|\(task.title.scanRoutineNormalizedKey)"
+        }
+
+        // Several findings share one action ("Walk 8,000+ steps"); show it once.
+        if task.guidance != nil {
+            return "action|\(task.frequency.rawValue)|\(task.title.scanRoutineNormalizedKey)"
         }
 
         return "\(task.category.displayGroupKey)|\(task.linkedFeature)|\(task.frequency.rawValue)"
@@ -1772,53 +2087,25 @@ final class ScanGeneratedRoutineTaskStore: ObservableObject {
 
         return updatedTask
     }
-}
 
-private struct RecommendationRule: Hashable, Sendable {
-    let feature: String
-    let linkedFeature: String
-    let valuePaths: [[String]]
-    let triggers: [String]
-    let dailyAction: String
-    let weeklyAction: String
-    let generalAction: String?
-    let priority: ScanRoutineTaskPriority
-    let category: ScanRoutineTaskCategory
-
-    init(
-        feature: String,
-        linkedFeature: String,
-        valuePaths: [[String]],
-        triggers: [String],
-        dailyAction: String,
-        weeklyAction: String,
-        generalAction: String? = nil,
-        priority: ScanRoutineTaskPriority,
-        category: ScanRoutineTaskCategory
-    ) {
-        self.feature = feature
-        self.linkedFeature = linkedFeature
-        self.valuePaths = valuePaths
-        self.triggers = triggers
-        self.dailyAction = dailyAction
-        self.weeklyAction = weeklyAction
-        self.generalAction = generalAction
-        self.priority = priority
-        self.category = category
-    }
-
-    func firstMatch(in payload: ScanPayload) -> String? {
-        for path in valuePaths {
-            guard let rawValue = payload.scanRoutineString(at: path) else {
-                continue
-            }
-
-            if let trigger = triggers.first(where: { rawValue.scanRoutineNormalized == $0.scanRoutineNormalized }) {
-                return trigger
-            }
+    func loadGenericSkinCareCompletion() async {
+        guard let userId = userId?.trimmedNonEmpty else {
+            return
         }
 
-        return nil
+        if let loaded = try? await repository.loadGenericSkinCareCompletion(userId: userId) {
+            genericSkinCareCompletion = loaded
+        }
+    }
+
+    func setGenericSkinCareCompletion(_ state: GenericSkinCareCompletionState) async {
+        genericSkinCareCompletion = state
+
+        guard let userId = userId?.trimmedNonEmpty else {
+            return
+        }
+
+        try? await repository.saveGenericSkinCareCompletion(state, userId: userId)
     }
 }
 
@@ -1920,460 +2207,8 @@ private let skinRecommendationRules: [SkinRecommendationRule] = [
     skinFeatureRule("DARK CIRCLES ON FACE", weeklyAction: "Eye Brightening Treatment, 2-4x/week, Vitamin C, Retinol.", priority: .medium)
 ]
 
-private let recommendationRules: [RecommendationRule] = [
-    RecommendationRule(
-        feature: "Facial thirds",
-        linkedFeature: "front_profile.face.facial_thirds",
-        valuePaths: [["front_profile", "face", "facial_thirds"]],
-        triggers: ["forehead too small"],
-        dailyAction: "Avoid heavy fringe/low hairline styling. Use hair height to open upper third.",
-        weeklyAction: "Take front photo and compare hairline/forehead balance.",
-        priority: .medium,
-        category: .facialHarmony
-    ),
-    RecommendationRule(
-        feature: "Facial thirds",
-        linkedFeature: "front_profile.face.facial_thirds",
-        valuePaths: [["front_profile", "face", "facial_thirds"]],
-        triggers: ["forehead too large"],
-        dailyAction: "Use controlled fringe or lower-volume hairline styling.",
-        weeklyAction: "Test 1 new hairstyle angle/photo.",
-        priority: .medium,
-        category: .facialHarmony
-    ),
-    RecommendationRule(
-        feature: "Face height/width",
-        linkedFeature: "front_profile.face.width_height",
-        valuePaths: [["front_profile", "face", "width_height"]],
-        triggers: ["face too short"],
-        dailyAction: "Reduce puffiness: hydration, lower sodium, sleep consistency. Use hair height.",
-        weeklyAction: "Review face shape in same lighting and adjust haircut sides/top.",
-        priority: .high,
-        category: .facialHarmony
-    ),
-    RecommendationRule(
-        feature: "Face height/width",
-        linkedFeature: "front_profile.face.width_height",
-        valuePaths: [["front_profile", "face", "width_height"]],
-        triggers: ["face too long"],
-        dailyAction: "Avoid tall hairstyles. Add visual width with hair/beard styling.",
-        weeklyAction: "Test wider haircut/beard shape.",
-        priority: .high,
-        category: .facialHarmony
-    ),
-    RecommendationRule(
-        feature: "FWHR",
-        linkedFeature: "front_profile.face.FWHR",
-        valuePaths: [["front_profile", "face", "FWHR"]],
-        triggers: ["ideal"],
-        dailyAction: "Maintain leanness, sleep, hydration.",
-        weeklyAction: "Progress photo only; no aggressive change.",
-        priority: .low,
-        category: .maintenance
-    ),
-    RecommendationRule(
-        feature: "Cheekbones",
-        linkedFeature: "front_profile.face.cheekbones",
-        valuePaths: [
-            ["front_profile", "face", "cheekbones"],
-            ["front_profile", "face", "cheekbone_prominence"]
-        ],
-        triggers: ["ultra high set", "prominent"],
-        dailyAction: "Preserve leanness and skin glow.",
-        weeklyAction: "Review hairstyle so cheekbones stay highlighted.",
-        priority: .low,
-        category: .maintenance
-    ),
-    RecommendationRule(
-        feature: "Philtrum",
-        linkedFeature: "front_profile.face.philtrum",
-        valuePaths: [["front_profile", "face", "philtrum"]],
-        triggers: ["too long"],
-        dailyAction: "Lip hydration, keep upper lip from looking dry/thin.",
-        weeklyAction: "Grooming/styling review; test moustache/upper-lip framing if relevant.",
-        priority: .medium,
-        category: .facialHarmony
-    ),
-    RecommendationRule(
-        feature: "Nose width",
-        linkedFeature: "front_profile.face.nose_width",
-        valuePaths: [["front_profile", "face", "nose_width"]],
-        triggers: ["Too wide"],
-        dailyAction: "Reduce redness/puffiness, improve midface skin quality.",
-        weeklyAction: "Review hairstyle/brow balance so midface does not dominate.",
-        priority: .medium,
-        category: .facialHarmony
-    ),
-    RecommendationRule(
-        feature: "Nose symmetry",
-        linkedFeature: "front_profile.face.nose_symmetry",
-        valuePaths: [["front_profile", "face", "nose_symmetry"]],
-        triggers: ["asymmetrical"],
-        dailyAction: "Avoid harsh camera angles; reduce swelling/inflammation.",
-        weeklyAction: "Standardised front photo check.",
-        priority: .medium,
-        category: .facialHarmony
-    ),
-    RecommendationRule(
-        feature: "Facial symmetry",
-        linkedFeature: "front_profile.face.facial_symmetry",
-        valuePaths: [["front_profile", "face", "facial_symmetry"]],
-        triggers: ["Good"],
-        dailyAction: "Maintain sleep, posture, hydration.",
-        weeklyAction: "Do not overcorrect; compare only once weekly.",
-        priority: .low,
-        category: .maintenance
-    ),
-    RecommendationRule(
-        feature: "Chin",
-        linkedFeature: "front_profile.face.chin",
-        valuePaths: [["front_profile", "face", "chin"]],
-        triggers: ["too round"],
-        dailyAction: "Neck posture, reduce facial puffiness, jawline grooming.",
-        weeklyAction: "Review bodyfat/puffiness trend and beard contour if applicable.",
-        priority: .medium,
-        category: .facialHarmony
-    ),
-    RecommendationRule(
-        feature: "Jaw visibility",
-        linkedFeature: "front_profile.jaw_area.visibility",
-        valuePaths: [["front_profile", "jaw_area", "visibility"]],
-        triggers: ["normal", "good"],
-        dailyAction: "Maintain posture, hydration, and facial leanness.",
-        weeklyAction: "Jaw/neck progress photo.",
-        generalAction: "Keep definition stable through lifestyle consistency.",
-        priority: .low,
-        category: .jaw
-    ),
-    RecommendationRule(
-        feature: "Eye spacing",
-        linkedFeature: "front_profile.eyes.eye_spacing",
-        valuePaths: [["front_profile", "eyes", "eye_spacing"]],
-        triggers: ["ideal"],
-        dailyAction: "Preserve inner brow spacing. Do not overpluck.",
-        weeklyAction: "Clean only stray centre hairs.",
-        priority: .low,
-        category: .maintenance
-    ),
-    RecommendationRule(
-        feature: "Eye type",
-        linkedFeature: "front_profile.eyes.type",
-        valuePaths: [["front_profile", "eyes", "type"]],
-        triggers: ["hunter"],
-        dailyAction: "De-puff eyes, sleep, avoid rubbing, preserve sharp upper eye.",
-        weeklyAction: "Check whether eye area looks intense or tired.",
-        priority: .medium,
-        category: .eyes
-    ),
-    RecommendationRule(
-        feature: "Brow tilt",
-        linkedFeature: "front_profile.eyes.eyebrow_tilt",
-        valuePaths: [["front_profile", "eyes", "eyebrow_tilt"]],
-        triggers: ["negative"],
-        dailyAction: "Brush brows upward/outward, fill upper tail, avoid downward brow tail.",
-        weeklyAction: "Conservative brow shaping and before/after photo.",
-        priority: .high,
-        category: .eyes
-    ),
-    RecommendationRule(
-        feature: "Brow setness",
-        linkedFeature: "front_profile.eyes.eyebrow_setness",
-        valuePaths: [["front_profile", "eyes", "eyebrow_setness"]],
-        triggers: ["Low"],
-        dailyAction: "Brow gel upward, curl lashes, reduce puffiness.",
-        weeklyAction: "Track sleep, allergies, salt and eye heaviness.",
-        priority: .high,
-        category: .eyes
-    ),
-    RecommendationRule(
-        feature: "Brow type",
-        linkedFeature: "front_profile.eyes.eyebrow_type",
-        valuePaths: [["front_profile", "eyes", "eyebrow_type"]],
-        triggers: ["Straight Brows"],
-        dailyAction: "Keep straight identity but add slight outer-third lift.",
-        weeklyAction: "Trial subtle arch with makeup before grooming.",
-        priority: .medium,
-        category: .eyes
-    ),
-    RecommendationRule(
-        feature: "Canthal tilt",
-        linkedFeature: "front_profile.eyes.canthal_tilt",
-        valuePaths: [["front_profile", "eyes", "canthal_tilt"]],
-        triggers: ["neutral"],
-        dailyAction: "Use slight upward visual vector with brow/lash direction.",
-        weeklyAction: "Standardised eye photo review.",
-        priority: .low,
-        category: .maintenance
-    ),
-    RecommendationRule(
-        feature: "Brow symmetry",
-        linkedFeature: "front_profile.eyes.eyebrow_symmetry",
-        valuePaths: [["front_profile", "eyes", "eyebrow_symmetry"]],
-        triggers: ["Symetical"],
-        dailyAction: "Use one brow map, do not chase tiny asymmetries.",
-        weeklyAction: "Check before grooming only.",
-        priority: .low,
-        category: .maintenance
-    ),
-    RecommendationRule(
-        feature: "Eye colour",
-        linkedFeature: "front_profile.eyes.color",
-        valuePaths: [["front_profile", "eyes", "color"]],
-        triggers: ["Green Gray"],
-        dailyAction: "Optional styling: brown, bronze, taupe, plum tones.",
-        weeklyAction: "Test one eye-area colour palette.",
-        priority: .low,
-        category: .maintenance
-    ),
-    RecommendationRule(
-        feature: "Cupid's bow",
-        linkedFeature: "front_profile.lips.cupids_bow",
-        valuePaths: [["front_profile", "lips", "cupids_bow"]],
-        triggers: ["present"],
-        dailyAction: "Keep lips hydrated so shape stays defined.",
-        weeklyAction: "Light exfoliation and progress photo in natural light.",
-        generalAction: "Preserve definition with simple lip care.",
-        priority: .low,
-        category: .lips
-    ),
-    RecommendationRule(
-        feature: "Lip size",
-        linkedFeature: "front_profile.lips.size",
-        valuePaths: [["front_profile", "lips", "size"]],
-        triggers: ["top lip too thin"],
-        dailyAction: "Use lip balm, hydrate, avoid dry/cracked upper lip.",
-        weeklyAction: "Review upper-lip appearance in same lighting.",
-        generalAction: "Use grooming/styling to avoid making the upper lip look flatter.",
-        priority: .medium,
-        category: .lips
-    ),
-    RecommendationRule(
-        feature: "Lip colour",
-        linkedFeature: "front_profile.lips.colour",
-        valuePaths: [["front_profile", "lips", "colour"]],
-        triggers: ["Coral Rose"],
-        dailyAction: "Maintain hydration and avoid irritation.",
-        weeklyAction: "Check whether lips look dry, pale, or inflamed.",
-        generalAction: "Preserve natural colour with consistent lip care.",
-        priority: .low,
-        category: .lips
-    ),
-    RecommendationRule(
-        feature: "Lip width",
-        linkedFeature: "front_profile.lips.width",
-        valuePaths: [["front_profile", "lips", "width"]],
-        triggers: ["ideal"],
-        dailyAction: "Maintain hydration and avoid overthinking width.",
-        weeklyAction: "Progress photo only.",
-        generalAction: "Preserve current balance.",
-        priority: .low,
-        category: .lips
-    ),
-    RecommendationRule(
-        feature: "Lip fullness",
-        linkedFeature: "front_profile.lips.fullness",
-        valuePaths: [["front_profile", "lips", "fullness"]],
-        triggers: ["Thin"],
-        dailyAction: "Use hydration, balm, and avoid mouth dryness.",
-        weeklyAction: "Gentle exfoliation once weekly.",
-        generalAction: "Improve perceived fullness with colour, hydration, and grooming.",
-        priority: .medium,
-        category: .lips
-    ),
-    RecommendationRule(
-        feature: "Lip type",
-        linkedFeature: "front_profile.lips.type",
-        valuePaths: [["front_profile", "lips", "type"]],
-        triggers: ["Thin"],
-        dailyAction: "Keep lips smooth and moisturised.",
-        weeklyAction: "Review if facial hair/hair styling makes lips look smaller.",
-        generalAction: "Use styling balance so the lower face does not overpower the lips.",
-        priority: .medium,
-        category: .lips
-    ),
-    RecommendationRule(
-        feature: "Chin length",
-        linkedFeature: "front_profile.jaw_area.chin_length",
-        valuePaths: [["front_profile", "jaw_area", "chin_length"]],
-        triggers: ["ideal"],
-        dailyAction: "Maintain natural lower-face balance.",
-        weeklyAction: "Progress photo only.",
-        generalAction: "Preserve current proportion.",
-        priority: .low,
-        category: .jaw
-    ),
-    RecommendationRule(
-        feature: "Chin width",
-        linkedFeature: "front_profile.jaw_area.chin_width",
-        valuePaths: [["front_profile", "jaw_area", "chin_width"]],
-        triggers: ["ideal"],
-        dailyAction: "Maintain grooming and lower-face balance.",
-        weeklyAction: "Review jaw/chin symmetry in same lighting.",
-        generalAction: "Preserve current width.",
-        priority: .low,
-        category: .jaw
-    ),
-    RecommendationRule(
-        feature: "Chin shape",
-        linkedFeature: "front_profile.jaw_area.chin",
-        valuePaths: [["front_profile", "jaw_area", "chin"]],
-        triggers: ["too round"],
-        dailyAction: "Improve neck posture, reduce puffiness, keep jawline clean.",
-        weeklyAction: "Review facial puffiness and jaw contour.",
-        generalAction: "Use grooming/beard/shadow control to sharpen lower-face appearance.",
-        priority: .medium,
-        category: .jaw
-    ),
-    RecommendationRule(
-        feature: "Jaw width",
-        linkedFeature: "front_profile.jaw_area.jaw_width",
-        valuePaths: [["front_profile", "jaw_area", "jaw_width"]],
-        triggers: ["ideal"],
-        dailyAction: "Maintain leanness and posture.",
-        weeklyAction: "Progress photo only.",
-        generalAction: "Preserve current jaw width balance.",
-        priority: .low,
-        category: .jaw
-    ),
-    RecommendationRule(
-        feature: "Eye phenotype",
-        linkedFeature: "front_profile.Phenotype.eyes",
-        valuePaths: [["front_profile", "Phenotype", "eyes"]],
-        triggers: ["Green Gray"],
-        dailyAction: "Use styling colours that subtly enhance eye contrast.",
-        weeklyAction: "Test one outfit or grooming colour palette that complements the eyes.",
-        generalAction: "Recommended colours: dark brown, charcoal, navy, muted green, bronze, taupe.",
-        priority: .low,
-        category: .phenotype
-    ),
-    RecommendationRule(
-        feature: "Hair phenotype",
-        linkedFeature: "front_profile.Phenotype.hair",
-        valuePaths: [["front_profile", "Phenotype", "hair"]],
-        triggers: ["Dark Brown"],
-        dailyAction: "Keep hair clean, styled, and healthy-looking.",
-        weeklyAction: "Review haircut shape and shine in photos.",
-        generalAction: "Use dark hair as a contrast feature against skin and eye colour.",
-        priority: .low,
-        category: .hair
-    ),
-    RecommendationRule(
-        feature: "Ramus",
-        linkedFeature: "side_profile.face.ramus",
-        valuePaths: [["side_profile", "face", "ramus"]],
-        triggers: ["Tall ramus"],
-        dailyAction: "Maintain posture and jaw/neck definition.",
-        weeklyAction: "Side-profile progress photo.",
-        generalAction: "Preserve this as a strong structural trait.",
-        priority: .low,
-        category: .sideProfile
-    ),
-    RecommendationRule(
-        feature: "Mandible",
-        linkedFeature: "side_profile.face.mandible",
-        valuePaths: [["side_profile", "face", "mandible"]],
-        triggers: ["neutral"],
-        dailyAction: "Maintain posture and lower-face grooming.",
-        weeklyAction: "Review side profile in consistent lighting.",
-        generalAction: "Preserve balance; no aggressive correction needed.",
-        priority: .low,
-        category: .sideProfile
-    ),
-    RecommendationRule(
-        feature: "Maxilla",
-        linkedFeature: "side_profile.face.maxilla",
-        valuePaths: [["side_profile", "face", "maxilla"]],
-        triggers: ["convex"],
-        dailyAction: "Practise upright head/neck posture and nasal breathing where comfortable.",
-        weeklyAction: "Take side-profile photo and assess head posture.",
-        generalAction: "Improve perceived profile through posture, haircut, and facial leanness.",
-        priority: .medium,
-        category: .sideProfile
-    ),
-    RecommendationRule(
-        feature: "Chin projection",
-        linkedFeature: "side_profile.face.chin_projection",
-        valuePaths: [["side_profile", "face", "chin_projection"]],
-        triggers: ["Projected"],
-        dailyAction: "Maintain lower-face leanness and posture.",
-        weeklyAction: "Side-profile photo check.",
-        generalAction: "Preserve projection as a strong trait.",
-        priority: .low,
-        category: .sideProfile
-    ),
-    RecommendationRule(
-        feature: "Gonial angle",
-        linkedFeature: "side_profile.face.gonial_angle",
-        valuePaths: [["side_profile", "face", "gonial_angle"]],
-        triggers: ["gonial angle too large"],
-        dailyAction: "Improve neck posture and reduce facial puffiness.",
-        weeklyAction: "Review jaw angle in side-profile photo.",
-        generalAction: "Use grooming, hairstyle, and leanness to sharpen the jaw transition.",
-        priority: .medium,
-        category: .sideProfile
-    ),
-    RecommendationRule(
-        feature: "Bite balance",
-        linkedFeature: "side_profile.face.over / under bite",
-        valuePaths: [["side_profile", "face", "over / under bite"]],
-        triggers: ["Balanced"],
-        dailyAction: "Maintain normal oral posture and avoid clenching.",
-        weeklyAction: "Check if jaw tension or posture affects appearance.",
-        generalAction: "Preserve functional balance.",
-        priority: .low,
-        category: .sideProfile
-    ),
-    RecommendationRule(
-        feature: "Jaw visibility",
-        linkedFeature: "side_profile.face.jaw_visibility",
-        valuePaths: [["side_profile", "face", "jaw_visibility"]],
-        triggers: ["good"],
-        dailyAction: "Maintain hydration, posture, and leanness.",
-        weeklyAction: "Side-profile jawline photo.",
-        generalAction: "Preserve visible jaw structure.",
-        priority: .low,
-        category: .sideProfile
-    ),
-    RecommendationRule(
-        feature: "Nose bump",
-        linkedFeature: "side_profile.nose.nose_bump",
-        valuePaths: [["side_profile", "nose", "nose_bump"]],
-        triggers: ["Present"],
-        dailyAction: "Reduce skin redness and avoid harsh side-lighting.",
-        weeklyAction: "Test flattering photo angles and hairstyle balance.",
-        generalAction: "Balance the side profile with hair volume, brow framing, and skin clarity.",
-        priority: .medium,
-        category: .nose
-    ),
-    RecommendationRule(
-        feature: "Nose shape",
-        linkedFeature: "side_profile.nose.nose_shape",
-        valuePaths: [["side_profile", "nose", "nose_shape"]],
-        triggers: ["Straight"],
-        dailyAction: "Maintain clear skin and avoid overthinking nose shape.",
-        weeklyAction: "Progress photo only.",
-        generalAction: "Preserve as a positive profile trait.",
-        priority: .low,
-        category: .nose
-    ),
-    RecommendationRule(
-        feature: "Brow ridge prominence",
-        linkedFeature: "side_profile.nose.brow_ridge_prominence",
-        valuePaths: [["side_profile", "nose", "brow_ridge_prominence"]],
-        triggers: ["Prominent"],
-        dailyAction: "Keep brows groomed and forehead/eye area clean.",
-        weeklyAction: "Review side-profile brow/eye shadow balance.",
-        generalAction: "Use brow grooming and hairstyle to make the upper face look intentional.",
-        priority: .low,
-        category: .nose
-    )
-]
-
-private extension ScanPayload {
-    func scanRoutineString(at path: [String]) -> String? {
-        scanRoutineValue(at: path)?.displayString
-    }
-
+extension ScanPayload {
+    /// The string value(s) at a backend JSON path; arrays come back element by element.
     func scanRoutineStrings(at path: [String]) -> [String] {
         guard let value = scanRoutineValue(at: path) else {
             return []

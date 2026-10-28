@@ -9,7 +9,7 @@ struct EntryConfidenceOnboardingPage: View {
     var body: some View {
         EntryOnboardingPageContainer(
             title: "Every check-in makes the plan sharper",
-            subtitle: "You do not need perfect motivation. Small signals help AIScend keep your next move clear."
+            subtitle: "You do not need perfect motivation. Small signals help AIscend keep your next move clear."
         ) {
             SharpeningSignalCard()
                 .padding(.top, 34)

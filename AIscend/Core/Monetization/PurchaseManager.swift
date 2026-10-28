@@ -46,23 +46,61 @@ final class PurchaseManager: ObservableObject {
             }
         }
 
-        do {
-            let loadedProducts = try await Product.products(for: StoreProductID.allCases.map(\.rawValue))
-            products = loadedProducts.sorted { lhs, rhs in
-                let lhsIndex = StoreProductID.allCases.firstIndex(where: { $0.rawValue == lhs.id }) ?? .max
-                let rhsIndex = StoreProductID.allCases.firstIndex(where: { $0.rawValue == rhs.id }) ?? .max
-                return lhsIndex < rhsIndex
+        let requestedIDs = StoreProductID.premiumSubscriptions.map(\.rawValue)
+        var loadedProducts: [Product] = []
+        var lastError: Error?
+
+        // StoreKit occasionally returns a partial catalog on the first request (e.g. right
+        // after launch, before the on-device StoreKit daemon has fully synced). Retry a few
+        // times before accepting a short result, so a plan doesn't silently vanish from the paywall.
+        for attempt in 0..<3 {
+            do {
+                loadedProducts = try await Product.products(for: requestedIDs)
+                lastError = nil
+                let missingIDs = Set(requestedIDs).subtracting(loadedProducts.map(\.id))
+                if missingIDs.isEmpty {
+                    break
+                }
+                print("PurchaseManager: attempt \(attempt + 1) missing product IDs:", missingIDs.sorted())
+            } catch {
+                lastError = error
             }
-        } catch {
-            purchaseState = .failed(error.localizedDescription)
+
+            if attempt < 2 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+
+        if loadedProducts.isEmpty {
+            products = []
+            let reason = lastError?.localizedDescription ?? "Apple pricing is temporarily unavailable. Please try again or restore an existing purchase."
+            purchaseState = .failed(reason)
             AnalyticsManager.logSubscriptionFunnelEvent(
                 .purchaseFailed,
                 sourceScreen: activePlacement.trigger,
                 extra: [
-                    AnalyticsPropertyKey.error.rawValue: error.localizedDescription,
-                    AnalyticsPropertyKey.failureReason.rawValue: "product_load_failed"
+                    AnalyticsPropertyKey.error.rawValue: reason,
+                    AnalyticsPropertyKey.failureReason.rawValue: "products_unavailable"
                 ]
             )
+            return
+        }
+
+        let missingAfterRetries = Set(requestedIDs).subtracting(loadedProducts.map(\.id))
+        if !missingAfterRetries.isEmpty {
+            let missingList = missingAfterRetries.sorted().joined(separator: ",")
+            print("PurchaseManager: StoreKit never returned:", missingList)
+            AnalyticsManager.logSubscriptionFunnelEvent(
+                .purchaseFailed,
+                sourceScreen: activePlacement.trigger,
+                extra: [AnalyticsPropertyKey.failureReason.rawValue: "partial_products_missing:\(missingList)"]
+            )
+        }
+
+        products = loadedProducts.sorted { lhs, rhs in
+            let lhsIndex = StoreProductID.premiumSubscriptions.firstIndex(where: { $0.rawValue == lhs.id }) ?? .max
+            let rhsIndex = StoreProductID.premiumSubscriptions.firstIndex(where: { $0.rawValue == rhs.id }) ?? .max
+            return lhsIndex < rhsIndex
         }
     }
 
@@ -101,6 +139,16 @@ final class PurchaseManager: ObservableObject {
             price: priceValue(for: product),
             currency: currencyCode(for: product)
         )
+
+        // Keep the legacy single-report product on its existing delivery path.
+        // All recurring Premium products use the one verified entitlement owner.
+        if productID != .singleReport {
+            let unlocked = await PremiumAccessManager.shared.purchase(productID: productID.rawValue)
+            purchaseState = unlocked
+                ? .purchased(productID)
+                : .failed(PremiumAccessManager.shared.lastErrorMessage ?? "Premium could not be unlocked.")
+            return unlocked
+        }
 
         do {
             let result = try await product.purchase()
@@ -200,56 +248,18 @@ final class PurchaseManager: ObservableObject {
 
     func restorePurchases() async -> Bool {
         AnalyticsManager.logPaywallEvent(.restoreTapped, placement: activePlacement)
-
-        do {
-            try await AppStore.sync()
-
-            var restoredPremium = false
-            for await result in Transaction.currentEntitlements {
-                guard let transaction = try? checkVerified(result),
-                      let productID = StoreProductID(rawValue: transaction.productID),
-                      transaction.revocationDate == nil
-                else {
-                    continue
-                }
-
-                if let expirationDate = transaction.expirationDate, expirationDate <= Date() {
-                    continue
-                }
-
-                await EntitlementManager.shared.updateEntitlementAfterPurchase(productID: productID, transaction: transaction)
-                restoredPremium = restoredPremium || productID != .singleReport
-            }
-
-            if restoredPremium {
-                purchaseState = .restored
-                AnalyticsManager.logPaywallEvent(.restoreSuccess, placement: activePlacement)
-            } else {
-                purchaseState = .failed("No active Premium purchase found.")
-            }
-
-            return restoredPremium
-        } catch {
-            purchaseState = .failed(error.localizedDescription)
-            AnalyticsManager.logPaywallEvent(
-                .purchaseFailed,
-                placement: activePlacement,
-                extra: [AnalyticsPropertyKey.error.rawValue: error.localizedDescription]
-            )
-            return false
+        let restoredPremium = await PremiumAccessManager.shared.restorePurchases()
+        if restoredPremium {
+            purchaseState = .restored
+            AnalyticsManager.logPaywallEvent(.restoreSuccess, placement: activePlacement)
+        } else {
+            purchaseState = .failed(PremiumAccessManager.shared.lastErrorMessage ?? "No active Premium purchase found.")
         }
+        return restoredPremium
     }
 
     func listenForTransactionUpdates() {
-        guard transactionListenerTask == nil else {
-            return
-        }
-
-        transactionListenerTask = Task { [weak self] in
-            for await result in Transaction.updates {
-                await self?.handle(transactionUpdate: result)
-            }
-        }
+        // PremiumAccessManager owns the StoreKit transaction listener.
     }
 
     private func handle(transactionUpdate result: VerificationResult<StoreKit.Transaction>) async {

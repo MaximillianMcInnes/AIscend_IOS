@@ -72,8 +72,21 @@ enum RatioBattlePreviewFixtures {
             personB: competitor(slot: .personB, name: "Person B", comparisons: comparisons, usePersonA: false),
             comparisons: comparisons,
             summary: summary,
-            confidence: scenario == .insufficientData ? nil : 0.91
+            confidence: scenario == .insufficientData ? nil : 0.91,
+            personAAttributeScores: attributeScores(for: scenario, personA: true),
+            personBAttributeScores: attributeScores(for: scenario, personA: false)
         )
+    }
+
+    private static func attributeScores(for scenario: Scenario, personA: Bool) -> RatioBattleAttributeScores? {
+        let strong = RatioBattleAttributeScores(overall: 78.4, harmony: 81.2, dimorphism: 74.6, symmetry: 69.3, angularity: 77.8)
+        let weak = RatioBattleAttributeScores(overall: 68.9, harmony: 70.4, dimorphism: 76.1, symmetry: 64.0, angularity: 62.5)
+        switch scenario {
+        case .decisivePersonA: return personA ? strong : weak
+        case .decisivePersonB, .tieResolvedByPoints: return personA ? weak : strong
+        case .exactTie: return strong
+        case .insufficientData: return nil
+        }
     }
 
     static func regressionResult(_ scenario: RegressionScenario) -> RatioBattleResult {

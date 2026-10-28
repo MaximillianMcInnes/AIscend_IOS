@@ -9,6 +9,22 @@ import Testing
 
 struct DashboardScanTrendBuilderTests {
 
+    @Test @MainActor
+    func initialDashboardHydrationUsesCacheOnly() async {
+        let repository = DashboardScanRepositorySpy()
+        let store = DashboardScanTrendStore(repository: repository)
+
+        await store.loadCachedScans(for: nil)
+
+        let counts = await repository.loadCounts()
+        #expect(counts.cached == 1)
+        #expect(counts.remote == 0)
+        guard case .empty = store.phase else {
+            Issue.record("Expected an empty phase after a cache miss without a signed-in user")
+            return
+        }
+    }
+
     @Test func producesStablePointIdentitiesAndAContinuousForecast() throws {
         let calendar = Calendar(identifier: .gregorian)
         let year = calendar.component(.year, from: .now)
@@ -53,5 +69,40 @@ struct DashboardScanTrendBuilderTests {
 
         #expect(model.points.compactMap(\.actual).allSatisfy { 0...100 ~= $0 })
         #expect(model.latestScore == 50)
+    }
+}
+
+private actor DashboardScanRepositorySpy: ScanResultsRepositoryProtocol {
+    private var cachedLoadCount = 0
+    private var remoteLoadCount = 0
+
+    func loadLatestPersistedResult() async -> PersistedScanRecord? { nil }
+
+    func loadPersistedArchive() async -> [PersistedScanRecord] {
+        remoteLoadCount += 1
+        return []
+    }
+
+    func loadCachedPersistedArchive() async -> [PersistedScanRecord] {
+        cachedLoadCount += 1
+        return []
+    }
+
+    func refreshPersistedArchive() async throws -> [PersistedScanRecord] {
+        remoteLoadCount += 1
+        return []
+    }
+
+    func storeLatestPersistedResult(_ result: PersistedScanRecord?) async {}
+
+    func autoSaveFreshResultIfNeeded(
+        _ result: PersistedScanRecord,
+        sessionUser: SessionUser?
+    ) async -> ScanAutoSaveResult {
+        ScanAutoSaveResult(result: result, state: .skipped)
+    }
+
+    func loadCounts() -> (cached: Int, remote: Int) {
+        (cachedLoadCount, remoteLoadCount)
     }
 }

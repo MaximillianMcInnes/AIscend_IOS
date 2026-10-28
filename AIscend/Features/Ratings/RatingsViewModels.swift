@@ -14,15 +14,34 @@ final class RatingsHomeViewModel {
     init(service: any RatingsServiceProtocol) { self.service = service }
 
     func load() async {
-        isLoading = true; errorMessage = nil
+        isLoading = true
+        errorMessage = nil
+        RatingsDiagnostics.info("stage=ratings_home_load_started")
+        defer {
+            isLoading = false
+            RatingsDiagnostics.info(
+                "stage=ratings_home_load_finished has_profile=\(profile != nil) has_submission=\(submission != nil) has_error=\(errorMessage != nil)"
+            )
+        }
         do {
             let profile = try await service.loadMyRatingsProfile()
             self.profile = profile
-            if let id = profile.activeSubmissionId { submission = try await service.loadSubmission(id: id) }
-            else { submission = nil }
-        } catch is CancellationError { return }
-        catch { errorMessage = (error as? LocalizedError)?.errorDescription ?? "Ratings is unavailable right now." }
-        isLoading = false
+            RatingsDiagnostics.info(
+                "stage=ratings_home_profile_loaded has_active_submission=\(profile.activeSubmissionId != nil)"
+            )
+            if let id = profile.activeSubmissionId {
+                submission = try await service.loadSubmission(id: id)
+                RatingsDiagnostics.info("stage=ratings_home_submission_loaded")
+            } else {
+                submission = nil
+            }
+        } catch is CancellationError {
+            RatingsDiagnostics.info("stage=ratings_home_load_cancelled")
+        } catch {
+            RatingsDiagnostics.error("ratings_home_load_failed", error: error)
+            errorMessage = (error as? LocalizedError)?.errorDescription
+                ?? "Ratings is unavailable right now."
+        }
     }
 }
 
@@ -259,8 +278,11 @@ final class RatingsLeaderboardViewModel {
     }
 
     func load(reset: Bool = false) async {
+        guard RatingsFeatureAvailability.rankingsEnabled else { return }
         guard !isLoading else { return }
-        isLoading = true; errorMessage = nil
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
         do {
             let page = try await service.loadLeaderboard(type: selectedType, cursor: reset ? nil : nextCursor)
             entries = reset ? page.entries : entries + page.entries
@@ -268,7 +290,6 @@ final class RatingsLeaderboardViewModel {
             AnalyticsManager.logRaw("ratings_leaderboard_opened", parameters: ["type": selectedType.rawValue])
         } catch is CancellationError { return }
         catch { errorMessage = error.localizedDescription }
-        isLoading = false
     }
 }
 
@@ -287,7 +308,9 @@ final class MyRatingViewModel {
     var filteredHistory: [RatingHistoryPoint] { history.filter { range.contains($0.timestamp) }.sorted { $0.timestamp < $1.timestamp } }
 
     func load() async {
-        isLoading = true; errorMessage = nil
+        isLoading = true
+        errorMessage = nil
+        defer { isLoading = false }
         do {
             let profile = try await service.loadMyRatingsProfile(); self.profile = profile
             async let history = service.loadRatingHistory()
@@ -295,7 +318,6 @@ final class MyRatingViewModel {
             self.history = try await history
         } catch is CancellationError { return }
         catch { errorMessage = error.localizedDescription }
-        isLoading = false
     }
 }
 

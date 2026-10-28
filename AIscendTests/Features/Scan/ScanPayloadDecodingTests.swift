@@ -53,6 +53,30 @@ struct ScanPayloadDecodingTests {
         #expect(record.accessLevel == .premium)
     }
 
+    @Test func updatedFaceScanPayloadDecodesSixScoresAndLandmarkScores() throws {
+        let data = Data(Self.updatedFaceScanPayload.utf8)
+        let payload = try JSONDecoder().decode(ScanPayload.self, from: data)
+        let meta = try JSONDecoder().decode(ScanResultMeta.self, from: data)
+        let record = PersistedScanRecord(payload: payload, meta: meta, savedAt: nil)
+
+        #expect(payload.result.scores.availableScores.count == 6)
+        #expect(payload.result.scores.overall == 85)
+        #expect(payload.result.scores.potential == 95)
+        #expect(payload.result.scores.eyes == 72)
+        #expect(payload.result.scores.jaw == 89)
+        #expect(payload.result.scores.sideProfile == 85)
+        #expect(payload.result.scores.skin == 78)
+        #expect(payload.result.landmarkScores.angularity == 41.8)
+        #expect(payload.result.landmarkScores.dimorphism == 54)
+        #expect(payload.result.landmarkScores.harmony == 64.8)
+        #expect(payload.result.landmarkScores.symmetry == 85.2)
+        #expect(payload.result.frontProfile.face.first { $0.id == "face_shape" }?.formattedValue == "Square")
+        #expect(payload.result.sideProfile.face.first { $0.id == "chin_projection" }?.formattedValue == "Projected")
+        #expect(payload.result.colouring.seasonalColour == "Soft Summer")
+        #expect(record.overallScoreValue == 85)
+        #expect(meta.email == "maxsasmryt@gmail.com")
+    }
+
     @Test func skincareRoutineUsesAcneLevelAndSkinFeaturesFromScanPayload() throws {
         let payload = try JSONDecoder().decode(ScanPayload.self, from: Data(Self.backendPayload.utf8))
         let record = PersistedScanRecord(
@@ -208,6 +232,47 @@ struct ScanPayloadDecodingTests {
         "email": "maxsasmryt@gmail.com",
         "subscription": "paid",
         "data": \(backendPayload)
+    }
+    """
+
+    private static let updatedFaceScanPayload = """
+    {
+        "data": {
+            "colouring": {
+                "seasonal_colour": "Soft Summer",
+                "skin_tone": "deep",
+                "undertone": "neutral"
+            },
+            "front_profile": {
+                "face": {
+                    "face_shape": "Square",
+                    "facial_symmetry": "Good"
+                }
+            },
+            "landmark_scores": {
+                "angularity": 41.8,
+                "dimorphism": 54,
+                "harmony": 64.8,
+                "symmetry": 85.2
+            },
+            "ratios": {
+                "fwhr": 1.6825217004210713
+            },
+            "Scores": {
+                "eyes": 72,
+                "jaw": 89,
+                "overall": 85,
+                "potential": 95,
+                "side_profile": 85,
+                "skin": 78
+            },
+            "side_profile": {
+                "face": {
+                    "chin_projection": "Projected"
+                }
+            }
+        },
+        "email": "maxsasmryt@gmail.com"
     }
     """
 

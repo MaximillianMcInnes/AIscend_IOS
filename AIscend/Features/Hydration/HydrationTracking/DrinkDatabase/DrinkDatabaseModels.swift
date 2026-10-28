@@ -274,6 +274,8 @@ struct DrinkLogEntry: Codable, Equatable, Hashable, Identifiable, Sendable {
     var drinkCategory: DrinkCategory?
     var createdAt: Date?
     var updatedAt: Date?
+    var note: String?
+    var healthKitSampleIDs: [String]?
 
     init(
         id: String = UUID().uuidString,
@@ -290,7 +292,9 @@ struct DrinkLogEntry: Codable, Equatable, Hashable, Identifiable, Sendable {
         sugarG: Double = 0,
         drinkCategory: DrinkCategory? = nil,
         createdAt: Date? = nil,
-        updatedAt: Date? = nil
+        updatedAt: Date? = nil,
+        note: String? = nil,
+        healthKitSampleIDs: [String]? = nil
     ) {
         self.id = id
         self.drinkId = drinkId
@@ -307,10 +311,24 @@ struct DrinkLogEntry: Codable, Equatable, Hashable, Identifiable, Sendable {
         self.drinkCategory = drinkCategory
         self.createdAt = createdAt ?? loggedAt
         self.updatedAt = updatedAt ?? loggedAt
+        self.note = note
+        self.healthKitSampleIDs = healthKitSampleIDs
     }
+
+    static let electrolyteSupplementPrefix = "electrolyte."
 
     var totalElectrolytesMg: Int {
         sodiumMg + potassiumMg + magnesiumMg
+    }
+
+    /// Electrolyte-only logs (salt, supplements, salty meals) carry minerals but no fluid.
+    var isElectrolyteSupplement: Bool {
+        drinkId.hasPrefix(Self.electrolyteSupplementPrefix)
+    }
+
+    var electrolytePresetID: String? {
+        guard isElectrolyteSupplement else { return nil }
+        return String(drinkId.dropFirst(Self.electrolyteSupplementPrefix.count))
     }
 
     var hydrationCreditRatio: Double {

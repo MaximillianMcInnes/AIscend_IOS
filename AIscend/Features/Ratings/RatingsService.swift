@@ -127,6 +127,7 @@ actor RatingsAPIService: RatingsServiceProtocol {
     }
 
     func loadLeaderboard(type: RatingsLeaderboardType, cursor: String?) async throws -> RatingsLeaderboardPage {
+        guard RatingsFeatureAvailability.rankingsEnabled else { throw RatingsError.configuration }
         let offset = max(0, Int(cursor ?? "0") ?? 0)
         let entries: [RatingsLeaderboardEntry] = try await request(path: "leaderboard?pool=\(type.rawValue)&limit=30&cursor=\(offset)", method: "GET")
         return RatingsLeaderboardPage(entries: entries, nextCursor: entries.count == 30 ? String(offset + entries.count) : nil)

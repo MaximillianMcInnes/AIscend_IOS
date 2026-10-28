@@ -5,11 +5,85 @@
 
 import SwiftUI
 
+struct PremiumLockedCard: View {
+    let feature: AIScendPremiumFeature
+    let title: String
+    let detail: String
+    var ctaTitle: String = "Unlock Premium"
+    var onUnlock: () -> Void = {}
+
+    @StateObject private var premiumAccessManager = PremiumAccessManager.shared
+    @State private var presentation: AIScendPremiumPaywallPresentation?
+
+    var body: some View {
+        Button(action: requestAccess) {
+            DashboardGlassCard(tone: .premium) {
+                HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+                    AIscendIconOrb(symbol: "lock.fill", accent: .dawn, size: 44)
+
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                        HStack {
+                            AIscendBadge(title: "Premium", symbol: "crown.fill", style: .accent)
+                            Spacer()
+                        }
+                        Text(title)
+                            .aiscendTextStyle(.cardTitle)
+                            .multilineTextAlignment(.leading)
+                        Text(detail)
+                            .aiscendTextStyle(.secondaryBody)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Label(ctaTitle, systemImage: "arrow.up.right")
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
+                            .padding(.top, AIscendTheme.Spacing.xxSmall)
+                    }
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title). Premium feature. \(ctaTitle)")
+        .accessibilityIdentifier("premium-locked-\(feature.rawValue)")
+        .fullScreenCover(item: $presentation) { route in
+            AIScendPremiumPaywallView(
+                presentation: route,
+                onDismiss: { presentation = nil },
+                onPurchase: { productID in
+                    await premiumAccessManager.purchase(productID: productID)
+                },
+                onRestore: {
+                    await premiumAccessManager.restorePurchases()
+                },
+                onActivation: { action, _ in
+                    presentation = nil
+                    switch action {
+                    case .continueToUnlockedFeature:
+                        onUnlock()
+                    case .openToday:
+                        PremiumPurchaseSuccessRouting.openToday()
+                    }
+                }
+            )
+        }
+    }
+
+    private func requestAccess() {
+        guard !AIScendPremiumAccessPolicy.canAccess(feature, isPremium: premiumAccessManager.isPremium) else {
+            onUnlock()
+            return
+        }
+        presentation = PaywallRouter.shared.makePresentation(
+            feature: feature,
+            placement: feature.canonicalPaywallPlacement,
+            source: feature.paywallPlacement
+        )
+    }
+}
+
 struct PremiumGateView: View {
     var headline: String = "Unlock Your Full Facial Analysis"
     var subheadline: String = "Access advanced AI-powered breakdowns, facial presentation metrics, and personalised improvement insights."
     var primaryTitle: String = "Unlock Premium"
-    var secondaryTitle: String = "Start Free Trial"
+    var secondaryTitle: String = "View Premium Plans"
     let onUnlock: () -> Void
     let onStartTrial: () -> Void
     @StateObject private var paywallRouter = PaywallRouter.shared
@@ -29,7 +103,7 @@ struct PremiumGateView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("AIScend Premium")
+                    Text("AIscend Premium")
                         .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
 
                     Text(headline)
@@ -76,7 +150,7 @@ struct PremiumGateView: View {
         )
         .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.18), radius: 28, x: 0, y: 14)
         .fullScreenCover(item: $paywallRouter.activePaywall) { route in
-            PaywallView(placement: route.placement) {
+            PaywallView(presentation: route.presentation) {
                 paywallRouter.activePaywall = nil
             }
         }
@@ -130,7 +204,7 @@ struct LockedSectionOverlay: View {
                 colors: [
                     Color.black.opacity(0.12),
                     Color(hex: "12031F").opacity(0.78),
-                    Color.black.opacity(0.92)
+                    AIscendTheme.Colors.canvasBottom.opacity(0.92)
                 ],
                 startPoint: .top,
                 endPoint: .bottom
@@ -175,7 +249,7 @@ struct LockedSectionOverlay: View {
             paywallRouter.requirePremium(placement: .lockedScanSection, action: onUnlock)
         }
         .fullScreenCover(item: $paywallRouter.activePaywall) { route in
-            PaywallView(placement: route.placement) {
+            PaywallView(presentation: route.presentation) {
                 paywallRouter.activePaywall = nil
             }
         }
@@ -266,7 +340,7 @@ private struct PremiumGateBackground: View {
                 colors: [
                     Color(hex: "3A176F").opacity(0.44),
                     Color(hex: "09030F").opacity(0.92),
-                    Color.black.opacity(0.96)
+                    AIscendTheme.Colors.canvasBottom.opacity(0.96)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing

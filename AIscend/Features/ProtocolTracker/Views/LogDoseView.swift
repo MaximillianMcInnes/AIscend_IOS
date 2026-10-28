@@ -62,7 +62,7 @@ struct LogDoseView: View {
                 }
 
                 Section {
-                    Text("This log is for neutral tracking only. AIScend does not recommend, prescribe, or validate compound use.")
+                    Text("This log is for neutral tracking only. AIscend does not recommend, prescribe, or validate compound use.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

@@ -8,8 +8,8 @@ import UIKit
 
 private enum ScanStudioTab: String, CaseIterable, Hashable, Identifiable {
     case newScan
-    case skinLabs
     case mogBattle
+    case skinLabs
     case previousScans
 
     var id: String { rawValue }
@@ -18,10 +18,10 @@ private enum ScanStudioTab: String, CaseIterable, Hashable, Identifiable {
         switch self {
         case .newScan:
             "New Scan"
-        case .skinLabs:
-            "Skin Labs"
         case .mogBattle:
             "Mog Battle"
+        case .skinLabs:
+            "Skin Labs"
         case .previousScans:
             "Previous Scans"
         }
@@ -31,10 +31,10 @@ private enum ScanStudioTab: String, CaseIterable, Hashable, Identifiable {
         switch self {
         case .newScan:
             "camera.aperture"
-        case .skinLabs:
-            "face.smiling.inverse"
         case .mogBattle:
             "person.2.fill"
+        case .skinLabs:
+            "sparkles.rectangle.stack.fill"
         case .previousScans:
             "clock.arrow.trianglehead.counterclockwise.rotate.90"
         }
@@ -50,6 +50,7 @@ private struct ScanStudioStats {
     let savedScansCount: Int
     let latestScoreLabel: String
     let isLoadedFromSavedScans: Bool
+    let isLoading: Bool
 }
 
 struct AIscendScanStudioView: View {
@@ -61,12 +62,16 @@ struct AIscendScanStudioView: View {
     var isPremium: Bool = false
     var onOpenChat: () -> Void = {}
     var onOpenRoutine: () -> Void = {}
+    /// Called when a fresh face scan hands off to the routine. Defaults to `onOpenRoutine`.
+    var onOpenRoutineAfterFaceScan: (() -> Void)?
     var onOpenGlowUpPlan: (PersistedScanRecord) -> Void = { _ in }
     var onOpenGlowUpTracker: () -> Void = {}
     var onRequestPremiumFeature: (AIScendPremiumFeature, String) -> Void = { _, _ in }
 
     @State private var selectedTab: ScanStudioTab = .newScan
     @State private var showScanFlow = false
+    @State private var pendingRoutineHandoff = false
+    @State private var showSkinAnalysisFlow = false
     @State private var selectedArchivedScan: ArchivedScanPresentation?
     @StateObject private var premiumAccessManager = PremiumAccessManager.shared
     @StateObject private var scanTrendStore = DashboardScanTrendStore()
@@ -81,19 +86,29 @@ struct AIscendScanStudioView: View {
             return ScanStudioStats(
                 savedScansCount: liveTrendModel.scanCount,
                 latestScoreLabel: String(format: "%.1f", liveTrendModel.highlightedScore),
-                isLoadedFromSavedScans: true
+                isLoadedFromSavedScans: true,
+                isLoading: false
             )
         case .empty:
             return ScanStudioStats(
                 savedScansCount: 0,
                 latestScoreLabel: "Scan needed",
-                isLoadedFromSavedScans: true
+                isLoadedFromSavedScans: true,
+                isLoading: false
             )
-        case .idle, .loading, .failed:
+        case .idle, .loading:
             return ScanStudioStats(
                 savedScansCount: 0,
                 latestScoreLabel: "Scan needed",
-                isLoadedFromSavedScans: false
+                isLoadedFromSavedScans: false,
+                isLoading: true
+            )
+        case .failed:
+            return ScanStudioStats(
+                savedScansCount: 0,
+                latestScoreLabel: "Unavailable",
+                isLoadedFromSavedScans: false,
+                isLoading: false
             )
         }
     }
@@ -105,14 +120,23 @@ struct AIscendScanStudioView: View {
             selectedPage
         }
         .preferredColorScheme(.dark)
-        .fullScreenCover(isPresented: $showScanFlow) {
+        .fullScreenCover(isPresented: $showScanFlow, onDismiss: {
+            // Hand off only after the scan cover has fully closed, so the
+            // routine setup is never presented on top of a dismissing screen.
+            guard pendingRoutineHandoff else { return }
+            pendingRoutineHandoff = false
+            (onOpenRoutineAfterFaceScan ?? onOpenRoutine)()
+        }) {
             ScanFlowCoordinatorView(
                 session: session,
                 badgeManager: badgeManager,
                 dailyCheckInStore: dailyCheckInStore,
                 notificationManager: notificationManager,
                 isPremium: isPremium,
-                onOpenRoutine: onOpenRoutine,
+                onOpenRoutine: {
+                    pendingRoutineHandoff = true
+                    showScanFlow = false
+                },
                 onOpenGlowUpPlan: onOpenGlowUpPlan,
                 onOpenChat: onOpenChat,
                 onReturnHome: {
@@ -120,7 +144,27 @@ struct AIscendScanStudioView: View {
                 },
                 onDismiss: {
                     showScanFlow = false
+                },
+                onOpenSkinLabs: {
+                    showScanFlow = false
+                    selectedTab = .skinLabs
+                    // Present after the scan cover has finished closing; UIKit
+                    // drops a cover presented during another's dismissal.
+                    Task { @MainActor in
+                        await AIscendPresentationGate.waitUntilIdle()
+                        showSkinAnalysisFlow = true
+                    }
                 }
+            )
+        }
+        .fullScreenCover(isPresented: $showSkinAnalysisFlow) {
+            SkinLabsScanEntryView(
+                userID: session.user?.id,
+                onOpenRoutine: {
+                    showSkinAnalysisFlow = false
+                    onOpenRoutine()
+                },
+                onDismiss: { showSkinAnalysisFlow = false }
             )
         }
         .fullScreenCover(item: $selectedArchivedScan) { selectedScan in
@@ -157,6 +201,7 @@ struct AIscendScanStudioView: View {
                 selection: $selectedTab,
                 stats: scanStudioStats,
                 isUserPremium: isPremium,
+                freeScansUsedThisWeek: premiumAccessManager.freeScansUsedThisWeek,
                 onPremiumUpsell: {
                     AIscendHaptics.warning()
                     onRequestPremiumFeature(.scanTransformation, "scan_preflight_premium_push")
@@ -176,26 +221,6 @@ struct AIscendScanStudioView: View {
                     showScanFlow = true
                 }
             )
-        case .skinLabs:
-            AIscendSkinLabsStudioPage(
-                selection: $selectedTab,
-                stats: scanStudioStats,
-                authenticatedUserUID: session.user?.id,
-                onStartSkinScan: {
-                    guard premiumAccessManager.canStartScan() else {
-                        AIscendHaptics.warning()
-                        AIScendPaywallAnalytics.track(
-                            "skin_labs_scan_limit_reached",
-                            params: ["access_plan": "free"]
-                        )
-                        onRequestPremiumFeature(.scanTransformation, "skin_labs_scan_limit_reached")
-                        return
-                    }
-
-                    AIscendHaptics.softImpact()
-                    showScanFlow = true
-                }
-            )
         case .mogBattle:
             MogBattleView(session: session, showsBackdrop: false) {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
@@ -203,6 +228,16 @@ struct AIscendScanStudioView: View {
                     ScanStudioModeToggle(selection: $selectedTab)
                 }
             }
+        case .skinLabs:
+            AIscendSkinLabsStudioPage(
+                selection: $selectedTab,
+                stats: scanStudioStats,
+                authenticatedUserUID: session.user?.id,
+                onStartSkinScan: {
+                    showSkinAnalysisFlow = true
+                },
+                onBuildSkinCareRoutine: onOpenRoutine
+            )
         case .previousScans:
             AIscendPreviousScansStudioPage(
                 selection: $selectedTab,
@@ -211,16 +246,8 @@ struct AIscendScanStudioView: View {
                 isUserPremium: isPremium,
                 onOpenGlowUpTracker: onOpenGlowUpTracker,
                 onOpenScanRecord: { record in
-                    guard isPremium else {
-                        AIscendHaptics.warning()
-                        AIScendPaywallAnalytics.track(
-                            "previous_scan_locked",
-                            params: ["access_plan": "free"]
-                        )
-                        onRequestPremiumFeature(.previousScanHistory, "previous_scan_locked")
-                        return
-                    }
-
+                    // Free accounts may open any saved scan; the results flow itself
+                    // still blurs and paywalls the premium sections, same as a fresh scan.
                     let resolvedID = record.meta.scanId?.trimmingCharacters(in: .whitespacesAndNewlines)
                     selectedArchivedScan = ArchivedScanPresentation(
                         id: resolvedID?.isEmpty == false ? resolvedID! : UUID().uuidString,
@@ -233,6 +260,35 @@ struct AIscendScanStudioView: View {
 
 }
 
+private struct AIscendSkinLabsStudioPage: View {
+    @Binding var selection: ScanStudioTab
+    let stats: ScanStudioStats
+    let authenticatedUserUID: String?
+    let onStartSkinScan: () -> Void
+    let onBuildSkinCareRoutine: () -> Void
+
+    var body: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                ScanStudioHeader(stats: stats)
+                ScanStudioModeToggle(selection: $selection)
+                AIscendSkinLabsDashboardPage(
+                    authenticatedUserUID: authenticatedUserUID,
+                    onStartSkinScan: onStartSkinScan,
+                    onBuildSkinCareRoutine: onBuildSkinCareRoutine
+                )
+            }
+            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+            .padding(.top, AIscendTheme.Spacing.large)
+            .padding(.bottom, AIscendTheme.Layout.floatingTabBarClearance)
+        }
+        .aiscendPausesAnimationsWhileScrolling()
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("scan-studio-skin-labs-page")
+    }
+}
+
 private struct ScanStudioHeader: View {
     let stats: ScanStudioStats
 
@@ -240,7 +296,13 @@ private struct ScanStudioHeader: View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             HStack(spacing: AIscendTheme.Spacing.small) {
                 ScanStudioBadge(title: "Scan Studio", symbol: "viewfinder.circle.fill")
-                ScanStudioBadge(title: "\(stats.savedScansCount) saved", symbol: "clock.fill")
+                if stats.isLoading {
+                    AIscendSkeletonBlock(cornerRadius: 16)
+                        .frame(width: 82, height: 30)
+                        .accessibilityHidden(true)
+                } else {
+                    ScanStudioBadge(title: "\(stats.savedScansCount) saved", symbol: "clock.fill")
+                }
                 if stats.isLoadedFromSavedScans {
                     ScanStudioBadge(title: "Synced", symbol: "chart.line.uptrend.xyaxis")
                 }
@@ -255,20 +317,27 @@ private struct ScanStudioHeader: View {
             }
 
             HStack(spacing: AIscendTheme.Spacing.small) {
-                studioMetric(title: "Latest", value: stats.latestScoreLabel)
-                studioMetric(title: "Scans", value: "\(stats.savedScansCount)")
+                studioMetric(title: "Latest", value: stats.latestScoreLabel, isLoading: stats.isLoading)
+                studioMetric(title: "Scans", value: "\(stats.savedScansCount)", isLoading: stats.isLoading)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: stats.isLoading ? .ignore : .contain)
+        .accessibilityLabel(stats.isLoading ? "Loading scan summary" : "Scan summary")
     }
 
-    private func studioMetric(title: String, value: String) -> some View {
+    private func studioMetric(title: String, value: String, isLoading: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
 
-            Text(value)
-                .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+            if isLoading {
+                AIscendSkeletonLine(width: title == "Latest" ? 94 : 54, height: 18)
+                    .padding(.vertical, 2)
+            } else {
+                Text(value)
+                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, AIscendTheme.Spacing.medium)
@@ -421,6 +490,7 @@ private struct AIscendNewScanStudioPage: View {
     @Binding var selection: ScanStudioTab
     let stats: ScanStudioStats
     let isUserPremium: Bool
+    let freeScansUsedThisWeek: Int
     let onPremiumUpsell: () -> Void
     let onStartNewScan: () -> Void
 
@@ -432,6 +502,7 @@ private struct AIscendNewScanStudioPage: View {
                 AIscendNewScanTabView(
                     stats: stats,
                     isUserPremium: isUserPremium,
+                    freeScansUsedThisWeek: freeScansUsedThisWeek,
                     onPremiumUpsell: onPremiumUpsell,
                     onStartNewScan: onStartNewScan
                 )
@@ -443,32 +514,6 @@ private struct AIscendNewScanStudioPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("scan-studio-new-scan-page")
-    }
-}
-
-private struct AIscendSkinLabsStudioPage: View {
-    @Binding var selection: ScanStudioTab
-    let stats: ScanStudioStats
-    let authenticatedUserUID: String?
-    let onStartSkinScan: () -> Void
-
-    var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                ScanStudioHeader(stats: stats)
-                ScanStudioModeToggle(selection: $selection)
-                AIscendSkinLabsDashboardPage(
-                    authenticatedUserUID: authenticatedUserUID,
-                    onStartSkinScan: onStartSkinScan
-                )
-            }
-            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-            .padding(.top, AIscendTheme.Spacing.large)
-            .padding(.bottom, AIscendTheme.Layout.floatingTabBarClearance)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("skin-labs-page")
     }
 }
 
@@ -559,26 +604,50 @@ private struct GlowUpTrackerArchiveEntryCard: View {
 private struct AIscendNewScanTabView: View {
     let stats: ScanStudioStats
     let isUserPremium: Bool
+    let freeScansUsedThisWeek: Int
     let onPremiumUpsell: () -> Void
     let onStartNewScan: () -> Void
 
+    @ObservedObject private var premium = PremiumAccessManager.shared
+
+    private var bonusScans: Int { PremiumAccessManager.shared.bonusScanCredits }
+
+    private var weeklyPrice: String? {
+        premium.products.first { $0.id == StoreProductID.weekly.rawValue }?.displayPrice
+    }
+
+    private var remainingFreeScansThisWeek: Int {
+        max(PremiumAccessManager.weeklyFreeScanLimit - freeScansUsedThisWeek, 0) + bonusScans
+    }
+
+    private var isOutOfFreeScans: Bool {
+        !isUserPremium && remainingFreeScansThisWeek == 0
+    }
+
+    private let journey: [(title: String, symbol: String)] = [
+        ("Front", "face.smiling"),
+        ("Side", "person.crop.square"),
+        ("Upload", "icloud.and.arrow.up"),
+        ("Measure", "ruler"),
+        ("Results", "sparkles")
+    ]
+
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            if !isUserPremium {
-                preScanPremiumPush
-            }
-
             DashboardGlassCard(tone: .hero) {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                        ScanStudioBadge(title: "Capture Flow", symbol: "camera.metering.center.weighted")
+                        ScanStudioBadge(title: "Face scan", symbol: "camera.metering.center.weighted")
 
                         Text("New Scan")
                             .aiscendTextStyle(.sectionTitle)
 
-                        Text("Take or choose a front photo, then a side photo, then send both to the scan engine.")
+                        Text("Two photos, about a minute. You can leave the app—progress follows you on your Lock Screen.")
                             .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+
+                    journeyStrip
 
                     HStack(spacing: AIscendTheme.Spacing.small) {
                         scanInfoPill(
@@ -592,75 +661,186 @@ private struct AIscendNewScanTabView: View {
                         )
                     }
 
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                        scanChecklistRow(title: "Front photo", detail: "Neutral expression, camera straight on.")
-                        scanChecklistRow(title: "Side photo", detail: "Clear profile with clean jaw and neck line.")
-                        scanChecklistRow(title: "Send to engine", detail: "AIScend packages both shots into a fresh result.")
+                    if !isUserPremium {
+                        freeScanMeter
                     }
 
-                    Button(action: onStartNewScan) {
-                        AIscendButtonLabel(
-                            title: "Start New Scan",
-                            leadingSymbol: "camera.aperture"
-                        )
+                    if isOutOfFreeScans {
+                        Button(action: onPremiumUpsell) {
+                            AIscendButtonLabel(
+                                title: "Unlock unlimited scans",
+                                leadingSymbol: "crown.fill"
+                            )
+                        }
+                        .buttonStyle(AIscendButtonStyle(variant: .primary))
+                        .accessibilityIdentifier("scan-studio-unlock-scans")
+                    } else {
+                        Button(action: onStartNewScan) {
+                            AIscendButtonLabel(
+                                title: isUserPremium ? "Start New Scan" : "Start free scan",
+                                leadingSymbol: "camera.aperture"
+                            )
+                        }
+                        .buttonStyle(AIscendButtonStyle(variant: isUserPremium ? .primary : .secondary))
+                        .accessibilityIdentifier("scan-studio-start-scan")
+
+                        if !isUserPremium {
+                            Label("No subscription needed — free shows your overall score, potential, eyes and symmetry.", systemImage: "checkmark.circle.fill")
+                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    .buttonStyle(AIscendButtonStyle(variant: .primary))
                 }
+            }
+
+            if !isUserPremium {
+                preScanPremiumPush
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("scan-studio-new-scan-root")
     }
 
+    private var journeyStrip: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(journey.enumerated()), id: \.offset) { index, step in
+                VStack(spacing: 6) {
+                    Image(systemName: step.symbol)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(AIscendTheme.Colors.accentPrimary.opacity(0.18)))
+                        .overlay(Circle().stroke(AIscendTheme.Colors.accentGlow.opacity(0.3), lineWidth: 1))
+                    Text(step.title)
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .frame(maxWidth: .infinity)
+
+                if index < journey.count - 1 {
+                    Capsule()
+                        .fill(AIscendTheme.Colors.accentGlow.opacity(0.35))
+                        .frame(width: 10, height: 2)
+                        .padding(.bottom, 18)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Scan steps: front photo, side photo, upload, measure, results")
+    }
+
+    private var freeScanMeter: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(isOutOfFreeScans ? "Free scans used this week" : "Free scans left this week")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                Spacer()
+                Text(bonusScans > 0
+                     ? "\(remainingFreeScansThisWeek) left · \(bonusScans) bonus"
+                     : "\(remainingFreeScansThisWeek)/\(PremiumAccessManager.weeklyFreeScanLimit)")
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .foregroundStyle(isOutOfFreeScans ? AIscendTheme.Colors.warning : AIscendTheme.Colors.accentGlow)
+                    .monospacedDigit()
+            }
+
+            HStack(spacing: 6) {
+                ForEach(0..<(PremiumAccessManager.weeklyFreeScanLimit + bonusScans), id: \.self) { index in
+                    Capsule()
+                        .fill(index < remainingFreeScansThisWeek ? AnyShapeStyle(AIscendTheme.Colors.accentGlow) : AnyShapeStyle(Color.white.opacity(0.12)))
+                        .frame(height: 6)
+                }
+            }
+
+            if isOutOfFreeScans {
+                Text("Your free scans refresh next week — or earn a bonus scan by finishing an Ascend Sprint on Home. Premium scans are unlimited.")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .background(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.5))
+        )
+    }
+
+    /// Free users can scan without paying, but this is the loudest card on the page:
+    /// it spells out exactly what the same scan unlocks with Premium.
     private var preScanPremiumPush: some View {
-        Button(action: onPremiumUpsell) {
-            HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
-                AIscendIconOrb(symbol: "crown.fill", accent: .dawn, size: 52)
+        let unlocks: [(symbol: String, text: String)] = [
+            ("square.stack.3d.up.fill", "All 11 result pages — jaw, side profile, lips, colour"),
+            ("chart.bar.fill", "Every score + all 4 pillars"),
+            ("list.bullet.clipboard.fill", "Your full routine built from this scan"),
+            ("infinity", "Unlimited scans to track your change")
+        ]
 
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    AIscendBadge(
-                        title: "AIScend Premium",
-                        symbol: "sparkles",
-                        style: .accent
-                    )
-
-                    Text("Unlock a better scan with AIScend Premium")
+        return VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                AIscendIconOrb(symbol: "crown.fill", accent: .dawn, size: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("GET THE FULL SCAN")
+                        .font(.system(size: 11, weight: .black, design: .rounded))
+                        .tracking(1.4)
+                        .foregroundStyle(AIscendTheme.Colors.accentAmber)
+                    Text("Free shows a preview. Premium shows everything.")
                         .aiscendTextStyle(.cardTitle)
                         .fixedSize(horizontal: false, vertical: true)
-
-                    Text("Premium opens the deeper scan breakdown, stronger result pages, and smarter progress tools after capture.")
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
-
-                Spacer(minLength: AIscendTheme.Spacing.small)
-
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
             }
-            .padding(AIscendTheme.Spacing.mediumLarge)
-            .background(
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                AIscendTheme.Colors.surfaceGlass.opacity(0.94),
-                                AIscendTheme.Colors.accentDeep.opacity(0.34),
-                                AIscendTheme.Colors.cardGradientEnd.opacity(0.98)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.28), lineWidth: 1)
-            )
+
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(unlocks, id: \.text) { item in
+                    HStack(spacing: 10) {
+                        Image(systemName: item.symbol)
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(AIscendTheme.Colors.accentAmber)
+                            .frame(width: 22)
+                        Text(item.text)
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+
+            Button(action: onPremiumUpsell) {
+                AIscendButtonLabel(
+                    title: "Unlock my full scan",
+                    leadingSymbol: "crown.fill",
+                    trailingSymbol: "arrow.right"
+                )
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .primary))
+            .accessibilityIdentifier("scan-studio-premium-push")
+
+            Text(weeklyPrice.map { "Most popular: Weekly, \($0)/week · cancel anytime" } ?? "Weekly, monthly or yearly · cancel anytime")
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                .frame(maxWidth: .infinity, alignment: .center)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Unlock a better scan with AIScend Premium")
+        .padding(AIscendTheme.Spacing.mediumLarge)
+        .background(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            AIscendTheme.Colors.accentAmber.opacity(0.16),
+                            AIscendTheme.Colors.accentDeep.opacity(0.40),
+                            AIscendTheme.Colors.cardGradientEnd.opacity(0.98)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
+                .stroke(AIscendTheme.Colors.accentAmber.opacity(0.45), lineWidth: 1.2)
+        )
+        .accessibilityElement(children: .contain)
     }
 
     private func scanInfoPill(title: String, value: String) -> some View {

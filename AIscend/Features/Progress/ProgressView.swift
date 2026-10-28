@@ -67,6 +67,11 @@ struct ProgressView: View {
     }
 
     var body: some View {
+        screenBody.aiscendScreen("progress")
+    }
+
+    @ViewBuilder
+    private var screenBody: some View {
         ZStack {
             AIscendBackdrop()
             DashboardAmbientLayer()
@@ -182,7 +187,7 @@ struct ProgressView: View {
                 .presentationDragIndicator(.visible)
         }
         .fullScreenCover(item: $paywallRouter.activePaywall) { route in
-            PaywallView(placement: route.placement) {
+            PaywallView(presentation: route.presentation) {
                 paywallRouter.activePaywall = nil
             }
         }
@@ -254,7 +259,7 @@ struct ProgressView: View {
     }
 
     private func presentComparison(_ item: ProgressComparisonItem) {
-        guard isPremium || EntitlementManager.shared.isPremium || PremiumAccessManager.shared.isPremium else {
+        guard isPremium || PremiumAccessManager.shared.isPremium else {
             RetentionAnalyticsManager.shared.recordPremiumActionAttempted()
             paywallRouter.requirePremium(placement: .progressComparison) {}
             return

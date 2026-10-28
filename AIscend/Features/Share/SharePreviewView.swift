@@ -14,6 +14,7 @@ struct SharePreviewView: View {
 
     @State private var selectedTemplate: AIScendShareTemplate
     @State private var privacyMode: AIScendSharePrivacyMode = .privateMode
+    @State private var aspectRatio: AIScendShareAspectRatio = .feed
     @State private var activityItems: [Any] = []
     @State private var showingShareSheet = false
     @State private var isProcessing = false
@@ -42,6 +43,7 @@ struct SharePreviewView: View {
                         previewCard
                         shareReadinessStrip
                         shareSummarySection
+                        formatSection
                         templateSection
                         privacySection
                     }
@@ -108,10 +110,39 @@ struct SharePreviewView: View {
             AIScendShareCardView(
                 payload: payload,
                 template: selectedTemplate,
-                privacyMode: privacyMode
+                privacyMode: privacyMode,
+                aspectRatio: aspectRatio
             )
             .frame(maxWidth: 420)
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    private var formatSection: some View {
+        DashboardGlassCard {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                AIscendSectionHeader(
+                    eyebrow: "Format",
+                    title: "Pick the export shape",
+                    subtitle: "Feed fits a standard post. Story fits Instagram/TikTok Stories and Reels."
+                )
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: AIscendTheme.Spacing.small) {
+                        ForEach(AIScendShareAspectRatio.allCases) { option in
+                            ShareSelectionChip(
+                                title: option.title,
+                                subtitle: option.subtitle,
+                                isSelected: option == aspectRatio
+                            ) {
+                                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                                aspectRatio = option
+                            }
+                        }
+                    }
+                    .padding(.trailing, AIscendTheme.Spacing.medium)
+                }
+            }
         }
     }
 
@@ -124,7 +155,7 @@ struct SharePreviewView: View {
                     subtitle: payload.supportingLine
                 )
 
-                Text(payload.shareCaption)
+                Text(AIscendShareLinks.caption(payload.shareCaption))
                     .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(AIscendTheme.Spacing.medium)
@@ -158,7 +189,7 @@ struct SharePreviewView: View {
                 AIscendSectionHeader(
                     eyebrow: "Template",
                     title: "Choose the visual tone",
-                    subtitle: "AIScend templates are built for premium flexes, not generic screenshots."
+                    subtitle: "AIscend templates are built for premium flexes, not generic screenshots."
                 )
 
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -274,6 +305,13 @@ struct SharePreviewView: View {
                 )
 
                 ShareReadinessPill(
+                    title: aspectRatio.title,
+                    subtitle: aspectRatio == .feed ? "3:4" : "9:16",
+                    symbol: "aspectratio",
+                    isActive: true
+                )
+
+                ShareReadinessPill(
                     title: "Ready",
                     subtitle: "Export",
                     symbol: "checkmark.seal.fill",
@@ -296,7 +334,8 @@ struct SharePreviewView: View {
                 activityItems = try exportService.shareItems(
                     payload: payload,
                     template: selectedTemplate,
-                    privacyMode: privacyMode
+                    privacyMode: privacyMode,
+                    aspectRatio: aspectRatio
                 )
                 UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
                 showingShareSheet = true
@@ -322,12 +361,13 @@ struct SharePreviewView: View {
                 let image = try exportService.renderImage(
                     payload: payload,
                     template: selectedTemplate,
-                    privacyMode: privacyMode
+                    privacyMode: privacyMode,
+                    aspectRatio: aspectRatio
                 )
 
                 try await exportService.saveToPhotos(image)
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                showToast(title: "Saved To Photos", message: "Your AIScend card is ready to post or archive.")
+                showToast(title: "Saved To Photos", message: "Your AIscend card is ready to post or archive.")
             } catch {
                 activeAlert = SharePreviewAlert(
                     title: "Save Failed",

@@ -1,0 +1,566 @@
+//
+//  HealthDataManager.swift
+//  AIscend
+//
+//  Reads steps, sleep, active energy, calories eaten (e.g. synced from MyFitnessPal),
+//  workouts and body mass from Apple Health,
+//  and keeps the daily step goal in line with the user's recent steps.
+//  Values stay on device: they feed in-app cards, the hydration target and the
+//  App Group widget snapshot, and are never sent to Firestore or analytics.
+//
+
+import Foundation
+import HealthKit
+
+enum HealthConnectionState: String {
+    case notDetermined
+    /// The permission sheet has been shown. HealthKit hides whether read access was
+    /// granted, so a denied type simply reads back as empty.
+    case requested
+    case unavailable
+}
+
+struct HealthWorkoutSummary: Identifiable, Equatable {
+    let id: UUID
+    let name: String
+    let symbol: String
+    let start: Date
+    let durationMinutes: Int
+    let activeKcal: Int?
+}
+
+struct HealthWeightPoint: Equatable {
+    let date: Date
+    let kg: Double
+}
+
+extension Notification.Name {
+    static let aiscendHealthDataRefreshed = Notification.Name("aiscendHealthDataRefreshed")
+}
+
+@MainActor
+final class HealthDataManager: ObservableObject {
+    static let shared = HealthDataManager()
+
+    private enum Keys {
+        static let connectionRequested = "aiscend.health.connectionRequested.v1"
+        static let stepGoal = "aiscend.health.stepGoal.v1"
+        static let stepGoalIsCustom = "aiscend.health.stepGoalIsCustom.v1"
+        /// Bumped when read types are added, so connected users are asked once for the new ones.
+        static let permissionsVersion = "aiscend.health.permissionsVersion"
+    }
+
+    /// v2 added dietary energy (calories eaten), resting energy and protein.
+    private static let currentPermissionsVersion = 2
+
+    static let defaultStepGoal = 10_000
+    static let stepGoalRange = 2_000...30_000
+    /// Completed days of step history used for the smart goal and step insights.
+    static let stepHistoryDays = 28
+
+    @Published private(set) var connectionState: HealthConnectionState
+    @Published private(set) var steps = 0
+    /// Monday → Sunday of the current week.
+    @Published private(set) var stepsWeek = Array(repeating: 0, count: 7)
+    /// Last `stepHistoryDays` completed days plus today, oldest → newest.
+    @Published private(set) var stepHistory: [HealthStepDay] = []
+    @Published private(set) var sleepLastNight: TimeInterval?
+    @Published private(set) var sleepWeekAverage: TimeInterval?
+    @Published private(set) var activeEnergyToday = 0.0
+    /// Resting (basal) energy burned so far today, kcal.
+    @Published private(set) var restingEnergyToday = 0.0
+    /// Calories eaten today as logged in Apple Health (MyFitnessPal, Lose It!, etc.).
+    /// Nil when no app has written any food today.
+    @Published private(set) var dietaryEnergyToday: Double?
+    @Published private(set) var workoutsThisWeek: [HealthWorkoutSummary] = []
+    @Published private(set) var latestWeightKg: Double?
+    /// Oldest → newest, one point per day with a weigh-in, last 30 days.
+    @Published private(set) var weightTrend: [HealthWeightPoint] = []
+    @Published private(set) var lastRefreshed: Date?
+    /// Setting this directly (the goal stepper) makes the goal custom and stops smart updates.
+    @Published var stepGoal: Int {
+        didSet {
+            // @Published routes self-assignment back through didSet, so only reassign when
+            // out of range (the nested call then persists) — assigning unconditionally recurses forever.
+            let clamped = min(max(stepGoal, Self.stepGoalRange.lowerBound), Self.stepGoalRange.upperBound)
+            guard clamped == stepGoal else {
+                stepGoal = clamped
+                return
+            }
+            defaults.set(stepGoal, forKey: Keys.stepGoal)
+            if !isApplyingSmartGoal, !stepGoalIsCustom {
+                stepGoalIsCustom = true
+            }
+            publishToWidgets()
+        }
+    }
+    /// False while the goal follows `stepGoalRecommendation` after each refresh.
+    @Published private(set) var stepGoalIsCustom: Bool {
+        didSet { defaults.set(stepGoalIsCustom, forKey: Keys.stepGoalIsCustom) }
+    }
+
+    private let healthStore: HKHealthStore?
+    private let defaults: UserDefaults
+    private var observersStarted = false
+    private var refreshTask: Task<Void, Never>?
+    private var isApplyingSmartGoal = false
+
+    private init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let available = HKHealthStore.isHealthDataAvailable()
+        healthStore = available ? HKHealthStore() : nil
+        if !available {
+            connectionState = .unavailable
+        } else if defaults.bool(forKey: Keys.connectionRequested) {
+            connectionState = .requested
+        } else {
+            connectionState = .notDetermined
+        }
+        let storedGoal = defaults.integer(forKey: Keys.stepGoal)
+        stepGoal = storedGoal > 0 ? storedGoal : Self.defaultStepGoal
+        // Before smart goals, a stored goal only existed if the user moved the stepper.
+        stepGoalIsCustom = defaults.object(forKey: Keys.stepGoalIsCustom) as? Bool ?? (storedGoal > 0)
+    }
+
+    var isConnected: Bool {
+        connectionState == .requested
+    }
+
+    /// Connected before calorie reading existed, so the new read types were never asked for.
+    var needsPermissionUpgrade: Bool {
+        isConnected && defaults.integer(forKey: Keys.permissionsVersion) < Self.currentPermissionsVersion
+    }
+
+    /// Total burned today (resting + active), kcal.
+    var totalEnergyBurnedToday: Double {
+        restingEnergyToday + activeEnergyToday
+    }
+
+    var isAvailable: Bool {
+        healthStore != nil
+    }
+
+    var stepProgress: Double {
+        guard stepGoal > 0 else { return 0 }
+        return min(max(Double(steps) / Double(stepGoal), 0), 1)
+    }
+
+    /// Goal suggested from the last four weeks of steps. Nil until there are enough carried days.
+    var stepGoalRecommendation: StepGoalRecommendation? {
+        StepGoalAdvisor.recommendation(completedDays: Array(stepHistory.dropLast()), range: Self.stepGoalRange)
+    }
+
+    var stepInsight: StepInsightSummary? {
+        guard isConnected else { return nil }
+        return StepGoalAdvisor.summary(history: stepHistory, goal: stepGoal)
+    }
+
+    /// Switches back to the smart goal and applies the current recommendation, if any.
+    func useSmartStepGoal() {
+        stepGoalIsCustom = false
+        applySmartStepGoalIfNeeded()
+        AnalyticsManager.shared.logEvent("health_smart_step_goal_enabled")
+    }
+
+    private func applySmartStepGoalIfNeeded() {
+        guard !stepGoalIsCustom, let recommendation = stepGoalRecommendation,
+              recommendation.goal != stepGoal else { return }
+        isApplyingSmartGoal = true
+        stepGoal = recommendation.goal
+        isApplyingSmartGoal = false
+    }
+
+    /// 0…1 lifestyle score from sleep and steps this week, used to nudge the scan
+    /// projection. Nil when Health isn't connected or nothing has been read yet.
+    var lifestyleFactor: Double? {
+        guard isConnected else { return nil }
+        let elapsedDays = max(1, Self.weekdayIndex(for: .now) + 1)
+        let weekSteps = stepsWeek.prefix(elapsedDays).reduce(0, +)
+        let hasSteps = weekSteps > 0
+        let hasSleep = sleepWeekAverage != nil
+        guard hasSteps || hasSleep else { return nil }
+
+        var parts: [Double] = []
+        if hasSteps {
+            let average = Double(weekSteps) / Double(elapsedDays)
+            parts.append(min(average / Double(max(stepGoal, 1)), 1))
+        }
+        if let sleepWeekAverage {
+            parts.append(min(sleepWeekAverage / (7 * 3600), 1))
+        }
+        return parts.reduce(0, +) / Double(parts.count)
+    }
+
+    // MARK: - Authorization
+
+    private var readTypes: Set<HKObjectType> {
+        [
+            HKQuantityType(.stepCount),
+            HKQuantityType(.activeEnergyBurned),
+            HKQuantityType(.basalEnergyBurned),
+            HKQuantityType(.dietaryEnergyConsumed),
+            HKQuantityType(.dietaryProtein),
+            HKQuantityType(.bodyMass),
+            HKCategoryType(.sleepAnalysis),
+            HKObjectType.workoutType()
+        ]
+    }
+
+    /// Also asks for the hydration write types so the "Sync to Apple Health" toggle on
+    /// the hydration page doesn't need a second permission sheet.
+    private var shareTypes: Set<HKSampleType> {
+        let identifiers: [HKQuantityTypeIdentifier] = [
+            .dietaryWater, .dietarySodium, .dietaryPotassium, .dietaryMagnesium, .dietaryCaffeine
+        ]
+        return Set(identifiers.map { HKQuantityType($0) })
+    }
+
+    @discardableResult
+    func connect() async -> Bool {
+        guard let healthStore else {
+            connectionState = .unavailable
+            return false
+        }
+        do {
+            try await healthStore.requestAuthorization(toShare: shareTypes, read: readTypes)
+        } catch {
+            #if DEBUG
+            print("AIscend Health authorization failed:", error.localizedDescription)
+            #endif
+            return false
+        }
+        let wasConnected = isConnected
+        defaults.set(true, forKey: Keys.connectionRequested)
+        defaults.set(Self.currentPermissionsVersion, forKey: Keys.permissionsVersion)
+        connectionState = .requested
+        if !wasConnected {
+            AnalyticsManager.shared.logEvent("health_connected")
+        }
+        startBackgroundObservers()
+        await refresh(force: true)
+        return true
+    }
+
+    /// Stops reading in AIscend. Access itself can only be revoked in the Health app.
+    func disconnect() {
+        guard isConnected else { return }
+        defaults.set(false, forKey: Keys.connectionRequested)
+        connectionState = .notDetermined
+        steps = 0
+        stepsWeek = Array(repeating: 0, count: 7)
+        stepHistory = []
+        sleepLastNight = nil
+        sleepWeekAverage = nil
+        activeEnergyToday = 0
+        restingEnergyToday = 0
+        dietaryEnergyToday = nil
+        workoutsThisWeek = []
+        latestWeightKg = nil
+        weightTrend = []
+        lastRefreshed = nil
+        WidgetBridge.shared.updateHealth(nil)
+        AnalyticsManager.shared.logEvent("health_disconnected")
+    }
+
+    // MARK: - Background delivery
+
+    /// Registers observer queries so Health changes (new steps, a finished workout,
+    /// last night's sleep) refresh the widgets even while the app is closed.
+    /// Must run early in launch so HealthKit can wake the app into these handlers.
+    func startBackgroundObservers() {
+        guard isConnected, !observersStarted, let healthStore else { return }
+        observersStarted = true
+
+        let observed: [(HKSampleType, HKUpdateFrequency)] = [
+            (HKQuantityType(.stepCount), .hourly),
+            (HKQuantityType(.activeEnergyBurned), .hourly),
+            // Food logged in MyFitnessPal etc. lands here; refreshes the calorie reminders.
+            (HKQuantityType(.dietaryEnergyConsumed), .immediate),
+            (HKCategoryType(.sleepAnalysis), .immediate),
+            (HKObjectType.workoutType(), .immediate),
+            (HKQuantityType(.bodyMass), .immediate)
+        ]
+
+        for (type, frequency) in observed {
+            let query = HKObserverQuery(sampleType: type, predicate: nil) { _, completion, error in
+                guard error == nil else {
+                    completion()
+                    return
+                }
+                Task { @MainActor in
+                    await HealthDataManager.shared.refresh()
+                    completion()
+                }
+            }
+            healthStore.execute(query)
+            healthStore.enableBackgroundDelivery(for: type, frequency: frequency) { _, error in
+                #if DEBUG
+                if let error {
+                    print("AIscend Health background delivery failed:", error.localizedDescription)
+                }
+                #endif
+            }
+        }
+    }
+
+    // MARK: - Reading
+
+    /// Re-reads everything. Calls within 60s of the last refresh are skipped unless forced,
+    /// because observer queries tend to fire in bursts.
+    func refresh(force: Bool = false) async {
+        guard isConnected, healthStore != nil else { return }
+        if let refreshTask {
+            await refreshTask.value
+            return
+        }
+        if !force, let lastRefreshed, Date.now.timeIntervalSince(lastRefreshed) < 60 {
+            return
+        }
+
+        let task = Task { await performRefresh() }
+        refreshTask = task
+        await task.value
+        refreshTask = nil
+    }
+
+    private func performRefresh() async {
+        guard let healthStore else { return }
+        let now = Date.now
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: now)
+        let historyStart = calendar.date(byAdding: .day, value: -Self.stepHistoryDays, to: today) ?? today
+        // The ISO week always starts within the last 7 days, so this range covers it too.
+        async let stepsResult = dailySums(.stepCount, unit: .count(), from: min(historyStart, Self.startOfWeek(for: now)), to: now, store: healthStore)
+        async let energyResult = dailySums(.activeEnergyBurned, unit: .kilocalorie(), from: today, to: now, store: healthStore)
+        async let restingResult = dailySums(.basalEnergyBurned, unit: .kilocalorie(), from: today, to: now, store: healthStore)
+        async let eatenResult = dailySums(.dietaryEnergyConsumed, unit: .kilocalorie(), from: today, to: now, store: healthStore)
+        async let sleepResult = sleepDurations(nights: 7, endingOn: now, store: healthStore)
+        async let workoutsResult = workouts(since: Self.startOfWeek(for: now), store: healthStore)
+        async let weightResult = weights(days: 30, now: now, store: healthStore)
+        async let latestWeightResult = latestWeight(store: healthStore)
+
+        let stepDays = await stepsResult
+        let energyDays = await energyResult
+        let restingDays = await restingResult
+        let eatenDays = await eatenResult
+        let nights = await sleepResult
+        let workouts = await workoutsResult
+        let weights = await weightResult
+        let latestWeight = await latestWeightResult
+
+        let monday = Self.startOfWeek(for: now)
+        stepsWeek = (0..<7).map { offset in
+            guard let day = calendar.date(byAdding: .day, value: offset, to: monday) else { return 0 }
+            return Int(stepDays[calendar.startOfDay(for: day)] ?? 0)
+        }
+        stepHistory = (0...Self.stepHistoryDays).compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: offset, to: historyStart) else { return nil }
+            let key = calendar.startOfDay(for: day)
+            return HealthStepDay(date: key, steps: Int(stepDays[key] ?? 0))
+        }
+        steps = Int(stepDays[today] ?? 0)
+        activeEnergyToday = energyDays[today] ?? 0
+        restingEnergyToday = restingDays[today] ?? 0
+        dietaryEnergyToday = eatenDays[today]
+
+        sleepLastNight = nights.first.flatMap { $0 > 0 ? $0 : nil }
+        let recordedNights = nights.filter { $0 > 0 }
+        sleepWeekAverage = recordedNights.isEmpty ? nil : recordedNights.reduce(0, +) / Double(recordedNights.count)
+
+        workoutsThisWeek = workouts
+        weightTrend = weights
+        latestWeightKg = latestWeight ?? weights.last?.kg
+        lastRefreshed = now
+
+        applySmartStepGoalIfNeeded()
+        publishToWidgets()
+        NotificationCenter.default.post(name: .aiscendHealthDataRefreshed, object: nil)
+    }
+
+    /// Day keys ("yyyy-MM-dd") with at least one workout this week, for the hydration target.
+    var workoutDayKeys: Set<String> {
+        Set(workoutsThisWeek.map { DailyCheckInStore.ymd(for: $0.start) })
+    }
+
+    var weightDelta30d: Double? {
+        guard let first = weightTrend.first, let last = weightTrend.last, weightTrend.count > 1 else { return nil }
+        return last.kg - first.kg
+    }
+
+    func publishToWidgets() {
+        guard isConnected, lastRefreshed != nil else { return }
+        WidgetBridge.shared.updateHealth(
+            WidgetHealthSnapshot(
+                dateKey: AIscendWidgetDateKey.today(),
+                steps: steps,
+                stepGoal: stepGoal,
+                stepsWeek: stepsWeek,
+                sleepSeconds: sleepLastNight,
+                sleepWeekAvgSeconds: sleepWeekAverage,
+                activeKcal: Int(activeEnergyToday.rounded()),
+                workoutsThisWeek: workoutsThisWeek.count,
+                weightKg: latestWeightKg,
+                weightDelta30d: weightDelta30d,
+                weightTrend: weightTrend.map(\.kg)
+            )
+        )
+    }
+
+    // MARK: - Queries
+
+    private func dailySums(
+        _ identifier: HKQuantityTypeIdentifier,
+        unit: HKUnit,
+        from start: Date,
+        to end: Date,
+        store: HKHealthStore
+    ) async -> [Date: Double] {
+        let calendar = Calendar.current
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end)
+        let descriptor = HKStatisticsCollectionQueryDescriptor(
+            predicate: .quantitySample(type: HKQuantityType(identifier), predicate: predicate),
+            options: .cumulativeSum,
+            anchorDate: calendar.startOfDay(for: start),
+            intervalComponents: DateComponents(day: 1)
+        )
+        guard let collection = try? await descriptor.result(for: store) else { return [:] }
+        var sums: [Date: Double] = [:]
+        collection.enumerateStatistics(from: start, to: end) { statistics, _ in
+            if let value = statistics.sumQuantity()?.doubleValue(for: unit) {
+                sums[calendar.startOfDay(for: statistics.startDate)] = value
+            }
+        }
+        return sums
+    }
+
+    /// Seconds asleep for each of the last `nights` nights, most recent first. A night is
+    /// the 18:00 → 18:00 window ending on that day; overlapping samples from several
+    /// sources (iPhone + Watch) are merged so time isn't double counted.
+    private func sleepDurations(nights: Int, endingOn now: Date, store: HKHealthStore) async -> [TimeInterval] {
+        let calendar = Calendar.current
+        guard let windowEnd = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: now),
+              let windowStart = calendar.date(byAdding: .day, value: -nights, to: windowEnd) else { return [] }
+
+        let asleepValues = Set(HKCategoryValueSleepAnalysis.allAsleepValues.map(\.rawValue))
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.categorySample(
+                type: HKCategoryType(.sleepAnalysis),
+                predicate: HKQuery.predicateForSamples(withStart: windowStart, end: windowEnd)
+            )],
+            sortDescriptors: [SortDescriptor(\.startDate)]
+        )
+        guard let samples = try? await descriptor.result(for: store) else { return [] }
+        let intervals = samples
+            .filter { asleepValues.contains($0.value) }
+            .map { DateInterval(start: $0.startDate, end: max($0.startDate, $0.endDate)) }
+
+        return (0..<nights).map { index in
+            guard let nightEnd = calendar.date(byAdding: .day, value: -index, to: windowEnd),
+                  let nightStart = calendar.date(byAdding: .day, value: -1, to: nightEnd) else { return 0 }
+            let clipped = intervals.compactMap { interval -> DateInterval? in
+                let start = max(interval.start, nightStart)
+                let end = min(interval.end, nightEnd)
+                return end > start ? DateInterval(start: start, end: end) : nil
+            }
+            return Self.mergedDuration(of: clipped)
+        }
+    }
+
+    private func workouts(since start: Date, store: HKHealthStore) async -> [HealthWorkoutSummary] {
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.workout(HKQuery.predicateForSamples(withStart: start, end: nil))],
+            sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)]
+        )
+        guard let workouts = try? await descriptor.result(for: store) else { return [] }
+        return workouts.map { workout in
+            let label = Self.label(for: workout.workoutActivityType)
+            let kcal = workout.statistics(for: HKQuantityType(.activeEnergyBurned))?
+                .sumQuantity()?
+                .doubleValue(for: .kilocalorie())
+            return HealthWorkoutSummary(
+                id: workout.uuid,
+                name: label.name,
+                symbol: label.symbol,
+                start: workout.startDate,
+                durationMinutes: Int((workout.duration / 60).rounded()),
+                activeKcal: kcal.map { Int($0.rounded()) }
+            )
+        }
+    }
+
+    private func weights(days: Int, now: Date, store: HKHealthStore) async -> [HealthWeightPoint] {
+        let calendar = Calendar.current
+        guard let start = calendar.date(byAdding: .day, value: -days, to: calendar.startOfDay(for: now)) else { return [] }
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.quantitySample(
+                type: HKQuantityType(.bodyMass),
+                predicate: HKQuery.predicateForSamples(withStart: start, end: now)
+            )],
+            sortDescriptors: [SortDescriptor(\.startDate)]
+        )
+        guard let samples = try? await descriptor.result(for: store) else { return [] }
+        // Keep the last weigh-in of each day.
+        var byDay: [Date: HealthWeightPoint] = [:]
+        for sample in samples {
+            let day = calendar.startOfDay(for: sample.startDate)
+            byDay[day] = HealthWeightPoint(date: day, kg: sample.quantity.doubleValue(for: .gramUnit(with: .kilo)))
+        }
+        return byDay.values.sorted { $0.date < $1.date }
+    }
+
+    /// Weight can be months old, so it's read separately from the 30-day trend.
+    private func latestWeight(store: HKHealthStore) async -> Double? {
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.quantitySample(type: HKQuantityType(.bodyMass))],
+            sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)],
+            limit: 1
+        )
+        return try? await descriptor.result(for: store).first?.quantity.doubleValue(for: .gramUnit(with: .kilo))
+    }
+
+    // MARK: - Helpers
+
+    nonisolated static func mergedDuration(of intervals: [DateInterval]) -> TimeInterval {
+        let sorted = intervals.sorted { $0.start < $1.start }
+        var total: TimeInterval = 0
+        var current: DateInterval?
+        for interval in sorted {
+            if let active = current, interval.start <= active.end {
+                current = DateInterval(start: active.start, end: max(active.end, interval.end))
+            } else {
+                if let active = current { total += active.duration }
+                current = interval
+            }
+        }
+        if let current { total += current.duration }
+        return total
+    }
+
+    nonisolated static func startOfWeek(for date: Date) -> Date {
+        var calendar = Calendar(identifier: .iso8601)
+        calendar.timeZone = .current
+        let components = calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: date)
+        return calendar.date(from: components) ?? Calendar.current.startOfDay(for: date)
+    }
+
+    /// 0 = Monday … 6 = Sunday.
+    nonisolated static func weekdayIndex(for date: Date) -> Int {
+        let weekday = Calendar.current.component(.weekday, from: date)
+        return (weekday + 5) % 7
+    }
+
+    private static func label(for type: HKWorkoutActivityType) -> (name: String, symbol: String) {
+        switch type {
+        case .running: ("Run", "figure.run")
+        case .walking: ("Walk", "figure.walk")
+        case .cycling: ("Ride", "figure.outdoor.cycle")
+        case .traditionalStrengthTraining, .functionalStrengthTraining: ("Strength", "figure.strengthtraining.traditional")
+        case .highIntensityIntervalTraining: ("HIIT", "figure.highintensity.intervaltraining")
+        case .swimming: ("Swim", "figure.pool.swim")
+        case .yoga: ("Yoga", "figure.yoga")
+        case .boxing, .kickboxing, .martialArts: ("Combat", "figure.boxing")
+        case .soccer, .basketball, .tennis, .americanFootball, .rugby: ("Sport", "sportscourt.fill")
+        default: ("Workout", "figure.mixed.cardio")
+        }
+    }
+}

@@ -15,7 +15,9 @@ struct VoiceMaxxingDashboardView: View {
     let userId: String
     @ObservedObject var notificationManager: NotificationManager
     @StateObject private var store: VoiceSessionStore
+    @StateObject private var premiumAccessManager = PremiumAccessManager.shared
     @State private var path: [VoiceMaxxingRoute] = []
+    @State private var premiumPresentation: AIScendPremiumPaywallPresentation?
 
     init(userId: String, notificationManager: NotificationManager) {
         self.userId = userId
@@ -27,7 +29,9 @@ struct VoiceMaxxingDashboardView: View {
         NavigationStack(path: $path) {
             ZStack {
                 AIscendBackdrop()
-                if !store.hasCompletedOnboarding && !store.isLoading {
+                if !premiumAccessManager.isPremium {
+                    voicePreview
+                } else if !store.hasCompletedOnboarding && !store.isLoading {
                     VoiceOnboardingView(store: store, path: $path, notificationManager: notificationManager)
                 } else { ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
@@ -49,7 +53,39 @@ struct VoiceMaxxingDashboardView: View {
             .toolbar(.hidden, for: .navigationBar)
             .accessibilityIdentifier("voice-maxxing-root")
         }
-        .task { await store.load(); track("voicemaxxing_dashboard_viewed") }
+        .fullScreenCover(item: $premiumPresentation) { presentation in
+            AIScendPremiumPaywallView(
+                presentation: presentation,
+                onDismiss: { premiumPresentation = nil },
+                onPurchase: { productID in
+                    await premiumAccessManager.purchase(productID: productID)
+                },
+                onRestore: {
+                    await premiumAccessManager.restorePurchases()
+                },
+                onActivation: { action, _ in
+                    premiumPresentation = nil
+                    switch action {
+                    case .continueToUnlockedFeature:
+                        Task {
+                            await store.load()
+                        }
+                    case .openToday:
+                        PremiumPurchaseSuccessRouting.openToday()
+                    }
+                }
+            )
+        }
+        .task {
+            if premiumAccessManager.isPremium {
+                await store.load()
+            }
+            track("voicemaxxing_dashboard_viewed")
+        }
+        .onChange(of: premiumAccessManager.isPremium) { _, isPremium in
+            guard isPremium else { return }
+            Task { await store.load() }
+        }
         .alert("Voice history", isPresented: Binding(get: { store.errorMessage != nil }, set: { if !$0 { store.errorMessage = nil } })) {
             Button("OK", role: .cancel) { store.errorMessage = nil }
         } message: { Text(store.errorMessage ?? "") }
@@ -72,6 +108,61 @@ struct VoiceMaxxingDashboardView: View {
             }
             .buttonStyle(.plain).accessibilityLabel("Voice settings")
         }
+    }
+
+    private var voicePreview: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                header
+
+                DashboardGlassCard(tone: .premium) {
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+                            AIscendIconOrb(symbol: "waveform.badge.mic", accent: .mint, size: 54)
+                            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                                AIscendBadge(title: "Premium preview", symbol: "crown.fill", style: .accent)
+                                Text("Unlock VoiceMaxxing")
+                                    .aiscendTextStyle(.sectionTitle)
+                                Text("Record a baseline, measure reliable acoustic signals, and receive personalised comfort-first coaching and progress trends.")
+                                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+
+                        Button(action: presentVoicePaywall) {
+                            AIscendButtonLabel(title: "Unlock VoiceMaxxing", leadingSymbol: "crown.fill")
+                        }
+                        .buttonStyle(AIscendButtonStyle(variant: .primary))
+                        .accessibilityIdentifier("voice-premium-cta")
+
+                        Button {
+                            track("voice_free_check_started")
+                            path.append(.record(.standardPhrase, VoicePrompt.standard.id))
+                        } label: {
+                            AIscendButtonLabel(title: "Try a Free Voice Check", leadingSymbol: "mic.fill")
+                        }
+                        .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                        .accessibilityIdentifier("voice-free-check-cta")
+                    }
+                }
+
+                safetyCard
+            }
+            .frame(maxWidth: 860, alignment: .leading)
+            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+            .padding(.top, AIscendTheme.Spacing.large)
+            .padding(.bottom, AIscendTheme.Layout.floatingTabBarClearance)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func presentVoicePaywall() {
+        premiumPresentation = PaywallRouter.shared.makePresentation(
+            feature: .voiceMaxxing,
+            placement: .voiceAnalysis,
+            source: "voice_landing",
+            valueContext: PremiumValueContextFactory.contextual(feature: .voiceMaxxing)
+        )
     }
 
     @ViewBuilder private var dashboardContent: some View {
@@ -186,8 +277,40 @@ struct VoiceMaxxingDashboardView: View {
     }
 
     private var loadingCard: some View {
-        HStack(spacing: 14) { AIscendLoadingIndicator(); Text("Loading voice history…").aiscendTextStyle(.body) }
-            .padding(AIscendTheme.Spacing.large).frame(maxWidth: .infinity).aiscendPanel(.standard)
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+            AIscendSkeletonCard {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                    AIscendSkeletonLine(width: 132, height: 16)
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                        ForEach(0..<4, id: \.self) { index in
+                            VStack(alignment: .leading, spacing: 9) {
+                                AIscendSkeletonBlock(cornerRadius: 16)
+                                    .frame(width: 32, height: 32)
+                                AIscendSkeletonLine(width: index.isMultiple(of: 2) ? 76 : 98, height: 22)
+                                AIscendSkeletonLine(height: 10)
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, minHeight: 122, alignment: .topLeading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                    .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.62))
+                            )
+                        }
+                    }
+                }
+            }
+
+            AIscendSkeletonCard {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                    AIscendSkeletonLine(width: 172, height: 16)
+                    AIscendSkeletonBlock(cornerRadius: 18)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 180)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading voice history")
     }
 
     private var emptyChart: some View {

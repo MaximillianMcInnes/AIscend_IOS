@@ -6,10 +6,15 @@
 import SwiftUI
 
 struct EntryRoutineBuildOnboardingPage: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let name: String
+    let outcomes: Set<EntryOutcomeGoal>
     let dedicationMinutes: Double
     let goals: [AnalysisGoal]
     let lifestyle: RoutineLifestyleProfile
     @Binding var isComplete: Bool
+    let onPlanReady: () -> Void
 
     @State private var ringsVisible = false
     @State private var stepsVisible = false
@@ -23,18 +28,67 @@ struct EntryRoutineBuildOnboardingPage: View {
         Array((goals.isEmpty ? [.overallAttractiveness, .skin, .symmetry] : goals).prefix(3))
     }
 
+    private var planOwner: String {
+        let trimmed = EntryOnboardingNameValidator.normalized(name)
+        return trimmed.isEmpty ? "your" : "\(trimmed)’s"
+    }
+
+    private var readyTitle: String {
+        let trimmed = EntryOnboardingNameValidator.normalized(name)
+        return trimmed.isEmpty ? "Your plan is ready" : "\(trimmed)’s plan is ready"
+    }
+
+    private var outcomeLabel: String {
+        let labels = outcomes.ordered.prefix(2).map(\.shortTitle)
+        return labels.isEmpty ? "Personal growth" : labels.joined(separator: " + ")
+    }
+
     private var buildSteps: [PlanBuildStep] {
         [
-            PlanBuildStep(title: "Reading scan setup", detail: "Front, side, and calibration context", symbol: "faceid"),
+            PlanBuildStep(title: "Reading your answers", detail: "\(outcomeLabel) • \(minutesLabel) min/day", symbol: "slider.horizontal.3"),
             PlanBuildStep(title: "Mapping priorities", detail: primaryGoals.map(\.shortTitle).joined(separator: " + "), symbol: "sparkles"),
-            PlanBuildStep(title: "Setting cadence", detail: "\(minutesLabel) min/day around \(lifestyle.wakeLabel)-\(lifestyle.bedLabel)", symbol: "clock.fill"),
-            PlanBuildStep(title: "Building routine", detail: "\(lifestyle.workSchoolStartLabel)-\(lifestyle.workSchoolEndLabel), \(lifestyle.dayActivity.title.lowercased())", symbol: "wand.and.stars"),
-            PlanBuildStep(title: "AIScend plan ready", detail: "Saved for secure sign in", symbol: "checkmark.seal.fill")
+            PlanBuildStep(title: "Fitting your schedule", detail: "\(lifestyle.wakeLabel) wake • \(lifestyle.bedLabel) wind-down", symbol: "clock.fill"),
+            PlanBuildStep(title: "Protecting your time", detail: "Clear of \(lifestyle.workSchoolStartLabel)-\(lifestyle.workSchoolEndLabel) commitments", symbol: "calendar.badge.clock"),
+            PlanBuildStep(title: "Finalising your plan", detail: "A realistic first day built around you", symbol: "checkmark.seal.fill")
         ]
     }
 
-    private var recommendations: [RoutineStarterRecommendation] {
-        lifestyle.starterRecommendations
+    private var recommendations: [EntryPersonalizedPlanItem] {
+        let focus = primaryGoals.first ?? .overallAttractiveness
+        return [
+            EntryPersonalizedPlanItem(
+                id: "morning-focus",
+                timeLabel: lifestyle.wakeLabel,
+                title: focus.morningPlanTitle,
+                detail: "Start with a short \(focus.shortTitle.lowercased()) action that fits inside your \(minutesLabel)-minute daily commitment.",
+                symbol: focus.symbol,
+                accent: .dawn
+            ),
+            EntryPersonalizedPlanItem(
+                id: "before-commitments",
+                timeLabel: "Before \(lifestyle.workSchoolStartLabel)",
+                title: "Prime your day",
+                detail: "Use a brief grooming, hydration, or posture check before work or school begins.",
+                symbol: "sparkles",
+                accent: .mint
+            ),
+            EntryPersonalizedPlanItem(
+                id: "during-commitments",
+                timeLabel: "During the day",
+                title: "One posture reset",
+                detail: "Stack your head comfortably over your shoulders and take one short movement break.",
+                symbol: "figure.stand",
+                accent: .sky
+            ),
+            EntryPersonalizedPlanItem(
+                id: "evening-review",
+                timeLabel: "Before \(lifestyle.bedLabel)",
+                title: "Close the loop",
+                detail: "Check off today’s action and prepare the smallest useful step for tomorrow.",
+                symbol: "checkmark.circle.fill",
+                accent: .mint
+            )
+        ]
     }
 
     private var minutesLabel: String {
@@ -44,8 +98,8 @@ struct EntryRoutineBuildOnboardingPage: View {
 
     var body: some View {
         EntryOnboardingPageContainer(
-            title: isComplete ? "Your routine is ready" : "Building your AIScend plan",
-            subtitle: "AIScend is turning your scan setup, goals, and daily commitment into your first routine before you sign in.",
+            title: isComplete ? readyTitle : "Building \(planOwner) plan",
+            subtitle: "AIscend is combining your goals, \(minutesLabel)-minute commitment, and schedule into a plan that fits your day.",
             usesTypewriterSubtitle: false
         ) {
             VStack(spacing: 12) {
@@ -58,15 +112,17 @@ struct EntryRoutineBuildOnboardingPage: View {
                             .opacity(stepsVisible ? 1 : 0)
                             .offset(y: stepsVisible ? 0 : 18)
                             .animation(
-                                .smooth(duration: 0.32).delay(Double(index) * 0.08),
+                                reduceMotion ? nil : .smooth(duration: 0.32).delay(Double(index) * 0.08),
                                 value: stepsVisible
                             )
                     }
                 }
 
-                if !recommendations.isEmpty {
+                if isComplete {
                     starterRoutinePreview
                         .padding(.top, 6)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .accessibilityIdentifier("routine-plan-ready")
                 }
             }
             .onAppear {
@@ -78,19 +134,25 @@ struct EntryRoutineBuildOnboardingPage: View {
                 buildProgress = 0
                 activeStep = 0
 
-                withAnimation(.easeInOut(duration: 1.7).repeatForever(autoreverses: true)) {
+                if reduceMotion {
                     ringsVisible = true
+                    orbitRotates = false
+                    sparklePulse = false
+                } else {
+                    withAnimation(.easeInOut(duration: 1.7).repeatForever(autoreverses: true)) {
+                        ringsVisible = true
+                    }
+
+                    withAnimation(.linear(duration: 5.2).repeatForever(autoreverses: false)) {
+                        orbitRotates = true
+                    }
+
+                    withAnimation(.easeInOut(duration: 0.86).repeatForever(autoreverses: true)) {
+                        sparklePulse = true
+                    }
                 }
 
-                withAnimation(.linear(duration: 5.2).repeatForever(autoreverses: false)) {
-                    orbitRotates = true
-                }
-
-                withAnimation(.easeInOut(duration: 0.86).repeatForever(autoreverses: true)) {
-                    sparklePulse = true
-                }
-
-                withAnimation(.smooth(duration: 0.1).delay(0.18)) {
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.1).delay(0.18)) {
                     stepsVisible = true
                 }
 
@@ -122,7 +184,7 @@ struct EntryRoutineBuildOnboardingPage: View {
                 .frame(width: 162, height: 162)
                 .rotationEffect(.degrees(-90))
                 .shadow(color: EntryOnboardingStyle.purpleSoft.opacity(0.36), radius: 18)
-                .animation(.spring(response: 0.42, dampingFraction: 0.82), value: buildProgress)
+                .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.82), value: buildProgress)
 
             ForEach(0..<3, id: \.self) { ring in
                 Circle()
@@ -181,8 +243,9 @@ struct EntryRoutineBuildOnboardingPage: View {
         }
         .frame(height: 178)
         .rotationEffect(.degrees(isComplete ? 0 : 0.001))
-        .animation(.smooth(duration: 0.24), value: buildProgress)
-        .animation(.spring(response: 0.36, dampingFraction: 0.76), value: isComplete)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: buildProgress)
+        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.76), value: isComplete)
+        .accessibilityIdentifier("routine-build-progress")
     }
 
     private func routineStep(step: PlanBuildStep, index: Int) -> some View {
@@ -237,8 +300,8 @@ struct EntryRoutineBuildOnboardingPage: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .stroke(isActive ? EntryOnboardingStyle.purpleSoft.opacity(0.48) : Color.white.opacity(0.07), lineWidth: 1)
         )
-        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: activeStep)
-        .animation(.smooth(duration: 0.22), value: isComplete)
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82), value: activeStep)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: isComplete)
     }
 
     private var starterRoutinePreview: some View {
@@ -248,13 +311,13 @@ struct EntryRoutineBuildOnboardingPage: View {
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(EntryOnboardingStyle.purpleSoft)
 
-                Text("Starter routine")
+                Text("Your starter plan")
                     .font(.system(size: 15, weight: .black, design: .rounded))
                     .foregroundStyle(.white)
 
                 Spacer()
 
-                Text(lifestyle.activeDaysLabel)
+                Text("\(minutesLabel) min/day")
                     .font(.system(size: 11, weight: .black, design: .rounded))
                     .foregroundStyle(EntryOnboardingStyle.mutedText)
                     .lineLimit(1)
@@ -339,24 +402,56 @@ struct EntryRoutineBuildOnboardingPage: View {
                 }
 
                 await MainActor.run {
-                    withAnimation(.smooth(duration: 0.28)) {
+                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
                         activeStep = step
                         buildProgress = Double(step) / Double(max(steps, 1))
                     }
-                    EntryOnboardingHaptics.selection()
+                    AIscendHaptics.selectionHapticOnly()
                 }
 
                 try? await Task.sleep(nanoseconds: 840_000_000)
             }
 
+            guard !Task.isCancelled else { return }
+
             await MainActor.run {
-                withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) {
+                withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.78)) {
                     buildProgress = 1
                     activeStep = steps
                     isComplete = true
                 }
-                EntryOnboardingHaptics.success()
+                onPlanReady()
             }
+
+            // Play the finish once the ring has landed, not as it starts filling.
+            try? await Task.sleep(nanoseconds: reduceMotion ? 0 : 420_000_000)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                AIscendSound.planReady.play()
+                AIscendHaptics.successHapticOnly()
+            }
+        }
+    }
+}
+
+private struct EntryPersonalizedPlanItem: Identifiable {
+    let id: String
+    let timeLabel: String
+    let title: String
+    let detail: String
+    let symbol: String
+    let accent: RoutineAccent
+}
+
+private extension AnalysisGoal {
+    var morningPlanTitle: String {
+        switch self {
+        case .jawline: "Jaw and posture reset"
+        case .skin: "Skin baseline check"
+        case .eyes: "Rested-eye reset"
+        case .hair: "Hair and grooming check"
+        case .symmetry: "Alignment reset"
+        case .overallAttractiveness: "Presentation reset"
         }
     }
 }
@@ -371,6 +466,8 @@ private struct PlanBuildStep: Identifiable {
 
 #Preview {
     EntryRoutineBuildOnboardingPage(
+        name: "Alex",
+        outcomes: [.confidence, .appearance],
         dedicationMinutes: 60,
         goals: [.jawline, .skin, .symmetry],
         lifestyle: RoutineLifestyleProfile(
@@ -383,7 +480,8 @@ private struct PlanBuildStep: Identifiable {
             bedTimeHour: 22,
             bedTimeMinute: 30
         ),
-        isComplete: .constant(false)
+        isComplete: .constant(false),
+        onPlanReady: {}
     )
     .background(Color.black)
 }

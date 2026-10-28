@@ -89,10 +89,18 @@ final class GlowUpTrackerStore: ObservableObject {
 
 struct GlowUpTrackerView: View {
     let onDismiss: (() -> Void)?
+    let userID: String?
+    let onNextMove: (() -> Void)?
 
     @StateObject private var store = GlowUpTrackerStore()
 
-    init(onDismiss: (() -> Void)? = nil) {
+    init(
+        userID: String? = nil,
+        onNextMove: (() -> Void)? = nil,
+        onDismiss: (() -> Void)? = nil
+    ) {
+        self.userID = userID
+        self.onNextMove = onNextMove
         self.onDismiss = onDismiss
     }
 
@@ -113,6 +121,14 @@ struct GlowUpTrackerView: View {
                         loadedContent(comparison)
                     } else {
                         GlowUpEmptyState(scanCount: store.scans.count)
+                    }
+
+                    if let userID, !userID.isEmpty {
+                        InterventionTrackingListView(userID: userID)
+                        GrowthProgressTimelineView(
+                            userID: userID,
+                            onNextMove: onNextMove ?? {}
+                        )
                     }
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
@@ -226,19 +242,27 @@ struct GlowUpTrackerView: View {
     }
 
     private var loadingState: some View {
-        DashboardGlassCard(tone: .standard) {
-            HStack(spacing: AIscendTheme.Spacing.medium) {
-                AIscendLoadingIndicator()
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                    Text("Loading archive")
-                        .aiscendTextStyle(.cardTitle)
-
-                    Text("Building your private progress view.")
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+            AIscendSkeletonCard(cornerRadius: 30) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                    AIscendSkeletonLine(width: 126, height: 12)
+                    HStack(alignment: .bottom, spacing: AIscendTheme.Spacing.medium) {
+                        AIscendSkeletonBlock(cornerRadius: 24)
+                            .frame(maxWidth: .infinity)
+                            .aspectRatio(0.82, contentMode: .fit)
+                        AIscendSkeletonBlock(cornerRadius: 24)
+                            .frame(maxWidth: .infinity)
+                            .aspectRatio(0.82, contentMode: .fit)
+                    }
+                    AIscendSkeletonLine(width: 220, height: 18)
+                    AIscendSkeletonLine(height: 11)
                 }
             }
+
+            AIscendSkeletonRows(count: 3, rowHeight: 62)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading your private progress archive")
     }
 }
 
@@ -279,4 +303,3 @@ private struct GlowUpSegmentedControl<Option: Identifiable & Hashable>: View {
 #Preview {
     GlowUpTrackerView()
 }
-

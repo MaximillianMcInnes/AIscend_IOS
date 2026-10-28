@@ -10,8 +10,13 @@ import SwiftUI
 import FirebaseFirestore
 #endif
 
+#if canImport(FirebaseAuth)
+import FirebaseAuth
+#endif
+
 enum ScanFaceDataConsentStore {
-    static let consentVersion = "facial-data-scan-policy-2026-05-19"
+    // Bumped when the disclosure changes so everyone sees the new text once.
+    static let consentVersion = "ai-photo-openai-consent-2026-10-15"
     private static let globalConsentKey = "aiscend.scan.faceDataConsent.global"
     private static let globalConsentVersionKey = "aiscend.scan.faceDataConsent.global.version"
 
@@ -43,6 +48,22 @@ enum ScanFaceDataConsentStore {
         defaults.removeObject(forKey: globalConsentVersionKey)
     }
 
+    /// Withdraws photo-sharing consent for every account on this device, so the
+    /// consent sheet is shown again before the next upload.
+    static func withdrawConsent() {
+        let defaults = UserDefaults.standard
+        defaults.dictionaryRepresentation().keys
+            .filter { $0.hasPrefix("aiscend.scan.faceDataConsent.") }
+            .forEach(defaults.removeObject(forKey:))
+
+        #if canImport(FirebaseFirestore) && canImport(FirebaseAuth)
+        if let uid = Auth.auth().currentUser?.uid, !uid.isEmpty {
+            Firestore.firestore().collection("Users").document(uid)
+                .setData(["faceDataConsentWithdrawnAt": Timestamp(date: Date())], merge: true)
+        }
+        #endif
+    }
+
     private static func key(for user: SessionUser?) -> String {
         "aiscend.scan.faceDataConsent.\(identityKey(for: user))"
     }
@@ -61,7 +82,13 @@ enum ScanFaceDataConsentStore {
 
     private static func persistConsentIfAvailable(for user: SessionUser?, at date: Date) async {
         #if canImport(FirebaseFirestore)
-        guard let userID = user?.id.trimmingCharacters(in: .whitespacesAndNewlines), !userID.isEmpty, userID != "ui-test-user" else {
+        // Flows without a session object (Skin Labs, Mog Battle) still record
+        // consent against the signed-in Firebase account.
+        var fallbackUserID: String?
+        #if canImport(FirebaseAuth)
+        fallbackUserID = Auth.auth().currentUser?.uid
+        #endif
+        guard let userID = (user?.id ?? fallbackUserID)?.trimmingCharacters(in: .whitespacesAndNewlines), !userID.isEmpty, userID != "ui-test-user" else {
             return
         }
 
@@ -75,7 +102,7 @@ enum ScanFaceDataConsentStore {
             try await setData(payload, on: Firestore.firestore().collection("Users").document(userID))
         } catch {
             #if DEBUG
-            print("AIScend face data consent Firestore write failed:", error.localizedDescription)
+            print("AIscend face data consent Firestore write failed:", error.localizedDescription)
             #endif
         }
         #else
@@ -105,8 +132,14 @@ enum ScanLocalAccountDataStore {
         [
             "aiscend.latestScanResult",
             "aiscend.archivedScanResults",
-            "aiscend.savedScanIDs"
+            "aiscend.savedScanIDs",
+            "aiscend.scanResults.localArchive.v1",
+            "aiscend.scanResults.localLatest.v1"
         ].forEach(defaults.removeObject(forKey:))
+
+        let cacheNamespace = user.map { "user.\($0.id)" } ?? "signed-out"
+        defaults.removeObject(forKey: "aiscend.scanResults.localArchive.v2.\(cacheNamespace)")
+        defaults.removeObject(forKey: "aiscend.scanResults.localLatest.v2.\(cacheNamespace)")
 
         ScanFaceDataConsentStore.clearLocalConsent(for: user)
         deleteScanCaptureDirectory()
@@ -115,17 +148,36 @@ enum ScanLocalAccountDataStore {
     private static func deleteScanCaptureDirectory() {
         let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        let directory = root.appendingPathComponent("ScanCaptures", isDirectory: true)
-        try? FileManager.default.removeItem(at: directory)
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let directories = [
+            root.appendingPathComponent("ScanCaptures", isDirectory: true),
+            // Face scan photo kept for the Skin Labs handoff.
+            root.appendingPathComponent("SkinLabsHandoff", isDirectory: true),
+            // Downsampled scan photos from AIscendImageLoader.
+            caches?.appendingPathComponent("AIscendImageCache", isDirectory: true)
+        ].compactMap { $0 }
+        // A scan history can hold many photos; removing them on the main thread
+        // stalls the sign-out transition.
+        Task.detached(priority: .utility) {
+            for directory in directories {
+                try? FileManager.default.removeItem(at: directory)
+            }
+        }
     }
 }
 
 enum ScanFaceDataConsentCopy {
-    static let requiredDisclosure = "AIscend uses the front and side facial photos you choose to upload to generate your scan, save scan history where enabled, keep the service reliable, and meet legal obligations. The scan may create landmarks, ratios, symmetry, placement, harmony, classifications, metadata, timestamps, and analysis outputs."
+    static let requiredDisclosure = "AIscend uploads the photos you choose for a face scan, Skin Labs, Best Version or a Mog Battle to generate your results, save history where enabled, keep the service reliable, and meet legal obligations. Analysis may create landmarks, ratios, symmetry, placement, harmony, skin and style classifications, metadata, timestamps, and other outputs. Only upload photos of yourself, or of people who have agreed to it."
+    static let thirdPartyAIDisclosure = "Only face scan photos are sent to OpenAI, a third-party AI provider, and only to check that each photo is real and not AI-generated or spam. OpenAI does not score your face, and it processes the photo on AIscend's behalf. Skin Labs, Best Version and Mog Battle photos are not sent to OpenAI. Results are estimates of appearance, not medical advice."
     static let storageDisclosure = "Scan photos and scan outputs may be stored in Firebase Storage/Firestore and processed by AIscend backend services on Google Cloud infrastructure. Service providers process data only as needed to operate the service."
     static let limitsDisclosure = "AIscend does not use face data for identity verification, authentication, surveillance, advertising, or matching users against external databases. AIscend does not sell face data."
     static let deletionDisclosure = "Face data is retained only as long as needed for scan history, app functionality, security, debugging, legal compliance, or until deletion is requested. You can request deletion in-app or by emailing maxmcinnes08@gmail.com."
-    static let consentLabel = "I consent to my front and side facial photos and related scan data being processed for this scan."
+    static let consentLabel = "I agree to AIscend processing my photos and scan data to produce my results, including the OpenAI check on face scan photos."
+    static let promptTitle = "Allow AIscend to analyse your photos?"
+    static let whatIsSent = "The photos you choose for a face scan, Skin Labs, Best Version or a Mog Battle, the measurements taken from them (landmarks, ratios, symmetry, skin and style signals), and for Best Version the goals and improvements you pick."
+    static let whoReceivesIt = "AIscend's own servers on Google Cloud process and store them. Face scan photos are also sent to OpenAI, a third-party AI provider, only to check they are real and not AI-generated or spam. Skin Labs, Best Version and Mog Battle photos are not sent to OpenAI."
+    static let whyItIsSent = "Only to create the results you ask for and keep your scan history. Never sold, and never used for advertising or identity checks."
+    static let declineNote = "If you choose Don't Allow, no photo is uploaded. You can change this any time in Profile › Privacy & reset › AI data sharing."
 }
 
 struct ScanFaceDataConsentView: View {
@@ -162,10 +214,11 @@ struct ScanFaceDataConsentView: View {
                 AIscendIconOrb(symbol: "faceid", accent: .mint, size: 36)
 
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                    Text("Face scan consent")
+                    Text(ScanFaceDataConsentCopy.promptTitle)
                         .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
 
-                    Text("Required before upload.")
+                    Text("Permission needed before any photo is uploaded.")
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
                 }
             }
@@ -196,8 +249,12 @@ struct ScanFaceDataConsentView: View {
     private func consentCopy(maxHeight: CGFloat) -> some View {
         ScrollView(showsIndicators: true) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                Text(ScanFaceDataConsentCopy.requiredDisclosure)
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textPrimary)
+                AIDataConsentRow(symbol: "paperplane.fill", title: "What is sent", text: ScanFaceDataConsentCopy.whatIsSent)
+                AIDataConsentRow(symbol: "building.2.fill", title: "Who receives it", text: ScanFaceDataConsentCopy.whoReceivesIt)
+                AIDataConsentRow(symbol: "target", title: "Why", text: ScanFaceDataConsentCopy.whyItIsSent)
+
+                Text(ScanFaceDataConsentCopy.declineNote)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
@@ -217,7 +274,7 @@ struct ScanFaceDataConsentView: View {
     private var actionButtons: some View {
         HStack(spacing: AIscendTheme.Spacing.small) {
             Button(action: onCancel) {
-                AIscendButtonLabel(title: "Cancel", leadingSymbol: "xmark.circle.fill")
+                AIscendButtonLabel(title: "Don't Allow", leadingSymbol: "xmark.circle.fill")
             }
             .buttonStyle(AIscendButtonStyle(variant: .secondary))
             .disabled(isWorking)
@@ -225,7 +282,7 @@ struct ScanFaceDataConsentView: View {
 
             Button(action: onAgree) {
                 AIscendButtonLabel(
-                    title: isWorking ? "Saving" : "I Consent",
+                    title: isWorking ? "Saving" : "Allow",
                     leadingSymbol: isWorking ? "clock.fill" : "checkmark.shield.fill"
                 )
             }
@@ -250,8 +307,8 @@ struct ScanFaceDataConsentView: View {
     }
 
     private func consentCopyHeight(for availableHeight: CGFloat) -> CGFloat {
-        let reservedHeight: CGFloat = 204
-        return min(220, max(112, availableHeight - reservedHeight))
+        let reservedHeight: CGFloat = 220
+        return min(420, max(160, availableHeight - reservedHeight))
     }
 }
 

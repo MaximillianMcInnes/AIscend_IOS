@@ -19,6 +19,11 @@ struct RatingsRootView: View {
     }
 
     var body: some View {
+        screenBody.aiscendScreen("ratings")
+    }
+
+    @ViewBuilder
+    private var screenBody: some View {
         NavigationStack(path: $path) {
             RatingsHomeView(model: homeModel, navigate: navigate)
                 .navigationDestination(for: RatingsRoute.self) { route in
@@ -48,7 +53,12 @@ struct RatingsRootView: View {
     private func destination(_ route: RatingsRoute) -> some View {
         switch route {
         case .vote: RatingsBattleView(model: RatingsBattleViewModel())
-        case .leaderboard: RatingsLeaderboardView(model: RatingsFirestoreLeaderboardViewModel())
+        case .leaderboard:
+            RatingsEmptyState(
+                title: "Ranking coming soon",
+                detail: "Community ratings and voting remain available while standings are being prepared.",
+                symbol: "trophy"
+            )
         case .myRating: MyRatingView(model: MyRatingViewModel(service: service)) { path.append(.submissionSettings) }
         case .upload: RatingsPhotoManagerView(model: RatingsPhotoManagerViewModel())
         case .safety: RatingsSafetyView()
@@ -77,6 +87,8 @@ struct RatingsHomeView: View {
                         subtitle: "Preference-based comparisons with privacy and safety controls built in.",
                         prominence: .hero
                     )
+                    RatingsBrandPill()
+                        .frame(maxWidth: .infinity)
                     summary
                     actions
                     if let submission = model.submission { statusCard(submission) }
@@ -94,7 +106,7 @@ struct RatingsHomeView: View {
 
     @ViewBuilder private var summary: some View {
         if model.isLoading && model.profile == nil {
-            AIscendLabStatusCard(title: "Loading your Ratings", detail: "Fetching your private summary.", symbol: "chart.line.uptrend.xyaxis", accent: .sky, isLoading: true)
+            RatingsSummarySkeleton()
         } else if let submission = model.submission {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
                 HStack(alignment: .top) {
@@ -107,16 +119,7 @@ struct RatingsHomeView: View {
                     Spacer()
                     AIscendBadge(title: submission.confidenceTier.title, symbol: "waveform.path.ecg", style: .accent)
                 }
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    if let percentile = submission.percentile { AIscendStatChip(title: "Standing", value: "Top \(max(1, Int(100 - percentile)))%", symbol: "chart.bar.fill", accent: .mint) }
-                    AIscendStatChip(title: "Comparisons", value: "\(submission.completedComparisons)", symbol: "arrow.left.arrow.right", accent: .sky)
-                }
-                if submission.confidenceTier == .provisional || submission.confidenceTier == .unrated {
-                    Text("Complete more comparisons before your leaderboard position is shown.")
-                        .aiscendTextStyle(.secondaryBody)
-                } else if let position = submission.leaderboardPosition {
-                    Text("Current leaderboard position #\(position)").aiscendTextStyle(.body)
-                }
+                AIscendStatChip(title: "Comparisons", value: "\(submission.completedComparisons)", symbol: "arrow.left.arrow.right", accent: .sky)
                 RatingsTrendPreview(points: [])
             }
             .padding(AIscendTheme.Spacing.large)
@@ -139,7 +142,7 @@ struct RatingsHomeView: View {
                 .buttonStyle(AIscendButtonStyle(variant: .primary))
                 .accessibilityIdentifier("ratings-start-voting")
             HStack(spacing: AIscendTheme.Spacing.small) {
-                RatingsCompactAction(title: "Leaderboard", symbol: "trophy.fill") { navigate(.leaderboard) }
+                RatingsComingSoonAction()
                 RatingsCompactAction(title: model.submission == nil ? "Upload" : "My rating", symbol: model.submission == nil ? "photo.badge.plus" : "chart.xyaxis.line") { navigate(model.submission == nil ? .upload : .myRating) }
             }
         }
@@ -176,6 +179,24 @@ struct RatingsHomeView: View {
         case .rejected: "This photo did not meet the Ratings submission guidelines."
         default: "This submission is not currently in the Ratings pool."
         }
+    }
+}
+
+private struct RatingsComingSoonAction: View {
+    var body: some View {
+        VStack(spacing: 3) {
+            Label("Ranking", systemImage: "trophy.fill")
+                .font(.subheadline.weight(.semibold))
+            Text("Coming Soon")
+                .font(.caption2.weight(.bold))
+        }
+        .foregroundStyle(AIscendTheme.Colors.textMuted)
+        .frame(maxWidth: .infinity, minHeight: 64)
+        .background(AIscendTheme.Colors.surfaceMuted.opacity(0.72), in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Ranking, coming soon")
+        .accessibilityIdentifier("ratings-home-ranking-coming-soon")
     }
 }
 

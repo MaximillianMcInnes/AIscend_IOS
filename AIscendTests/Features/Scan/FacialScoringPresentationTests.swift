@@ -120,7 +120,7 @@ struct FacialScoringPresentationTests {
         #expect(LandmarkScoreDisplay.score(120) == "100")
     }
 
-    @Test func loadingPresentationIsIndeterminateAndUserFacing() {
+    @Test func loadingPresentationUsesFacialStagesAndApproximateETA() {
         let loadingPhases: [ScanAnalysisRequestPhase] = [.preparing, .uploading, .analysing, .complete]
         let copy = loadingPhases.flatMap { [$0.loadingTitle, $0.loadingDetail] }.joined(separator: " ")
 
@@ -128,11 +128,14 @@ struct FacialScoringPresentationTests {
         #expect(!copy.localizedCaseInsensitiveContains("model"))
         #expect(!copy.contains("%"))
         #expect(ScanAnalysisStep.defaultSteps.map(\.title) == [
-            "Analyzing facial balance",
-            "Measuring symmetry",
-            "Evaluating lower-face structure",
-            "Calculating dimorphism"
+            "Securing your photos",
+            "Reading facial measurements",
+            "Comparing facial harmony",
+            "Building facial insights",
+            "Preparing your reveal"
         ])
+        #expect(ScanAnalysisTiming.etaLabel(phase: .analysing, elapsed: 0) == "~32s left")
+        #expect(ScanAnalysisTiming.etaLabel(phase: .complete, elapsed: 0) == "Ready")
     }
 
     @Test func analysisErrorPresentationIsSafeAndActionable() {

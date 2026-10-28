@@ -5,6 +5,45 @@
 
 import SwiftUI
 
+struct ScanOfflineStatusBadge: View {
+    let isShowingSavedData: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "wifi.slash")
+                .font(.system(size: 12, weight: .bold))
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Offline")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+
+                Text(isShowingSavedData ? "Showing saved scan" : "Refresh unavailable")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .opacity(0.76)
+            }
+        }
+        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+        .padding(.horizontal, 12)
+        .frame(minHeight: 38)
+        .background(
+            Capsule(style: .continuous)
+                .fill(Color(hex: "17130D").opacity(0.94))
+                .overlay(Capsule(style: .continuous).fill(.ultraThinMaterial).opacity(0.36))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .stroke(AIscendTheme.Colors.accentAmber.opacity(0.55), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.30), radius: 16, x: 0, y: 8)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            isShowingSavedData
+                ? "Offline. Showing saved scan information."
+                : "Offline. Scan refresh is unavailable."
+        )
+    }
+}
+
 struct ResultsCloseButton: View {
     let action: () -> Void
 

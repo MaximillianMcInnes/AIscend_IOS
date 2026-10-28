@@ -21,6 +21,7 @@ actor RatingsLeaderboardFirestoreService: RatingsLeaderboardFirestoreServiceProt
     #endif
 
     func loadPage(tab: RatingsLeaderboardTab, reset: Bool) async throws -> RatingsFirestoreLeaderboardPage {
+        guard RatingsFeatureAvailability.rankingsEnabled else { throw RatingsError.configuration }
         #if canImport(FirebaseAuth) && canImport(FirebaseFirestore)
         let userId = try authenticatedUserId()
         let database = Firestore.firestore()
@@ -79,6 +80,7 @@ actor RatingsLeaderboardFirestoreService: RatingsLeaderboardFirestoreServiceProt
     }
 
     func loadCurrentUserRanking() async throws -> RatingsCurrentUserRanking {
+        guard RatingsFeatureAvailability.rankingsEnabled else { throw RatingsError.configuration }
         #if canImport(FirebaseAuth) && canImport(FirebaseFirestore)
         let userId = try authenticatedUserId()
         let database = Firestore.firestore()

@@ -21,6 +21,7 @@ struct RetentionAnalyticsSnapshot: Sendable {
     let activeDays: Set<String>
     let streakCount: Int
     let routineCompletions: Int
+    let meaningfulActions: Int
     let scanCompletions: Int
     let premiumActionsAttempted: Int
     let pushOptIn: Bool
@@ -91,6 +92,10 @@ final class RetentionAnalyticsManager: ObservableObject {
         defaults.integer(forKey: key("routine_completions"))
     }
 
+    var meaningfulActions: Int {
+        defaults.integer(forKey: key("meaningful_actions"))
+    }
+
     var scanCompletions: Int {
         defaults.integer(forKey: key("scan_completions"))
     }
@@ -108,6 +113,7 @@ final class RetentionAnalyticsManager: ObservableObject {
             activeDays: activeDays,
             streakCount: streakCount,
             routineCompletions: routineCompletions,
+            meaningfulActions: meaningfulActions,
             scanCompletions: scanCompletions,
             premiumActionsAttempted: premiumActionsAttempted,
             pushOptIn: defaults.bool(forKey: key("push_opt_in")),
@@ -157,6 +163,16 @@ final class RetentionAnalyticsManager: ObservableObject {
     func recordRoutineCompleted() {
         defaults.set(routineCompletions + 1, forKey: key("routine_completions"))
         AnalyticsManager.log(.coreActionCompleted, parameters: AnalyticsManager.retentionParameters(snapshot))
+        Task { await mirrorSummaryToFirestore() }
+    }
+
+    func recordMeaningfulAction(category: String, usedMinimumRoutine: Bool) {
+        defaults.set(meaningfulActions + 1, forKey: key("meaningful_actions"))
+        AnalyticsManager.log(.meaningfulActionCompleted, parameters: [
+            "action_category": category,
+            "minimum_routine": usedMinimumRoutine,
+            "meaningful_actions_total": meaningfulActions
+        ])
         Task { await mirrorSummaryToFirestore() }
     }
 
@@ -223,6 +239,7 @@ final class RetentionAnalyticsManager: ObservableObject {
             "currentStreak": current.streakCount,
             "scansCompleted": current.scanCompletions,
             "routinesCompleted": current.routineCompletions,
+            "meaningfulActionsCompleted": current.meaningfulActions,
             "paywallsViewed": defaults.integer(forKey: key("paywalls_viewed")),
             "purchasesCompleted": defaults.integer(forKey: key("purchases_completed")),
             "activated": defaults.bool(forKey: key("activated")),
@@ -231,6 +248,10 @@ final class RetentionAnalyticsManager: ObservableObject {
             "d7Seen": defaults.bool(forKey: key("d7_seen")),
             "d14Seen": defaults.bool(forKey: key("d14_seen")),
             "d30Seen": defaults.bool(forKey: key("d30_seen")),
+            "d60Seen": defaults.bool(forKey: key("d60_seen")),
+            "d90Seen": defaults.bool(forKey: key("d90_seen")),
+            "sixMonthSeen": defaults.bool(forKey: key("six_month_seen")),
+            "oneYearSeen": defaults.bool(forKey: key("one_year_seen")),
             "updatedAt": FieldValue.serverTimestamp()
         ]
 
@@ -246,7 +267,7 @@ final class RetentionAnalyticsManager: ObservableObject {
             )
         } catch {
             #if DEBUG
-            print("AIScend analytics summary mirror failed:", error.localizedDescription)
+            print("AIscend analytics summary mirror failed:", error.localizedDescription)
             #endif
         }
         #else
@@ -260,7 +281,11 @@ final class RetentionAnalyticsManager: ObservableObject {
             (3, "d3_seen", .d3RetentionSeen),
             (7, "d7_seen", .d7RetentionSeen),
             (14, "d14_seen", .d14RetentionSeen),
-            (30, "d30_seen", .d30RetentionSeen)
+            (30, "d30_seen", .d30RetentionSeen),
+            (60, "d60_seen", .d60RetentionSeen),
+            (90, "d90_seen", .d90RetentionSeen),
+            (183, "six_month_seen", .sixMonthRetentionSeen),
+            (365, "one_year_seen", .oneYearRetentionSeen)
         ]
 
         for milestone in milestones where snapshot.daysSinceInstall >= milestone.0 && !defaults.bool(forKey: key(milestone.1)) {

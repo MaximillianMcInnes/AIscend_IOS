@@ -10,12 +10,16 @@ import UserNotifications
 struct EntryNotificationsOnboardingPage: View {
     @Environment(\.openURL) private var openURL
     @Binding var draft: EntryOnboardingDraft
+    /// Called once the user has answered (allowed, denied, or not now).
+    var onDecision: () -> Void = {}
     @State private var isRequestingPermission = false
 
     var body: some View {
         EntryOnboardingPageContainer(
-            title: "Want progress nudges?",
-            subtitle: "Optional reminders can help on low-motivation days, and you can change this later.",
+            title: "Remind you at the right moment?",
+            subtitle: draft.behavioralContext.isComplete
+                ? draft.behavioralContext.notificationPrompt
+                : "Optional reminders can support your chosen routine, and you can change this later.",
             usesTypewriterSubtitle: false
         ) {
             VStack(spacing: 26) {
@@ -62,6 +66,7 @@ struct EntryNotificationsOnboardingPage: View {
                         withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                             draft.notificationChoice = .skipped
                         }
+                        onDecision()
                     } label: {
                         Text(draft.notificationChoice == .skipped ? "Skipped for now" : "Not now")
                             .font(.system(size: 19, weight: .heavy, design: .rounded))
@@ -122,13 +127,20 @@ struct EntryNotificationsOnboardingPage: View {
                         .symbolEffect(.pulse, options: .repeating, value: draft.notificationChoice == nil)
                 }
 
-                Text("Daily check-ins, scan reminders, and streak saves.")
+                Text(notificationPreview)
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundStyle(Color.white.opacity(0.74))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 30)
             }
         }
+    }
+
+    private var notificationPreview: String {
+        guard draft.behavioralContext.isComplete else {
+            return "Routine cues, reassessments, and weekly progress—only when relevant."
+        }
+        return "\(draft.behavioralContext.opportunityTitle) Ascend is ready — 3 min"
     }
 
     private func requestNotifications() {
@@ -183,7 +195,11 @@ struct EntryNotificationsOnboardingPage: View {
         case .denied:
             granted = false
         case .notDetermined:
+            AnalyticsManager.log(.notificationPermissionPrompted, parameters: ["app_area": "onboarding"])
             granted = await askForNotificationAuthorization()
+            if granted {
+                AnalyticsManager.log(.notificationPermissionGranted, parameters: ["app_area": "onboarding"])
+            }
         @unknown default:
             granted = false
         }
@@ -192,7 +208,17 @@ struct EntryNotificationsOnboardingPage: View {
             draft.notificationChoice = granted ? .allowed : .denied
         }
 
+        AnalyticsManager.logRaw(
+            "notification_permission_after_anchor",
+            parameters: [
+                "has_context_anchor": draft.behavioralContext.isComplete,
+                "granted": granted,
+                "app_area": "onboarding"
+            ]
+        )
+
         granted ? EntryOnboardingHaptics.success() : EntryOnboardingHaptics.warning()
+        onDecision()
     }
 
     private func notificationSettings() async -> UNNotificationSettings {

@@ -2,8 +2,9 @@ import SwiftUI
 
 enum MainTabBarStyle {
     static let accent = AIscendTheme.Colors.accentGlow
-    static let bgTop = AIscendTheme.Colors.surfaceGlass
-    static let bgBottom = AIscendTheme.Colors.surfaceMuted.opacity(0.96)
+    // Near-opaque, so list text never shows through the bar.
+    static let bgTop = Color(hex: "241A42").opacity(0.97)
+    static let bgBottom = Color(hex: "180F30").opacity(0.98)
     static let iconIdle = AIscendTheme.Colors.textMuted
     static let textIdle = AIscendTheme.Colors.textMuted
     static let cornerRadius: CGFloat = 28
@@ -26,13 +27,13 @@ struct GlassTabBar: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, 4)
         .background(tabBarBackground)
         .shadow(color: Color.black.opacity(0.48), radius: 24, x: 0, y: 12)
         .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.08), radius: 20, x: 0, y: 0)
         .padding(.horizontal, AIscendTheme.Spacing.screenInset)
         .padding(.top, 6)
-        .padding(.bottom, max(bottomInset, 0))
+        .padding(.bottom, 4)
         .animation(
             usesQuickFadeSelection ? .easeOut(duration: 0.18) : .spring(response: 0.34, dampingFraction: 0.86),
             value: selectedTab

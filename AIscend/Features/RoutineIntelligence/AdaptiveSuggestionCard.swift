@@ -65,7 +65,7 @@ struct PersonalisedInsightSection: View {
                 .font(.system(size: 18, weight: .bold, design: .rounded))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
-            Text("AIScend will start spotting your strongest windows, weak categories, and difficulty readiness after a little routine history builds up.")
+            Text("AIscend will start spotting your strongest windows, weak categories, and difficulty readiness after a little routine history builds up.")
                 .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

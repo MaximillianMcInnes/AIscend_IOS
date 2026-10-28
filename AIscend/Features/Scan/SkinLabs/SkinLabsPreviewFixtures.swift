@@ -97,12 +97,12 @@ enum SkinLabsPreviewFixtures {
 
     static let anchors: [SkinFaceRegionAnchor] = [
         SkinFaceRegionAnchor(region: .forehead, normalizedX: 0.50, normalizedY: 0.20, confidence: 0.96),
-        SkinFaceRegionAnchor(region: .leftCheek, normalizedX: 0.33, normalizedY: 0.52, confidence: 0.94),
-        SkinFaceRegionAnchor(region: .rightCheek, normalizedX: 0.67, normalizedY: 0.52, confidence: 0.94),
+        SkinFaceRegionAnchor(region: .leftCheek, normalizedX: 0.67, normalizedY: 0.52, confidence: 0.94),
+        SkinFaceRegionAnchor(region: .rightCheek, normalizedX: 0.33, normalizedY: 0.52, confidence: 0.94),
         SkinFaceRegionAnchor(region: .nose, normalizedX: 0.50, normalizedY: 0.51, confidence: 0.98),
         SkinFaceRegionAnchor(region: .chin, normalizedX: 0.50, normalizedY: 0.77, confidence: 0.93),
-        SkinFaceRegionAnchor(region: .leftUnderEye, normalizedX: 0.39, normalizedY: 0.40, confidence: 0.91),
-        SkinFaceRegionAnchor(region: .rightUnderEye, normalizedX: 0.61, normalizedY: 0.40, confidence: 0.91)
+        SkinFaceRegionAnchor(region: .leftUnderEye, normalizedX: 0.61, normalizedY: 0.40, confidence: 0.91),
+        SkinFaceRegionAnchor(region: .rightUnderEye, normalizedX: 0.39, normalizedY: 0.40, confidence: 0.91)
     ]
 
     private static func metric(
@@ -181,11 +181,13 @@ private struct SkinLabsResultFixtureView: View {
             regionAnchors: SkinLabsPreviewFixtures.anchors,
             visionState: .ready,
             selectedRegion: $selectedRegion,
+            userID: nil,
             isPastScan: false,
             onRetrySave: {},
             onStartScan: {},
             onOpenHistory: {},
             onOpenComparison: {},
+            onOpenRoutine: {},
             onImageState: { _ in },
             onPreviewState: { _ in }
         )
@@ -200,7 +202,7 @@ private struct SkinLabsResultFixtureView: View {
         ScrollView {
             VStack(spacing: AIscendTheme.Spacing.large) {
                 SkinLabsIdentityHeader()
-                SkinLabsEmptyState(onStartScan: {})
+                SkinLabsEmptyState()
             }
             .padding(AIscendTheme.Spacing.screenInset)
         }
@@ -266,8 +268,7 @@ private struct SkinLabsResultFixtureView: View {
                 previousScan: SkinLabsPreviewFixtures.previous,
                 comparison: SkinLabsPreviewFixtures.improvementComparison,
                 actualAge: 24,
-                onViewResult: {},
-                onStartScan: {}
+                onViewResult: {}
             )
             .padding()
         }

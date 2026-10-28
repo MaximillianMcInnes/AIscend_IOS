@@ -8,6 +8,17 @@
 import XCTest
 
 final class AIscendUITests: XCTestCase {
+    /// Steps through the 3-slide teaser every in-app paywall opens with.
+    private func walkPremiumTeaser(in app: XCUIApplication) {
+        let next = app.buttons["premium-carousel-next"]
+        for _ in 0..<3 {
+            XCTAssertTrue(next.waitForExistence(timeout: 10))
+            let enabled = expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: next)
+            wait(for: [enabled], timeout: 5)
+            next.tap()
+        }
+    }
+
     private func launchApp(
         startTab: String = "scan",
         additionalArguments: [String] = []
@@ -41,6 +52,47 @@ final class AIscendUITests: XCTestCase {
     func testExample() throws {
         let app = launchApp()
         XCTAssertTrue(app.otherElements["scan-studio-new-scan-root"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["premium-close-button"].exists, "A normal app open must not present a paywall.")
+    }
+
+    @MainActor
+    func testRoutineUsesHabitFirstNavigationAndDefaultsToToday() throws {
+        let app = launchApp(startTab: "routine")
+
+        let today = app.buttons["routine-section-today"]
+        let plan = app.buttons["routine-section-plan"]
+        let progress = app.buttons["routine-section-progress"]
+        XCTAssertTrue(today.waitForExistence(timeout: 8))
+        XCTAssertEqual(today.value as? String, "Selected")
+        XCTAssertTrue(app.descendants(matching: .any)["routine-today-content"].firstMatch.exists)
+        XCTAssertTrue(app.descendants(matching: .any)["routine-quick-log"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["routine-section-exercises"].exists)
+        XCTAssertFalse(app.buttons["routine-section-tracking"].exists)
+
+        plan.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["routine-plan-content"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Jaw Training"].exists)
+        XCTAssertTrue(app.staticTexts["Facial Training"].exists)
+
+        progress.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["routine-progress-content"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testContextualPaywallIsDismissibleAndReturnsToTriggeringSurface() throws {
+        let app = launchApp(additionalArguments: ["--uitest-paywall=styleAnalysis"])
+
+        walkPremiumTeaser(in: app)
+
+        let close = app.buttons["premium-close-button"]
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        let hero = app.descendants(matching: .any)["premium-context-hero"]
+        XCTAssertTrue(hero.exists)
+        XCTAssertTrue(hero.label.localizedCaseInsensitiveContains("dress for your face"))
+        XCTAssertTrue(close.isHittable)
+        close.tap()
+
+        XCTAssertTrue(app.otherElements["scan-studio-new-scan-root"].waitForExistence(timeout: 5))
     }
 
     @MainActor
@@ -73,6 +125,37 @@ final class AIscendUITests: XCTestCase {
     }
 
     @MainActor
+    func testMoreUpcomingSectionsAreDisabled() throws {
+        let app = launchApp(startTab: "more")
+
+        for identifier in ["more-gymaxxing", "more-hormones"] {
+            let button = app.buttons[identifier]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), "Missing \(identifier)")
+            XCTAssertFalse(button.isEnabled, "\(identifier) should remain unavailable")
+        }
+    }
+
+    @MainActor
+    func testRatingsShowsBrandAndKeepsRankingUnavailable() throws {
+        let app = launchApp(startTab: "more")
+        let ratings = app.buttons["more-ratings"]
+        XCTAssertTrue(ratings.waitForExistence(timeout: 5))
+        ratings.tap()
+
+        XCTAssertTrue(app.otherElements["ratings-root-tabs"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.staticTexts.matching(identifier: "ratings-brand-watermark").count, 1)
+
+        let ranking = app.buttons["ratings-ranking-coming-soon"]
+        XCTAssertTrue(ranking.exists)
+        XCTAssertFalse(ranking.isEnabled)
+        XCTAssertTrue(app.buttons["ratings-tab-rate"].exists)
+        XCTAssertTrue(app.buttons["ratings-tab-photo"].exists)
+        XCTAssertFalse(app.staticTexts["Leaderboard"].exists)
+        XCTAssertFalse(app.staticTexts["Elo"].exists)
+        XCTAssertFalse(app.staticTexts["Percentile"].exists)
+    }
+
+    @MainActor
     func testMoreHubOmitsLeaderboardAndSkinLab() throws {
         let app = launchApp(startTab: "more")
 
@@ -93,15 +176,184 @@ final class AIscendUITests: XCTestCase {
     }
 
     @MainActor
-    func testMoreVoiceMaxxingOpens() throws {
+    func testMoreVoiceMaxxingIsLocked() throws {
         let app = launchApp(startTab: "more")
 
-        let voiceButton = app.buttons["more-voice-maxxing"]
-        XCTAssertTrue(voiceButton.waitForExistence(timeout: 5))
-        voiceButton.tap()
+        // Voice Maxxing is closed for now, so More doesn't offer it.
+        XCTAssertTrue(app.buttons["more-peptide-tracking"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["more-voice-maxxing"].exists)
+    }
 
-        XCTAssertTrue(app.descendants(matching: .any)["voice-maxxing-root"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Back to More"].waitForExistence(timeout: 5))
+    @MainActor
+    func testFreeGrowthHubExposesLifecycleSurfaces() throws {
+        let app = launchApp(startTab: "more")
+        let growthButton = app.buttons["more-growth"]
+        XCTAssertTrue(growthButton.waitForExistence(timeout: 5))
+        growthButton.tap()
+
+        XCTAssertTrue(app.descendants(matching: .any)["growth-hub-root"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["growth-build-habit"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["growth-replace-habit"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Weekly Ascend"].exists)
+        XCTAssertTrue(app.staticTexts["Growth Timeline"].exists)
+    }
+
+    @MainActor
+    func testSignedOutOpeningCompletesIntoTheAnimatedIntro() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--uitest-reset-onboarding",
+            "--uitest-force-signed-out"
+        ]
+        app.launch()
+
+        XCTAssertTrue(app.staticTexts["Welcome to AIScend"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Next"].isHittable)
+    }
+
+    @MainActor
+    func testSignedInOpeningNeverShowsTheSpecialWelcome() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--uitest-reset-onboarding",
+            "--uitest-force-signed-in",
+            "--uitest-disable-app-open-paywall"
+        ]
+        app.launch()
+
+        XCTAssertTrue(app.staticTexts["Select your profile"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["Welcome to AIScend"].exists)
+    }
+
+    @MainActor
+    func testOfflineNoticeCanBeDismissedWithoutLosingTheSignedOutWelcome() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--uitest-reset-onboarding",
+            "--uitest-force-signed-out",
+            "--uitest-network-offline"
+        ]
+        app.launch()
+
+        let notice = app.descendants(matching: .any)["connection-unavailable-screen"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["No connection right now"].exists)
+
+        let close = app.descendants(matching: .any)["connection-unavailable-close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        close.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+
+        XCTAssertTrue(app.staticTexts["Welcome to AIScend"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testFullOnboardingReturnsAfterTheAnimatedIntro() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--uitest-reset-onboarding",
+            "--uitest-complete-entry-intro",
+            "--uitest-force-signed-out",
+            "--uitest-onboarding-streamlined"
+        ]
+        app.launch()
+
+        // Cendi says hi before the first question.
+        XCTAssertTrue(app.staticTexts["Hey, I’m Cendi!"].waitForExistence(timeout: 8))
+        let progress = app.descendants(matching: .any)["entry-onboarding-progress"].firstMatch
+        XCTAssertTrue(progress.exists)
+        XCTAssertEqual(progress.label, "Onboarding step 1 of 24")
+        app.buttons["growth-onboarding-next"].tap()
+
+        // Gender, name and age now share one page.
+        XCTAssertTrue(app.staticTexts["A bit about you"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Male"].isHittable)
+        XCTAssertTrue(app.textFields["entry-about-you-name"].exists)
+        XCTAssertEqual(progress.label, "Onboarding step 2 of 24")
+    }
+
+    @MainActor
+    func testOnboardingEndsWithOnePersonalizedValueReveal() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--uitest-reset-onboarding",
+            "--uitest-complete-entry-intro",
+            "--uitest-force-signed-out",
+            "--uitest-entry-value-reveal",
+            "--uitest-onboarding-streamlined"
+        ]
+        app.launch()
+
+        XCTAssertTrue(app.descendants(matching: .any)["entry-onboarding-value-reveal"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Alex, your Ascension starts here"].exists)
+        XCTAssertEqual(
+            app.descendants(matching: .any)["entry-onboarding-progress"].firstMatch.label,
+            "Onboarding step 23 of 24"
+        )
+        XCTAssertTrue(app.buttons["growth-onboarding-next"].isHittable)
+    }
+
+    @MainActor
+    func testAccountCreationPrecedesThePrivateFacialScan() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--uitest-reset-onboarding",
+            "--uitest-complete-entry-onboarding",
+            "--uitest-force-signed-out"
+        ]
+        app.launch()
+
+        XCTAssertTrue(app.descendants(matching: .any)["account-creation-card"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Create your account to start your facial scan"].exists)
+        XCTAssertFalse(app.staticTexts["Upload your face"].exists)
+    }
+
+    @MainActor
+    func testPostSignInActivationStaysFullScreenThroughTourReviewPaywallAndScan() throws {
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "--uitest-reset-onboarding",
+            "--uitest-complete-entry-onboarding",
+            "--uitest-force-signed-in",
+            "--uitest-disable-system-review",
+            "--uitest-disable-daily-photo-prompts",
+            "--uitest-disable-daily-streak-prompts",
+            "--uitest-disable-app-open-paywall"
+        ]
+        app.launch()
+
+        let featureTour = app.descendants(matching: .any)["post-sign-in-feature-tour"]
+        XCTAssertTrue(featureTour.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.otherElements["scan-studio-new-scan-root"].exists)
+
+        let skip = app.buttons["post-sign-in-feature-skip"]
+        XCTAssertTrue(skip.isHittable)
+        skip.tap()
+
+        let reviewMoment = app.descendants(matching: .any)["post-sign-in-review-moment"]
+        XCTAssertTrue(reviewMoment.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["YOU’RE PART OF THIS"].exists)
+        XCTAssertFalse(app.otherElements["scan-studio-new-scan-root"].exists)
+
+        let reviewContinue = app.buttons["post-sign-in-review-continue"]
+        XCTAssertTrue(reviewContinue.waitForExistence(timeout: 5))
+        XCTAssertTrue(reviewContinue.isHittable)
+        reviewContinue.tap()
+
+        let teaserNext = app.buttons["premium-carousel-next"]
+        XCTAssertTrue(teaserNext.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.otherElements["scan-studio-new-scan-root"].exists)
+
+        let continueFree = app.buttons["premium-carousel-close"]
+        XCTAssertTrue(continueFree.waitForExistence(timeout: 5))
+        XCTAssertTrue(continueFree.isHittable)
+        continueFree.tap()
+
+        XCTAssertTrue(
+            app.descendants(matching: .any)["post-sign-in-first-face-scan"]
+                .waitForExistence(timeout: 8)
+        )
+        XCTAssertTrue(app.staticTexts["Front selfie"].exists)
+        XCTAssertFalse(app.otherElements["scan-studio-new-scan-root"].exists)
     }
 
     @MainActor

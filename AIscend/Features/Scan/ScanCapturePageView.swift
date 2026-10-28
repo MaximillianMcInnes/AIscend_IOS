@@ -4,6 +4,7 @@
 //
 
 import AVFoundation
+import ImageIO
 import Photos
 import PhotosUI
 import SwiftUI
@@ -26,12 +27,20 @@ struct ScanCapturePageView: View {
     var cropsPhotoToPortrait: Bool = true
     var validatesFaceOnImport: Bool = true
     var fitsPhotoInFrame: Bool = false
+    var uploadEncoding: ScanPhotoUploadEncoding = .jpeg
+    var showsTopBar: Bool = true
     let onBack: (() -> Void)?
     let onClose: () -> Void
     let onPickImage: (UIImage, Data) -> Void
     let onContinue: (() -> Void)?
     let continueTitle: String
+    var isContinueEnabled: Bool = true
     let footnote: String?
+    var onGuidedSideImage: ((UIImage, Data) -> Void)? = nil
+    /// Off when the page sits inside a flow that already draws the canvas (onboarding).
+    var showsBackdrop: Bool = true
+    /// The Front/Side strip; pointless for single-photo flows.
+    var showsProgressStrip: Bool = true
 
     @State private var pickerItem: PhotosPickerItem?
     @State private var isLoading = false
@@ -50,33 +59,35 @@ struct ScanCapturePageView: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                AIscendBackdrop()
-                DashboardAmbientLayer()
+                if showsBackdrop {
+                    AIscendBackdrop()
+                    DashboardAmbientLayer()
+                }
 
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                        topBar(topInset: geometry.safeAreaInsets.top)
-                        ScanCaptureProgressStrip(
-                            stepTitle: stepTitle,
-                            guide: guide,
-                            isReady: image != nil,
-                            showsSideProfileStep: showsSideProfileStep
-                        )
+                        if showsTopBar {
+                            topBar(topInset: geometry.safeAreaInsets.top)
+                        }
+                        if showsProgressStrip {
+                            ScanCaptureProgressStrip(
+                                stepTitle: stepTitle,
+                                guide: guide,
+                                isReady: image != nil,
+                                showsSideProfileStep: showsSideProfileStep
+                            )
+                        }
 
                         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
-                            AIscendSectionHeader(
-                                eyebrow: guide.title,
-                                title: title,
-                                subtitle: subtitle,
-                                prominence: .standard
-                            )
+                            ScanCaptureCendiHeader(title: title, subtitle: subtitle, guide: guide)
 
                             ScanCaptureHeroFrame(
                                 image: image,
                                 guide: guide,
                                 symbol: symbol,
                                 isLoading: isLoading,
-                                fitsPhotoInFrame: fitsPhotoInFrame
+                                fitsPhotoInFrame: fitsPhotoInFrame,
+                                frameSize: heroFrameSize(in: geometry.size)
                             )
 
                             ScanCaptureGuidanceChips(guide: guide)
@@ -88,15 +99,14 @@ struct ScanCapturePageView: View {
                                 pickerItem: $pickerItem,
                                 onStartCamera: startCameraCapture,
                                 onContinue: onContinue,
-                                continueTitle: continueTitle
+                                continueTitle: continueTitle,
+                                isContinueEnabled: isContinueEnabled
                             )
 
                             if let footnote, !footnote.isEmpty {
                                 ScanCaptureInlineError(message: footnote)
                             }
                         }
-                        .padding(AIscendTheme.Spacing.mediumLarge)
-                        .aiscendPanel(.elevated)
                         .opacity(cardAppeared ? 1 : 0)
                         .offset(y: cardAppeared ? 0 : 14)
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: cardAppeared)
@@ -119,6 +129,20 @@ struct ScanCapturePageView: View {
         .fullScreenCover(isPresented: $showingCameraCapture) {
             ScanFaceGuidedCameraCaptureView(
                 guide: guide,
+                requiresGuidedTurns: onGuidedSideImage != nil,
+                onSideImage: { side in
+                    // PNG-encoding a 2000px frame takes long enough to hitch the
+                    // camera UI, so prepare it off the main thread.
+                    let encoding = uploadEncoding
+                    Task {
+                        let prepared = await Task.detached(priority: .userInitiated) {
+                            side.aiscendPreparedScanImage(cropToPortrait: true, encoding: encoding)
+                        }.value
+                        if let prepared {
+                            await MainActor.run { onGuidedSideImage?(prepared.image, prepared.data) }
+                        }
+                    }
+                },
                 onImagePicked: { image in
                     showingCameraCapture = false
                     importCapturedPhoto(image)
@@ -189,41 +213,44 @@ struct ScanCapturePageView: View {
     private func topBar(topInset: CGFloat) -> some View {
         HStack(spacing: AIscendTheme.Spacing.small) {
             Button(action: onBack ?? onClose) {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .frame(width: 42, height: 42)
-                    .background(
-                        Circle()
-                            .fill(Color(hex: "10141B").opacity(0.88))
-                            .overlay(Circle().fill(.ultraThinMaterial).opacity(0.50))
-                    )
-                    .overlay(
-                        Circle()
-                            .stroke(AIscendTheme.Colors.borderStrong, lineWidth: 1)
-                    )
+                ScanCaptureCircleIcon(symbol: "chevron.left")
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(onBack == nil ? "Close" : "Back")
 
-            VStack(alignment: .leading, spacing: 2) {
+            Spacer(minLength: 0)
+
+            VStack(spacing: 2) {
                 Text(flowTitle)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
+                    .font(.system(size: 16, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
                 Text(stepTitle)
-                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
             }
 
             Spacer(minLength: 0)
 
-            if image != nil {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 22, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.success)
+            Button(action: onClose) {
+                ScanCaptureCircleIcon(symbol: "xmark")
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close face scan")
         }
-        .padding(.top, topInset + AIscendTheme.Spacing.small)
+        .padding(.top, AIscendTheme.Spacing.xSmall)
+    }
+
+    /// Portrait frame sized from the screen: as wide as the card allows, but never so tall
+    /// that "Take Photo" and "Upload" fall below the fold.
+    private func heroFrameSize(in container: CGSize) -> CGSize {
+        let ratio = ScanPhotoLayout.portraitAspectRatio
+        let cardWidth = min(container.width - AIscendTheme.Spacing.screenInset * 2, 560)
+        let availableWidth = max(cardWidth - AIscendTheme.Spacing.large * 2, 120)
+        let maxHeight = max(container.height * 0.44, 260)
+        let width = min(availableWidth, maxHeight * ratio)
+        return CGSize(width: width.rounded(.down), height: (width / ratio).rounded(.down))
     }
 
     private func importPhoto(from item: PhotosPickerItem, generation: Int) async {
@@ -234,7 +261,8 @@ struct ScanCapturePageView: View {
         do {
             let preparedImage = try await ScanPhotoImportLoader.preparedScanImage(
                 from: item,
-                cropsToPortrait: cropsPhotoToPortrait
+                cropsToPortrait: cropsPhotoToPortrait,
+                encoding: uploadEncoding
             )
             try Task.checkCancellation()
             if validatesFaceOnImport {
@@ -258,7 +286,7 @@ struct ScanCapturePageView: View {
                 isLoading = false
                 pickerItem = nil
                 AIscendHaptics.error()
-                photoImportAlert = ScanPagePhotoImportAlert(error: error)
+                photoImportAlert = ScanPagePhotoImportAlert(error: error, guide: guide)
             }
         }
     }
@@ -303,11 +331,15 @@ struct ScanCapturePageView: View {
 
         Task {
             guard let preparedImage = await Task.detached(priority: .userInitiated, operation: {
-                image.aiscendPreparedScanImage(cropToPortrait: cropsPhotoToPortrait)
+                image.aiscendPreparedScanImage(
+                    cropToPortrait: cropsPhotoToPortrait,
+                    encoding: uploadEncoding
+                )
             }).value else {
                 await MainActor.run {
                     isLoading = false
                     AIscendHaptics.error()
+                    photoImportAlert = ScanPagePhotoImportAlert(error: ScanPhotoImportError.unsupportedFormat, guide: guide)
                 }
                 return
             }
@@ -319,7 +351,7 @@ struct ScanCapturePageView: View {
                     await MainActor.run {
                         isLoading = false
                         AIscendHaptics.warning()
-                        photoImportAlert = ScanPagePhotoImportAlert(error: error)
+                        photoImportAlert = ScanPagePhotoImportAlert(error: error, guide: guide)
                     }
                     return
                 }
@@ -332,9 +364,8 @@ struct ScanCapturePageView: View {
     }
 
     private func validateFaceForImport(in image: UIImage) async throws {
-        let result = try await FaceVerificationService.validateExactlyOneFace(in: image)
-        guard result.isValid else {
-            throw ScanPhotoImportError.faceValidation(result.errorMessage ?? FaceVerificationUserMessage.unreadableImage)
+        if let message = await ScanPhotoLocalCheck.issue(in: image, slot: guide == .side ? .side : .front) {
+            throw ScanPhotoImportError.faceValidation(message)
         }
     }
 
@@ -356,13 +387,15 @@ struct ScanCapturePageView: View {
 private enum ScanPhotoImportLoader {
     static func preparedScanImage(
         from item: PhotosPickerItem,
-        cropsToPortrait: Bool
+        cropsToPortrait: Bool,
+        encoding: ScanPhotoUploadEncoding
     ) async throws -> (image: UIImage, data: Data) {
         let data = try await bestAvailableImageData(from: item)
 
         guard let preparedImage = await UIImage.aiscendPreparedScanImage(
             from: data,
-            cropToPortrait: cropsToPortrait
+            cropToPortrait: cropsToPortrait,
+            encoding: encoding
         ) else {
             throw ScanPhotoImportError.unsupportedFormat
         }
@@ -456,7 +489,7 @@ private enum ScanPhotoImportError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unavailable:
-            return "AIScend could not load that photo."
+            return "AIscend could not load that photo."
         case .unsupportedFormat:
             return "That photo format is not supported."
         case .faceValidation(let message):
@@ -467,21 +500,67 @@ private enum ScanPhotoImportError: LocalizedError {
     }
 }
 
+/// On-device check run before a scan photo is accepted, so a bad photo is
+/// flagged on its own step instead of failing the whole scan later.
+enum ScanPhotoLocalCheck {
+    static func issue(in image: UIImage, slot: ScanPhotoSlot) async -> String? {
+        guard let result = try? await FaceVerificationService.validateExactlyOneFace(in: image) else {
+            return ScanPhotoIssueParser.friendlyMessage(for: "unreadable", slot: slot)
+        }
+        guard !result.isValid else { return nil }
+
+        // Vision's face detector often misses a true 90° profile, so the side
+        // photo only blocks on clear problems. The scan server runs a dedicated
+        // profile detector and reports side-photo problems by name.
+        if slot == .side, result.faceCount <= 1, result.errorMessage != FaceVerificationUserMessage.unreadableImage {
+            return nil
+        }
+
+        switch result.errorMessage {
+        case FaceVerificationUserMessage.noFaceDetected:
+            return ScanPhotoIssueParser.friendlyMessage(for: "no_face", slot: slot)
+        case FaceVerificationUserMessage.multipleFacesDetected:
+            return ScanPhotoIssueParser.friendlyMessage(for: "multiple_faces", slot: slot)
+        case FaceVerificationUserMessage.faceTooSmall:
+            return ScanPhotoIssueParser.friendlyMessage(for: "face_too_small", slot: slot)
+        case FaceVerificationUserMessage.faceOutOfFrame:
+            return "Part of your face is cut off in the \(slot.photoName). Center your whole face inside the guide."
+        default:
+            return ScanPhotoIssueParser.friendlyMessage(for: "unreadable", slot: slot)
+        }
+    }
+}
+
 private struct ScanPagePhotoImportAlert: Identifiable {
     let id = UUID()
     let title: String
     let message: String
 
-    init(error: Error) {
-        title = "Photo Could Not Load"
+    init(error: Error, guide: ScanCaptureGuide) {
+        if case .faceValidation(let reason) = error as? ScanPhotoImportError {
+            title = "\(guide.title) can't be used"
+            message = reason
+            return
+        }
 
-        let rawMessage = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fallback = "AIScend could not download this image from Photos. If it is stored in iCloud, open it in Photos first so it finishes downloading, or take a new photo inside AIScend."
-
-        if rawMessage.isEmpty || rawMessage == "The operation couldn’t be completed." {
-            message = fallback
-        } else {
-            message = "\(rawMessage)\n\n\(fallback)"
+        let slot = guide == .side ? "SIDE" : "FRONT"
+        switch error as? ScanPhotoImportError {
+        case .unsupportedFormat:
+            title = "\(guide.title) could not convert"
+            message = "AIscend could not convert this image to PNG on your device. Choose another HEIC, HEIF, WebP, JPEG, or PNG image, or take a new photo.\n\nSupport code: PHOTO_IMPORT_\(slot)_CONVERT"
+        case .unavailable:
+            title = "\(guide.title) is unavailable"
+            message = "AIscend could not access this image. If it is in iCloud, open it in Photos first so it finishes downloading.\n\nSupport code: PHOTO_IMPORT_\(slot)_UNAVAILABLE"
+        case .loadingFailed:
+            title = "\(guide.title) could not load"
+            message = "AIscend could not download this image from Photos. Open it in Photos first, check your connection, or take a new photo inside AIscend.\n\nSupport code: PHOTO_IMPORT_\(slot)_LOAD"
+        case .faceValidation:
+            // Handled above.
+            title = "\(guide.title) can't be used"
+            message = "Choose another photo."
+        case nil:
+            title = "\(guide.title) could not load"
+            message = "Choose another photo or take a new one inside AIscend.\n\nSupport code: PHOTO_IMPORT_\(slot)_UNKNOWN"
         }
     }
 }
@@ -515,6 +594,8 @@ private struct ScanFaceGuidedCameraCaptureView: View {
     @StateObject private var camera = ScanFaceGuidedCameraModel()
 
     let guide: ScanCaptureGuide
+    let requiresGuidedTurns: Bool
+    let onSideImage: (UIImage) -> Void
     let onImagePicked: (UIImage) -> Void
     let onCancel: () -> Void
     let onCameraUnavailable: () -> Void
@@ -523,13 +604,18 @@ private struct ScanFaceGuidedCameraCaptureView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            ScanFaceGuidedCameraPreview(session: camera.session)
+            ScanFaceGuidedCameraPreview(
+                session: camera.session,
+                isMirrored: camera.cameraPosition == .front
+            )
+                .aiscendReplayMask()
                 .ignoresSafeArea()
 
             ScanFaceGuidedOverlay(
                 guide: guide,
                 faceCount: camera.faceCount,
-                primaryFaceBoundingBox: camera.primaryFaceBoundingBox
+                primaryFaceBoundingBox: camera.primaryFaceBoundingBox,
+                sourceAspectRatio: camera.sourceAspectRatio
             )
             .ignoresSafeArea()
 
@@ -537,21 +623,56 @@ private struct ScanFaceGuidedCameraCaptureView: View {
                 HStack {
                     Button(action: onCancel) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 16, weight: .bold))
+                            .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(Circle().fill(Color.black.opacity(0.48)))
+                            .frame(width: 48, height: 48)
+                            .background(.ultraThinMaterial, in: Circle())
+                            .overlay(Circle().stroke(Color.white.opacity(0.24), lineWidth: 1))
+                            .shadow(color: .black.opacity(0.28), radius: 12, y: 5)
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Close camera")
 
                     Spacer()
+
+                    if camera.canSwitchCamera {
+                        Button {
+                            camera.switchCamera()
+                        } label: {
+                            Image(systemName: "arrow.triangle.2.circlepath.camera.fill")
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 48, height: 48)
+                                .background(.ultraThinMaterial, in: Circle())
+                                .overlay(Circle().stroke(Color.white.opacity(0.24), lineWidth: 1))
+                                .shadow(color: .black.opacity(0.28), radius: 12, y: 5)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(camera.isSwitchingCamera || camera.isCapturing)
+                        .opacity(camera.isSwitchingCamera ? 0.55 : 1)
+                        .accessibilityLabel(camera.cameraPosition == .front ? "Switch to back camera" : "Switch to front camera")
+                    }
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 18)
 
                 Spacer()
 
-                VStack(spacing: 14) {
+                VStack(spacing: 12) {
+                    HStack(spacing: 7) {
+                        Circle()
+                            .fill(camera.faceCount == 1 ? Color.green : Color.orange)
+                            .frame(width: 8, height: 8)
+
+                        Text(camera.detectionLabel)
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .frame(height: 34)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+
                     HStack(spacing: 10) {
                         Image(systemName: camera.faceCount == 1 ? "face.smiling.fill" : "camera.viewfinder")
                             .font(.system(size: 16, weight: .bold))
@@ -563,10 +684,10 @@ private struct ScanFaceGuidedCameraCaptureView: View {
                     }
                     .foregroundStyle(.white)
                     .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: 360, alignment: .leading)
                     .background(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
                             .fill(Color.black.opacity(0.54))
                     )
 
@@ -587,12 +708,15 @@ private struct ScanFaceGuidedCameraCaptureView: View {
                     .disabled(!camera.canCapture)
                     .accessibilityLabel("Capture scan photo")
                 }
-                .padding(.horizontal, 22)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 18)
                 .padding(.bottom, 36)
             }
         }
         .preferredColorScheme(.dark)
         .onAppear {
+            camera.guidedTurns = guide == .front && requiresGuidedTurns
+            camera.onSideImage = onSideImage
             camera.onImagePicked = onImagePicked
             camera.onCameraUnavailable = onCameraUnavailable
             camera.start()
@@ -607,6 +731,7 @@ private struct ScanFaceGuidedOverlay: View {
     let guide: ScanCaptureGuide
     let faceCount: Int
     let primaryFaceBoundingBox: CGRect?
+    let sourceAspectRatio: CGFloat
 
     var body: some View {
         GeometryReader { proxy in
@@ -616,10 +741,11 @@ private struct ScanFaceGuidedOverlay: View {
 
                 ScanGuideGrid()
                     .stroke(Color.white.opacity(0.14), style: StrokeStyle(lineWidth: 1, dash: [7, 9]))
-                    .padding(26)
+                    .padding(42)
 
                 ScanGuideOverlayArtwork(guide: guide, opacity: faceCount == 1 ? 0.46 : 0.28)
-                    .padding(38)
+                    .padding(.horizontal, 76)
+                    .padding(.vertical, 92)
 
                 if let rect = largestFaceRect(in: proxy.size) {
                     RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -638,27 +764,38 @@ private struct ScanFaceGuidedOverlay: View {
             return nil
         }
 
+        let width = max(size.width, size.height * sourceAspectRatio)
+        let height = width / sourceAspectRatio
         return CGRect(
-            x: primaryFaceBoundingBox.minX * size.width,
-            y: (1.0 - primaryFaceBoundingBox.maxY) * size.height,
-            width: primaryFaceBoundingBox.width * size.width,
-            height: primaryFaceBoundingBox.height * size.height
+            x: primaryFaceBoundingBox.minX * width - (width - size.width) / 2,
+            y: (1.0 - primaryFaceBoundingBox.maxY) * height - (height - size.height) / 2,
+            width: primaryFaceBoundingBox.width * width,
+            height: primaryFaceBoundingBox.height * height
         )
     }
 }
 
 private struct ScanFaceGuidedCameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
+    let isMirrored: Bool
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
         view.videoPreviewLayer.session = session
         view.videoPreviewLayer.videoGravity = .resizeAspectFill
+        updateMirroring(for: view.videoPreviewLayer)
         return view
     }
 
     func updateUIView(_ uiView: PreviewView, context: Context) {
         uiView.videoPreviewLayer.session = session
+        updateMirroring(for: uiView.videoPreviewLayer)
+    }
+
+    private func updateMirroring(for layer: AVCaptureVideoPreviewLayer) {
+        guard let connection = layer.connection, connection.isVideoMirroringSupported else { return }
+        connection.automaticallyAdjustsVideoMirroring = false
+        connection.isVideoMirrored = isMirrored
     }
 
     final class PreviewView: UIView {
@@ -676,19 +813,51 @@ private final class ScanFaceGuidedCameraModel: NSObject, ObservableObject {
     let session = AVCaptureSession()
     var onImagePicked: ((UIImage) -> Void)?
     var onCameraUnavailable: (() -> Void)?
+    var onSideImage: ((UIImage) -> Void)?
+    var guidedTurns = false
+    @Published private var captureStage = 0
+    @Published private var yaw: Double = 0
+    private var frontalPhoto: UIImage?
+    private let captureID = UUID().uuidString
 
     @Published var faceCount = 0
     @Published var primaryFaceBoundingBox: CGRect?
     @Published var isCapturing = false
+    @Published var sourceAspectRatio: CGFloat = 0.75
+    @Published var cameraPosition: AVCaptureDevice.Position = .front
+    @Published var isSwitchingCamera = false
 
     private let sessionQueue = DispatchQueue(label: "uk.co.aiscend.scan.guided-camera.session")
     private let visionQueue = DispatchQueue(label: "uk.co.aiscend.scan.guided-camera.vision")
     private let photoOutput = AVCapturePhotoOutput()
+    private let videoOutput = AVCaptureVideoDataOutput()
     private var didConfigureSession = false
     private var lastVisionRequestAt = Date.distantPast
+    private var visionOrientation: CGImagePropertyOrientation = .leftMirrored
+
+    var canSwitchCamera: Bool {
+        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) != nil
+            && AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil
+    }
+
+    var detectionLabel: String {
+        switch faceCount {
+        case 1: "Face detected"
+        case 2...: "Multiple faces"
+        default: "Find your face"
+        }
+    }
 
     var canCapture: Bool {
-        faceCount == 1 && !isCapturing
+        faceCount == 1 && !isCapturing && (!guidedTurns || poseIsReady)
+    }
+
+    private var poseIsReady: Bool {
+        switch captureStage {
+        case 0: abs(yaw) < 0.18
+        case 1: yaw > 0.70
+        default: yaw < -0.70
+        }
     }
 
     var guidanceText: String {
@@ -696,7 +865,12 @@ private final class ScanFaceGuidedCameraModel: NSObject, ObservableObject {
         case 0:
             return "Move your face into frame."
         case 1:
-            return "Hold steady, then capture."
+            if !guidedTurns { return "Hold steady, then capture." }
+            switch captureStage {
+            case 0: return "Look straight ahead. Capture your front photo."
+            case 1: return "Turn slowly to your left, then capture."
+            default: return "Turn slowly to your right, then capture."
+            }
         default:
             return "Only one face should be in frame."
         }
@@ -735,6 +909,26 @@ private final class ScanFaceGuidedCameraModel: NSObject, ObservableObject {
         photoOutput.capturePhoto(with: settings, delegate: self)
     }
 
+    func switchCamera() {
+        guard canSwitchCamera, !isSwitchingCamera, !isCapturing else { return }
+        isSwitchingCamera = true
+        let requestedPosition: AVCaptureDevice.Position = cameraPosition == .front ? .back : .front
+
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            let switched = self.replaceCameraInput(with: requestedPosition)
+            DispatchQueue.main.async {
+                if switched {
+                    self.cameraPosition = requestedPosition
+                    self.faceCount = 0
+                    self.primaryFaceBoundingBox = nil
+                    self.yaw = 0
+                }
+                self.isSwitchingCamera = false
+            }
+        }
+    }
+
     private func configureSessionIfNeeded() -> Bool {
         guard !didConfigureSession else {
             return true
@@ -746,7 +940,7 @@ private final class ScanFaceGuidedCameraModel: NSObject, ObservableObject {
             session.commitConfiguration()
         }
 
-        guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front),
+        guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: cameraPosition),
               let input = try? AVCaptureDeviceInput(device: camera),
               session.canAddInput(input) else {
             return false
@@ -759,7 +953,6 @@ private final class ScanFaceGuidedCameraModel: NSObject, ObservableObject {
         }
         session.addOutput(photoOutput)
 
-        let videoOutput = AVCaptureVideoDataOutput()
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.videoSettings = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
@@ -771,13 +964,44 @@ private final class ScanFaceGuidedCameraModel: NSObject, ObservableObject {
         }
         session.addOutput(videoOutput)
 
-        if let connection = videoOutput.connection(with: .video),
-           connection.isVideoMirroringSupported {
-            connection.isVideoMirrored = true
-        }
+        updateVideoMirroring(for: cameraPosition)
 
         didConfigureSession = true
         return true
+    }
+
+    private func replaceCameraInput(with position: AVCaptureDevice.Position) -> Bool {
+        guard let camera = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position),
+              let replacementInput = try? AVCaptureDeviceInput(device: camera) else {
+            return false
+        }
+
+        let previousInput = session.inputs.compactMap { $0 as? AVCaptureDeviceInput }.first
+        session.beginConfiguration()
+        if let previousInput {
+            session.removeInput(previousInput)
+        }
+
+        guard session.canAddInput(replacementInput) else {
+            if let previousInput, session.canAddInput(previousInput) {
+                session.addInput(previousInput)
+            }
+            session.commitConfiguration()
+            return false
+        }
+
+        session.addInput(replacementInput)
+        updateVideoMirroring(for: position)
+        session.commitConfiguration()
+        return true
+    }
+
+    private func updateVideoMirroring(for position: AVCaptureDevice.Position) {
+        visionOrientation = position == .front ? .leftMirrored : .right
+        if let connection = videoOutput.connection(with: .video), connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = position == .front
+        }
     }
 
     private func updateFaces(_ observations: [VNFaceObservation]) {
@@ -786,6 +1010,7 @@ private final class ScanFaceGuidedCameraModel: NSObject, ObservableObject {
             guard let self else { return }
             let nextFaceCount = observations.count
             let nextBoundingBox = largestFace?.boundingBox
+            self.yaw = largestFace?.yaw?.doubleValue ?? 0
             guard self.faceCount != nextFaceCount || self.primaryFaceBoundingBox != nextBoundingBox else {
                 return
             }
@@ -808,12 +1033,15 @@ extension ScanFaceGuidedCameraModel: AVCaptureVideoDataOutputSampleBufferDelegat
             return
         }
 
+        let aspect = CGFloat(CVPixelBufferGetHeight(pixelBuffer)) / CGFloat(CVPixelBufferGetWidth(pixelBuffer))
+        DispatchQueue.main.async { [weak self] in self?.sourceAspectRatio = aspect }
+
         let request = VNDetectFaceRectanglesRequest { [weak self] request, _ in
             let observations = (request.results ?? []).compactMap { $0 as? VNFaceObservation }
             self?.updateFaces(observations)
         }
 
-        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .leftMirrored, options: [:])
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: visionOrientation, options: [:])
         try? handler.perform([request])
     }
 }
@@ -829,11 +1057,30 @@ extension ScanFaceGuidedCameraModel: AVCapturePhotoCaptureDelegate {
         guard error == nil,
               let data = photo.fileDataRepresentation(),
               let image = UIImage(data: data) else {
+            DispatchQueue.main.async { [weak self] in self?.onCameraUnavailable?() }
             return
         }
 
         DispatchQueue.main.async { [weak self] in
-            self?.onImagePicked?(image)
+            guard let self else { return }
+            if self.guidedTurns {
+                do {
+                    let directory = try ScanCaptureDraftStore.directory(userID: nil)
+                    guard let data = image.jpegData(compressionQuality: 0.90) else { return }
+                    try data.write(to: directory.appendingPathComponent("\(self.captureID)-\(self.captureStage).jpg"), options: [.atomic, .completeFileProtection])
+                } catch {
+                    self.onCameraUnavailable?()
+                    return
+                }
+                if self.captureStage == 0 { self.frontalPhoto = image }
+                if self.captureStage < 2 {
+                    self.captureStage += 1
+                    AIscendHaptics.success()
+                } else if let front = self.frontalPhoto {
+                    self.onSideImage?(image)
+                    self.onImagePicked?(front)
+                }
+            } else { self.onImagePicked?(image) }
         }
     }
 }
@@ -845,12 +1092,24 @@ private struct ScanCaptureProgressStrip: View {
     let showsSideProfileStep: Bool
 
     var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.small) {
+        HStack(spacing: 6) {
             progressItem(title: "Front", symbol: "face.smiling", state: frontState)
             if showsSideProfileStep {
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [frontState.tint, sideState == .pending ? Color.white.opacity(0.12) : sideState.tint],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: 28, height: 3)
                 progressItem(title: "Side", symbol: "person.crop.square", state: sideState)
             }
         }
+        .padding(4)
+        .background(Capsule(style: .continuous).fill(AIscendTheme.Colors.surfaceGlass.opacity(0.6)))
+        .overlay(Capsule(style: .continuous).stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(stepTitle), \(guide.title)")
     }
@@ -876,35 +1135,42 @@ private struct ScanCaptureProgressStrip: View {
         symbol: String,
         state: ScanCaptureProgressState
     ) -> some View {
-        HStack(spacing: AIscendTheme.Spacing.xSmall) {
+        HStack(spacing: 10) {
             Image(systemName: state.symbolOverride ?? symbol)
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(state.tint)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(state.fill))
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(state == .pending ? AIscendTheme.Colors.textMuted : Color.white)
+                .frame(width: 32, height: 32)
+                .background(
+                    Circle().fill(
+                        state == .pending
+                            ? AnyShapeStyle(Color.white.opacity(0.06))
+                            : AnyShapeStyle(LinearGradient(colors: [state.tint, state.tint.opacity(0.65)], startPoint: .top, endPoint: .bottom))
+                    )
+                )
+                .shadow(color: state == .active ? state.tint.opacity(0.55) : .clear, radius: 8)
 
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(title)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-
+                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .foregroundStyle(state == .pending ? AIscendTheme.Colors.textMuted : AIscendTheme.Colors.textPrimary)
                 Text(state.label)
-                    .aiscendTextStyle(.caption, color: state.tint)
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(state.tint)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.82)
             }
 
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, AIscendTheme.Spacing.small)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceGlass.opacity(state == .pending ? 0.42 : 0.78))
+            Capsule(style: .continuous)
+                .fill(state == .active ? state.tint.opacity(0.12) : Color.clear)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(state.border, lineWidth: 1)
+            Capsule(style: .continuous)
+                .stroke(state == .active ? state.tint.opacity(0.4) : Color.clear, lineWidth: 1)
         )
     }
 }
@@ -974,6 +1240,7 @@ private struct ScanCaptureHeroFrame: View {
     let symbol: String
     let isLoading: Bool
     let fitsPhotoInFrame: Bool
+    let frameSize: CGSize
 
     var body: some View {
         ZStack {
@@ -981,9 +1248,9 @@ private struct ScanCaptureHeroFrame: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(hex: "111821"),
-                            Color(hex: "15111E"),
-                            Color(hex: "0E1118")
+                            Color(hex: "1C1138"),
+                            Color(hex: "150D2C"),
+                            Color(hex: "0E0820")
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -1012,35 +1279,46 @@ private struct ScanCaptureHeroFrame: View {
                     .padding(AIscendTheme.Spacing.medium)
             } else {
                 ScanFaceGuidePlaceholder(guide: guide, symbol: symbol)
-                    .padding(AIscendTheme.Spacing.medium)
+                ScanCaptureScanSweep()
             }
 
-            VStack {
-                HStack {
-                    statusBadge
-                    Spacer(minLength: 0)
-                }
-
-                Spacer(minLength: 0)
-
-                ScanCaptureInstructionPill(
-                    text: image == nil ? guide.instruction : "\(guide.title) loaded",
-                    isReady: image != nil
+            ScanViewfinderCorners()
+                .stroke(
+                    image == nil ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.accentMint,
+                    style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
                 )
+                .padding(10)
+                .shadow(color: (image == nil ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.accentMint).opacity(0.6), radius: 8)
+                .allowsHitTesting(false)
+
+            // Empty, Cendi's bubble already gives the instructions, so the frame stays clean.
+            if image != nil {
+                VStack {
+                    HStack {
+                        statusBadge
+                        Spacer(minLength: 0)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    ScanCaptureInstructionPill(text: "\(guide.title) loaded", isReady: true)
+                }
+                .padding(AIscendTheme.Spacing.large)
             }
-            .padding(AIscendTheme.Spacing.medium)
 
             if isLoading {
                 RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                    .fill(Color.black.opacity(0.46))
+                    .fill(Color.black.opacity(0.56))
 
-                SwiftUI.ProgressView()
-                    .tint(AIscendTheme.Colors.accentGlow)
-                    .scaleEffect(1.12)
+                VStack(spacing: AIscendTheme.Spacing.small) {
+                    Text("Checking your photo")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                    AIscendSweepBar(width: 120)
+                }
             }
         }
-        .frame(maxWidth: .infinity)
-        .aspectRatio(ScanPhotoLayout.displayAspectRatio(for: image), contentMode: .fit)
+        // A fixed portrait frame: the photo fills it and can never stretch the card.
+        .frame(width: frameSize.width, height: frameSize.height)
         .clipShape(RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
@@ -1057,7 +1335,12 @@ private struct ScanCaptureHeroFrame: View {
                     lineWidth: 1
                 )
         )
-        .shadow(color: AIscendTheme.Shadow.card, radius: 24, x: 0, y: 18)
+        .background(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                .fill(AIscendTheme.Colors.canvasBottom)
+                .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.28), radius: 28, x: 0, y: 14)
+        )
+        .frame(maxWidth: .infinity)
     }
 
     private var statusBadge: some View {
@@ -1073,7 +1356,7 @@ private struct ScanCaptureHeroFrame: View {
         .padding(.vertical, 8)
         .background(
             Capsule(style: .continuous)
-                .fill(image == nil ? Color.black.opacity(0.46) : AIscendTheme.Colors.success)
+                .fill(image == nil ? Color(hex: "120A26").opacity(0.78) : AIscendTheme.Colors.success)
         )
         .overlay(
             Capsule(style: .continuous)
@@ -1102,7 +1385,7 @@ private struct ScanCaptureInstructionPill: View {
         .padding(.vertical, 10)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(isReady ? AIscendTheme.Colors.accentMint : Color.black.opacity(0.58))
+                .fill(isReady ? AIscendTheme.Colors.accentMint : Color(hex: "120A26").opacity(0.82))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -1114,19 +1397,19 @@ private struct ScanCaptureInstructionPill: View {
 private struct ScanCaptureGuidanceChips: View {
     let guide: ScanCaptureGuide
 
-    private var tips: [(symbol: String, title: String)] {
+    private var tips: [(symbol: String, title: String, tint: Color)] {
         switch guide {
         case .front:
             return [
-                ("sun.max.fill", "Even light"),
-                ("face.smiling", "Neutral face"),
-                ("viewfinder", "Centered")
+                ("sun.max.fill", "Even light", AIscendTheme.Colors.accentAmber),
+                ("face.smiling", "Neutral face", AIscendTheme.Colors.accentGlow),
+                ("viewfinder", "Centered", AIscendTheme.Colors.accentMint)
             ]
         case .side:
             return [
-                ("arrow.left.and.right", "90 degrees"),
-                ("person.crop.square", "Full profile"),
-                ("lightbulb.fill", "Clean outline")
+                ("arrow.left.and.right", "90° turn", AIscendTheme.Colors.accentAmber),
+                ("person.crop.square", "Full profile", AIscendTheme.Colors.accentGlow),
+                ("lightbulb.fill", "Clean outline", AIscendTheme.Colors.accentMint)
             ]
         }
     }
@@ -1137,24 +1420,106 @@ private struct ScanCaptureGuidanceChips: View {
                 HStack(spacing: 6) {
                     Image(systemName: tip.symbol)
                         .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
-
+                        .foregroundStyle(tip.tint)
                     Text(tip.title)
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.78)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 9)
                 .padding(.horizontal, 8)
-                .background(
-                    RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.58))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                )
+                .background(Capsule(style: .continuous).fill(tip.tint.opacity(0.10)))
+                .overlay(Capsule(style: .continuous).stroke(tip.tint.opacity(0.22), lineWidth: 1))
+            }
+        }
+    }
+}
+
+/// Cendi coaches the shot: the page title, then the instructions in Cendi's bubble.
+private struct ScanCaptureCendiHeader: View {
+    let title: String
+    let subtitle: String
+    let guide: ScanCaptureGuide
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            Text(title)
+                .font(.system(size: 28, weight: .black, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+
+            HStack(alignment: .center, spacing: 4) {
+                CendiView(mood: guide == .front ? .happy : .curious, size: 54)
+                    .frame(width: 58, height: 58)
+                CendiBubble(text: subtitle, fontSize: 14)
+            }
+        }
+    }
+}
+
+private struct ScanCaptureCircleIcon: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .bold))
+            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            .frame(width: 42, height: 42)
+            .background(Circle().fill(Color(hex: "1D1338").opacity(0.9)))
+            .overlay(Circle().stroke(AIscendTheme.Colors.borderStrong, lineWidth: 1))
+    }
+}
+
+/// Four rounded corner brackets, like a camera viewfinder.
+private struct ScanViewfinderCorners: Shape {
+    func path(in rect: CGRect) -> Path {
+        let length = min(rect.width, rect.height) * 0.12
+        let radius: CGFloat = 14
+        var path = Path()
+        let corners: [(CGPoint, CGFloat, CGFloat)] = [
+            (CGPoint(x: rect.minX, y: rect.minY), 1, 1),
+            (CGPoint(x: rect.maxX, y: rect.minY), -1, 1),
+            (CGPoint(x: rect.minX, y: rect.maxY), 1, -1),
+            (CGPoint(x: rect.maxX, y: rect.maxY), -1, -1)
+        ]
+        for (corner, dx, dy) in corners {
+            path.move(to: CGPoint(x: corner.x, y: corner.y + dy * (radius + length)))
+            path.addLine(to: CGPoint(x: corner.x, y: corner.y + dy * radius))
+            path.addQuadCurve(
+                to: CGPoint(x: corner.x + dx * radius, y: corner.y),
+                control: corner
+            )
+            path.addLine(to: CGPoint(x: corner.x + dx * (radius + length), y: corner.y))
+        }
+        return path
+    }
+}
+
+/// A soft line that sweeps down the empty frame, so it reads as ready to scan.
+private struct ScanCaptureScanSweep: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sweep = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            LinearGradient(
+                colors: [.clear, AIscendTheme.Colors.accentGlow.opacity(0.22), AIscendTheme.Colors.accentGlow.opacity(0.5), .clear],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: 70)
+            .offset(y: sweep ? geometry.size.height - 20 : -50)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .opacity(reduceMotion ? 0 : 1)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 2.4).repeatForever(autoreverses: true)) {
+                sweep = true
             }
         }
     }
@@ -1168,6 +1533,7 @@ private struct ScanCaptureActionStack: View {
     let onStartCamera: () -> Void
     let onContinue: (() -> Void)?
     let continueTitle: String
+    let isContinueEnabled: Bool
 
     var body: some View {
         VStack(spacing: AIscendTheme.Spacing.small) {
@@ -1176,29 +1542,32 @@ private struct ScanCaptureActionStack: View {
                     AIscendButtonLabel(title: continueTitle, trailingSymbol: "arrow.right")
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .primary))
+                .disabled(!isContinueEnabled)
             }
 
-            if canUseCamera {
-                Button(action: onStartCamera) {
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                if canUseCamera {
+                    Button(action: onStartCamera) {
+                        AIscendButtonLabel(
+                            title: image == nil ? "Take photo" : "Retake",
+                            leadingSymbol: "camera.fill"
+                        )
+                    }
+                    .buttonStyle(AIscendButtonStyle(variant: image == nil ? .primary : .secondary))
+                }
+
+                PhotosPicker(
+                    selection: $pickerItem,
+                    matching: .images,
+                    preferredItemEncoding: .compatible
+                ) {
                     AIscendButtonLabel(
-                        title: image == nil ? "Take Photo" : "Retake",
-                        leadingSymbol: "camera.fill"
+                        title: image == nil ? (canUseCamera ? "Upload" : buttonTitle) : "Replace",
+                        leadingSymbol: "photo.on.rectangle"
                     )
                 }
-                .buttonStyle(AIscendButtonStyle(variant: image == nil ? .primary : .secondary))
+                .buttonStyle(AIscendButtonStyle(variant: canUseCamera || image != nil ? .secondary : .primary))
             }
-
-            PhotosPicker(
-                selection: $pickerItem,
-                matching: .images,
-                preferredItemEncoding: .compatible
-            ) {
-                AIscendButtonLabel(
-                    title: image == nil ? buttonTitle : "Replace",
-                    leadingSymbol: "photo.badge.plus"
-                )
-            }
-            .buttonStyle(AIscendButtonStyle(variant: canUseCamera || image != nil ? .secondary : .primary))
         }
     }
 }
@@ -1236,34 +1605,22 @@ private struct ScanFaceGuidePlaceholder: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(Color.black.opacity(0.94))
+                RadialGradient(
+                    colors: [AIscendTheme.Colors.accentPrimary.opacity(0.22), AIscendTheme.Colors.canvasBottom.opacity(0.96)],
+                    center: .center,
+                    startRadius: 10,
+                    endRadius: geometry.size.height * 0.6
+                )
 
                 ScanGuideGrid()
-                    .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 1, dash: [7, 8]))
+                    .stroke(Color.white.opacity(0.10), style: StrokeStyle(lineWidth: 1, dash: [7, 8]))
+                    .padding(AIscendTheme.Spacing.medium)
 
                 ScanGuideOverlayArtwork(guide: guide, fallbackLineWidth: max(1.6, geometry.size.width * 0.010))
-                    .padding(AIscendTheme.Spacing.small)
+                    .padding(.vertical, 28)
+                    .padding(.horizontal, AIscendTheme.Spacing.medium)
 
-                VStack(spacing: 8) {
-                    Image(systemName: symbol)
-                        .font(.system(size: 22, weight: .semibold))
-
-                    Text(guide.title)
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                }
-                .foregroundStyle(Color.white.opacity(0.86))
-                .padding(.horizontal, AIscendTheme.Spacing.medium)
-                .padding(.vertical, AIscendTheme.Spacing.small)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(Color.black.opacity(0.58))
-                        .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 1))
-                )
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .padding(.bottom, AIscendTheme.Spacing.large)
             }
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         }
         .accessibilityHidden(true)
     }

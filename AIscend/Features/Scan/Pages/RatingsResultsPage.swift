@@ -14,6 +14,9 @@ struct RatingsResultsPage: View {
     let scoreCards: [ResultsMetricCardModel]
     var showsOnlyOverallScore: Bool = false
     var continueTitle: String = "Continue to Placement"
+    var isPaid: Bool = true
+    var onUpgrade: () -> Void = {}
+    let onSave: () -> Void
     let onShare: () -> Void
     let onContinue: () -> Void
 
@@ -26,7 +29,7 @@ struct RatingsResultsPage: View {
             showsBottomCTA: false,
             showsStepPill: false,
             topRight: {
-                AIScendShareEntryButton(title: "Share", action: onShare)
+                AIScendShareEntryActions(onSave: onSave, onShare: onShare)
             },
             bottomCTA: {
                 EmptyView()
@@ -37,8 +40,12 @@ struct RatingsResultsPage: View {
 
                 ResultsBrandWatermarkBar()
 
+                if let potential = potentialItem {
+                    ResultsPotentialTile(item: potential, overall: result?.overallScoreValue)
+                }
+
                 if !overviewScores.isEmpty {
-                    ResultsOverviewScoreGrid(items: overviewScores)
+                    ResultsOverviewScoreGrid(items: overviewScores, onUpgrade: onUpgrade)
                 }
 
                 if let insight = overviewInsight {
@@ -53,28 +60,39 @@ struct RatingsResultsPage: View {
         }
     }
 
+    private static let premiumLockedTitles: Set<String> = ["Jaw", "Side profile", "Skin"]
+
+    private var potentialItem: ResultsOverviewScoreItem? {
+        result?.potentialScoreValue.map { ResultsOverviewScoreItem(title: "Potential", value: $0) }
+    }
+
+    /// Feature scores only: overall sits in the hero and potential has its own tile.
     private var overviewScores: [ResultsOverviewScoreItem] {
         return [
-            result?.potentialScoreValue.map { ResultsOverviewScoreItem(title: "Potential", value: $0) },
-            result?.payload.result.landmarkScores.overall.map { ResultsOverviewScoreItem(title: "Landmark overall", value: $0) },
             result?.payload.result.scores.eyes.map { ResultsOverviewScoreItem(title: "Eyes", value: $0) },
             result?.payload.result.scores.jaw.map { ResultsOverviewScoreItem(title: "Jaw", value: $0) },
             result?.payload.result.scores.sideProfile.map { ResultsOverviewScoreItem(title: "Side profile", value: $0) },
             result?.payload.result.scores.skin.map { ResultsOverviewScoreItem(title: "Skin", value: $0) }
         ].compactMap { $0 }
+            .map { item in
+                var item = item
+                item.isLocked = !isPaid && Self.premiumLockedTitles.contains(item.title)
+                return item
+            }
     }
 
     private var overviewInsight: ResultsOverviewInsight? {
         guard let result else { return nil }
+        // Free accounts only see eyes, so the insight must not name a locked feature.
         let candidates = [
             result.payload.result.scores.eyes.map { ("Eyes", $0) },
-            result.payload.result.scores.jaw.map { ("Jaw", $0) },
-            result.payload.result.scores.sideProfile.map { ("Side profile", $0) },
-            result.payload.result.scores.skin.map { ("Skin", $0) }
+            isPaid ? result.payload.result.scores.jaw.map { ("Jaw", $0) } : nil,
+            isPaid ? result.payload.result.scores.sideProfile.map { ("Side profile", $0) } : nil,
+            isPaid ? result.payload.result.scores.skin.map { ("Skin", $0) } : nil
         ].compactMap { $0 }
         let strongest = candidates.max { $0.1 < $1.1 }
-        let summary = result.payload.result.scores.combinedSummary
-            ?? strongest.map { "\($0.0) is the strongest available feature score in this scan. Detailed geometry and trait interpretations follow on their dedicated pages." }
+        let summary = (isPaid ? result.payload.result.scores.combinedSummary : nil)
+            ?? strongest.map { "\($0.0) is your strongest score in this scan. I break down exactly why on the next pages." }
         guard strongest != nil || summary != nil else { return nil }
         return ResultsOverviewInsight(strongestFeature: strongest?.0, summary: summary)
     }
@@ -90,69 +108,85 @@ private struct ResultsOverviewInsightPanel: View {
 
     var body: some View {
         ResultsAuroraPanel(intensity: .quiet, cornerRadius: 26) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                if let strongestFeature = insight.strongestFeature {
-                    Label("Strongest feature score: \(strongestFeature)", systemImage: "star.fill")
-                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+            HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+                CendiView(mood: .proud, size: 50)
+                    .padding(.top, 2)
+
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                    if let strongestFeature = insight.strongestFeature {
+                        Text("STRONGEST FEATURE")
+                            .font(.system(size: 10, weight: .black, design: .rounded))
+                            .tracking(1.3)
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                        Text(strongestFeature)
+                            .font(.system(size: 22, weight: .black, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    }
+                    if let summary = insight.summary {
+                        Text(summary)
+                            .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                if let summary = insight.summary {
-                    Text(summary)
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Spacer(minLength: 0)
             }
         }
     }
 }
 
-private struct ResultsBrandWatermarkBar: View {
+struct ResultsBrandWatermarkBar: View {
     var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.small) {
-            Rectangle()
-                .fill(barGradient(startFaded: true))
-                .frame(height: 1)
-
-            HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                Image("BrandMark")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 18, height: 18)
-                    .clipShape(Circle())
-                    .opacity(0.72)
-
-                Text("AIscend")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textSecondary.opacity(0.72))
-                    .tracking(0.6)
-            }
-            .padding(.horizontal, AIscendTheme.Spacing.small)
-            .padding(.vertical, 6)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(Color.white.opacity(0.035))
+        // The rule sits *behind* the pill instead of beside it, so nothing in the
+        // row can compete with the wordmark for width and wrap it onto new lines.
+        ZStack {
+            LinearGradient(
+                colors: [
+                    .clear,
+                    Color.white.opacity(0.20),
+                    AIscendTheme.Colors.accentGlow.opacity(0.38),
+                    Color.white.opacity(0.20),
+                    .clear
+                ],
+                startPoint: .leading,
+                endPoint: .trailing
             )
-            .overlay(
-                Capsule(style: .continuous)
-                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
-            )
-            .accessibilityHidden(true)
+            .frame(height: 1)
 
-            Rectangle()
-                .fill(barGradient(startFaded: false))
-                .frame(height: 1)
+            brandPill
         }
-        .padding(.horizontal, AIscendTheme.Spacing.xSmall)
-        .opacity(0.82)
+        .frame(maxWidth: .infinity)
+        .accessibilityHidden(true)
     }
 
-    private func barGradient(startFaded: Bool) -> LinearGradient {
-        LinearGradient(
-            colors: startFaded
-                ? [.clear, Color.white.opacity(0.16)]
-                : [Color.white.opacity(0.16), .clear],
-            startPoint: .leading,
-            endPoint: .trailing
+    private var brandPill: some View {
+        HStack(spacing: 8) {
+            Image("BrandMark")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 22, height: 22)
+                .clipShape(Circle())
+
+            Text(verbatim: "AIscend")
+                .font(.system(size: 15, weight: .heavy, design: .rounded))
+                .tracking(0.6)
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 14)
+        .padding(.vertical, 6)
+        .background(
+            Capsule(style: .continuous)
+                // Opaque base so the rule never shows through the pill.
+                .fill(Color(hex: "100C1E"))
+                .overlay(Capsule(style: .continuous).fill(Color.white.opacity(0.05)))
         )
+        .overlay(
+            Capsule(style: .continuous)
+                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.32), lineWidth: 1)
+        )
+        .fixedSize()
     }
 }
 
@@ -164,28 +198,14 @@ private struct ResultsOverviewHero: View {
 
     var body: some View {
         ResultsAuroraPanel(intensity: .hero, cornerRadius: 32) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: AIscendTheme.Spacing.large) {
-                    ResultsHeroScoreLockup(result: result)
-                        .frame(minWidth: 205, maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                ResultsHeroScoreLockup(result: result)
 
-                    ResultsPhotoStrip(
-                        frontRawValue: result?.meta.frontUrl,
-                        sideRawValue: result?.meta.sideUrl
-                    )
-                    .resultsHeroPhotoEntrance()
-                    .frame(width: 210)
-                }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                    ResultsHeroScoreLockup(result: result)
-
-                    ResultsPhotoStrip(
-                        frontRawValue: result?.meta.frontUrl,
-                        sideRawValue: result?.meta.sideUrl
-                    )
-                    .resultsHeroPhotoEntrance()
-                }
+                ResultsPhotoStrip(
+                    frontRawValue: result?.meta.frontUrl,
+                    sideRawValue: result?.meta.sideUrl
+                )
+                .resultsHeroPhotoEntrance()
             }
             .opacity(appeared ? 1 : 0)
             .offset(y: reduceMotion ? 0 : (appeared ? 0 : 16))
@@ -205,45 +225,70 @@ private struct ResultsHeroScoreLockup: View {
         result?.overallScoreValue.map { min(max($0, 0), 100) }
     }
 
+    private var potentialGain: Double? {
+        guard let score, let potential = result?.potentialScoreValue, potential > score else { return nil }
+        return potential - score
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-
-                Text(result?.tierTitle ?? "AIScend read")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.74)
-            }
-
+        HStack(alignment: .center, spacing: AIscendTheme.Spacing.large) {
             if let score {
-                AnimatedMetricRing(score: score, diameter: 118, lineWidth: 11)
-            } else {
-                Text("Overall score unavailable")
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                AnimatedMetricRing(score: score, diameter: 124, lineWidth: 11)
             }
 
-            Text("Overall score")
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 12, weight: .bold))
+                    Text(result?.tierTitle ?? "AIscend read")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.74)
+                }
+                .font(.system(size: 12, weight: .heavy, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(AIscendTheme.Colors.accentGlow.opacity(0.14), in: Capsule())
+
+                Text("Overall score")
+                    .font(.system(size: 22, weight: .black, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+
+                if score == nil {
+                    Text("Unavailable for this scan")
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                } else if let potentialGain {
+                    HStack(spacing: 5) {
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 11, weight: .black))
+                        Text("+\(ScanJSONValue.formatted(number: potentialGain.rounded())) to your potential")
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.accentMint)
+                }
+            }
+            Spacer(minLength: 0)
         }
     }
 }
 
 private struct ResultsOverviewScoreGrid: View {
     let items: [ResultsOverviewScoreItem]
+    let onUpgrade: () -> Void
 
     private let columns = [
-        GridItem(.adaptive(minimum: 148), spacing: AIscendTheme.Spacing.small)
+        GridItem(.flexible(), spacing: AIscendTheme.Spacing.small),
+        GridItem(.flexible(), spacing: AIscendTheme.Spacing.small)
     ]
 
     var body: some View {
         LazyVGrid(columns: columns, spacing: AIscendTheme.Spacing.small) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                ResultsOverviewScoreTile(item: item)
-                    .resultsCardEntrance(index: index)
+            ForEach(items) { item in
+                ResultsOverviewScoreTile(item: item, onUpgrade: onUpgrade)
             }
         }
     }
@@ -252,6 +297,7 @@ private struct ResultsOverviewScoreGrid: View {
 private struct ResultsOverviewScoreItem: Identifiable {
     let title: String
     let value: Double
+    var isLocked: Bool = false
 
     var id: String { title }
 
@@ -265,87 +311,128 @@ private struct ResultsOverviewScoreItem: Identifiable {
 }
 
 private struct ResultsOverviewScoreTile: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     let item: ResultsOverviewScoreItem
-    @State private var revealed = false
+    let onUpgrade: () -> Void
 
     var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.small) {
-            ResultsScoreRing(
-                value: item.clampedValue,
-                text: item.displayValue,
-                size: 58,
-                lineWidth: 7
-            )
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                Text(item.title)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.76)
-
-                ZStack(alignment: .leading) {
-                    Capsule(style: .continuous)
-                        .fill(Color.white.opacity(0.10))
-
-                    Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    AIscendTheme.Colors.accentMint,
-                                    AIscendTheme.Colors.accentGlow
-                                ],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .scaleEffect(
-                            x: revealed ? CGFloat(item.clampedValue / 100) : 0.001,
-                            y: 1,
-                            anchor: .leading
-                        )
-                }
-                .frame(height: 7)
-
-                Text(scoreDescriptor)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.74)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .frame(minHeight: 86)
-        .padding(AIscendTheme.Spacing.small)
-        .background(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.08),
-                            Color(hex: "211033").opacity(0.72),
-                            Color.white.opacity(0.035)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(Color.white.opacity(0.10), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.18), radius: 16, x: 0, y: 10)
-        .onAppear {
-            withAnimation(ResultsMotion.animation(ResultsMotion.progressDraw, reduceMotion: reduceMotion)) {
-                revealed = true
-            }
+        if item.isLocked {
+            Button(action: onUpgrade) { lockedTile }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(item.title). Premium. Unlock to view this score.")
+        } else {
+            tileContent
         }
     }
 
+    private var lockedTile: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(item.title)
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 10, weight: .black))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .frame(width: 22, height: 22)
+                    .background(AIscendTheme.Colors.accentGlow.opacity(0.16), in: Circle())
+            }
+
+            // A blurred stand-in number: the real score never renders for free accounts.
+            Text("88")
+                .font(.system(size: 34, weight: .black, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary.opacity(0.7))
+                .blur(radius: 9)
+                .accessibilityHidden(true)
+
+            HStack(spacing: 5) {
+                Image(systemName: "lock.open.fill")
+                    .font(.system(size: 10, weight: .black))
+                Text("Unlock")
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
+            }
+            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                LinearGradient(colors: [AIscendTheme.Colors.accentPrimary, AIscendTheme.Colors.accentGlow], startPoint: .leading, endPoint: .trailing),
+                in: Capsule()
+            )
+        }
+        .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
+        .padding(AIscendTheme.Spacing.medium)
+        .background(tileBackground(locked: true))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.22), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+        )
+    }
+
+    private var tileContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(item.title)
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                Text(scoreDescriptor)
+                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.accentMint)
+                    .lineLimit(1)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(AIscendTheme.Colors.accentMint.opacity(0.12), in: Capsule())
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                ResultsAnimatedScoreText(value: item.clampedValue.rounded(), fontSize: 34)
+                Text("/100")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+            }
+
+            ResultsScoreBar(value: item.clampedValue)
+        }
+        .frame(maxWidth: .infinity, minHeight: 118, alignment: .topLeading)
+        .padding(AIscendTheme.Spacing.medium)
+        .background(tileBackground(locked: false))
+        .overlay(
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .stroke(Color.white.opacity(0.10), lineWidth: 1)
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(item.title), \(item.displayValue) out of 100, \(scoreDescriptor)")
+    }
+
+    private func tileBackground(locked: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 24, style: .continuous)
+            .fill(
+                LinearGradient(
+                    colors: [
+                        Color.white.opacity(0.07),
+                        Color(hex: locked ? "2A1650" : "211033").opacity(0.72),
+                        Color.white.opacity(0.03)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            // Shadow the shape only; shadowing the whole tile forces an
+            // offscreen pass over the text on every scroll frame.
+            .shadow(color: Color.black.opacity(0.18), radius: 16, x: 0, y: 10)
+    }
+
     private var scoreDescriptor: String {
-        switch item.clampedValue {
+        ResultsOverviewScoreItem.descriptor(for: item.clampedValue)
+    }
+}
+
+private extension ResultsOverviewScoreItem {
+    static func descriptor(for value: Double) -> String {
+        switch value {
         case 86...:
             "High signal"
         case 70..<86:
@@ -358,60 +445,119 @@ private struct ResultsOverviewScoreTile: View {
     }
 }
 
-private struct ResultsScoreRing: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
+private struct ResultsScoreBar: View {
     let value: Double
-    let text: String
-    var size: CGFloat = 94
-    var lineWidth: CGFloat = 12
-    @State private var revealed = false
 
-    private var progress: Double {
-        min(max(value / 100, 0), 1)
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Capsule(style: .continuous)
+                .fill(Color.white.opacity(0.10))
+
+            Capsule(style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [AIscendTheme.Colors.accentMint, AIscendTheme.Colors.accentGlow],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .scaleEffect(x: CGFloat(min(max(value / 100, 0), 1)), y: 1, anchor: .leading)
+        }
+        .frame(height: 6)
+    }
+}
+
+/// The score worth chasing: full width, glowing, with how far it sits above today.
+private struct ResultsPotentialTile: View {
+    let item: ResultsOverviewScoreItem
+    let overall: Double?
+
+    private var gain: Double? {
+        guard let overall, item.clampedValue > overall else { return nil }
+        return item.clampedValue - overall
     }
 
     var body: some View {
-        ZStack {
-            Circle()
-                .stroke(Color.white.opacity(0.12), lineWidth: lineWidth)
+        HStack(spacing: AIscendTheme.Spacing.medium) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("YOUR POTENTIAL")
+                    .font(.system(size: 10, weight: .black, design: .rounded))
+                    .tracking(1.3)
+                    .foregroundStyle(AIscendTheme.Colors.accentMint)
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    ResultsAnimatedScoreText(value: item.clampedValue.rounded(), fontSize: 40)
+                    Text("/100")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                }
+                ResultsScoreBar(value: item.clampedValue)
+                    .frame(maxWidth: 180)
+            }
 
-            Circle()
-                .trim(from: 0, to: revealed ? progress : 0.001)
-                .stroke(
+            Spacer(minLength: 0)
+
+            VStack(spacing: 6) {
+                CendiView(mood: .celebrating, size: 58, showsHalo: false, isInteractive: false)
+                if let gain {
+                    Text("+\(ScanJSONValue.formatted(number: gain.rounded())) pts")
+                        .font(.system(size: 13, weight: .black, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.accentMint)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(AIscendTheme.Colors.accentMint.opacity(0.14), in: Capsule())
+                }
+            }
+        }
+        .padding(AIscendTheme.Spacing.mediumLarge)
+        .background(
+            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                .fill(
                     LinearGradient(
-                        colors: [
-                            Color(hex: "7CF35A"),
-                            AIscendTheme.Colors.success,
-                            AIscendTheme.Colors.accentMint
-                        ],
+                        colors: [Color(hex: "2B1758"), Color(hex: "1A0F35")],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
-                    ),
-                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
+                    )
                 )
-                .rotationEffect(.degrees(-90))
-                .shadow(color: AIscendTheme.Colors.success.opacity(0.40), radius: 10, x: 0, y: 0)
+        )
+        .modifier(ResultsPotentialGlow())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Potential, \(item.displayValue) out of 100")
+    }
+}
 
-            VStack(spacing: 2) {
-                ResultsAnimatedScoreText(
-                    value: revealed ? value : 0,
-                    fontSize: size > 70 ? 26 : 19
-                )
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.74)
+/// Potential is the score we want people to chase, so its tile breathes with a purple glow.
+private struct ResultsPotentialGlow: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var glows = false
 
-                Text("/100")
-                    .font(.system(size: size > 70 ? 12 : 8, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-                    .monospacedDigit()
+    func body(content: Content) -> some View {
+        content
+            .overlay(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .stroke(
+                        LinearGradient(
+                            colors: [AIscendTheme.Colors.accentGlow, AIscendTheme.Colors.accentMint, AIscendTheme.Colors.accentGlow],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.6
+                    )
+                    .opacity(glows ? 1 : 0.55)
+            )
+            .background(
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .fill(AIscendTheme.Colors.accentGlow.opacity(0.22))
+                    .blur(radius: glows ? 22 : 12)
+                    .scaleEffect(glows ? 1.04 : 0.98)
+            )
+            .onAppear {
+                guard !reduceMotion else {
+                    glows = true
+                    return
+                }
+                withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) {
+                    glows = true
+                }
             }
-        }
-        .frame(width: size, height: size)
-        .onAppear {
-            withAnimation(ResultsMotion.animation(ResultsMotion.progressDraw, reduceMotion: reduceMotion)) {
-                revealed = true
-            }
-        }
     }
 }

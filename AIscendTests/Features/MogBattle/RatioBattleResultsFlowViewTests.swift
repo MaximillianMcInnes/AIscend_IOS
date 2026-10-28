@@ -71,7 +71,7 @@ struct RatioBattleResultsFlowViewTests {
         let slides = RatioBattleFlowSlide.make(from: battle)
 
         for category in RatioCategory.allCases where category != .unsupported {
-            let comparisons = battle.comparisons.filter { $0.category == category }
+            let comparisons = battle.comparisons.filter { $0.category == category && RatioBattleFlowSlide.isSlideWorthy($0) }
             guard !comparisons.isEmpty else { continue }
 
             let summaryIndex = try #require(slides.firstIndex { slide in
@@ -93,6 +93,52 @@ struct RatioBattleResultsFlowViewTests {
             if case .categorySummary(.unsupported, _, _) = slide.content { return true }
             return false
         })
+    }
+
+    @Test func flowLeadsWithRevealAndPillarsAndEndsOnVerdict() throws {
+        let slides = RatioBattleFlowSlide.make(from: try fixtureBattle())
+        #expect(slides.first?.id == RatioBattleFlowSlide.revealID)
+        #expect(slides.dropFirst().first?.id == RatioBattleFlowSlide.pillarsID)
+        #expect(slides.last?.id == RatioBattleFlowSlide.verdictID)
+    }
+
+    @Test func verdictReadsWinnerPillarsAndMogLevel() {
+        let battle = RatioBattlePreviewFixtures.result(.decisivePersonA)
+        let verdict = RatioBattleVerdict(result: battle, personAName: "Person A", personBName: "Person B")
+        #expect(verdict.winnerName == "Person A")
+        #expect(verdict.loserName == "Person B")
+        #expect(verdict.hasPillars)
+        #expect(verdict.personAPillarWins == 3)
+        #expect(verdict.personBPillarWins == 1)
+        #expect(verdict.mogLevel != .none && verdict.mogLevel != .even)
+        #expect(!verdict.winningReasons.isEmpty)
+        #expect(verdict.winningReasons.count <= 3)
+
+        let insufficient = RatioBattleVerdict(
+            result: RatioBattlePreviewFixtures.result(.insufficientData),
+            personAName: "Person A",
+            personBName: "Person B"
+        )
+        #expect(insufficient.mogLevel == .none)
+        #expect(!insufficient.hasPillars)
+        #expect(insufficient.winningReasons.isEmpty)
+    }
+
+    @Test func saturatedPillarIsTreatedAsUnavailable() {
+        let base = RatioBattlePreviewFixtures.result(.decisivePersonA)
+        let battle = RatioBattleResult(
+            personA: base.personA,
+            personB: base.personB,
+            comparisons: base.comparisons,
+            summary: base.summary,
+            confidence: base.confidence,
+            personAAttributeScores: .init(overall: 70, harmony: 80, dimorphism: 0, symmetry: 60, angularity: 50),
+            personBAttributeScores: .init(overall: 60, harmony: 70, dimorphism: 0, symmetry: 65, angularity: 50.2)
+        )
+        let pillars = RatioBattleVerdict(result: battle, personAName: "A", personBName: "B").pillars
+        #expect(pillars.first { $0.pillar == .dimorphism }?.isAvailable == false)
+        #expect(pillars.first { $0.pillar == .angularity }?.winner == .tie)
+        #expect(pillars.first { $0.pillar == .symmetry }?.winner == .personB)
     }
 
     @Test func previewScenariosExerciseAllRequestedOverallOutcomes() {
@@ -132,24 +178,59 @@ struct RatioBattleResultsFlowViewTests {
             .background(AIscendTheme.Colors.appBackground)
             .frame(width: 320, height: 568)
 
-            let overall = OverallRatioWinnerSlide(
-                result: battle,
+            let verdict = RatioBattleVerdict(result: battle, personAName: "Person A", personBName: "Person B")
+            let overall = RatioBattleVerdictSlide(
+                verdict: verdict,
                 personAImage: nil,
                 personBImage: nil,
-                personAName: "Person A",
-                personBName: "Person B",
                 compact: true,
                 animateOnFirstVisit: false,
                 onAnimationStarted: {},
+                onShare: {},
                 onRunAnotherBattle: {},
-                onAskAI: nil,
                 onReviewRatio: { _ in },
-                onNext: {}
+                onDone: {}
             )
             .padding(12)
             .background(AIscendTheme.Colors.appBackground)
             .frame(width: 320, height: 568)
 
+            let reveal = RatioBattleRevealSlide(
+                verdict: verdict,
+                personAImage: nil,
+                personBImage: nil,
+                compact: true,
+                animateOnFirstVisit: false,
+                onAnimationStarted: {},
+                onShare: {},
+                onContinue: {}
+            )
+            .frame(width: 320, height: 568)
+
+            let pillars = RatioBattlePillarsSlide(
+                verdict: verdict,
+                compact: true,
+                hasDeepDive: true,
+                animateOnFirstVisit: false,
+                onAnimationStarted: {},
+                onContinue: {},
+                onSkipToVerdict: {}
+            )
+            .frame(width: 320, height: 568)
+
+            let card = RatioBattleShareCard(
+                result: battle,
+                personAName: "Person A",
+                personBName: "Person B",
+                personAImage: nil,
+                personBImage: nil,
+                includePhotos: false
+            )
+            .frame(width: RatioBattleShareCard.size.width, height: RatioBattleShareCard.size.height)
+
+            #expect(ImageRenderer(content: reveal).uiImage != nil)
+            #expect(ImageRenderer(content: pillars).uiImage != nil)
+            #expect(ImageRenderer(content: card).uiImage != nil)
             #expect(ImageRenderer(content: category).uiImage != nil)
             #expect(ImageRenderer(content: overall).uiImage != nil)
         }

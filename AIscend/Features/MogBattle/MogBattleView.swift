@@ -24,6 +24,15 @@ enum MogBattleParticipantSlot: String, CaseIterable, Identifiable {
         }
     }
 
+    var contenderTitle: String {
+        switch self {
+        case .person1:
+            "Contender 1"
+        case .person2:
+            "Contender 2"
+        }
+    }
+
     var shortTitle: String {
         switch self {
         case .person1:
@@ -141,7 +150,7 @@ private enum MogBattleFlowStep: Int, CaseIterable, Hashable {
         case .review:
             "Review the stacked photos and confirm every face check."
         case .processing:
-            "Keep this screen open while AIScend scores the matchup."
+            "You can leave the app. Progress shows on your Lock Screen while AIscend scores the matchup."
         case .results:
             "The scores are in. Review the winner and full breakdown."
         }
@@ -156,15 +165,18 @@ private enum MogBattleRunStageVisualState {
 
 struct MogBattleView<Chrome: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
     let session: AuthSessionStore
     let showsBackdrop: Bool
     let initialBattleID: String?
     private let chrome: Chrome
     @ObservedObject private var battleStore: RatioBattleResultStore
+    @StateObject private var premiumAccessManager = PremiumAccessManager.shared
 
     @State private var person1Selection: MogBattleImageSelection?
     @State private var person2Selection: MogBattleImageSelection?
+    // Person 1 is usually the user, so their choice is remembered.
     @State private var person1Phase: MogBattleUploadPhase = .idle
     @State private var person2Phase: MogBattleUploadPhase = .idle
     @State private var isPerson1DropTargeted = false
@@ -176,6 +188,12 @@ struct MogBattleView<Chrome: View>: View {
     @State private var isPresentingBattleFlow = false
     @State private var activeRatioBattle: ArchivedRatioBattleRecord?
     @State private var selectedArchivedBattle: ArchivedRatioBattleRecord?
+    @State private var premiumPresentation: AIScendPremiumPaywallPresentation?
+    @State private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
+    @State private var battleTask: Task<Void, Never>?
+    @State private var isShowingAIConsent = false
+    @State private var isRecordingAIConsent = false
+    @State private var showingNotificationPrompt = false
 
     private var canStartBattle: Bool {
         person1Selection != nil
@@ -218,6 +236,11 @@ struct MogBattleView<Chrome: View>: View {
     }
 
     var body: some View {
+        screenBody.aiscendScreen("mog_battle")
+    }
+
+    @ViewBuilder
+    private var screenBody: some View {
         dashboardFlow
         .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: canContinueCurrentStep)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: submissionPhase)
@@ -225,8 +248,51 @@ struct MogBattleView<Chrome: View>: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mog-battle-view")
         .fullScreenCover(isPresented: $isPresentingBattleFlow) {
+            // The paywall is attached inside the battle cover: SwiftUI can't present
+            // a second full-screen cover from the parent while this one is showing,
+            // which made "Confirm & Run Model" silently do nothing for free users.
             fullScreenBattleFlow
+                .scanNotificationPrompt(.mogBattle, isPresented: $showingNotificationPrompt)
+                .onChange(of: flowStep) { _, step in
+                    if step != .processing { showingNotificationPrompt = false }
+                }
                 .preferredColorScheme(.dark)
+                .fullScreenCover(item: $premiumPresentation) { presentation in
+                    AIScendPremiumPaywallView(
+                        presentation: presentation,
+                        onDismiss: { premiumPresentation = nil },
+                        onPurchase: { productID in
+                            await premiumAccessManager.purchase(productID: productID)
+                        },
+                        onRestore: {
+                            await premiumAccessManager.restorePurchases()
+                        },
+                        onActivation: { action, _ in
+                            premiumPresentation = nil
+                            switch action {
+                            case .continueToUnlockedFeature:
+                                runBattle()
+                            case .openToday:
+                                PremiumPurchaseSuccessRouting.openToday()
+                            }
+                        }
+                    )
+                }
+                .fullScreenCover(isPresented: $isShowingAIConsent) {
+                    ScanFaceDataConsentView(
+                        isWorking: isRecordingAIConsent,
+                        onAgree: {
+                            isRecordingAIConsent = true
+                            Task {
+                                await ScanFaceDataConsentStore.recordConsent(for: nil)
+                                isRecordingAIConsent = false
+                                isShowingAIConsent = false
+                                runBattle()
+                            }
+                        },
+                        onCancel: { isShowingAIConsent = false }
+                    )
+                }
         }
         .fullScreenCover(item: $selectedArchivedBattle) { record in
             ArchivedRatioBattleFlowView(
@@ -242,6 +308,19 @@ struct MogBattleView<Chrome: View>: View {
             await battleStore.applyAuthenticatedUserID(session.user?.id)
             if let initialBattleID, selectedArchivedBattle == nil {
                 selectedArchivedBattle = battleStore.record(id: initialBattleID)
+            }
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            switch newPhase {
+            case .background where submissionPhase.isSubmitting:
+                beginBackgroundExecutionIfNeeded()
+            case .active:
+                endBackgroundExecution()
+                MogBattleLiveActivityController.shared.clearFinishedActivities()
+            case .inactive, .background:
+                break
+            @unknown default:
+                break
             }
         }
     }
@@ -263,8 +342,11 @@ struct MogBattleView<Chrome: View>: View {
                     stage: runStage,
                     person1: person1Selection,
                     person2: person2Selection,
-                    reduceMotion: reduceMotion
+                    reduceMotion: reduceMotion,
+                    onCancel: cancelBattle
                 )
+            } else {
+                confirmationPage
             }
         case .results:
             if case .ready(let submission) = submissionPhase,
@@ -276,14 +358,13 @@ struct MogBattleView<Chrome: View>: View {
                     person1: person1Selection,
                     person2: person2Selection,
                     reduceMotion: reduceMotion,
-                    onRematch: {
-                        Task {
-                            await startBattle()
-                        }
-                    },
+                    onRematch: runBattle,
                     onNewBattle: beginBattleFlow,
                     onDone: dismissBattleFlow
                 )
+            } else {
+                // e.g. a rematch that was sent to the paywall; never leave a blank screen.
+                confirmationPage
             }
         }
     }
@@ -301,8 +382,7 @@ struct MogBattleView<Chrome: View>: View {
                         chrome
 
                         if flowStep == .intro {
-                            heroHeader
-                            introPanel
+                            introCard
                             PreviousBattlesView(
                                 records: battleStore.records,
                                 isLoading: battleStore.isLoading,
@@ -341,9 +421,9 @@ struct MogBattleView<Chrome: View>: View {
             stepTitle: slot == .person1 ? "Contender 1 of 2" : "Contender 2 of 2",
             flowTitle: "Mog Battle",
             showsSideProfileStep: false,
-            cropsPhotoToPortrait: false,
+            cropsPhotoToPortrait: true,
             validatesFaceOnImport: false,
-            fitsPhotoInFrame: true,
+            fitsPhotoInFrame: false,
             onBack: {
                 submissionPhase = .idle
                 if slot == .person1 {
@@ -373,76 +453,42 @@ struct MogBattleView<Chrome: View>: View {
         }
     }
 
-    private var heroHeader: some View {
+    private var introCard: some View {
         DashboardGlassCard(tone: .hero) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        MogBattleBadge(title: "Guided battle", symbol: "point.forward.to.point.capsulepath")
-                        MogBattleBadge(title: "Face checked", symbol: "checkmark.shield.fill")
-                        MogBattleBadge(title: "Private upload", symbol: "lock.fill")
-                    }
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                Button(action: beginBattleFlow) {
+                    MogBattleIntroArena()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Choose two contenders")
+                .accessibilityHint("Begins the guided contender setup")
 
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                        HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                            MogBattleBadge(title: "Guided battle", symbol: "point.forward.to.point.capsulepath")
-                            MogBattleBadge(title: "Face checked", symbol: "checkmark.shield.fill")
-                        }
-                        MogBattleBadge(title: "Private upload", symbol: "lock.fill")
-                    }
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                    Text("Who mogs who?")
+                        .aiscendTextStyle(.screenTitle)
+                    Text("Add two front-facing photos. AIscend checks each face, then compares facial ratios head-to-head.")
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
-                HStack(alignment: .bottom, spacing: AIscendTheme.Spacing.medium) {
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                        Text("Mog Battle")
-                            .aiscendTextStyle(.heroTitle, color: AIscendTheme.Colors.textPrimary)
-                            .minimumScaleFactor(0.74)
+                MogBattleIntroSteps()
 
-                        Text("Start a guided face-off and move through every step—from contender photos to the final verdict.")
-                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: AIscendTheme.Spacing.small) {
+                    Button(action: beginBattleFlow) {
+                        AIscendButtonLabel(title: "Start Mog Battle", leadingSymbol: "bolt.fill", trailingSymbol: "arrow.right")
                     }
+                    .buttonStyle(AIscendButtonStyle(variant: .primary))
+                    .accessibilityHint("Begins the guided contender setup")
+                    .accessibilityIdentifier("mog-battle-start-button")
 
-                    Spacer(minLength: 0)
-
-                    AIscendIconOrb(symbol: "viewfinder.circle.fill", accent: .dawn, size: 58)
-                        .accessibilityHidden(true)
+                    Label("Photos are only used for this battle", systemImage: "lock.fill")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                        .frame(maxWidth: .infinity)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var introPanel: some View {
-        DashboardGlassCard(tone: .standard) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                HStack(alignment: .center, spacing: AIscendTheme.Spacing.large) {
-                    MogBattleVSMedallion(isLive: false, reduceMotion: reduceMotion)
-
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                        Text("One battle. Four clear steps.")
-                            .aiscendTextStyle(.sectionTitle)
-                        Text("Upload each contender separately, stack the photos for confirmation, then run the model only after both face checks pass.")
-                            .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                VStack(spacing: AIscendTheme.Spacing.small) {
-                    MogBattleIntroStep(number: 1, title: "Upload contender one", detail: "Use one clear, straight-on portrait.", symbol: "person.crop.square")
-                    MogBattleIntroStep(number: 2, title: "Upload contender two", detail: "Repeat with the challenger facing forward.", symbol: "person.crop.square.fill")
-                    MogBattleIntroStep(number: 3, title: "Stack and confirm", detail: "Run the regular scan face check on both photos.", symbol: "checkmark.seal.fill")
-                    MogBattleIntroStep(number: 4, title: "Run the model", detail: "Watch the matchup process and reveal the winner.", symbol: "bolt.fill")
-                }
-
-                Button(action: beginBattleFlow) {
-                    AIscendButtonLabel(title: "Start Mog Battle", leadingSymbol: "bolt.fill", trailingSymbol: "arrow.right")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
-                .accessibilityHint("Begins the guided contender setup")
-                .accessibilityIdentifier("mog-battle-start-button")
-            }
-        }
+        .accessibilityIdentifier("mog-battle-intro")
     }
 
     private var flowHeader: some View {
@@ -594,68 +640,66 @@ struct MogBattleView<Chrome: View>: View {
     }
 
     private func reviewStep(availableWidth: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            if let person1Selection, let person2Selection {
-                MogBattleStackedFaceReview(
-                    person1: person1Selection,
-                    person2: person2Selection,
-                    availableWidth: availableWidth
-                )
-            }
-
-            DashboardGlassCard(tone: .standard) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                    HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                        AIscendIconOrb(symbol: "checkmark.shield.fill", accent: .mint, size: 48)
-
-                        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                            Text("Confirm both face checks")
-                                .aiscendTextStyle(.sectionTitle)
-                            Text("The model only runs after both photos pass the same single-face check used by the regular scan preview.")
-                                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                                .fixedSize(horizontal: false, vertical: true)
+        DashboardGlassCard(tone: .standard) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                if let person1Selection, let person2Selection {
+                    MogBattleMatchupPreview(
+                        person1: person1Selection,
+                        person2: person2Selection,
+                        onChange: { slot in
+                            submissionPhase = .idle
+                            transition(to: slot == .person1 ? .contender1 : .contender2)
                         }
-                    }
-
-                    VStack(spacing: AIscendTheme.Spacing.xSmall) {
-                        MogBattleConfirmationRow(
-                            title: "Contender 1",
-                            faceCount: person1Selection?.faceCount,
-                            isFrontFacing: person1Selection?.isFrontFacing ?? false,
-                            accent: MogBattleParticipantSlot.person1.accent
-                        )
-                        MogBattleConfirmationRow(
-                            title: "Contender 2",
-                            faceCount: person2Selection?.faceCount,
-                            isFrontFacing: person2Selection?.isFrontFacing ?? false,
-                            accent: MogBattleParticipantSlot.person2.accent
-                        )
-                    }
-
-                    if case .failed(let message) = submissionPhase {
-                        MogBattleResultPanel(
-                            title: message.contains("No internet connection") ? "You're offline" : "Battle needs attention",
-                            message: message,
-                            symbol: message.contains("No internet connection") ? "wifi.slash" : "exclamationmark.triangle.fill",
-                            tint: AIscendTheme.Colors.error
-                        )
-                    }
-
-                    Button {
-                        Task {
-                            await startBattle()
-                        }
-                    } label: {
-                        AIscendButtonLabel(
-                            title: submissionPhase.hasFailed ? "Retry Battle" : "Confirm & Run Model",
-                            leadingSymbol: submissionPhase.hasFailed ? "arrow.clockwise" : "checkmark.shield.fill",
-                            trailingSymbol: submissionPhase.hasFailed ? nil : "bolt.fill"
-                        )
-                    }
-                    .buttonStyle(AIscendButtonStyle(variant: canStartBattle ? .primary : .secondary))
-                    .disabled(!canStartBattle)
-                    .accessibilityIdentifier("mog-battle-run-button")
+                    )
                 }
+
+                reviewStatus
+
+                if case .failed(let message) = submissionPhase {
+                    MogBattleResultPanel(
+                        title: message.contains("No internet connection") ? "You're offline" : "Battle needs attention",
+                        message: message,
+                        symbol: message.contains("No internet connection") ? "wifi.slash" : "exclamationmark.triangle.fill",
+                        tint: AIscendTheme.Colors.error
+                    )
+                }
+
+                Button {
+                    runBattle()
+                } label: {
+                    AIscendButtonLabel(
+                        title: submissionPhase.hasFailed ? "Retry Battle" : "Start Battle",
+                        leadingSymbol: submissionPhase.hasFailed ? "arrow.clockwise" : nil,
+                        trailingSymbol: submissionPhase.hasFailed ? nil : "bolt.fill"
+                    )
+                }
+                .buttonStyle(AIscendButtonStyle(variant: canStartBattle ? .primary : .secondary))
+                .disabled(!canStartBattle)
+                .accessibilityIdentifier("mog-battle-run-button")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var reviewStatus: some View {
+        let failedSlots = MogBattleParticipantSlot.allCases.filter { slot in
+            guard let selection = selection(for: slot) else { return true }
+            return selection.faceCount != 1 || !selection.isFrontFacing
+        }
+
+        if failedSlots.isEmpty {
+            MogBattleInlineMessage(
+                message: "Both photos passed the face check.",
+                symbol: "checkmark.seal.fill",
+                tint: AIscendTheme.Colors.success
+            )
+        } else {
+            ForEach(failedSlots, id: \.self) { slot in
+                MogBattleInlineMessage(
+                    message: "\(slot.title) needs a clear photo with exactly one face. Tap it to change.",
+                    symbol: "exclamationmark.circle.fill",
+                    tint: AIscendTheme.Colors.error
+                )
             }
         }
     }
@@ -693,11 +737,7 @@ struct MogBattleView<Chrome: View>: View {
             MogBattleBattleResultView(
                 submission: submission,
                 reduceMotion: reduceMotion,
-                onRunAgain: {
-                    Task {
-                        await startBattle()
-                    }
-                },
+                onRunAgain: runBattle,
                 onReplacePhotos: beginBattleFlow
             )
         } else {
@@ -710,7 +750,28 @@ struct MogBattleView<Chrome: View>: View {
         }
     }
 
+    private func runBattle() {
+        guard !submissionPhase.isSubmitting else { return }
+        battleTask?.cancel()
+        battleTask = Task { await startBattle() }
+    }
+
+    @MainActor
+    private func cancelBattle() {
+        MogBattleDiagnostics.info("stage=battle_cancelled_by_user")
+        battleTask?.cancel()
+        battleTask = nil
+        endBackgroundExecution()
+        MogBattleLiveActivityController.shared.cancel()
+        runStage = .preparing
+        submissionPhase = .idle
+        transition(to: .review)
+        AIscendHaptics.softImpact()
+    }
+
     private func beginBattleFlow() {
+        battleTask?.cancel()
+        battleTask = nil
         resetAll()
         isPresentingBattleFlow = true
         transition(to: .contender1)
@@ -718,6 +779,9 @@ struct MogBattleView<Chrome: View>: View {
     }
 
     private func dismissBattleFlow() {
+        battleTask?.cancel()
+        battleTask = nil
+        MogBattleLiveActivityController.shared.cancel()
         isPresentingBattleFlow = false
         resetAll()
         flowStep = .intro
@@ -846,7 +910,29 @@ struct MogBattleView<Chrome: View>: View {
     @MainActor
     private func startBattle() async {
         MogBattleDiagnostics.info("stage=battle_start_requested")
+        guard !submissionPhase.isSubmitting else {
+            MogBattleDiagnostics.info("stage=battle_start_ignored reason=already_submitting")
+            return
+        }
         submissionPhase = .idle
+
+        guard AIScendPremiumAccessPolicy.canAccess(
+            .mogBattleGeneration,
+            isPremium: premiumAccessManager.isPremium
+        ) else {
+            premiumPresentation = PaywallRouter.shared.makePresentation(
+                feature: .mogBattleGeneration,
+                placement: .mogBattleReview,
+                source: "mog_battle_review"
+            )
+            return
+        }
+
+        // Both photos go to AIscend's backend; ask before uploading.
+        guard ScanFaceDataConsentStore.hasValidConsent(for: nil) else {
+            isShowingAIConsent = true
+            return
+        }
 
         let selections: (MogBattleImageSelection, MogBattleImageSelection)
         do {
@@ -888,6 +974,13 @@ struct MogBattleView<Chrome: View>: View {
         runStage = .preparing
         submissionPhase = .submitting
         transition(to: .processing)
+        MogBattleLiveActivityController.shared.start()
+        promptForNotificationsIfNeeded()
+        defer {
+            endBackgroundExecution()
+            // No-op once the battle has already finished or failed.
+            MogBattleLiveActivityController.shared.cancel()
+        }
 
         do {
             let authContext = await MogBattleAuthContext.current(sessionUser: session.user)
@@ -898,16 +991,18 @@ struct MogBattleView<Chrome: View>: View {
                 person1_image: selections.0.imageData,
                 person2_image: selections.1.imageData,
                 userId: authContext.userId,
-                authToken: authContext.authToken,
-                gender1: nil,
-                gender2: nil
+                authToken: authContext.authToken
             )
             let submission = try await submitMogBattleScan(request) { stage in
                 await MainActor.run {
+                    guard !Task.isCancelled else { return }
                     MogBattleDiagnostics.info("stage=battle_progress value=\(stage.rawValue)")
                     runStage = stage
+                    MogBattleLiveActivityController.shared.update(for: stage)
                 }
             }
+            // The user cancelled (or started over) while the request was in flight.
+            guard !Task.isCancelled else { return }
             runStage = .revealing
             if !reduceMotion {
                 try? await Task.sleep(nanoseconds: 260_000_000)
@@ -922,15 +1017,60 @@ struct MogBattleView<Chrome: View>: View {
             } else {
                 activeRatioBattle = nil
             }
+            guard !Task.isCancelled else { return }
             submissionPhase = .ready(submission)
+            MogBattleLiveActivityController.shared.finish(succeeded: true)
             MogBattleDiagnostics.info("stage=battle_completed request_id=\(submission.requestID)")
             transition(to: .results)
         } catch {
+            guard !Task.isCancelled, !(error is CancellationError) else {
+                MogBattleDiagnostics.info("stage=battle_submission_cancelled")
+                return
+            }
             MogBattleDiagnostics.error("battle_submission_failed", error: error)
+            MogBattleLiveActivityController.shared.finish(succeeded: false)
+            if case .photoRejected(let slot, _, _) = error as? MogBattleSubmissionError {
+                // Send the user straight to the photo that needs replacing, with the
+                // reason shown on that contender's step.
+                submissionPhase = .idle
+                setPhase(.failed(MogBattleSubmissionError.message(for: error)), for: slot)
+                transition(to: slot == .person1 ? .contender1 : .contender2)
+                AIscendHaptics.warning()
+                return
+            }
             submissionPhase = .failed(MogBattleSubmissionError.message(for: error))
             transition(to: .review)
             AIscendHaptics.error()
         }
+    }
+
+    /// Every battle asks until notifications are on, so the "verdict is in" alert can reach them.
+    @MainActor
+    private func promptForNotificationsIfNeeded() {
+        Task { @MainActor in
+            guard await ScanNotificationPromptPolicy.shouldPrompt(), submissionPhase.isSubmitting else { return }
+            showingNotificationPrompt = true
+        }
+    }
+
+    @MainActor
+    private func beginBackgroundExecutionIfNeeded() {
+        guard backgroundTaskID == .invalid else { return }
+        backgroundTaskID = UIApplication.shared.beginBackgroundTask(withName: "AIscendMogBattle") {
+            Task { @MainActor in
+                // Do not cancel the underlying request when the lease expires.
+                // URLSession can deliver its completion when the app resumes.
+                endBackgroundExecution()
+            }
+        }
+    }
+
+    @MainActor
+    private func endBackgroundExecution() {
+        guard backgroundTaskID != .invalid else { return }
+        let taskID = backgroundTaskID
+        backgroundTaskID = .invalid
+        UIApplication.shared.endBackgroundTask(taskID)
     }
 
     private func selectionBinding(for slot: MogBattleParticipantSlot) -> Binding<MogBattleImageSelection?> {
@@ -1399,214 +1539,164 @@ private struct MogBattleCaptureValidationOverlay: View {
     }
 }
 
-private struct MogBattleStackedFaceReview: View {
+private struct MogBattleMatchupPreview: View {
     let person1: MogBattleImageSelection
     let person2: MogBattleImageSelection
-    let availableWidth: CGFloat
-
-    private var photoWidth: CGFloat {
-        min(360, max(220, availableWidth - 96))
-    }
-
-    private var photoHeight: CGFloat {
-        photoWidth / ScanPhotoLayout.portraitAspectRatio
-    }
+    let onChange: (MogBattleParticipantSlot) -> Void
 
     var body: some View {
-        DashboardGlassCard(tone: .hero) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                    Text("Stacked matchup")
-                        .aiscendTextStyle(.sectionTitle)
-                    Text("Compare both straight-on captures before the model receives them.")
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                }
-
-                VStack(spacing: -22) {
-                    faceCard(
-                        selection: person1,
-                        slot: .person1
-                    )
-                    .zIndex(1)
-
-                    MogBattleVSMedallion(isLive: false, reduceMotion: true)
-                        .scaleEffect(0.72)
-                        .padding(.vertical, -12)
-                        .zIndex(3)
-
-                    faceCard(
-                        selection: person2,
-                        slot: .person2
-                    )
-                    .zIndex(2)
-                }
-                .frame(maxWidth: .infinity)
-            }
+        HStack(spacing: AIscendTheme.Spacing.xSmall) {
+            portrait(selection: person1, slot: .person1)
+            portrait(selection: person2, slot: .person2)
+        }
+        .overlay {
+            MogBattleVSMedallion(isLive: false, reduceMotion: true)
+                .scaleEffect(0.62)
+                .allowsHitTesting(false)
         }
         .accessibilityIdentifier("mog-battle-stacked-review")
     }
 
-    private func faceCard(
-        selection: MogBattleImageSelection,
-        slot: MogBattleParticipantSlot
-    ) -> some View {
-        ZStack {
-            Image(uiImage: selection.image)
-                .resizable()
-                .scaledToFill()
-                .frame(width: photoWidth, height: photoHeight)
-                .clipped()
+    private func portrait(selection: MogBattleImageSelection, slot: MogBattleParticipantSlot) -> some View {
+        let passed = selection.faceCount == 1 && selection.isFrontFacing
 
-            LinearGradient(
-                colors: [Color.black.opacity(0.12), .clear, Color.black.opacity(0.72)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-
-            if let guide = ScanCaptureGuide.front.overlayArtworkImage {
-                Image(uiImage: guide)
-                    .resizable()
-                    .scaledToFit()
-                    .padding(AIscendTheme.Spacing.medium)
-                    .opacity(0.55)
-                    .accessibilityHidden(true)
-            }
-
-            VStack {
-                HStack {
-                    MogBattleBadge(title: slot.title, symbol: "person.fill")
-                    Spacer(minLength: 0)
-                    MogBattleBadge(title: "Face confirmed", symbol: "checkmark.seal.fill")
+        return Button {
+            onChange(slot)
+        } label: {
+            Color.clear
+                .aspectRatio(ScanPhotoLayout.portraitAspectRatio, contentMode: .fit)
+                .overlay {
+                    Image(uiImage: selection.image)
+                        .resizable()
+                        .scaledToFill()
                 }
-
-                Spacer(minLength: 0)
-
-                HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                    Image(systemName: "viewfinder.circle.fill")
-                        .foregroundStyle(slot.accent)
-                    Text("One face · Scan check passed")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                    Spacer(minLength: 0)
+                .overlay {
+                    LinearGradient(
+                        colors: [.clear, .clear, Color.black.opacity(0.7)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
                 }
-            }
-            .padding(AIscendTheme.Spacing.medium)
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: passed ? "checkmark.seal.fill" : "exclamationmark.circle.fill")
+                        .font(.system(size: 18, weight: .semibold))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, passed ? AIscendTheme.Colors.success : AIscendTheme.Colors.error)
+                        .padding(AIscendTheme.Spacing.xSmall)
+                }
+                .overlay(alignment: .bottomLeading) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(slot.accent)
+                            .frame(width: 7, height: 7)
+                        Text(slot.title)
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                        Spacer(minLength: 0)
+                        Text("Change")
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    }
+                    .padding(AIscendTheme.Spacing.small)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                        .stroke(passed ? Color.white.opacity(0.12) : AIscendTheme.Colors.error.opacity(0.6), lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous))
         }
-        .frame(width: photoWidth, height: photoHeight)
-        .clipShape(RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(slot.accent.opacity(0.34), lineWidth: 1)
-        )
-        .shadow(color: Color.black.opacity(0.34), radius: 20, y: 12)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(slot.title), one face detected, regular scan check passed")
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel("\(slot.title), \(passed ? "face check passed" : "face check failed")")
+        .accessibilityHint("Choose a different photo")
     }
 }
 
-private struct MogBattleConfirmationRow: View {
-    let title: String
-    let faceCount: Int?
-    let isFrontFacing: Bool
-    let accent: Color
-
-    private var hasOneFace: Bool {
-        faceCount == 1
+/// Two empty contender frames facing off — shows what the feature does before any copy does.
+private struct MogBattleIntroArena: View {
+    var body: some View {
+        HStack(spacing: 0) {
+            slot(.person1)
+            versus
+                .zIndex(1)
+                .padding(.horizontal, -18)
+            slot(.person2)
+        }
+        .frame(maxWidth: .infinity)
     }
 
+    private var versus: some View {
+        Text("VS")
+            .font(.system(size: 17, weight: .black, design: .rounded))
+            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            .frame(width: 50, height: 50)
+            .background(Circle().fill(AIscendTheme.Colors.appBackground))
+            .overlay(Circle().stroke(Color.white.opacity(0.18), lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.35), radius: 10, y: 4)
+    }
+
+    private func slot(_ slot: MogBattleParticipantSlot) -> some View {
+        let shape = RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+
+        return VStack(spacing: AIscendTheme.Spacing.small) {
+            Spacer(minLength: 0)
+            Image(systemName: "person.fill")
+                .font(.system(size: 40, weight: .regular))
+                .foregroundStyle(slot.accent.opacity(0.55))
+            Spacer(minLength: 0)
+            Text(slot.contenderTitle)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .padding(.vertical, AIscendTheme.Spacing.medium)
+        .frame(maxWidth: .infinity)
+        .aspectRatio(0.82, contentMode: .fit)
+        .background(
+            shape.fill(
+                LinearGradient(
+                    colors: [slot.accent.opacity(0.16), Color.white.opacity(0.03)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+        )
+        .overlay(shape.strokeBorder(slot.accent.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [5, 5])))
+    }
+}
+
+private struct MogBattleIntroSteps: View {
+    private let steps = ["Add two photos", "Face check", "Get the verdict"]
+
     var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+        ViewThatFits(in: .horizontal) {
             HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                Circle()
-                    .fill(accent)
-                    .frame(width: 9, height: 9)
-                Text(title)
-                    .aiscendTextStyle(.cardTitle)
-                Spacer(minLength: 0)
-                Image(systemName: hasOneFace && isFrontFacing ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-                    .foregroundStyle(hasOneFace && isFrontFacing ? AIscendTheme.Colors.success : AIscendTheme.Colors.error)
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, title in
+                    step(index + 1, title)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                    validationPill(title: hasOneFace ? "One face found" : "Face check failed", isValid: hasOneFace)
-                    validationPill(title: isFrontFacing ? "Scan check passed" : "Photo not accepted", isValid: isFrontFacing)
-                }
-
-                VStack(spacing: AIscendTheme.Spacing.xSmall) {
-                    validationPill(title: hasOneFace ? "One face found" : "Face check failed", isValid: hasOneFace)
-                    validationPill(title: isFrontFacing ? "Scan check passed" : "Photo not accepted", isValid: isFrontFacing)
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, title in
+                    step(index + 1, title)
                 }
             }
         }
-        .padding(AIscendTheme.Spacing.small)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .fill(Color.white.opacity(0.045))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .stroke(accent.opacity(0.16), lineWidth: 1)
-        )
         .accessibilityElement(children: .combine)
     }
 
-    private func validationPill(title: String, isValid: Bool) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: isValid ? "checkmark" : "xmark")
-                .font(.system(size: 11, weight: .bold))
+    private func step(_ number: Int, _ title: String) -> some View {
+        HStack(spacing: 6) {
+            Text("\(number)")
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(AIscendTheme.Colors.accentGlow.opacity(0.28)))
             Text(title)
                 .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-            Spacer(minLength: 0)
+                .lineLimit(1)
+                .fixedSize()
         }
-        .foregroundStyle(isValid ? AIscendTheme.Colors.success : AIscendTheme.Colors.error)
-        .padding(.horizontal, AIscendTheme.Spacing.small)
-        .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            Capsule(style: .continuous)
-                .fill((isValid ? AIscendTheme.Colors.success : AIscendTheme.Colors.error).opacity(0.09))
-        )
-    }
-}
-
-private struct MogBattleIntroStep: View {
-    let number: Int
-    let title: String
-    let detail: String
-    let symbol: String
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.small) {
-            ZStack {
-                Circle()
-                    .fill(AIscendTheme.Colors.accentGlow.opacity(0.14))
-                    .frame(width: 44, height: 44)
-
-                Image(systemName: symbol)
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Step \(number) · \(title)")
-                    .aiscendTextStyle(.cardTitle)
-                Text(detail)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(AIscendTheme.Spacing.small)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .fill(Color.white.opacity(0.045))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-        )
-        .accessibilityElement(children: .combine)
     }
 }
 

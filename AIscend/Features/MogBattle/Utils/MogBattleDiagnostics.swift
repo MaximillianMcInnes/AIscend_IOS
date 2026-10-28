@@ -7,7 +7,7 @@ import Foundation
 import OSLog
 
 enum MogBattleDiagnostics {
-    private static let maximumJSONLogChunkLength = 2_000
+    static let maximumJSONLogChunkLength = 2_000
 
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "uk.co.aiscend.app",
@@ -26,23 +26,48 @@ enum MogBattleDiagnostics {
 
     static func error(_ stage: String, error: Error) {
         let nsError = error as NSError
+        #if DEBUG
         let message = "stage=\(stage) error_type=\(String(describing: type(of: error))) domain=\(nsError.domain) code=\(nsError.code) message=\(singleLine(error.localizedDescription))"
         logger.error("\(message, privacy: .public)")
         debugPrint(level: "ERROR", message: message)
+        #else
+        let message = "stage=\(stage) error_type=\(String(describing: type(of: error))) domain=\(nsError.domain) code=\(nsError.code)"
+        logger.error("\(message, privacy: .public)")
+        #endif
     }
 
-    static func responseBody(stage: String, data: Data) {
+    static func responseBody(stage: String, statusCode: Int, data: Data) {
+        #if DEBUG
+        for (offset, message) in responseLogMessages(
+            stage: stage,
+            statusCode: statusCode,
+            data: data
+        ).enumerated() {
+            logger.info("\(message, privacy: .public)")
+            debugPrint(level: offset == 0 ? "RESULT" : "RESULT_JSON", message: message)
+        }
+        #endif
+    }
+
+    static func responseLogMessages(stage: String, statusCode: Int, data: Data) -> [String] {
         let body = sanitizedBody(from: data)
         let chunks = chunked(body, maximumLength: maximumJSONLogChunkLength)
-        let summary = "stage=\(stage) return_json_bytes=\(body.utf8.count) chunks=\(chunks.count)"
-        logger.info("\(summary, privacy: .public)")
-        debugPrint(level: "RESULT", message: summary)
-
-        for (offset, chunk) in chunks.enumerated() {
-            let message = "stage=\(stage) return_json_chunk=\(offset + 1)/\(chunks.count) json=\(chunk)"
-            logger.info("\(message, privacy: .public)")
-            debugPrint(level: "RESULT_JSON", message: message)
+        let summary = "stage=\(stage) status=\(statusCode) response_bytes=\(data.count) chunks=\(chunks.count)"
+        let bodyMessages = chunks.enumerated().map { offset, chunk in
+            "stage=\(stage) status=\(statusCode) return_json_chunk=\(offset + 1)/\(chunks.count) json=\(chunk)"
         }
+        return [summary] + bodyMessages
+    }
+
+    static func decodingFailure(stage: String, error: Error) {
+        #if DEBUG
+        let message = "stage=\(stage) \(decodingFailureDescription(error))"
+        logger.error("\(message, privacy: .public)")
+        debugPrint(level: "DECODE", message: message)
+        #else
+        let message = "stage=\(stage) error_type=decoding_failure"
+        logger.error("\(message, privacy: .public)")
+        #endif
     }
 
     private static func debugPrint(level: String, message: String) {
@@ -51,7 +76,7 @@ enum MogBattleDiagnostics {
         #endif
     }
 
-    private static func sanitizedBody(from data: Data) -> String {
+    static func sanitizedBody(from data: Data) -> String {
         if let object = try? JSONSerialization.jsonObject(with: data),
            JSONSerialization.isValidJSONObject(object),
            let sanitizedData = try? JSONSerialization.data(
@@ -62,18 +87,19 @@ enum MogBattleDiagnostics {
             return json
         }
 
-        let text = String(data: data, encoding: .utf8) ?? "<non-utf8 response: \(data.count) bytes>"
-        return singleLine(text)
+        return "<non-json response: \(data.count) bytes>"
     }
 
     private static func sanitize(_ value: Any) -> Any {
         if let dictionary = value as? [String: Any] {
             return dictionary.reduce(into: [String: Any]()) { result, entry in
-                let normalizedKey = entry.key.lowercased()
+                let normalizedKey = entry.key
+                    .lowercased()
+                    .filter { $0.isLetter || $0.isNumber }
                 if normalizedKey.contains("token")
                     || normalizedKey.contains("authorization")
-                    || normalizedKey.contains("api_key")
-                    || normalizedKey.contains("apikey") {
+                    || normalizedKey.contains("apikey")
+                    || normalizedKey.contains("secret") {
                     result[entry.key] = "<redacted>"
                 } else {
                     result[entry.key] = sanitize(entry.value)
@@ -88,14 +114,8 @@ enum MogBattleDiagnostics {
         if let string = value as? String,
            let url = URL(string: string),
            let scheme = url.scheme?.lowercased(),
-           scheme == "http" || scheme == "https",
-           var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-            components.queryItems = components.queryItems?.map { item in
-                let sensitive = item.name.lowercased().contains("token")
-                    || item.name.lowercased().contains("key")
-                return URLQueryItem(name: item.name, value: sensitive ? "<redacted>" : item.value)
-            }
-            return components.string ?? string
+           scheme == "http" || scheme == "https" {
+            return "<redacted-url>"
         }
 
         return value
@@ -107,8 +127,9 @@ enum MogBattleDiagnostics {
             .replacingOccurrences(of: "\r", with: " ")
     }
 
-    private static func chunked(_ value: String, maximumLength: Int) -> [String] {
+    static func chunked(_ value: String, maximumLength: Int) -> [String] {
         guard !value.isEmpty else { return [""] }
+        guard maximumLength > 0 else { return [value] }
 
         var result: [String] = []
         var start = value.startIndex
@@ -122,5 +143,33 @@ enum MogBattleDiagnostics {
             start = end
         }
         return result
+    }
+
+    static func decodingFailureDescription(_ error: Error) -> String {
+        guard let decodingError = error as? DecodingError else {
+            return "error_type=\(String(describing: type(of: error))) message=\(singleLine(error.localizedDescription))"
+        }
+
+        let context: DecodingError.Context
+        let expected: String
+        switch decodingError {
+        case .typeMismatch(let type, let value):
+            context = value
+            expected = String(describing: type)
+        case .valueNotFound(let type, let value):
+            context = value
+            expected = String(describing: type)
+        case .keyNotFound(let key, let value):
+            context = value
+            expected = "key:\(key.stringValue)"
+        case .dataCorrupted(let value):
+            context = value
+            expected = "valid_data"
+        @unknown default:
+            return "error_type=DecodingError path=<unknown> expected=<unknown>"
+        }
+
+        let path = context.codingPath.map(\.stringValue).joined(separator: ".")
+        return "error_type=DecodingError path=\(path.isEmpty ? "<root>" : path) expected=\(expected) message=\(singleLine(context.debugDescription))"
     }
 }

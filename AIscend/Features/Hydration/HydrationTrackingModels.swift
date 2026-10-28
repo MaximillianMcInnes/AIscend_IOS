@@ -37,6 +37,7 @@ struct HydrationInsight: Codable, Equatable, Hashable, Sendable {
     let shortText: String
 }
 
+/// Legacy water-only record. Only decoded once to migrate old installs into `DrinkLogEntry`.
 struct WaterEntry: Codable, Equatable, Hashable, Identifiable, Sendable {
     let id: UUID
     let date: Date
@@ -60,7 +61,6 @@ struct WaterDailySummary: Equatable, Sendable {
     let totalWaterMl: Int
     let targetWaterMl: Int
     let progress: Double
-    let entries: [WaterEntry]
     let hydrationState: HydrationState
     let insight: HydrationInsight
 
@@ -87,6 +87,8 @@ struct HydrationDaySummary: Codable, Equatable, Hashable, Identifiable, Sendable
     var recentDrinks: [DrinkLogEntry]
     var logs: [DrinkLogEntry]
     var smartSuggestionText: String
+    var electrolyteTargets: ElectrolyteTargets = .standard
+    var isWorkoutDay: Bool = false
 
     var progressPercentage: Int {
         Int((dailyGoalProgress * 100).rounded())
@@ -94,6 +96,27 @@ struct HydrationDaySummary: Codable, Equatable, Hashable, Identifiable, Sendable
 
     var totalElectrolytesMg: Int {
         sodiumMg + potassiumMg + magnesiumMg
+    }
+
+    var remainingMl: Int {
+        max(0, targetHydrationMl - hydrationCreditMl)
+    }
+
+    var hasReachedGoal: Bool {
+        hydrationCreditMl >= targetHydrationMl
+    }
+
+    /// Fluid-carrying logs only; electrolyte supplements are listed separately.
+    var drinkLogs: [DrinkLogEntry] {
+        logs.filter { !$0.isElectrolyteSupplement }
+    }
+
+    var electrolyteLogs: [DrinkLogEntry] {
+        logs.filter { $0.totalElectrolytesMg > 0 }
+    }
+
+    var electrolyteProgress: (sodium: Double, potassium: Double, magnesium: Double) {
+        electrolyteTargets.progress(sodiumMg: sodiumMg, potassiumMg: potassiumMg, magnesiumMg: magnesiumMg)
     }
 
     var containsSugaryDrinks: Bool {

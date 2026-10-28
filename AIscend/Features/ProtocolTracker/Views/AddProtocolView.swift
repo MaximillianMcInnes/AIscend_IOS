@@ -88,6 +88,25 @@ struct AddProtocolView: View {
                     Section("Selected reference values") {
                         referenceSummary(selectedPeptide)
                     }
+
+                    Section {
+                        ForEach(referenceSources(for: selectedPeptide)) { source in
+                            Link(destination: source.url) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(source.title)
+                                        .font(.footnote.weight(.semibold))
+                                        .multilineTextAlignment(.leading)
+                                    Text(source.publisher)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("Sources & citations")
+                    } footer: {
+                        Text("Reference information summarises the cited research and official labels. It is not medical advice.")
+                    }
                 }
 
                 Section("Protocol") {
@@ -118,7 +137,7 @@ struct AddProtocolView: View {
                 }
 
                 Section {
-                    Text("This records a tracking protocol only. AIScend does not recommend dosages or diagnose conditions.")
+                    Text("This records a tracking protocol only. AIscend does not recommend dosages or diagnose conditions.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -219,14 +238,14 @@ struct AddProtocolView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
-            if !peptide.dosingReference.isEmpty {
-                Text(peptide.dosingReference.prefix(2).joined(separator: "\n"))
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
+    }
+
+    private func referenceSources(for peptide: PeptideReference) -> [PeptideSource] {
+        PeptideSourceLibrary.sources(
+            forName: peptide.name,
+            extra: PeptideSourceLibrary.sources(fromReferenceStrings: peptide.references)
+        )
     }
 
     private func valueRow(_ title: String, _ value: String) -> some View {
@@ -250,7 +269,7 @@ struct AddProtocolView: View {
         do {
             peptides = try await firestoreService.getPeptides()
         } catch {
-            peptideLoadError = "AIScend could not load the public peptide database."
+            peptideLoadError = "AIscend could not load the public peptide database."
         }
     }
 
@@ -265,9 +284,6 @@ struct AddProtocolView: View {
             $0.formatted(.number.precision(.fractionLength(0...2)))
         } ?? halfLifeHoursText
         frequencyType = .customDays
-        if frequency.isEmpty {
-            frequency = peptide.dosingReference.first(where: { !$0.isEmpty }) ?? ""
-        }
         notes = referenceNotes(for: peptide)
     }
 

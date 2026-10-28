@@ -8,11 +8,42 @@
 import SwiftUI
 import UIKit
 
+/// The coach's avatar: a gradient orb that breathes while a reply is coming.
+struct AIscendCoachAvatar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let size: CGFloat
+    let isThinking: Bool
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isThinking || reduceMotion)) { timeline in
+            let pulse = isThinking && !reduceMotion
+                ? (sin(timeline.date.timeIntervalSinceReferenceDate * 4) + 1) / 2
+                : 0
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [AIscendTheme.Colors.accentGlow, AIscendTheme.Colors.accentPrimary, AIscendTheme.Colors.accentDeep],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.35 + 0.4 * pulse), radius: 6 + 8 * pulse)
+                Image(systemName: "sparkles")
+                    .font(.system(size: size * 0.42, weight: .bold))
+                    .foregroundStyle(.white)
+                    .scaleEffect(1 + 0.08 * pulse)
+            }
+            .frame(width: size, height: size)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 struct AIscendChatMessageBubble: View {
     let message: AIscendChatMessage
     let onCopy: () -> Void
 
-    @State private var actionVisible = false
     @State private var copied = false
 
     private var isAssistant: Bool {
@@ -20,63 +51,26 @@ struct AIscendChatMessageBubble: View {
     }
 
     var body: some View {
-        HStack {
+        HStack(alignment: .top, spacing: AIscendTheme.Spacing.xSmall) {
             if !isAssistant {
                 Spacer(minLength: 48)
+            } else {
+                AIscendCoachAvatar(size: 30, isThinking: false)
             }
 
             VStack(alignment: isAssistant ? .leading : .trailing, spacing: AIscendTheme.Spacing.xSmall) {
-                if isAssistant && (actionVisible || copied) {
-                    HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                        Button {
-                            UIPasteboard.general.string = message.text
-                            copied = true
-                            onCopy()
-
-                            Task { @MainActor in
-                                try? await Task.sleep(nanoseconds: 1_100_000_000)
-                                copied = false
-                            }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                                    .font(.system(size: 11, weight: .bold))
-
-                                Text(copied ? "Copied" : "Copy")
-                                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                            }
-                            .padding(.horizontal, AIscendTheme.Spacing.small)
-                            .padding(.vertical, 7)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.92))
-                            )
-                            .overlay(
-                                Capsule(style: .continuous)
-                                    .stroke(AIscendTheme.Colors.borderStrong, lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(.plain)
-
-                        Spacer(minLength: 0)
-                    }
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                }
-
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    AIscendChatMarkdownText(
-                        text: message.text,
-                        color: AIscendTheme.Colors.textPrimary
-                    )
-
-                    if isAssistant && !message.sources.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                                ForEach(message.sources.prefix(3)) { source in
-                                    sourceChip(source)
-                                }
-                            }
-                        }
+                    if isAssistant {
+                        AIscendChatMarkdownText(
+                            text: AIscendChatAnswerCleaner.clean(message.text),
+                            color: AIscendTheme.Colors.textPrimary
+                        )
+                    } else {
+                        Text(message.text)
+                            .font(.system(size: 16))
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                            .lineSpacing(4)
+                            .textSelection(.enabled)
                     }
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.medium)
@@ -85,19 +79,31 @@ struct AIscendChatMessageBubble: View {
                 .background(bubbleBackground)
                 .overlay(bubbleBorder)
                 .shadow(color: bubbleShadow, radius: 18, x: 0, y: 12)
-                .onTapGesture {
-                    guard isAssistant else {
-                        return
-                    }
 
-                    withAnimation(AIscendTheme.Motion.reveal) {
-                        actionVisible.toggle()
+                if isAssistant {
+                    Button {
+                        UIPasteboard.general.string = AIscendChatAnswerCleaner.clean(message.text)
+                        copied = true
+                        onCopy()
+                        AIscendHaptics.selection()
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 1_100_000_000)
+                            copied = false
+                        }
+                    } label: {
+                        Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textMuted)
+                            .contentTransition(.opacity)
                     }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 6)
+                    .accessibilityLabel("Copy reply")
                 }
             }
 
             if isAssistant {
-                Spacer(minLength: 48)
+                Spacer(minLength: 24)
             }
         }
         .frame(maxWidth: .infinity, alignment: isAssistant ? .leading : .trailing)
@@ -144,35 +150,5 @@ struct AIscendChatMessageBubble: View {
         isAssistant
         ? Color.black.opacity(0.22)
         : AIscendTheme.Colors.accentPrimary.opacity(0.22)
-    }
-
-    @ViewBuilder
-    private func sourceChip(_ source: AIscendChatSource) -> some View {
-        let content = HStack(spacing: 6) {
-            Image(systemName: "arrow.up.right")
-                .font(.system(size: 10, weight: .semibold))
-
-            Text(source.displayTitle)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, AIscendTheme.Spacing.small)
-        .padding(.vertical, 7)
-        .background(
-            Capsule(style: .continuous)
-                .fill(AIscendTheme.Colors.secondaryBackground.opacity(0.92))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-
-        if let urlString = source.url, let url = URL(string: urlString) {
-            Link(destination: url) {
-                content
-            }
-        } else {
-            content
-        }
     }
 }

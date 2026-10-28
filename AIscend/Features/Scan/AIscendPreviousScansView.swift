@@ -214,10 +214,6 @@ final class ScanArchiveViewModel: ObservableObject {
     private let previewItems: [ScanArchiveItem]?
     private let repository: ScanResultsRepositoryProtocol
 
-    #if canImport(FirebaseFirestore)
-    private let firestore: Firestore
-    #endif
-
     init(
         previewItems: [ScanArchiveItem]? = nil,
         repository: ScanResultsRepositoryProtocol = ScanResultsRepository()
@@ -225,10 +221,6 @@ final class ScanArchiveViewModel: ObservableObject {
         self.previewItems = previewItems
         self.repository = repository
         self.items = previewItems ?? []
-
-        #if canImport(FirebaseFirestore)
-        self.firestore = Firestore.firestore()
-        #endif
     }
 
     func loadArchive(for user: SessionUser?, force: Bool = false) async {
@@ -239,8 +231,9 @@ final class ScanArchiveViewModel: ObservableObject {
             return
         }
 
-        guard let user else {
-            items = Array(await loadLocalArchiveItems().prefix(Self.maxLoadedArchiveItems))
+        let localRecords = await repository.loadCachedPersistedArchive()
+        guard user != nil else {
+            items = archiveItems(from: localRecords)
             errorMessage = nil
             isLoading = false
             return
@@ -251,179 +244,75 @@ final class ScanArchiveViewModel: ObservableObject {
         }
 
         isLoading = true
-        let localItems = await loadLocalArchiveItems()
+        items = archiveItems(from: localRecords)
+        prefetchPhotos(for: items)
         defer { isLoading = false }
 
-        guard await AIscendNetworkRefreshPolicy.allowsRemoteFetch() else {
-            items = Array(localItems.prefix(Self.maxLoadedArchiveItems))
-            errorMessage = nil
-            return
-        }
-
+        // Use the repository's refresh rather than a separate query here. It checks every
+        // owner/email field older app versions wrote, uploads scans that only exist on this
+        // device, and caches the merged result, so this screen matches Profile and Home.
         do {
-            let remoteItems = try await fetchArchive(for: user)
-            for item in remoteItems {
-                await repository.storeLatestPersistedResult(item.record)
-            }
-            items = Array(mergeArchiveItems(localItems, remoteItems).prefix(Self.maxLoadedArchiveItems))
+            let refreshed = force
+                ? try await repository.forceRefreshPersistedArchive()
+                : try await repository.refreshPersistedArchive()
+            items = archiveItems(from: refreshed)
+            prefetchPhotos(for: items)
             errorMessage = nil
+        } catch is CancellationError {
+            return
         } catch {
-            items = Array(localItems.prefix(Self.maxLoadedArchiveItems))
-            errorMessage = localItems.isEmpty ? userFacingMessage(for: error) : nil
+            errorMessage = items.isEmpty ? userFacingMessage(for: error) : nil
         }
     }
 
-    private func loadLocalArchiveItems() async -> [ScanArchiveItem] {
-        let localArchive = await repository.loadPersistedArchive()
+    /// Starts decoding the first pages of archive photos before their cards appear,
+    /// so scrolling the archive doesn't wait on each download in turn.
+    private func prefetchPhotos(for items: [ScanArchiveItem]) {
+        #if canImport(UIKit)
+        for item in items.prefix(10) {
+            for rawValue in [item.record.meta.frontUrl, item.record.meta.sideUrl] {
+                let source = ScanPhotoSource(rawValue: rawValue)
+                guard source.hasImageSource else { continue }
+                AIscendImageLoader.prefetch(
+                    localURL: source.localURL,
+                    remoteURL: source.remoteURL,
+                    maxPixelDimension: 700
+                )
+            }
+        }
+        #endif
+    }
 
-        return localArchive
+    private func archiveItems(from records: [PersistedScanRecord]) -> [ScanArchiveItem] {
+        let items = records
             .filter(\.isDisplayable)
             .map { record in
                 ScanArchiveItem(
-                    id: archiveIdentifier(for: record),
+                    id: record.meta.scanId?.trimmedNonEmpty ?? record.archiveFingerprint,
                     createdAt: record.savedAt ?? .distantPast,
                     record: record
                 )
             }
-            .sorted(by: archiveSort)
+            .sorted { $0.createdAt > $1.createdAt }
+
+        var seenIDs = Set<String>()
+        return Array(items.filter { seenIDs.insert($0.id).inserted }.prefix(Self.maxLoadedArchiveItems))
     }
-
-    private func mergeArchiveItems(
-        _ localItems: [ScanArchiveItem],
-        _ remoteItems: [ScanArchiveItem]
-    ) -> [ScanArchiveItem] {
-        var mergedItems: [ScanArchiveItem] = []
-
-        for item in localItems + remoteItems {
-            if let existingIndex = mergedItems.firstIndex(where: { archiveMatches($0, item) }) {
-                mergedItems[existingIndex] = mergeArchiveItem(mergedItems[existingIndex], with: item)
-            } else {
-                mergedItems.append(item)
-            }
-        }
-
-        return mergedItems.sorted(by: archiveSort)
-    }
-
-    private func archiveMatches(_ lhs: ScanArchiveItem, _ rhs: ScanArchiveItem) -> Bool {
-        if let lhsScanID = lhs.record.meta.scanId?.trimmedNonEmpty,
-           let rhsScanID = rhs.record.meta.scanId?.trimmedNonEmpty,
-           lhsScanID == rhsScanID
-        {
-            return true
-        }
-
-        return lhs.record.archiveFingerprint == rhs.record.archiveFingerprint
-    }
-
-    private func mergeArchiveItem(
-        _ existing: ScanArchiveItem,
-        with incoming: ScanArchiveItem
-    ) -> ScanArchiveItem {
-        let existingDate = existing.record.savedAt ?? existing.createdAt
-        let incomingDate = incoming.record.savedAt ?? incoming.createdAt
-
-        let primary = incomingDate >= existingDate ? incoming : existing
-        let fallback = incomingDate >= existingDate ? existing : incoming
-        var mergedRecord = primary.record
-
-        if mergedRecord.meta.frontUrl?.trimmedNonEmpty == nil {
-            mergedRecord.meta.frontUrl = fallback.record.meta.frontUrl
-        }
-
-        if mergedRecord.meta.sideUrl?.trimmedNonEmpty == nil {
-            mergedRecord.meta.sideUrl = fallback.record.meta.sideUrl
-        }
-
-        if mergedRecord.meta.email?.trimmedNonEmpty == nil {
-            mergedRecord.meta.email = fallback.record.meta.email
-        }
-
-        if mergedRecord.meta.type?.trimmedNonEmpty == nil {
-            mergedRecord.meta.type = fallback.record.meta.type
-        }
-
-        if mergedRecord.meta.scanId?.trimmedNonEmpty == nil {
-            mergedRecord.meta.scanId = fallback.record.meta.scanId
-        }
-
-        if mergedRecord.meta.source?.trimmedNonEmpty == nil {
-            mergedRecord.meta.source = fallback.record.meta.source
-        }
-
-        if mergedRecord.savedAt == nil {
-            mergedRecord.savedAt = fallback.record.savedAt ?? fallback.createdAt
-        }
-
-        let createdAt = mergedRecord.savedAt ?? max(existing.createdAt, incoming.createdAt)
-        return ScanArchiveItem(
-            id: archiveIdentifier(for: mergedRecord),
-            createdAt: createdAt,
-            record: mergedRecord
-        )
-    }
-
-    private func archiveIdentifier(for record: PersistedScanRecord) -> String {
-        if let scanID = record.meta.scanId?.trimmedNonEmpty {
-            return scanID
-        }
-
-        return record.archiveFingerprint
-    }
-
-    private func archiveSort(_ lhs: ScanArchiveItem, _ rhs: ScanArchiveItem) -> Bool {
-        lhs.createdAt > rhs.createdAt
-    }
-
-    #if canImport(FirebaseFirestore)
-    private func fetchArchive(for user: SessionUser) async throws -> [ScanArchiveItem] {
-        var documentsByID: [String: QueryDocumentSnapshot] = [:]
-
-        let uidSnapshot = try await firestore
-            .collection("Scans")
-            .whereField("ownerUid", isEqualTo: user.id)
-            .getDocuments()
-
-        for document in uidSnapshot.documents {
-            documentsByID[document.documentID] = document
-        }
-
-        if let email = user.email?.trimmedNonEmpty {
-            do {
-                let legacySnapshot = try await firestore
-                    .collection("Scans")
-                    .whereField("email", isEqualTo: email)
-                    .getDocuments()
-
-                for document in legacySnapshot.documents where document.data()["ownerUid"] == nil {
-                    documentsByID[document.documentID] = document
-                }
-            } catch {
-                #if DEBUG
-                print("AIScend legacy scan archive lookup skipped:", error.localizedDescription)
-                #endif
-            }
-        }
-
-        return Array(documentsByID.values
-            .compactMap(ScanArchiveRecordBuilder.item(from:))
-            .sorted(by: { lhs, rhs in
-                lhs.createdAt > rhs.createdAt
-            })
-            .prefix(Self.maxLoadedArchiveItems))
-    }
-    #endif
 
     private func userFacingMessage(for error: Error) -> String {
+        if let refreshError = error as? ScanResultsRefreshError {
+            return refreshError.errorDescription ?? "AIscend could not load your saved scans right now."
+        }
+
         #if canImport(FirebaseFirestore)
         let nsError = error as NSError
         if FirestoreErrorCode.Code(rawValue: nsError.code) == .permissionDenied {
-            return "AIScend could not read your archive with the current Firestore permissions."
+            return "AIscend could not read your archive with the current Firestore permissions."
         }
         #endif
 
         let message = (error as NSError).localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        return message.isEmpty ? "AIScend could not load your saved scans right now." : message
+        return message.isEmpty ? "AIscend could not load your saved scans right now." : message
     }
 }
 

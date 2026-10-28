@@ -42,15 +42,6 @@ struct DashboardScanTrendModel {
             ?? highlightedScore
     }
 
-    var hasScanInLastMonth: Bool {
-        guard let latestScanDate else {
-            return false
-        }
-
-        let threshold = Calendar.current.date(byAdding: .month, value: -1, to: .now) ?? .now
-        return latestScanDate >= threshold
-    }
-
 }
 
 enum DashboardScanTrendPhase {
@@ -65,35 +56,37 @@ enum DashboardScanTrendPhase {
 final class DashboardScanTrendStore: ObservableObject {
     @Published private(set) var phase: DashboardScanTrendPhase = .idle
     private let repository: ScanResultsRepositoryProtocol
-
-    #if canImport(FirebaseFirestore)
-    private let firestore: Firestore
-    #endif
+    private var cachedRecords: [PersistedScanRecord] = []
 
     init(repository: ScanResultsRepositoryProtocol = ScanResultsRepository()) {
         self.repository = repository
-
-        #if canImport(FirebaseFirestore)
-        self.firestore = Firestore.firestore()
-        #endif
     }
 
     func loadScans(for user: SessionUser?) async {
+        await loadCachedScans(for: user)
+        await refreshScans(for: user)
+    }
+
+    func loadCachedScans(for user: SessionUser?) async {
         if case .loaded = phase {
             // Keep the current graph in place while fresh records are fetched.
         } else {
             phase = .loading
         }
 
-        let cachedRecords = await repository.loadPersistedArchive()
+        cachedRecords = await repository.loadCachedPersistedArchive()
         if let cachedModel = DashboardScanTrendBuilder.model(from: cachedRecords) {
             phase = .loaded(cachedModel)
         } else if user == nil {
             phase = .empty
-            return
         }
+    }
 
+    func refreshScans(for user: SessionUser?) async {
         guard let user else {
+            if case .loading = phase {
+                phase = .empty
+            }
             return
         }
 
@@ -106,16 +99,16 @@ final class DashboardScanTrendStore: ObservableObject {
 
         do {
             #if canImport(FirebaseFirestore)
-            let records = try await fetchScanRecords(for: user)
-
-            for record in records {
-                await repository.storeLatestPersistedResult(record)
-            }
+            // Goes through the repository so this shares one sync with Previous Scans and Home
+            // instead of downloading every scan document a second time.
+            let records = try await repository.refreshPersistedArchive()
+            guard !Task.isCancelled else { return }
 
             let mergedRecords = DashboardScanTrendBuilder.mergedRecords(
                 cached: cachedRecords,
                 remote: records
             )
+            cachedRecords = mergedRecords
 
             guard let model = DashboardScanTrendBuilder.model(from: mergedRecords) else {
                 if case .loading = phase {
@@ -136,51 +129,9 @@ final class DashboardScanTrendStore: ObservableObject {
             }
 
             let message = (error as NSError).localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-            phase = .failed(message.isEmpty ? "AIScend could not load your scan trend right now." : message)
+            phase = .failed(message.isEmpty ? "AIscend could not load your scan trend right now." : message)
         }
     }
-
-    #if canImport(FirebaseFirestore)
-    private func fetchScanRecords(for user: SessionUser) async throws -> [PersistedScanRecord] {
-        var documentsByID: [String: QueryDocumentSnapshot] = [:]
-
-        let uidSnapshot = try await firestore
-            .collection("Scans")
-            .whereField("ownerUid", isEqualTo: user.id)
-            .getDocuments()
-
-        for document in uidSnapshot.documents {
-            documentsByID[document.documentID] = document
-        }
-
-        if let email = user.email?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !email.isEmpty
-        {
-            do {
-                let legacySnapshot = try await firestore
-                    .collection("Scans")
-                    .whereField("email", isEqualTo: email)
-                    .getDocuments()
-
-                for document in legacySnapshot.documents where document.data()["ownerUid"] == nil {
-                    documentsByID[document.documentID] = document
-                }
-            } catch {
-                #if DEBUG
-                print("AIScend legacy scan trend lookup skipped:", error.localizedDescription)
-                #endif
-            }
-        }
-
-        return documentsByID.values
-            .compactMap(ScanArchiveRecordBuilder.item(from:))
-            .map(\.record)
-            .filter(\.isDisplayable)
-            .sorted {
-                ($0.savedAt ?? .distantPast) < ($1.savedAt ?? .distantPast)
-            }
-    }
-    #endif
 }
 
 struct DashboardRawScanPoint {
@@ -535,9 +486,17 @@ struct ChartSection: View {
             )
     }
 
-    private var displayedPredictedScore: Double {
-        finiteDisplayedPoints.last(where: { $0.point.predicted?.isFinite == true })?.point.predicted
-            ?? displayedHighlight.score
+    /// The last forecast point, shown only when the forecast actually extends past the latest scan.
+    private var forecastEndpoint: (index: Int, score: Double)? {
+        guard
+            let plotPoint = finiteDisplayedPoints.last(where: { $0.point.predicted?.isFinite == true }),
+            let score = plotPoint.point.predicted,
+            plotPoint.index > displayedHighlight.index
+        else {
+            return nil
+        }
+
+        return (plotPoint.index, score)
     }
 
     private var minTrendValue: Double {
@@ -594,23 +553,7 @@ struct ChartSection: View {
                 }
             }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
-                    trendRangePicker
-                    Spacer(minLength: AIscendTheme.Spacing.small)
-                    predictedScoreBlock
-                }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    trendRangePicker
-                    predictedScoreBlock
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            }
-
-            if liveTrendModel?.hasScanInLastMonth == false {
-                recentScanPrompt
-            }
+            trendRangePicker
 
             Chart {
                 ForEach(finiteDisplayedPoints) { plotPoint in
@@ -655,9 +598,26 @@ struct ChartSection: View {
                             series: .value("Series", "Forecast")
                         )
                         .interpolationMethod(.linear)
-                        .foregroundStyle(AIscendTheme.Colors.accentPrimary.opacity(0.62))
-                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round, dash: [8, 7]))
+                        .foregroundStyle(AIscendTheme.Colors.success)
+                        .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round, dash: [8, 7]))
                     }
+                }
+
+                if let forecastEndpoint {
+                    RuleMark(
+                        xStart: .value("Start", 0),
+                        xEnd: .value("End", forecastEndpoint.index),
+                        y: .value("Forecast", forecastEndpoint.score)
+                    )
+                    .foregroundStyle(AIscendTheme.Colors.success.opacity(0.4))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 5]))
+
+                    PointMark(
+                        x: .value("Forecast end", forecastEndpoint.index),
+                        y: .value("Forecast", forecastEndpoint.score)
+                    )
+                    .symbolSize(90)
+                    .foregroundStyle(AIscendTheme.Colors.success)
                 }
 
                 RuleMark(x: .value("Selected", displayedHighlight.index))
@@ -687,11 +647,26 @@ struct ChartSection: View {
                     AxisTick(stroke: StrokeStyle(lineWidth: 0))
 
                     AxisValueLabel {
-                        if let score = value.as(Double.self) {
+                        if let score = value.as(Double.self), !isNearForecastLabel(score) {
                             Text(score.formatted(.number.precision(.fractionLength(0))))
                                 .font(.system(size: 11, weight: .medium, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        }
+                    }
+                }
+
+                if let forecastEndpoint {
+                    AxisMarks(position: .leading, values: [forecastEndpoint.score]) { _ in
+                        AxisValueLabel {
+                            Text(String(format: "%.1f", forecastEndpoint.score))
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(Color(hex: "06281A"))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(AIscendTheme.Colors.success))
+                                .accessibilityLabel("Projected score \(String(format: "%.1f", forecastEndpoint.score))")
                         }
                     }
                 }
@@ -813,91 +788,14 @@ struct ChartSection: View {
         )
     }
 
-    private var predictedScoreBlock: some View {
-        HStack(spacing: AIscendTheme.Spacing.small) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                AIscendTheme.Colors.accentPrimary.opacity(0.86),
-                                AIscendTheme.Colors.accentDeep.opacity(0.88)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: 44, height: 44)
-
-                Image(systemName: "sparkles")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Color.white)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Predicted")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
-                Text(String(format: "%.1f", displayedPredictedScore))
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-            }
+    /// Hides regular y-axis labels that would collide with the green forecast label.
+    private func isNearForecastLabel(_ score: Double) -> Bool {
+        guard let forecastEndpoint else {
+            return false
         }
-        .padding(.horizontal, AIscendTheme.Spacing.medium)
-        .padding(.vertical, AIscendTheme.Spacing.small)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.09),
-                            AIscendTheme.Colors.surfaceHighlight.opacity(0.88)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
 
-    private var recentScanPrompt: some View {
-        Button(action: onOpenScan) {
-            HStack(spacing: AIscendTheme.Spacing.medium) {
-                AIscendIconOrb(symbol: "camera.aperture", accent: .sky, size: 42)
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Run a fresh monthly scan")
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-
-                    Text("Your latest saved scan is over a month old, so the forecast is optimistic until you refresh the data.")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Spacer(minLength: 0)
-
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-            }
-            .padding(AIscendTheme.Spacing.medium)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(AIscendTheme.Colors.accentPrimary.opacity(0.16))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.22), lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Run a fresh monthly scan")
+        let span = max(min(100, maxTrendValue + 4) - minTrendValue, 1)
+        return abs(score - forecastEndpoint.score) < span * 0.08
     }
 
     private func monthlyPoints(from points: [DashboardScanTrendPoint]) -> [DashboardScanTrendPoint] {
@@ -953,8 +851,6 @@ private struct DashboardTrendPlotPoint: Identifiable {
 }
 
 private struct ChartSectionSkeleton: View {
-    @State private var pulse = false
-
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
             HStack(alignment: .top) {
@@ -977,7 +873,7 @@ private struct ChartSectionSkeleton: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(hex: "151515").opacity(0.98),
+                            Color(hex: "1A1132").opacity(0.98),
                             AIscendTheme.Colors.surfaceMuted.opacity(0.96)
                         ],
                         startPoint: .topLeading,
@@ -989,16 +885,12 @@ private struct ChartSectionSkeleton: View {
             RoundedRectangle(cornerRadius: 28, style: .continuous)
                 .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
         )
-        .opacity(pulse ? 0.64 : 0.38)
-        .animation(.easeInOut(duration: 1.05).repeatForever(autoreverses: true), value: pulse)
-        .onAppear {
-            pulse = true
-        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading scan trajectory")
     }
 
     private func skeletonBlock(width: CGFloat?, height: CGFloat, radius: CGFloat) -> some View {
-        RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .fill(Color.white.opacity(0.12))
+        AIscendSkeletonBlock(cornerRadius: radius)
             .frame(maxWidth: width == nil ? .infinity : nil)
             .frame(width: width, height: height)
     }
@@ -1035,7 +927,7 @@ private struct ChartSectionEmptyState: View {
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(hex: "151515").opacity(0.98),
+                            Color(hex: "1A1132").opacity(0.98),
                             AIscendTheme.Colors.surfaceMuted.opacity(0.96)
                         ],
                         startPoint: .topLeading,

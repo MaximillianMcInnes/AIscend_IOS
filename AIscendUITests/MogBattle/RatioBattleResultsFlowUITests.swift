@@ -11,24 +11,34 @@ final class RatioBattleResultsFlowUITests: XCTestCase {
     }
 
     @MainActor
-    func testIntroStartsFirstRatioAndNextBackControlsPreserveSlides() {
-        let app = launchBattle("decisivePersonA")
-        XCTAssertTrue(app.staticTexts["Ratio Battle"].waitForExistence(timeout: 8))
+    func testRevealLeadsIntoPillarsThenRatiosWithBackPreservingSlides() {
+        let app = launchBattle("decisivePersonA", extra: ["--uitest-reduce-motion"])
+        XCTAssertTrue(app.staticTexts["MOGS"].waitForExistence(timeout: 8))
+        attachScreenshot(app, name: "Mog Battle Reveal")
 
         app.buttons["ratio-battle-start-button"].tap()
+        XCTAssertTrue(app.staticTexts["THE FOUR PILLARS"].waitForExistence(timeout: 4))
+        attachScreenshot(app, name: "Mog Battle Pillars")
+
+        app.buttons["ratio-battle-pillars-continue-button"].tap()
         XCTAssertTrue(app.staticTexts["Canthal Tilt"].waitForExistence(timeout: 4))
 
-        app.buttons["ratio-battle-next-button"].tap()
-        XCTAssertTrue(app.staticTexts["CATEGORY COMPLETE"].waitForExistence(timeout: 4))
         app.buttons["ratio-battle-back-button"].tap()
-        XCTAssertTrue(app.staticTexts["Canthal Tilt"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["THE FOUR PILLARS"].waitForExistence(timeout: 4))
+    }
+
+    @MainActor
+    func testDeepDiveCanSkipStraightToVerdict() {
+        let app = launchBattle("decisivePersonA", initial: "firstRatio")
+        XCTAssertTrue(app.staticTexts["Canthal Tilt"].firstMatch.waitForExistence(timeout: 8))
+        app.buttons["ratio-battle-nav-skip-button"].tap()
+        XCTAssertTrue(app.staticTexts["THE VERDICT"].waitForExistence(timeout: 4))
     }
 
     @MainActor
     func testHorizontalSwipeAdvancesBetweenFullScreenSlides() {
-        let app = launchBattle("decisivePersonA")
-        app.buttons["ratio-battle-start-button"].tap()
-        XCTAssertTrue(app.staticTexts["Canthal Tilt"].firstMatch.waitForExistence(timeout: 4))
+        let app = launchBattle("decisivePersonA", initial: "firstRatio")
+        XCTAssertTrue(app.staticTexts["Canthal Tilt"].firstMatch.waitForExistence(timeout: 8))
         let swipeStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.55))
         let swipeEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.55))
         swipeStart.press(forDuration: 0.05, thenDragTo: swipeEnd)
@@ -47,7 +57,7 @@ final class RatioBattleResultsFlowUITests: XCTestCase {
     @MainActor
     func testReviewIndexJumpsDirectlyBackToSelectedRatio() {
         let app = launchBattle("decisivePersonA", initial: "overall")
-        let review = app.buttons["Review Ratios"]
+        let review = app.buttons["ratio-battle-review-button"]
         reveal(review, in: app)
         XCTAssertTrue(review.isHittable)
         review.tap()
@@ -65,16 +75,17 @@ final class RatioBattleResultsFlowUITests: XCTestCase {
         ratioApp.terminate()
 
         let overallApp = launchBattle("decisivePersonA", initial: "overall")
-        XCTAssertTrue(overallApp.staticTexts["Person A Wins"].waitForExistence(timeout: 8))
-        XCTAssertTrue(overallApp.staticTexts["Category scoreboard"].exists)
-        attachScreenshot(overallApp, name: "Ratio Battle Overall Winner")
+        XCTAssertTrue(overallApp.staticTexts["Person A mogs Person B"].waitForExistence(timeout: 8))
+        XCTAssertTrue(overallApp.staticTexts["Why Person A won"].exists)
+        attachScreenshot(overallApp, name: "Mog Battle Verdict")
     }
 
     @MainActor
-    func testCompletionSlideClosesTheBattleStory() {
-        let app = launchBattle("mixedCategoryResults", initial: "complete")
-        XCTAssertTrue(app.staticTexts["Ratio Battle complete"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["Done"].isHittable)
+    func testVerdictEndsTheBattleStory() {
+        let app = launchBattle("mixedCategoryResults", initial: "verdict")
+        XCTAssertTrue(app.staticTexts["THE VERDICT"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["ratio-battle-done-button"].isHittable)
+        XCTAssertTrue(app.buttons["ratio-battle-share-button"].isHittable)
     }
 
     @MainActor
@@ -88,7 +99,7 @@ final class RatioBattleResultsFlowUITests: XCTestCase {
     @MainActor
     func testLargeDynamicTypeAndLongNamesRemainNavigable() {
         let app = launchBattle("longNames", initial: "overall", extra: ["--uitest-large-dynamic-type"])
-        XCTAssertTrue(app.staticTexts["Alexandria Montgomery-Wellington Wins"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["THE VERDICT"].waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["ratio-battle-close-button"].isHittable)
     }
 

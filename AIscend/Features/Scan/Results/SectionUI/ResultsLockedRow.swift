@@ -17,53 +17,51 @@ struct ResultsLockedRow: View {
             AIscendHaptics.softImpact()
             onTap?()
         } label: {
-            HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+            // The badge sits under the title and the unlock affordance is a compact
+            // circle, so long labels ("Facial thirds") never squeeze into broken wraps.
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
                 lockGlyph
 
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.xSmall) {
-                        Text(label)
-                            .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.78)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(label)
+                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
 
-                        Text("Premium")
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
+                    HStack(spacing: 8) {
+                        Label("PREMIUM", systemImage: "crown.fill")
+                            .font(.system(size: 10, weight: .black, design: .rounded))
+                            .tracking(0.8)
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                            .labelStyle(.titleAndIcon)
+                            .fixedSize()
                             .padding(.horizontal, 8)
                             .padding(.vertical, 4)
-                            .background(
-                                Capsule(style: .continuous)
-                                    .fill(AIscendTheme.Colors.accentGlow.opacity(0.14))
-                            )
+                            .background(Capsule(style: .continuous).fill(AIscendTheme.Colors.accentGlow.opacity(0.14)))
+
+                        // A blurred stand-in value hints that a real number is waiting here.
+                        Text("00.0 · ideal")
+                            .font(.system(size: 13, weight: .bold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary.opacity(0.8))
+                            .blur(radius: 4.5)
+                            .accessibilityHidden(true)
                     }
 
                     Text(detail)
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
                         .lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                Spacer(minLength: AIscendTheme.Spacing.xSmall)
+                Spacer(minLength: 0)
 
-                HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                    Text(pillTitle)
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.74)
-
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 10, weight: .bold))
-                }
-                .padding(.horizontal, AIscendTheme.Spacing.small)
-                .padding(.vertical, 8)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(AIscendTheme.Colors.accentGlow.opacity(0.18))
-                )
-                .overlay(
-                    Capsule(style: .continuous)
-                        .stroke(AIscendTheme.Colors.accentGlow.opacity(0.34), lineWidth: 1)
-                )
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .heavy))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(AIscendTheme.Colors.accentGlow.opacity(0.20)))
+                    .overlay(Circle().stroke(AIscendTheme.Colors.accentGlow.opacity(0.36), lineWidth: 1))
+                    .accessibilityLabel(pillTitle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AIscendTheme.Spacing.medium)

@@ -438,9 +438,21 @@ private struct WeeklyTreatmentRow: View {
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+
+            if isTonguePosture {
+                MewingTongueAnimationView(accent: tint)
+                    .frame(maxWidth: 280)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, AIscendTheme.Spacing.small)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, AIscendTheme.Spacing.medium)
+    }
+
+    private var isTonguePosture: Bool {
+        treatment.title.lowercased().contains("mewing")
+            || treatment.actions.contains { $0.lowercased().contains("mewing") }
     }
 }
 
@@ -849,17 +861,35 @@ private struct GlowupRoutineDonePage: View {
 
 private struct GlowupRoutineLoadingState: View {
     var body: some View {
-        VStack(spacing: AIscendTheme.Spacing.large) {
-            Spacer()
-            AIscendLoadingIndicator(size: 38, lineWidth: 3)
-            Text("Loading your Glow-Up routine")
-                .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-            Text("AIScend is checking your saved scan plan.")
-                .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                .multilineTextAlignment(.center)
-            Spacer()
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                HStack {
+                    AIscendSkeletonBlock(cornerRadius: 22)
+                        .frame(width: 44, height: 44)
+                    Spacer()
+                    AIscendSkeletonLine(width: 86, height: 26)
+                }
+
+                AIscendSkeletonCard(cornerRadius: 30) {
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.mediumLarge) {
+                        AIscendSkeletonLine(width: 128, height: 12)
+                        AIscendSkeletonLine(width: 264, height: 28)
+                        AIscendSkeletonLine(height: 12)
+                        AIscendSkeletonLine(width: 232, height: 12)
+                        AIscendSkeletonBlock(cornerRadius: 22)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 150)
+                    }
+                }
+
+                AIscendSkeletonRows(count: 3, rowHeight: 58)
+            }
+            .frame(maxWidth: 620, alignment: .leading)
+            .padding(AIscendTheme.Spacing.screenInset)
+            .frame(maxWidth: .infinity)
         }
-        .padding(AIscendTheme.Spacing.screenInset)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Building your glow-up routine")
     }
 }
 
@@ -875,7 +905,7 @@ private struct GlowupRoutineEmptyState: View {
                     AIscendSectionHeader(
                         eyebrow: "No routine yet",
                         title: "Complete a scan to build your Glow-Up routine.",
-                        subtitle: "Once your scan finishes, AIScend saves personalised sections here so you can return to them from the dashboard.",
+                        subtitle: "Once your scan finishes, AIscend saves personalised sections here so you can return to them from the dashboard.",
                         prominence: .hero
                     )
                     Button(action: onDismiss) {

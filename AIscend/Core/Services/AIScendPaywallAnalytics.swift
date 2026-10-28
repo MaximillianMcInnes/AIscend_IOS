@@ -14,6 +14,10 @@ enum AIScendPaywallAnalytics {
 
     static func updateSubscriptionStatus(isPremium: Bool) {
         track("subscription_status_updated", params: ["is_premium": isPremium])
+        Task { @MainActor in
+            AnalyticsManager.setUserProperty(.isPremium, value: String(isPremium))
+            PostHogBootstrapper.register(["is_premium": isPremium])
+        }
     }
 
     static func track(_ placement: String, params: [String: Any] = [:]) {
@@ -23,46 +27,6 @@ enum AIScendPaywallAnalytics {
             AnalyticsManager.logRaw(eventName, parameters: sanitizedParams)
         }
     }
-
-    static func trackPaywallRequest(
-        feature: AIScendPremiumFeature,
-        accessPlan: AIScendUserAccessPlan,
-        source: String? = nil
-    ) {
-        var params = feature.analyticsParams
-        params["access_plan"] = accessPlan.rawValue
-
-        if let source, !source.isEmpty {
-            params["source"] = source
-        }
-
-        track(feature.paywallPlacement, params: params)
-    }
-
-    static func trackPlacementIfKnown(
-        _ placement: String?,
-        feature: AIScendPremiumFeature,
-        accessPlan: AIScendUserAccessPlan
-    ) {
-        guard let placement, Self.hardGatePlacements.contains(placement) else {
-            return
-        }
-
-        track(
-            placement,
-            params: [
-                "feature": feature.rawValue,
-                "access_plan": accessPlan.rawValue
-            ]
-        )
-    }
-
-    private static let hardGatePlacements: Set<String> = [
-        "chat_limit_reached",
-        "scan_results_premium_gate",
-        "previous_scan_locked",
-        "scan_limit_reached"
-    ]
 
     private static func analyticsEventName(from placement: String) -> String {
         let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_"))

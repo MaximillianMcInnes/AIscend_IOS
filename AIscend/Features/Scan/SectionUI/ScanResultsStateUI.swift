@@ -7,29 +7,39 @@ import SwiftUI
 
 struct ScanResultsLoadingState: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            AIscendBrandMark(size: 60)
+        VStack(spacing: AIscendTheme.Spacing.large) {
+            Spacer(minLength: 0)
 
-            AIscendBadge(
-                title: "Result reveal",
-                symbol: "sparkles.rectangle.stack.fill",
-                style: .accent
-            )
+            AIscendMascot(mood: .scanning, size: 130)
 
-            AIscendLoadingIndicator()
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                Text("Preparing the result sequence")
-                    .aiscendTextStyle(.sectionTitle)
-
-                Text("AIScend is validating the latest scan, checking archive state, and building the guided reveal.")
-                    .aiscendTextStyle(.body)
+            VStack(spacing: AIscendTheme.Spacing.xSmall) {
+                Text("Preparing your results")
+                    .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
+                Text("Lining up your scores and pages…")
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
             }
+
+            AIscendSkeletonCard(cornerRadius: 26) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                    AIscendSkeletonLine(width: 160, height: 14)
+                    AIscendSkeletonLine(height: 11)
+                    HStack(spacing: AIscendTheme.Spacing.small) {
+                        ForEach(0..<3, id: \.self) { _ in
+                            AIscendSkeletonBlock(cornerRadius: 16)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 56)
+                        }
+                    }
+                }
+            }
+
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: 460, alignment: .leading)
-        .padding(AIscendTheme.Spacing.xLarge)
-        .aiscendChatGlassCard(cornerRadius: 30, glowOpacity: 0.12)
+        .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(AIscendTheme.Spacing.screenInset)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Preparing your scan results")
     }
 }
 
@@ -46,7 +56,7 @@ struct ScanResultsEmptyState: View {
 
             AIscendSectionHeader(
                 title: "No scan result is ready right now",
-                subtitle: "Run a fresh capture to open the full AIScend reveal flow and unlock the latest result sequence."
+                subtitle: "Run a fresh capture to open the full AIscend reveal flow and unlock the latest result sequence."
             )
 
             Button(action: onOpenScan) {

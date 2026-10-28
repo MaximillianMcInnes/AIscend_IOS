@@ -5,6 +5,7 @@
 //  Created by Codex on 4/7/26.
 //
 
+import CryptoKit
 import Foundation
 import ImageIO
 import SwiftUI
@@ -85,17 +86,6 @@ enum AIscendPanelStyle {
         }
     }
 
-    var glow: Color {
-        switch self {
-        case .hero:
-            AIscendTheme.Colors.heroAura
-        case .elevated:
-            AIscendTheme.Colors.accentPrimary.opacity(0.10)
-        default:
-            .clear
-        }
-    }
-
     var shadowColor: Color {
         switch self {
         case .hero:
@@ -110,22 +100,22 @@ enum AIscendPanelStyle {
     var shadowRadius: CGFloat {
         switch self {
         case .hero:
-            30
+            18
         case .elevated:
-            22
+            14
         default:
-            16
+            8
         }
     }
 
     var shadowYOffset: CGFloat {
         switch self {
         case .hero:
-            18
-        case .elevated:
-            14
-        default:
             10
+        case .elevated:
+            8
+        default:
+            5
         }
     }
 }
@@ -151,13 +141,9 @@ enum AIscendButtonVariant {
         switch self {
         case .primary:
             LinearGradient(
-                colors: [
-                    AIscendTheme.Colors.accentGlow,
-                    AIscendTheme.Colors.accentSoft,
-                    AIscendTheme.Colors.accentPrimary
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
+                colors: [AIscendTheme.Colors.accentPrimary],
+                startPoint: .top,
+                endPoint: .bottom
             )
         case .secondary:
             LinearGradient(
@@ -192,24 +178,13 @@ enum AIscendButtonVariant {
     var border: Color {
         switch self {
         case .primary:
-            AIscendTheme.Colors.accentGlow.opacity(0.52)
+            AIscendTheme.Colors.accentPrimary.opacity(0.6)
         case .secondary:
             AIscendTheme.Colors.borderStrong
         case .ghost:
             AIscendTheme.Colors.borderSubtle
         case .destructive:
             AIscendTheme.Colors.error.opacity(0.52)
-        }
-    }
-
-    var glow: Color {
-        switch self {
-        case .primary:
-            AIscendTheme.Colors.accentPrimary.opacity(0.24)
-        case .destructive:
-            AIscendTheme.Colors.error.opacity(0.22)
-        default:
-            .clear
         }
     }
 }
@@ -268,51 +243,14 @@ private struct AIscendPanelModifier: ViewModifier {
             .clipShape(shape)
             .overlay(panelBorder)
             .shadow(color: style.shadowColor, radius: style.shadowRadius, x: 0, y: style.shadowYOffset)
-            .shadow(color: style.glow, radius: style == .hero ? 34 : 20, x: 0, y: 0)
     }
 
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
+        RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
     }
 
     private var panelBackground: some View {
-        ZStack {
-            shape
-                .fill(style.fill)
-
-            shape
-                .fill(.ultraThinMaterial)
-                .opacity(style == .muted ? 0.08 : 0.14)
-
-            shape
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            AIscendTheme.Colors.surfaceGloss,
-                            .clear
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .center
-                    )
-                )
-                .opacity(style == .muted ? 0.38 : 0.86)
-
-            if style == .hero {
-                shape
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                AIscendTheme.Colors.accentGlow.opacity(0.18),
-                                AIscendTheme.Colors.accentPrimary.opacity(0.08),
-                                .clear
-                            ],
-                            center: .topTrailing,
-                            startRadius: 10,
-                            endRadius: 260
-                        )
-                    )
-            }
-        }
+        shape.fill(style.fill)
     }
 
     private var panelBorder: some View {
@@ -330,30 +268,16 @@ struct AIscendButtonStyle: ButtonStyle {
             .aiscendTextStyle(.buttonLabel, color: variant.foreground)
             .padding(.horizontal, AIscendTheme.Spacing.mediumLarge)
             .padding(.vertical, AIscendTheme.Spacing.medium)
-            .frame(minHeight: 56)
+            .frame(minHeight: 52)
             .frame(maxWidth: .infinity)
             .background(
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
                     .fill(variant.background)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                            .fill(
-                                LinearGradient(
-                                    colors: [
-                                        Color.white.opacity(0.10),
-                                        .clear
-                                    ],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                    )
             )
             .overlay(
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
+                RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
                     .stroke(variant.border, lineWidth: AIscendTheme.Stroke.thin)
             )
-            .shadow(color: variant.glow, radius: 20, x: 0, y: 12)
             .opacity(configuration.isPressed ? 0.96 : 1)
             .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.97 : 1))
             .animation(reduceMotion ? nil : AIscendTheme.Motion.press, value: configuration.isPressed)
@@ -431,9 +355,10 @@ struct AIscendSectionHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+            // Sentence case and muted, so the title stays the one thing that reads first.
             if let eyebrow, !eyebrow.isEmpty {
-                Text(eyebrow.uppercased())
-                    .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
+                Text(eyebrow)
+                    .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
             }
 
             Text(title)
@@ -503,7 +428,7 @@ struct AIscendBrandMark: View {
                     emblem(size: emblemSize)
 
                     VStack(alignment: alignment, spacing: AIscendTheme.Spacing.xxSmall) {
-                        Text("Aiscend")
+                        Text("AIscend")
                             .font(.system(size: max(18, size * 0.34), weight: .bold, design: .default))
                             .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
@@ -519,7 +444,7 @@ struct AIscendBrandMark: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Aiscend, Your Personal aesthetician")
+        .accessibilityLabel("AIscend, Your Personal aesthetician")
     }
 
     private func emblem(size: CGFloat) -> some View {
@@ -574,30 +499,10 @@ struct AIscendIconOrb: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(accent.gradient)
-                .opacity(0.18)
-                .background(
-                    Circle()
-                        .fill(accent.gradient)
-                        .blur(radius: 22)
-                        .opacity(0.28)
-                )
+                .fill(accent.tint.opacity(0.14))
 
             Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            AIscendTheme.Colors.surfaceHighlight.opacity(0.8),
-                            AIscendTheme.Colors.surfaceGlass.opacity(0.8)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .padding(1)
-
-            Circle()
-                .stroke(accent.tint.opacity(0.36), lineWidth: AIscendTheme.Stroke.thin)
+                .stroke(accent.tint.opacity(0.3), lineWidth: AIscendTheme.Stroke.thin)
 
             Image(systemName: symbol)
                 .font(.system(size: size * 0.35, weight: .semibold))
@@ -677,11 +582,109 @@ struct AIscendLoadingIndicator: View {
         }
     }
 }
+
+/// Branded indeterminate progress: a glowing segment sweeping along a hairline track.
+/// Use instead of a spinner wherever the app is waiting on account/session work.
+struct AIscendSweepBar: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var width: CGFloat = 140
+    var height: CGFloat = 4
+
+    var body: some View {
+        TimelineView(.animation(paused: reduceMotion)) { context in
+            let period = 1.3
+            let phase = context.date.timeIntervalSinceReferenceDate
+                .truncatingRemainder(dividingBy: period) / period
+            // Ease in-out so the segment glides instead of moving linearly.
+            let eased = 0.5 - cos(phase * .pi * 2) / 2
+            let segment = width * 0.38
+
+            ZStack(alignment: .leading) {
+                Capsule(style: .continuous)
+                    .fill(Color.white.opacity(0.10))
+
+                Capsule(style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                AIscendTheme.Colors.accentGlow.opacity(0),
+                                AIscendTheme.Colors.accentGlow,
+                                AIscendTheme.Colors.accentMint
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: segment)
+                    .offset(x: reduceMotion ? (width - segment) / 2 : (width - segment) * eased)
+                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.6), radius: 6)
+            }
+            .frame(width: width, height: height)
+            .clipShape(Capsule(style: .continuous))
+        }
+        .frame(width: width, height: height)
+        .accessibilityLabel("Loading")
+    }
+}
+
+/// Full-screen branded wait state (logo that breathes + sweep bar). No spinners.
+struct AIscendBrandLoadingView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var breathe = false
+
+    var title: String
+    var subtitle: String
+
+    var body: some View {
+        VStack(spacing: AIscendTheme.Spacing.large) {
+            ZStack {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [AIscendTheme.Colors.accentGlow.opacity(0.32), .clear],
+                            center: .center,
+                            startRadius: 0,
+                            endRadius: 96
+                        )
+                    )
+                    .frame(width: 192, height: 192)
+                    .scaleEffect(breathe ? 1.08 : 0.9)
+                    .opacity(breathe ? 1 : 0.55)
+
+                AIscendMascot(mood: .scanning, size: 120)
+                    .scaleEffect(breathe ? 1 : 0.96)
+            }
+
+            VStack(spacing: 6) {
+                Text(title)
+                    .font(.system(size: 22, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+
+                Text(subtitle)
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+
+            AIscendSweepBar()
+        }
+        .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
+                breathe = true
+            }
+        }
+    }
+}
+
 private struct AIscendInputModifier: ViewModifier {
     let isFocused: Bool
 
     func body(content: Content) -> some View {
         content
+            .aiscendReplayMask()
             .font(AIscendTheme.Typography.input)
             .foregroundStyle(AIscendTheme.Colors.textPrimary)
             .padding(.horizontal, AIscendTheme.Spacing.medium)
@@ -959,8 +962,8 @@ private final class AIscendImageMemoryCache {
     private let cache = NSCache<NSString, UIImage>()
 
     private init() {
-        cache.countLimit = 96
-        cache.totalCostLimit = 64 * 1_024 * 1_024
+        cache.countLimit = 160
+        cache.totalCostLimit = 96 * 1_024 * 1_024
     }
 
     func image(for key: String) -> UIImage? {
@@ -973,65 +976,193 @@ private final class AIscendImageMemoryCache {
     }
 }
 
+/// Downsampled copies of remote photos, kept in Caches so saved scans don't
+/// re-download the full-size uploads (up to ~3.5 MB each) every time they appear.
+private enum AIscendImageDiskCache {
+    private static let directory: URL = {
+        let root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return root.appendingPathComponent("AIscendImageCache", isDirectory: true)
+    }()
+
+    static func data(for key: String) -> Data? {
+        try? Data(contentsOf: fileURL(for: key), options: [.mappedIfSafe])
+    }
+
+    static func store(_ image: UIImage, for key: String) {
+        guard let data = image.jpegData(compressionQuality: 0.86) else {
+            return
+        }
+
+        // Created on each write: account deletion removes the whole folder.
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: fileURL(for: key), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+
+    private static func fileURL(for key: String) -> URL {
+        let digest = SHA256.hash(data: Data(key.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
+        return directory.appendingPathComponent("\(digest).jpg")
+    }
+}
+
+/// Collapses simultaneous requests for the same image (e.g. the archive card and the
+/// results page) into one download/decode.
+private actor AIscendImageRequestCoalescer {
+    static let shared = AIscendImageRequestCoalescer()
+
+    private var tasks: [String: Task<UIImage?, Never>] = [:]
+
+    func image(for key: String, load: @escaping @Sendable () async -> UIImage?) async -> UIImage? {
+        if let task = tasks[key] {
+            return await task.value
+        }
+
+        let task = Task.detached(priority: .userInitiated) {
+            await load()
+        }
+        tasks[key] = task
+        let image = await task.value
+        tasks[key] = nil
+        return image
+    }
+}
+
 enum AIscendImageLoader {
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.urlCache = URLCache(
+            memoryCapacity: 16 * 1_024 * 1_024,
+            diskCapacity: 256 * 1_024 * 1_024
+        )
+        configuration.requestCachePolicy = .returnCacheDataElseLoad
+        configuration.timeoutIntervalForRequest = 30
+        configuration.httpMaximumConnectionsPerHost = 6
+        return URLSession(configuration: configuration)
+    }()
+
+    /// Synchronous memory-cache lookup so views can show an already-loaded photo on
+    /// their first frame instead of flashing the placeholder.
+    static func memoryCachedImage(
+        localURL: URL?,
+        remoteURL: URL?,
+        maxPixelDimension: CGFloat
+    ) -> UIImage? {
+        for url in [localURL, remoteURL].compactMap({ $0 }) {
+            let key = cacheKey(for: url, maxPixelDimension: maxPixelDimension)
+            if let image = AIscendImageMemoryCache.shared.image(for: key) {
+                return image
+            }
+        }
+
+        return nil
+    }
+
     static func cachedImage(
         localURL: URL?,
         remoteURL: URL?,
         maxPixelDimension: CGFloat
     ) async -> UIImage? {
-        guard let sourceURL = localURL ?? remoteURL else {
-            return nil
-        }
-
-        let key = cacheKey(for: sourceURL, maxPixelDimension: maxPixelDimension)
-        if let cachedImage = AIscendImageMemoryCache.shared.image(for: key) {
-            return cachedImage
-        }
-
-        let image = await loadDownsampledImage(
-            from: sourceURL,
+        if let image = memoryCachedImage(
+            localURL: localURL,
+            remoteURL: remoteURL,
             maxPixelDimension: maxPixelDimension
-        )
-
-        if let image {
-            AIscendImageMemoryCache.shared.insert(image, for: key)
+        ) {
+            return image
         }
 
-        return image
+        // Prefer the on-device capture, but fall back to the uploaded copy when the
+        // local file is gone or unreadable instead of showing an empty tile.
+        if let localURL,
+           let image = await image(from: localURL, maxPixelDimension: maxPixelDimension) {
+            if let remoteURL {
+                AIscendImageMemoryCache.shared.insert(
+                    image,
+                    for: cacheKey(for: remoteURL, maxPixelDimension: maxPixelDimension)
+                )
+            }
+            return image
+        }
+
+        if let remoteURL {
+            return await image(from: remoteURL, maxPixelDimension: maxPixelDimension)
+        }
+
+        return nil
+    }
+
+    /// Warms the caches for photos that are about to scroll into view.
+    static func prefetch(
+        localURL: URL?,
+        remoteURL: URL?,
+        maxPixelDimension: CGFloat
+    ) {
+        Task.detached(priority: .utility) {
+            _ = await cachedImage(
+                localURL: localURL,
+                remoteURL: remoteURL,
+                maxPixelDimension: maxPixelDimension
+            )
+        }
+    }
+
+    private static func image(from url: URL, maxPixelDimension: CGFloat) async -> UIImage? {
+        let key = cacheKey(for: url, maxPixelDimension: maxPixelDimension)
+
+        return await AIscendImageRequestCoalescer.shared.image(for: key) {
+            if let image = AIscendImageMemoryCache.shared.image(for: key) {
+                return image
+            }
+
+            if !url.isFileURL,
+               let data = AIscendImageDiskCache.data(for: key),
+               let image = downsampledImage(from: data, maxPixelDimension: maxPixelDimension) {
+                AIscendImageMemoryCache.shared.insert(image, for: key)
+                return image
+            }
+
+            guard let data = await sourceData(from: url),
+                  let image = downsampledImage(from: data, maxPixelDimension: maxPixelDimension)
+            else {
+                return nil
+            }
+
+            AIscendImageMemoryCache.shared.insert(image, for: key)
+            if !url.isFileURL {
+                AIscendImageDiskCache.store(image, for: key)
+            }
+            return image
+        }
     }
 
     private static func cacheKey(for url: URL, maxPixelDimension: CGFloat) -> String {
         "\(url.absoluteString)#\(Int(maxPixelDimension.rounded()))"
     }
 
-    private static func loadDownsampledImage(
-        from url: URL,
-        maxPixelDimension: CGFloat
-    ) async -> UIImage? {
-        do {
-            let data: Data
-            if url.isFileURL {
-                data = try await Task.detached(priority: .utility) {
-                    try Data(contentsOf: url, options: [.mappedIfSafe])
-                }.value
-            } else {
-                let (remoteData, _) = try await URLSession.shared.data(from: url)
-                data = remoteData
-            }
-
-            return await downsampledImageAsync(from: data, maxPixelDimension: maxPixelDimension)
-        } catch {
-            return nil
+    private static func sourceData(from url: URL) async -> Data? {
+        if url.isFileURL {
+            return try? Data(contentsOf: url, options: [.mappedIfSafe])
         }
-    }
 
-    private static func downsampledImageAsync(
-        from data: Data,
-        maxPixelDimension: CGFloat
-    ) async -> UIImage? {
-        await Task.detached(priority: .utility) {
-            downsampledImage(from: data, maxPixelDimension: maxPixelDimension)
-        }.value
+        for attempt in 0..<2 {
+            do {
+                let (data, response) = try await session.data(from: url)
+                if let httpResponse = response as? HTTPURLResponse,
+                   !(200..<300).contains(httpResponse.statusCode) {
+                    return nil
+                }
+                return data
+            } catch is CancellationError {
+                return nil
+            } catch {
+                if attempt == 0 {
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                }
+            }
+        }
+
+        return nil
     }
 
     private static func downsampledImage(
@@ -1067,6 +1198,7 @@ struct AIscendCachedImage<Placeholder: View>: View {
     @ViewBuilder let placeholder: Placeholder
 
     @State private var image: UIImage?
+    @State private var loadedKey: String?
 
     private var sourceKey: String {
         "\(localURL?.absoluteString ?? "")|\(remoteURL?.absoluteString ?? "")|\(Int(maxPixelDimension.rounded()))"
@@ -1084,6 +1216,13 @@ struct AIscendCachedImage<Placeholder: View>: View {
         self.maxPixelDimension = maxPixelDimension
         self.contentMode = contentMode
         self.placeholder = placeholder()
+        _image = State(
+            initialValue: AIscendImageLoader.memoryCachedImage(
+                localURL: localURL,
+                remoteURL: remoteURL,
+                maxPixelDimension: maxPixelDimension
+            )
+        )
     }
 
     var body: some View {
@@ -1100,13 +1239,26 @@ struct AIscendCachedImage<Placeholder: View>: View {
         .task(id: sourceKey) {
             await loadImage()
         }
-        .onChange(of: sourceKey) { _, _ in
-            image = nil
-        }
     }
 
     @MainActor
     private func loadImage() async {
+        guard loadedKey != sourceKey else {
+            return
+        }
+
+        // Keep showing the current photo while a new source loads (e.g. the archive
+        // swapping a local path for its uploaded URL) rather than blanking the tile.
+        if let cachedImage = AIscendImageLoader.memoryCachedImage(
+            localURL: localURL,
+            remoteURL: remoteURL,
+            maxPixelDimension: maxPixelDimension
+        ) {
+            image = cachedImage
+            loadedKey = sourceKey
+            return
+        }
+
         // Performance: decode and resize camera/remote images off-main so scroll and transitions stay smooth.
         let loadedImage = await AIscendImageLoader.cachedImage(
             localURL: localURL,
@@ -1114,9 +1266,42 @@ struct AIscendCachedImage<Placeholder: View>: View {
             maxPixelDimension: maxPixelDimension
         )
 
-        withAnimation(.easeOut(duration: 0.18)) {
-            image = loadedImage
+        guard !Task.isCancelled else {
+            return
+        }
+
+        loadedKey = sourceKey
+        if let loadedImage {
+            withAnimation(.easeOut(duration: 0.18)) {
+                image = loadedImage
+            }
+        } else {
+            image = nil
         }
     }
 }
 #endif
+
+/// Covers the status bar with the canvas colour and fades out just below it, so
+/// scrolled content never sits under the clock.
+struct AIscendStatusBarScrim: View {
+    var body: some View {
+        GeometryReader { proxy in
+            let inset = proxy.safeAreaInsets.top
+            let total = inset + 22
+            LinearGradient(
+                stops: [
+                    .init(color: AIscendTheme.Colors.canvasTop, location: 0),
+                    .init(color: AIscendTheme.Colors.canvasTop.opacity(0.92), location: total > 0 ? inset / total : 0),
+                    .init(color: AIscendTheme.Colors.canvasTop.opacity(0), location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .frame(height: total)
+        }
+        .ignoresSafeArea(edges: .top)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}

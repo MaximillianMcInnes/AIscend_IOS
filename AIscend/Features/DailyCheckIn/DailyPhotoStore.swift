@@ -337,6 +337,7 @@ final class DailyPhotoStore: ObservableObject {
             await syncEntryForDay(today)
         }
         NotificationCenter.default.post(name: .aiscendDailyPhotoTaken, object: nil)
+        WidgetBridge.shared.updatePhoto(streakDays: currentStreakDays(now: now), hasPhotoToday: true)
         return entry
     }
 
@@ -404,8 +405,14 @@ final class DailyPhotoStore: ObservableObject {
             return true
 
         case .engagement:
+            // The app is usually resumed from the background on a new day rather
+            // than relaunched, so `.firstOpen` never runs; the first engagement
+            // of the day stands in for it instead of blocking every prompt.
             guard promptRecord.initialPromptShown else {
-                return false
+                promptRecord.initialPromptShown = true
+                promptRecord.lastPromptAt = now
+                persistPromptRecord()
+                return true
             }
 
             guard now.timeIntervalSince(promptRecord.lastPromptAt ?? .distantPast) >= 20 * 60 else {
@@ -501,21 +508,11 @@ final class DailyPhotoStore: ObservableObject {
     }
 
     nonisolated static func ymd(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar.current
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .current
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
+        AIscendDayKey.string(for: date)
     }
 
     nonisolated static func date(from ymd: String) -> Date? {
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar.current
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = .current
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.date(from: ymd)
+        AIscendDayKey.date(from: ymd)
     }
 
     nonisolated static func minutesSinceStartOfDay(for date: Date) -> Int {
@@ -536,19 +533,33 @@ private extension DailyPhotoStore {
             return
         }
 
+        // Photos taken here are saved locally and uploaded one by one, so this pull only
+        // finds photos from other devices. It used to download every photo document on
+        // every launch (one more each day). Now: a full pull the first time, then at most
+        // twice a day just the most recent month.
+        let syncKey = "aiscend.dailyPhotos.lastRemoteSync.\(userID)"
+        let lastSync = UserDefaults.standard.double(forKey: syncKey)
+        let now = Date().timeIntervalSince1970
+        if lastSync > 0, now - lastSync < 12 * 60 * 60 {
+            return
+        }
+
         isSyncing = true
         defer {
             isSyncing = false
         }
 
         do {
-            let snapshot = try await getDocuments(
-                Firestore.firestore()
-                    .collection("Users")
-                    .document(userID)
-                    .collection("dailyPhotos")
-                    .order(by: "date", descending: true)
-            )
+            var query: Query = Firestore.firestore()
+                .collection("Users")
+                .document(userID)
+                .collection("dailyPhotos")
+                .order(by: "date", descending: true)
+            if lastSync > 0 {
+                query = query.limit(to: 31)
+            }
+            let snapshot = try await getDocuments(query)
+            UserDefaults.standard.set(now, forKey: syncKey)
 
             var mergedEntries = entriesByDay
             for document in snapshot.documents {
@@ -601,7 +612,7 @@ private extension DailyPhotoStore {
         } catch {
             var failedEntry = entry
             failedEntry.uploadState = .failed
-            failedEntry.failedUploadReason = "Upload paused. AIScend will retry."
+            failedEntry.failedUploadReason = "Upload paused. AIscend will retry."
             entriesByDay[ymd] = failedEntry
             persistEntries()
             syncErrorMessage = failedEntry.failedUploadReason

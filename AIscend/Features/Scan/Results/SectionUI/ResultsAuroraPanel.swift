@@ -30,11 +30,17 @@ struct ResultsAuroraPanel<Content: View>: View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(AIscendTheme.Spacing.mediumLarge)
-            .background(panelBackground)
-            .clipShape(shape)
+            .background(
+                // Performance: shadows are drawn from the panel shape, not the
+                // composited content, so scrolling never re-renders the text and
+                // rings offscreen just to cast a shadow.
+                shape
+                    .fill(Color(hex: "140B2A"))
+                    .shadow(color: Color.black.opacity(shadowOpacity), radius: shadowRadius, x: 0, y: 16)
+                    .shadow(color: glowColor, radius: glowRadius, x: 0, y: 0)
+            )
+            .background(panelBackground.clipShape(shape))
             .overlay(shape.stroke(borderGradient, lineWidth: 1))
-            .shadow(color: Color.black.opacity(shadowOpacity), radius: shadowRadius, x: 0, y: 16)
-            .shadow(color: glowColor, radius: glowRadius, x: 0, y: 0)
     }
 
     private var shape: RoundedRectangle {
@@ -98,33 +104,39 @@ struct ResultsAuroraPanel<Content: View>: View {
     }
 
     private var panelBackground: some View {
+        // Radial gradients instead of blurred circles + material: same glow, but
+        // no per-frame blur passes while the results pages scroll and swipe.
         ZStack {
             LinearGradient(
                 colors: [
                     Color.white.opacity(intensity == .hero ? 0.065 : 0.045),
                     AIscendTheme.Colors.surfaceGlass.opacity(intensity == .quiet ? 0.40 : 0.58),
-                    Color(hex: "090C14").opacity(0.96)
+                    Color(hex: "140B2A").opacity(0.96)
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
 
-            shape
-                .fill(.ultraThinMaterial)
-                .opacity(intensity == .quiet ? 0.10 : 0.16)
-
             if intensity != .quiet {
-                Circle()
-                    .fill(AIscendTheme.Colors.accentGlow.opacity(intensity == .hero ? 0.18 : 0.12))
-                    .frame(width: 226, height: 226)
-                    .blur(radius: 32)
-                    .offset(x: 138, y: -138)
+                RadialGradient(
+                    colors: [
+                        AIscendTheme.Colors.accentGlow.opacity(intensity == .hero ? 0.16 : 0.10),
+                        .clear
+                    ],
+                    center: .topTrailing,
+                    startRadius: 0,
+                    endRadius: 200
+                )
 
-                Circle()
-                    .fill(Color(hex: "E858FF").opacity(intensity == .hero ? 0.09 : 0.055))
-                    .frame(width: 172, height: 172)
-                    .blur(radius: 27)
-                    .offset(x: -120, y: 116)
+                RadialGradient(
+                    colors: [
+                        Color(hex: "E858FF").opacity(intensity == .hero ? 0.08 : 0.05),
+                        .clear
+                    ],
+                    center: .bottomLeading,
+                    startRadius: 0,
+                    endRadius: 170
+                )
             }
         }
     }

@@ -288,6 +288,26 @@ struct RatioBattleScoreBreakdownSheet: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: AIscendTheme.Spacing.small) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("How the winner is picked")
+                            .font(.headline)
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        Text(RatioBattleVerdict(result: result, personAName: personAName, personBName: personBName).methodExplanation)
+                        Text("\(result.summary.totalExcluded) measurement\(result.summary.totalExcluded == 1 ? " was" : "s were") left out because they couldn't be read fairly on both photos. They never count for or against anyone.")
+                    }
+                    .font(.subheadline)
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(AIscendTheme.Spacing.medium)
+                    .background(RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium).fill(AIscendTheme.Colors.surfaceGlass))
+
+                    Text("BY AREA OF THE FACE")
+                        .font(.caption2.weight(.bold))
+                        .tracking(1.2)
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
+
                     ForEach(result.summary.categoryScores.filter { $0.category != .unsupported }) { score in
                         VStack(alignment: .leading, spacing: 8) {
                             Text(score.category.rawValue)
@@ -312,7 +332,7 @@ struct RatioBattleScoreBreakdownSheet: View {
                 .padding(AIscendTheme.Spacing.screenInset)
             }
             .background(AIscendTheme.Colors.appBackground)
-            .navigationTitle("Score Breakdown")
+            .navigationTitle("How it's scored")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
@@ -321,65 +341,10 @@ struct RatioBattleScoreBreakdownSheet: View {
     }
 }
 
-struct RatioBattleShareOptionsSheet: View {
-    let canIncludePhotos: Bool
-    let onShare: (Bool) -> Void
-    let onSave: (Bool) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var includePhotos = false
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                Label("Privacy-first share card", systemImage: "hand.raised.fill")
-                    .font(.headline)
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-
-                Text("The card includes display names, the final score, category score and winner. It never includes email addresses, user IDs or API metadata.")
-                    .font(.subheadline)
-                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
-
-                Toggle("Include competitor photos", isOn: $includePhotos)
-                    .disabled(!canIncludePhotos)
-                    .tint(AIscendTheme.Colors.accentGlow)
-
-                if !canIncludePhotos {
-                    Text("Photos are unavailable for this battle.")
-                        .font(.caption)
-                        .foregroundStyle(AIscendTheme.Colors.textMuted)
-                }
-
-                Spacer()
-
-                Button {
-                    dismiss()
-                    onShare(includePhotos && canIncludePhotos)
-                } label: {
-                    AIscendButtonLabel(title: "Share Result", leadingSymbol: "square.and.arrow.up")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
-
-                Button {
-                    dismiss()
-                    onSave(includePhotos && canIncludePhotos)
-                } label: {
-                    AIscendButtonLabel(title: "Save Result", leadingSymbol: "square.and.arrow.down")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .secondary))
-            }
-            .padding(AIscendTheme.Spacing.screenInset)
-            .background(AIscendTheme.Colors.appBackground)
-            .navigationTitle("Share Options")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            }
-        }
-        .preferredColorScheme(.dark)
-    }
-}
-
+/// 9:16 story-ready result card. Rendered off-screen at 1080×1920.
 struct RatioBattleShareCard: View {
+    static let size = CGSize(width: 1080, height: 1920)
+
     let result: RatioBattleResult
     let personAName: String
     let personBName: String
@@ -387,80 +352,214 @@ struct RatioBattleShareCard: View {
     let personBImage: UIImage?
     let includePhotos: Bool
 
+    private var verdict: RatioBattleVerdict {
+        RatioBattleVerdict(result: result, personAName: personAName, personBName: personBName)
+    }
+
     var body: some View {
+        let verdict = verdict
         ZStack {
             AIscendTheme.Colors.appBackground
-            Circle()
-                .fill(AIscendTheme.Colors.accentPrimary.opacity(0.2))
-                .frame(width: 620, height: 620)
-                .blur(radius: 100)
-                .offset(x: 380, y: -500)
+            RadialGradient(
+                colors: [verdict.winnerTint.opacity(0.42), .clear],
+                center: .init(x: 0.5, y: 0.3),
+                startRadius: 40,
+                endRadius: 900
+            )
+            LinearGradient(
+                colors: [.clear, AIscendTheme.Colors.accentDeep.opacity(0.45)],
+                startPoint: .center,
+                endPoint: .bottom
+            )
 
-            VStack(spacing: 30) {
+            VStack(spacing: 0) {
                 HStack {
-                    VStack(alignment: .leading, spacing: 7) {
-                        Text("AISCEND").font(.system(size: 30, weight: .black)).tracking(6)
-                        Text("RATIO BATTLE // RESULT")
-                            .font(.system(size: 20, weight: .bold))
-                            .tracking(2)
-                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    }
+                    Text("AISCEND")
+                        .font(.system(size: 34, weight: .black))
+                        .tracking(8)
                     Spacer()
-                    Image(systemName: "shield.checkered")
-                        .font(.system(size: 36, weight: .bold))
+                    Text("MOG BATTLE")
+                        .font(.system(size: 26, weight: .heavy))
+                        .tracking(4)
                         .foregroundStyle(AIscendTheme.Colors.accentGlow)
                 }
+                .padding(.top, 40)
 
-                Text(RatioBattlePresentation.overallWinnerTitle(result.summary.overallWinner, personAName: personAName, personBName: personBName))
-                    .font(.system(size: 48, weight: .black, design: .rounded))
-                    .multilineTextAlignment(.center)
+                Spacer(minLength: 60)
 
-                HStack(spacing: 26) {
-                    shareCompetitor(name: personAName, image: includePhotos ? personAImage : nil, wins: result.summary.personAWins, categoryWins: result.summary.personACategoryWins)
-                    Text("—").font(.system(size: 34, weight: .black)).foregroundStyle(AIscendTheme.Colors.textMuted)
-                    shareCompetitor(name: personBName, image: includePhotos ? personBImage : nil, wins: result.summary.personBWins, categoryWins: result.summary.personBCategoryWins)
+                portraits(verdict)
+
+                Spacer(minLength: 50)
+
+                VStack(spacing: 10) {
+                    if let winnerName = verdict.winnerName {
+                        Text(winnerName.uppercased())
+                            .font(.system(size: 56, weight: .heavy, design: .rounded))
+                            .tracking(4)
+                            .foregroundStyle(verdict.winnerTint)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.5)
+                    }
+                    Text(verdict.headline)
+                        .font(.system(size: verdict.hasWinner ? 210 : 140, weight: .black, design: .rounded))
+                        .foregroundStyle(LinearGradient(colors: [.white, verdict.winnerTint], startPoint: .top, endPoint: .bottom))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                    if verdict.hasWinner || verdict.outcome == .tie {
+                        RatioBattleMogLevelPill(level: verdict.mogLevel, tint: verdict.winnerTint)
+                            .scaleEffect(2.4)
+                            .padding(.top, 34)
+                    }
                 }
 
-                HStack(spacing: 12) {
-                    shareStat("\(result.summary.ties)", "TIES")
-                    shareStat("\(result.summary.totalExcluded)", "EXCLUDED")
-                    shareStat(RatioBattlePresentation.overallMethodTitle(result.summary.overallMethod), "DECISION")
+                Spacer(minLength: 70)
+
+                if verdict.hasPillars {
+                    VStack(spacing: 26) {
+                        ForEach(verdict.pillars) { pillar in
+                            pillarRow(pillar)
+                        }
+                    }
+                    .padding(40)
+                    .background(RoundedRectangle(cornerRadius: 44, style: .continuous).fill(Color.white.opacity(0.06)))
+                    .overlay(RoundedRectangle(cornerRadius: 44, style: .continuous).stroke(Color.white.opacity(0.1), lineWidth: 2))
+                } else {
+                    ratioTally(verdict)
                 }
 
-                Spacer()
-                Text("Based only on supported measurements available for this battle.")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                Spacer(minLength: 60)
+
+                VStack(spacing: 12) {
+                    Text("Who mogs you?")
+                        .font(.system(size: 46, weight: .black, design: .rounded))
+                    Text("Battle anyone on AIscend")
+                        .font(.system(size: 30, weight: .semibold))
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                }
+                .padding(.bottom, 40)
             }
-            .padding(58)
+            .padding(.horizontal, 72)
         }
         .foregroundStyle(AIscendTheme.Colors.textPrimary)
     }
 
-    private func shareCompetitor(name: String, image: UIImage?, wins: Int, categoryWins: Int) -> some View {
-        VStack(spacing: 12) {
-            Group {
-                if let image { Image(uiImage: image).resizable().scaledToFill() }
-                else { Image(systemName: "person.crop.circle.fill").resizable().scaledToFit().padding(24).foregroundStyle(AIscendTheme.Colors.textMuted) }
-            }
-            .frame(width: 210, height: 240)
-            .background(AIscendTheme.Colors.surfaceGlass)
-            .clipShape(RoundedRectangle(cornerRadius: 28))
-
-            Text(name).font(.system(size: 26, weight: .bold)).lineLimit(1)
-            Text("\(wins) ratio wins").font(.system(size: 22, weight: .black)).monospacedDigit()
-            Text("\(categoryWins) category wins").font(.system(size: 17, weight: .semibold)).foregroundStyle(AIscendTheme.Colors.textSecondary)
+    private func portraits(_ verdict: RatioBattleVerdict) -> some View {
+        HStack(alignment: .center, spacing: 36) {
+            portrait(image: personAImage, name: personAName, side: .personA, verdict: verdict)
+            portrait(image: personBImage, name: personBName, side: .personB, verdict: verdict)
         }
-        .frame(maxWidth: .infinity)
     }
 
-    private func shareStat(_ value: String, _ label: String) -> some View {
-        VStack(spacing: 6) {
-            Text(value).font(.system(size: 22, weight: .black)).lineLimit(2).minimumScaleFactor(0.65)
-            Text(label).font(.system(size: 14, weight: .bold)).tracking(1.2).foregroundStyle(AIscendTheme.Colors.textMuted)
+    private func portrait(image: UIImage?, name: String, side: RatioBattleVerdict.Side, verdict: RatioBattleVerdict) -> some View {
+        let isWinner = verdict.winnerSide == side
+        let isLoser = verdict.hasWinner && !isWinner
+        let tint = side == .personA ? MogBattleParticipantSlot.person1.accent : MogBattleParticipantSlot.person2.accent
+        let width: CGFloat = isWinner ? 400 : (isLoser ? 300 : 360)
+
+        return VStack(spacing: 22) {
+            RatioBattlePhotoTile(image: includePhotos ? image : nil, name: name, cornerRadius: 48)
+                .frame(width: width, height: width * 1.3)
+                .grayscale(isLoser ? 0.9 : 0)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 48, style: .continuous)
+                        .stroke(isWinner ? tint : tint.opacity(0.4), lineWidth: isWinner ? 8 : 3)
+                )
+                .overlay {
+                    if isLoser {
+                        Text("MOGGED")
+                            .font(.system(size: 64, weight: .black, design: .rounded))
+                            .tracking(4)
+                            .foregroundStyle(AIscendTheme.Colors.error)
+                            .padding(.horizontal, 24)
+                            .padding(.vertical, 8)
+                            .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.4)))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(AIscendTheme.Colors.error, lineWidth: 8))
+                            .rotationEffect(.degrees(-14))
+                    }
+                }
+                .overlay(alignment: .top) {
+                    if isWinner {
+                        Image(systemName: "crown.fill")
+                            .font(.system(size: 110, weight: .bold))
+                            .foregroundStyle(LinearGradient(colors: [Color(hex: "FFE08A"), AIscendTheme.Colors.accentAmber], startPoint: .top, endPoint: .bottom))
+                            .rotationEffect(.degrees(-8))
+                            .offset(y: -96)
+                    }
+                }
+                .shadow(color: isWinner ? tint.opacity(0.6) : .clear, radius: 60)
+
+            Text(name)
+                .font(.system(size: 36, weight: .bold))
+                .foregroundStyle(isLoser ? AIscendTheme.Colors.textMuted : AIscendTheme.Colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(maxWidth: width)
         }
-        .padding(18)
-        .frame(maxWidth: .infinity, minHeight: 90)
-        .background(RoundedRectangle(cornerRadius: 18).fill(AIscendTheme.Colors.surfaceGlass))
+    }
+
+    private func pillarRow(_ pillar: RatioBattlePillarResult) -> some View {
+        HStack(spacing: 24) {
+            Text(pillar.pillar.title.uppercased())
+                .font(.system(size: 28, weight: .heavy))
+                .tracking(2)
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                .frame(width: 270, alignment: .leading)
+
+            if pillar.isAvailable {
+                Text(MogBattleValueFormatter.score(pillar.personA))
+                    .font(.system(size: 38, weight: .black, design: .rounded).monospacedDigit())
+                    .foregroundStyle(pillar.winner == .personA ? MogBattleParticipantSlot.person1.accent : AIscendTheme.Colors.textMuted)
+                    .frame(width: 110, alignment: .trailing)
+                GeometryReader { geometry in
+                    let half = (geometry.size.width - 8) / 2
+                    HStack(spacing: 8) {
+                        ZStack(alignment: .trailing) {
+                            Capsule().fill(Color.white.opacity(0.08))
+                            Capsule().fill(MogBattleParticipantSlot.person1.accent.opacity(pillar.winner == .personA ? 1 : 0.4))
+                                .frame(width: half * barFraction(pillar.personA))
+                        }
+                        .frame(width: half)
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.08))
+                            Capsule().fill(MogBattleParticipantSlot.person2.accent.opacity(pillar.winner == .personB ? 1 : 0.4))
+                                .frame(width: half * barFraction(pillar.personB))
+                        }
+                        .frame(width: half)
+                    }
+                }
+                .frame(height: 22)
+                Text(MogBattleValueFormatter.score(pillar.personB))
+                    .font(.system(size: 38, weight: .black, design: .rounded).monospacedDigit())
+                    .foregroundStyle(pillar.winner == .personB ? MogBattleParticipantSlot.person2.accent : AIscendTheme.Colors.textMuted)
+                    .frame(width: 110, alignment: .leading)
+            } else {
+                Text("—")
+                    .font(.system(size: 38, weight: .black))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func ratioTally(_ verdict: RatioBattleVerdict) -> some View {
+        HStack(spacing: 40) {
+            Text("\(verdict.personARatioWins)")
+                .foregroundStyle(MogBattleParticipantSlot.person1.accent)
+            Text("–").foregroundStyle(AIscendTheme.Colors.textMuted)
+            Text("\(verdict.personBRatioWins)")
+                .foregroundStyle(MogBattleParticipantSlot.person2.accent)
+        }
+        .font(.system(size: 140, weight: .black, design: .rounded).monospacedDigit())
+        .overlay(alignment: .bottom) {
+            Text("RATIOS WON")
+                .font(.system(size: 28, weight: .heavy))
+                .tracking(4)
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                .offset(y: 40)
+        }
+    }
+
+    private func barFraction(_ value: Double?) -> CGFloat {
+        CGFloat(min(max((value ?? 0) / 100, 0.04), 1))
     }
 }

@@ -72,6 +72,7 @@ enum AIScendNotificationCategory: String, CaseIterable, Identifiable, Codable, S
     case scanProgress
     case comebackReminder
     case protocolTracking
+    case sleepAccountability
 
     var id: String { rawValue }
 
@@ -91,6 +92,8 @@ enum AIScendNotificationCategory: String, CaseIterable, Identifiable, Codable, S
             "Comeback reminders"
         case .protocolTracking:
             "Protocol tracking"
+        case .sleepAccountability:
+            "Sleep accountability"
         }
     }
 
@@ -205,6 +208,7 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
     var scanProgressRemindersEnabled: Bool
     var comebackRemindersEnabled: Bool
     var protocolTrackingRemindersEnabled: Bool
+    var sleepAccountabilityRemindersEnabled: Bool
     var preferredReminderHour: Int
     var preferredReminderMinute: Int
     var maxNotificationsPerDay: Int
@@ -223,6 +227,7 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
         case scanProgressRemindersEnabled
         case comebackRemindersEnabled
         case protocolTrackingRemindersEnabled
+        case sleepAccountabilityRemindersEnabled
         case preferredReminderHour
         case preferredReminderMinute
         case maxNotificationsPerDay
@@ -249,6 +254,7 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
         scanProgressRemindersEnabled: Bool = true,
         comebackRemindersEnabled: Bool = true,
         protocolTrackingRemindersEnabled: Bool = true,
+        sleepAccountabilityRemindersEnabled: Bool = true,
         preferredReminderHour: Int = 20,
         preferredReminderMinute: Int = 30,
         maxNotificationsPerDay: Int = 2,
@@ -266,6 +272,7 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
         self.scanProgressRemindersEnabled = scanProgressRemindersEnabled
         self.comebackRemindersEnabled = comebackRemindersEnabled
         self.protocolTrackingRemindersEnabled = protocolTrackingRemindersEnabled
+        self.sleepAccountabilityRemindersEnabled = sleepAccountabilityRemindersEnabled
         self.preferredReminderHour = min(max(preferredReminderHour, 0), 23)
         self.preferredReminderMinute = min(max(preferredReminderMinute, 0), 59)
         self.maxNotificationsPerDay = min(max(maxNotificationsPerDay, 1), 4)
@@ -292,6 +299,7 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
         scanProgressRemindersEnabled = try container.decodeIfPresent(Bool.self, forKey: .scanProgressRemindersEnabled) ?? true
         comebackRemindersEnabled = try container.decodeIfPresent(Bool.self, forKey: .comebackRemindersEnabled) ?? true
         protocolTrackingRemindersEnabled = try container.decodeIfPresent(Bool.self, forKey: .protocolTrackingRemindersEnabled) ?? true
+        sleepAccountabilityRemindersEnabled = try container.decodeIfPresent(Bool.self, forKey: .sleepAccountabilityRemindersEnabled) ?? true
         preferredReminderHour = try container.decodeIfPresent(Int.self, forKey: .preferredReminderHour)
             ?? container.decodeIfPresent(Int.self, forKey: .routineReminderHour)
             ?? 20
@@ -320,6 +328,7 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
         try container.encode(scanProgressRemindersEnabled, forKey: .scanProgressRemindersEnabled)
         try container.encode(comebackRemindersEnabled, forKey: .comebackRemindersEnabled)
         try container.encode(protocolTrackingRemindersEnabled, forKey: .protocolTrackingRemindersEnabled)
+        try container.encode(sleepAccountabilityRemindersEnabled, forKey: .sleepAccountabilityRemindersEnabled)
         try container.encode(preferredReminderHour, forKey: .preferredReminderHour)
         try container.encode(preferredReminderMinute, forKey: .preferredReminderMinute)
         try container.encode(maxNotificationsPerDay, forKey: .maxNotificationsPerDay)
@@ -361,6 +370,8 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
             return comebackRemindersEnabled
         case .protocolTracking:
             return protocolTrackingRemindersEnabled
+        case .sleepAccountability:
+            return sleepAccountabilityRemindersEnabled
         }
     }
 
@@ -391,6 +402,8 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
             comebackRemindersEnabled = enabled
         case .protocolTracking:
             protocolTrackingRemindersEnabled = enabled
+        case .sleepAccountability:
+            sleepAccountabilityRemindersEnabled = enabled
         }
     }
 
@@ -402,7 +415,8 @@ struct AIScendNotificationPreferences: Codable, Hashable, Sendable {
             dailyPhotoRemindersEnabled,
             scanProgressRemindersEnabled,
             comebackRemindersEnabled,
-            protocolTrackingRemindersEnabled
+            protocolTrackingRemindersEnabled,
+            sleepAccountabilityRemindersEnabled
         ]
         .filter { $0 }
         .count
@@ -473,9 +487,14 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
 
     @Published private(set) var authorizationState: AuthorizationState = .unknown
     @Published private(set) var preferences: AIScendNotificationPreferences
+    @Published private(set) var effectivenessEvents: [NotificationEffectivenessEvent]
+    /// Latest real streak state. Kept separately from the per-call context because
+    /// several callers reschedule with `.empty`, which would reset streak-aware copy.
+    private var streakStatus: StreakSnapshot?
 
     private enum Keys {
         static let preferences = "aiscend.notifications.preferences"
+        static let effectivenessEvents = "aiscend.notifications.effectiveness.v1"
     }
 
     private let defaults: UserDefaults
@@ -494,6 +513,8 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             self.preferences = AIScendNotificationPreferences()
         }
 
+        self.effectivenessEvents = Self.loadEffectivenessEvents(defaults: defaults, decoder: decoder)
+
         super.init()
         UNUserNotificationCenter.current().delegate = self
         configureNotificationCategories()
@@ -503,10 +524,38 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         AIScendNotificationCategory.allCases.map(\.identifier)
             + AIScendReminderKind.allCases.map(\.legacyIdentifier)
             + (1...7).map { "aiscend.voice.training.\($0)" }
+            + RetentionNotificationPlanner.allIdentifiers
+    }
+
+    func updateStreakStatus(_ snapshot: StreakSnapshot) {
+        streakStatus = snapshot
     }
 
     func candidateCategoriesForTesting(context: AIScendNotificationContext) -> [AIScendNotificationCategory] {
         smartCandidates(for: context).map(\.category)
+    }
+
+    func recordMeaningfulActionCompleted(
+        category: AIScendNotificationCategory = .routineReminder,
+        wasPrompted: Bool
+    ) {
+        recordEffectiveness(
+            category: category,
+            outcome: wasPrompted ? .completedAfterOpen : .completedWithoutPrompt
+        )
+    }
+
+    func wasRecentlyPrompted(
+        category: AIScendNotificationCategory,
+        now: Date = .now,
+        lookbackHours: Double = 12
+    ) -> Bool {
+        let cutoff = now.addingTimeInterval(-max(lookbackHours, 0) * 3_600)
+        return effectivenessEvents.contains {
+            $0.category == category.rawValue
+                && $0.outcome == .opened
+                && $0.occurredAt >= cutoff
+        }
     }
 
     func refreshAuthorizationStatus() async {
@@ -561,6 +610,29 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
 
     func requestAuthorizationIfNeeded() async -> Bool {
         await requestPermission()
+    }
+
+    /// Immediate "your scan finished" alert for people who left the app mid-scan.
+    func postScanFinishedNotification(succeeded: Bool) {
+        guard authorizationState == .enabled else { return }
+
+        let content = UNMutableNotificationContent()
+        content.title = succeeded ? "Your scan is ready" : "Your scan needs attention"
+        content.body = succeeded
+            ? "Your AIscend analysis is complete. Tap to see your results."
+            : "The analysis couldn't finish. Tap to retry. Your photos are saved."
+        content.sound = .default
+        content.categoryIdentifier = AIScendNotificationCategory.scanProgress.rawValue
+        // Opens the scan flow at its results (or the retry screen), not just the app.
+        content.userInfo = ["deep_link": ScanFlowResumeLink.faceScan]
+
+        let request = UNNotificationRequest(
+            identifier: "aiscend.notifications.scanProgress.finished",
+            content: content,
+            trigger: nil
+        )
+        UNUserNotificationCenter.current().add(request)
+        trackNotificationEvent("notification_scan_finished_sent", category: .scanProgress)
     }
 
     func configureVoiceTrainingReminders(_ schedule: VoiceReminderSchedule?) async -> Bool {
@@ -641,6 +713,94 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         )
     }
 
+    @discardableResult
+    func scheduleIntelligentNotification(
+        input: NotificationDecisionInput
+    ) async -> IntelligentNotificationDecision {
+        let decision = NotificationDecisionEngine().decision(for: input)
+        guard decision.isEligible,
+              let title = decision.title,
+              let body = decision.body,
+              let deepLink = decision.deepLink
+        else {
+            AnalyticsManager.logRaw(
+                "notification_ignored",
+                parameters: [
+                    "opportunity_id": input.opportunity.id,
+                    "category": input.opportunity.category.rawValue,
+                    "reason": decision.suppressionReason?.rawValue ?? "ineligible",
+                    "experiment_variant": decision.experimentVariant
+                ]
+            )
+            return decision
+        }
+
+        await refreshAuthorizationStatus()
+        guard authorizationState == .enabled else { return decision }
+
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.categoryIdentifier = input.opportunity.category.rawValue
+        content.userInfo = [
+            "notification_type": input.opportunity.category.rawValue,
+            "notification_cue": decision.cue?.rawValue ?? "context",
+            "opportunity_id": input.opportunity.id,
+            "deep_link": deepLink,
+            "experiment_variant": decision.experimentVariant
+        ]
+
+        let preferred = input.opportunity.preferredTime
+        let trigger: UNNotificationTrigger
+        if let scheduledAt = input.opportunity.scheduledAt {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: input.timeZoneIdentifier) ?? .current
+            var components = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: scheduledAt)
+            components.timeZone = calendar.timeZone
+            trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+        } else if let preferred {
+            var components = DateComponents()
+            components.timeZone = TimeZone(identifier: input.timeZoneIdentifier)
+            components.hour = preferred.hour
+            components.minute = preferred.minute
+            trigger = UNCalendarNotificationTrigger(
+                dateMatching: components,
+                repeats: false
+            )
+        } else {
+            trigger = UNTimeIntervalNotificationTrigger(timeInterval: 60, repeats: false)
+        }
+
+        let identifier = "aiscend.intelligent.\(input.opportunity.id)"
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [identifier])
+        do {
+            try await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
+            )
+            AnalyticsManager.logRaw(
+                "notification_scheduled",
+                parameters: [
+                    "opportunity_id": input.opportunity.id,
+                    "category": input.opportunity.category.rawValue,
+                    "cue": decision.cue?.rawValue ?? "context",
+                    "has_specific_deep_link": true,
+                    "experiment_variant": decision.experimentVariant
+                ]
+            )
+        } catch {
+            AnalyticsManager.logRaw(
+                "notification_ignored",
+                parameters: [
+                    "opportunity_id": input.opportunity.id,
+                    "category": input.opportunity.category.rawValue,
+                    "reason": "scheduling_failed"
+                ]
+            )
+        }
+        return decision
+    }
+
     func cancelAllAIscendNotifications() {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: Self.allAIScendNotificationIdentifiers)
         trackNotificationEvent("notification_cancelled")
@@ -656,6 +816,45 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         ])
         trackNotificationEvent("notification_cancelled", category: .routineReminder)
         trackNotificationEvent("notification_cancelled", category: .streakRisk)
+    }
+
+    func cancelIntelligentNotification(opportunityID: String) {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(
+            withIdentifiers: ["aiscend.intelligent.\(opportunityID)", "aiscend.growth.later.\(opportunityID)"]
+        )
+    }
+
+    /// Task-specific postponement used by Growth surfaces. It carries the same
+    /// specific destination and is cancelled when the opportunity completes,
+    /// is skipped, or expires.
+    func scheduleGrowthReminderLater(
+        opportunityID: String,
+        title: String,
+        body: String,
+        deepLink: String,
+        after delay: TimeInterval = 3_600
+    ) async throws {
+        await refreshAuthorizationStatus()
+        guard authorizationState == .enabled else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.categoryIdentifier = IntelligentNotificationCategory.routine.rawValue
+        content.userInfo = [
+            "notification_type": "growth_remind_later",
+            "opportunity_id": opportunityID,
+            "deep_link": deepLink
+        ]
+        let identifier = "aiscend.growth.later.\(opportunityID)"
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [identifier])
+        try await UNUserNotificationCenter.current().add(
+            UNNotificationRequest(
+                identifier: identifier,
+                content: content,
+                trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(delay, 60), repeats: false)
+            )
+        )
     }
 
     func cancelHydrationReminder() {
@@ -705,8 +904,127 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             )
         }
 
+        await scheduleSleepAccountabilityIfNeeded()
+        await scheduleRetentionPlan(context: context)
+
         preferences.lastSyncedAt = .now
         persist()
+    }
+
+    // MARK: - Retention plan
+
+    private func scheduleRetentionPlan(context: AIScendNotificationContext) async {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: RetentionNotificationPlanner.allIdentifiers)
+
+        let today = DailyCheckInStore.ymd(for: .now)
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: .now).map(DailyCheckInStore.ymd(for:))
+        let currentStreak = streakStatus?.currentStreak ?? context.currentStreak
+        let coveredThrough = streakStatus.map(\.lastCompletedDateKey)
+            ?? (context.hasCompletedTodayRoutine ? today : (context.currentStreak > 0 ? yesterday : nil))
+
+        let plan = RetentionNotificationPlanner.plan(
+            currentStreak: currentStreak,
+            bestStreak: streakStatus?.bestStreak ?? currentStreak,
+            freezesRemaining: streakStatus?.freezesRemaining ?? 0,
+            streakCoveredThrough: coveredThrough,
+            reminderHour: preferences.preferredReminderHour,
+            reminderMinute: preferences.preferredReminderMinute,
+            includeDailyNudges: preferences.isEnabled(.routineReminder) || preferences.isEnabled(.streakRisk),
+            includeEveningStreakCheck: preferences.isEnabled(.streakRisk) && preferences.maxNotificationsPerDay >= 2,
+            includeComebacks: preferences.isEnabled(.comebackReminder)
+        )
+
+        for item in plan {
+            let category: AIScendNotificationCategory = switch item.kind {
+            case .dailyNudge: currentStreak > 0 ? .streakRisk : .routineReminder
+            case .streakEvening: .streakRisk
+            case .comeback: .comebackReminder
+            }
+
+            let content = UNMutableNotificationContent()
+            content.title = item.title
+            content.body = item.body
+            content.sound = .default
+            content.categoryIdentifier = category.rawValue
+            content.userInfo = [
+                "notification_type": category.rawValue,
+                "retention_kind": item.kind.rawValue,
+                "streak_count": currentStreak
+            ]
+
+            let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: item.fireDate)
+            let request = UNNotificationRequest(
+                identifier: item.identifier,
+                content: content,
+                trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+            )
+            do {
+                try await center.add(request)
+                trackNotificationEvent("notification_scheduled", category: category, context: context, scheduledHour: components.hour)
+            } catch {
+                assertionFailure("Failed to schedule AIscend retention notification: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    // MARK: - Sleep accountability
+
+    private static let sleepWakeMinutesKey = "aiscend.notifications.sleep.wakeMinutes"
+    private static let sleepBedMinutesKey = "aiscend.notifications.sleep.bedMinutes"
+
+    private var storedSleepAccountability: SleepAccountability? {
+        let defaults = UserDefaults.standard
+        guard
+            let wake = defaults.object(forKey: Self.sleepWakeMinutesKey) as? Int,
+            let bed = defaults.object(forKey: Self.sleepBedMinutesKey) as? Int
+        else {
+            return nil
+        }
+        return SleepAccountabilityEngine.evaluate(wakeMinutes: wake, bedMinutes: bed)
+    }
+
+    /// Stores the user's sleep window and (re)schedules the pre-bedtime roast.
+    /// The roast fires daily 60 minutes before bed while planned sleep is under 8h 30m.
+    func updateSleepAccountability(
+        for lifestyle: RoutineLifestyleProfile,
+        requestsPermission: Bool = true
+    ) async {
+        let defaults = UserDefaults.standard
+        if let wake = lifestyle.wakeMinutes, let bed = lifestyle.bedMinutes {
+            defaults.set(wake, forKey: Self.sleepWakeMinutesKey)
+            defaults.set(bed, forKey: Self.sleepBedMinutesKey)
+        } else {
+            defaults.removeObject(forKey: Self.sleepWakeMinutesKey)
+            defaults.removeObject(forKey: Self.sleepBedMinutesKey)
+        }
+
+        if requestsPermission, storedSleepAccountability?.needsNudge == true {
+            _ = await requestPermission()
+        }
+        await scheduleSleepAccountabilityIfNeeded()
+    }
+
+    private func scheduleSleepAccountabilityIfNeeded() async {
+        let identifier = AIScendNotificationCategory.sleepAccountability.identifier
+        guard
+            let accountability = storedSleepAccountability,
+            accountability.needsNudge,
+            let bed = UserDefaults.standard.object(forKey: Self.sleepBedMinutesKey) as? Int
+        else {
+            UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [identifier])
+            return
+        }
+
+        let fireMinutes = SleepAccountabilityEngine.normalized(bed - 60)
+        await scheduleSmartNotification(
+            category: .sleepAccountability,
+            context: .empty,
+            hour: fireMinutes / 60,
+            minute: fireMinutes % 60,
+            repeats: true,
+            delayDays: 0
+        )
     }
 
     func setNotificationsEnabled(_ enabled: Bool) async {
@@ -718,6 +1036,7 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             await rescheduleSmartNotifications()
         } else {
             cancelAllAIscendNotifications()
+            await clearRoutineReminders()
         }
     }
 
@@ -831,56 +1150,72 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         await rescheduleSmartNotifications()
     }
 
+    /// Scan and Skin Labs results should still surface as a banner while the app
+    /// is open (e.g. after closing the Skin Labs flow mid-analysis); other
+    /// reminders stay silent in the foreground as before.
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        // The Skin Labs ETA fallback is only for people away from the app; in
+        // the app the live progress (and the real "ready" alert) covers it.
+        guard notification.request.identifier != SkinLabsCompletionNotifier.estimatedID else { return [] }
+        return notification.request.content.categoryIdentifier == AIScendNotificationCategory.scanProgress.rawValue
+            ? [.banner, .sound, .list]
+            : []
+    }
+
     nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
         let identifier = response.notification.request.identifier
+        let deepLink = response.notification.request.content.userInfo["deep_link"] as? String
+        let categoryIdentifier = response.notification.request.content.categoryIdentifier
         Task { @MainActor in
-            let category = AIScendNotificationCategory.allCases.first { identifier.contains($0.rawValue) }
+            let category = AIScendNotificationCategory(rawValue: categoryIdentifier)
+                ?? AIScendNotificationCategory.allCases.first { identifier.contains($0.rawValue) }
             self.trackNotificationEvent("notification_opened", category: category)
+            if let category {
+                self.recordEffectiveness(category: category, outcome: .opened)
+            }
+            if let deepLink, let url = URL(string: deepLink) {
+                // Kept until handled, in case the tab shell isn't listening yet.
+                PendingNotificationDeepLink.hold(url)
+                NotificationCenter.default.post(name: .aiscendDeepLinkRequested, object: url)
+            }
         }
     }
 
     private func smartCandidates(for context: AIScendNotificationContext) -> [AIScendSmartNotificationCandidate] {
         var candidates: [AIScendSmartNotificationCandidate] = []
 
-        if context.inactiveDayCount >= 2 || context.missedYesterday {
-            candidates.append(
-                AIScendSmartNotificationCandidate(
-                    category: .comebackReminder,
-                    priority: 95,
-                    hour: 10,
-                    minute: 0,
-                    repeats: false,
-                    delayDays: min(max(context.inactiveDayCount, 2), 3),
-                    context: context
-                )
-            )
-        }
-
-        if !context.hasCompletedTodayRoutine {
+        // Routine and streak reminders cover today only. Future days, including
+        // comeback pings, come from the retention plan so they still fire after
+        // the user completes today and never reopens the app.
+        if !context.hasCompletedTodayRoutine, context.inactiveDayCount < 2 {
             candidates.append(
                 AIScendSmartNotificationCandidate(
                     category: .routineReminder,
                     priority: context.currentStreak > 0 ? 90 : 72,
                     hour: context.oftenCompletesAtNight ? preferences.preferredReminderHour : min(preferences.preferredReminderHour, 18),
                     minute: preferences.preferredReminderMinute,
-                    repeats: true,
+                    repeats: false,
                     delayDays: 0,
                     context: context
                 )
             )
         }
 
-        if !context.hasCompletedTodayRoutine, context.currentStreak > 0 {
+        let streakLockedToday = streakStatus?.lastCompletedDateKey == DailyCheckInStore.ymd(for: .now)
+        if !context.hasCompletedTodayRoutine, !streakLockedToday, context.currentStreak > 0, context.inactiveDayCount < 2 {
             candidates.append(
                 AIScendSmartNotificationCandidate(
                     category: .streakRisk,
                     priority: context.currentStreak >= 7 ? 88 : 76,
                     hour: 21,
                     minute: 10,
-                    repeats: true,
+                    repeats: false,
                     delayDays: 0,
                     context: context
                 )
@@ -943,7 +1278,19 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             )
         }
 
-        return candidates
+        return candidates.filter { candidate in
+            let shouldSchedule = AdaptiveNotificationService().shouldSchedule(
+                category: candidate.category.rawValue,
+                events: effectivenessEvents
+            )
+            if !shouldSchedule {
+                AnalyticsManager.log(.notificationSuppressed, parameters: [
+                    "notification_type": candidate.category.rawValue,
+                    "reason": "low_incremental_value"
+                ])
+            }
+            return shouldSchedule
+        }
     }
 
     private func scheduleSmartNotification(
@@ -988,6 +1335,20 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
                 dateMatching: DateComponents(hour: min(max(hour, 0), 23), minute: min(max(minute, 0), 59)),
                 repeats: true
             )
+        } else if delayDays == 0 {
+            let calendar = Calendar.current
+            guard let fireDate = calendar.date(
+                bySettingHour: min(max(hour, 0), 23),
+                minute: min(max(minute, 0), 59),
+                second: 0,
+                of: .now
+            ), fireDate > .now else {
+                return
+            }
+            trigger = UNCalendarNotificationTrigger(
+                dateMatching: calendar.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate),
+                repeats: false
+            )
         } else {
             trigger = UNCalendarNotificationTrigger(
                 dateMatching: futureDateComponents(hour: hour, minute: minute, delayDays: delayDays),
@@ -998,6 +1359,7 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         let request = UNNotificationRequest(identifier: category.identifier, content: content, trigger: trigger)
         do {
             try await UNUserNotificationCenter.current().add(request)
+            recordEffectiveness(category: category, outcome: .scheduled)
             trackNotificationEvent("notification_scheduled", category: category, context: context, scheduledHour: hour)
             trackNotificationEvent(sentAnalyticsName(for: category), category: category, context: context, scheduledHour: hour)
         } catch {
@@ -1089,6 +1451,12 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
                 body: "\(openCount) \(openCount == 1 ? "tracking action" : "tracking actions") still open today."
             )
 
+        case .sleepAccountability:
+            guard let accountability = storedSleepAccountability else {
+                return AIScendNotificationCopy(title: "Wind-down time.", body: "Screens down. 8h 30m of sleep is the cheapest glow-up there is.")
+            }
+            return AIScendNotificationCopy(title: accountability.pushTitle, body: accountability.pushBody)
+
         case .comebackReminder:
             if tone == .playful {
                 return AIScendNotificationCopy(
@@ -1120,6 +1488,8 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             "comeback_notification_sent"
         case .protocolTracking:
             "protocol_tracking_notification_sent"
+        case .sleepAccountability:
+            "sleep_accountability_notification_sent"
         }
     }
 
@@ -1208,6 +1578,40 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
 
         defaults.set(data, forKey: Keys.preferences)
     }
+
+    private func recordEffectiveness(
+        category: AIScendNotificationCategory,
+        outcome: NotificationEffectivenessOutcome,
+        now: Date = .now
+    ) {
+        effectivenessEvents.append(
+            NotificationEffectivenessEvent(
+                id: "\(category.rawValue)|\(outcome.rawValue)|\(now.timeIntervalSince1970)",
+                category: category.rawValue,
+                outcome: outcome,
+                occurredAt: now
+            )
+        )
+        effectivenessEvents = Array(effectivenessEvents.sorted { $0.occurredAt > $1.occurredAt }.prefix(240))
+        if let data = try? encoder.encode(effectivenessEvents) {
+            defaults.set(data, forKey: Keys.effectivenessEvents)
+        }
+        AnalyticsManager.log(.notificationEffectivenessRecorded, parameters: [
+            "notification_type": category.rawValue,
+            "outcome": outcome.rawValue
+        ])
+    }
+
+    private static func loadEffectivenessEvents(
+        defaults: UserDefaults,
+        decoder: JSONDecoder
+    ) -> [NotificationEffectivenessEvent] {
+        guard let data = defaults.data(forKey: Keys.effectivenessEvents),
+              let events = try? decoder.decode([NotificationEffectivenessEvent].self, from: data) else {
+            return []
+        }
+        return events
+    }
 }
 
 extension Notification.Name {
@@ -1215,4 +1619,5 @@ extension Notification.Name {
     static let aiscendHydrationLogged = Notification.Name("aiscendHydrationLogged")
     static let aiscendDailyPhotoTaken = Notification.Name("aiscendDailyPhotoTaken")
     static let aiscendScanCompleted = Notification.Name("aiscendScanCompleted")
+    static let aiscendDeepLinkRequested = Notification.Name("aiscendDeepLinkRequested")
 }

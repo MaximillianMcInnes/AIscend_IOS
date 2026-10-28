@@ -56,6 +56,12 @@ struct SessionUser: Equatable, Identifiable, Sendable {
         let letters = String(words)
         return letters.isEmpty ? "AI" : letters.uppercased()
     }
+
+    var isGoogleAuthenticated: Bool {
+        providerLabels.contains { label in
+            label.caseInsensitiveCompare("Google") == .orderedSame
+        }
+    }
 }
 
 @MainActor
@@ -106,11 +112,19 @@ final class AuthSessionStore {
 
     #if canImport(FirebaseAuth)
     private var authStateHandle: AuthStateDidChangeListenerHandle?
+    private var protectedDataObserver: NSObjectProtocol?
+    /// Credential from a sign-in method that collided with an existing account for the same
+    /// email. It is linked once the user signs in with their original method, so both methods
+    /// open the same account (and the same scans) instead of an empty second account.
+    private var pendingLinkCredential: AuthCredential?
+    private var pendingLinkEmail: String?
+    private var isAutoLinking = false
     #endif
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         FirebaseBootstrapper.configure()
 
+        #if DEBUG
         if arguments.contains("--uitest-force-signed-in") {
             phase = .signedIn
             user = SessionUser(
@@ -128,6 +142,7 @@ final class AuthSessionStore {
             user = nil
             return
         }
+        #endif
 
         refreshAvailability()
         beginListeningIfNeeded()
@@ -143,6 +158,10 @@ final class AuthSessionStore {
 
     var providerSummary: String {
         user?.providerLabels.joined(separator: " + ") ?? "No provider connected yet"
+    }
+
+    var isSignedInWithGoogle: Bool {
+        phase == .signedIn && user?.isGoogleAuthenticated == true
     }
 
     var googleSDKStatusMessage: String? {
@@ -187,6 +206,7 @@ final class AuthSessionStore {
 
         isPerformingAuthAction = true
         errorMessage = nil
+        Self.logAuthEvent(.authStarted, method: "google")
 
         defer {
             isPerformingAuthAction = false
@@ -219,7 +239,12 @@ final class AuthSessionStore {
             try await signInToFirebase(with: credential)
             errorMessage = nil
         } catch {
-            errorMessage = userFacingMessage(for: error)
+            if capturePendingLink(from: error) {
+                await continueWithOriginalProvider()
+            } else {
+                Self.logAuthFailed(error)
+                errorMessage = userFacingMessage(for: error)
+            }
         }
         #else
         errorMessage = "Google Sign-In is unavailable in this build."
@@ -232,6 +257,7 @@ final class AuthSessionStore {
         errorMessage = nil
         request.requestedScopes = [.fullName, .email]
         request.nonce = Self.sha256(nonce)
+        Self.logAuthEvent(.authStarted, method: "apple")
     }
 
     func handleAppleSignInCompletion(_ result: Result<ASAuthorization, Error>) {
@@ -251,11 +277,16 @@ final class AuthSessionStore {
         #if canImport(FirebaseAuth)
         do {
             try Auth.auth().signOut()
+            AnalyticsManager.log(.authSignedOut, parameters: ["app_area": "auth"])
             #if canImport(GoogleSignIn)
             GIDSignIn.sharedInstance.signOut()
             #endif
             currentNonce = nil
             errorMessage = nil
+            // Leave the signed-in state now instead of waiting for the auth listener's
+            // callback, so the UI never sits on a half-torn-down shell in between.
+            user = nil
+            phase = .signedOut
         } catch {
             errorMessage = userFacingMessage(for: error)
         }
@@ -264,7 +295,13 @@ final class AuthSessionStore {
         #endif
     }
 
-    func deleteAccount() async -> Bool {
+    /// `clearLocalData` runs right before the session flips to signed out, so the app
+    /// wipes local state while the signed-in screen is still up instead of mutating
+    /// the model in the middle of the root swap (which could leave a blank screen).
+    /// Firebase requires a sign-in within roughly five minutes to delete an account.
+    private static let recentSignInWindow: TimeInterval = 4 * 60
+
+    func deleteAccount(clearLocalData: () -> Void = {}) async -> Bool {
         refreshAvailability()
 
         if let configurationMessage {
@@ -273,7 +310,10 @@ final class AuthSessionStore {
         }
 
         #if canImport(FirebaseAuth)
-        if user?.id == "ui-test-user", Auth.auth().currentUser == nil {
+        // A forced UI-test session must never reach a real Firebase account that happens to
+        // be cached on the device; it only clears local state.
+        if user?.id == "ui-test-user" {
+            clearLocalData()
             currentNonce = nil
             user = nil
             phase = .signedOut
@@ -286,19 +326,58 @@ final class AuthSessionStore {
             return false
         }
 
+        // Firebase only deletes an account after a recent sign-in. Check that up front:
+        // deleting the cloud data first and then failing on the account left people with
+        // an empty account they could still sign in to.
+        if let lastSignIn = firebaseUser.metadata.lastSignInDate,
+           Date().timeIntervalSince(lastSignIn) > Self.recentSignInWindow {
+            errorMessage = "For your security, sign out and sign back in, then delete your account. Nothing has been deleted."
+            return false
+        }
+
         let userID = firebaseUser.uid
         let email = firebaseUser.email
 
         isPerformingAuthAction = true
         defer { isPerformingAuthAction = false }
 
+        // Clients can't delete everything (Users/{uid}, Routines, Storage photos,
+        // subscription mappings), so a server worker finishes the job from this
+        // request. It must exist before the Firebase user is gone; if it can't be
+        // written, stop before anything is deleted.
+        do {
+            try await recordAccountDeletionRequest(userID: userID, email: email)
+        } catch {
+            errorMessage = "Account deletion couldn't start. Check your connection and try again. Nothing has been deleted."
+            return false
+        }
+        await withdrawRatingsProfile(userID: userID)
+
+        // Backend cleanup is best effort: a missing route (404), App Check or network failure
+        // must never stop the account itself from being deleted (App Store 5.1.1(v)).
+        do {
+            try await AscendTogetherAPI().deleteAccountData()
+        } catch {
+            #if DEBUG
+            print("AIscend social data deletion failed:", error.localizedDescription)
+            #endif
+        }
         do {
             try await deleteRatingsBackendData(firebaseUser: firebaseUser)
+        } catch {
+            #if DEBUG
+            print("AIscend ratings data deletion failed:", error.localizedDescription)
+            #endif
+        }
+
+        do {
             await deleteKnownFirestoreData(userID: userID, email: email)
             try await delete(firebaseUser: firebaseUser)
+            AnalyticsManager.log(.accountDeleted, parameters: ["app_area": "auth"])
             #if canImport(GoogleSignIn)
             GIDSignIn.sharedInstance.signOut()
             #endif
+            clearLocalData()
             currentNonce = nil
             user = nil
             phase = .signedOut
@@ -380,36 +459,91 @@ final class AuthSessionStore {
         }
 
         phase = .checking
+        // Firebase delivers auth state on the main queue. Applying it synchronously keeps
+        // back-to-back sign-out/sign-in events in order; hopping through a Task could reorder them.
         authStateHandle = Auth.auth().addStateDidChangeListener { [weak self] _, firebaseUser in
-            guard let self else {
-                return
-            }
-
-            Task { @MainActor in
-                let sessionUser = firebaseUser.map(SessionUser.init(firebaseUser:))
-                self.user = sessionUser
-                self.phase = firebaseUser == nil ? .signedOut : .signedIn
-                AIScendPaywallAnalytics.setUserID(firebaseUser?.uid)
-                if let firebaseUID = firebaseUser?.uid {
-                    AnalyticsManager.identifyUser(firebaseUID: firebaseUID)
-                } else {
-                    AnalyticsManager.resetUser()
+            if Thread.isMainThread {
+                MainActor.assumeIsolated {
+                    self?.applyAuthState(firebaseUser)
                 }
-                AIScendPaywallAnalytics.track(
-                    "auth_state_changed",
-                    params: ["signed_in": firebaseUser != nil]
-                )
-                if let sessionUser {
-                    await self.syncAuthenticatedUserDocument(sessionUser)
+            } else {
+                Task { @MainActor in
+                    self?.applyAuthState(firebaseUser)
                 }
-                await EntitlementManager.shared.refreshEntitlementFromFirestore(userID: firebaseUser?.uid)
-                await RetentionAnalyticsManager.shared.mirrorSummaryToFirestore(userID: firebaseUser?.uid)
             }
         }
         #else
         phase = .signedOut
         #endif
     }
+
+    #if canImport(FirebaseAuth)
+    private func applyAuthState(_ firebaseUser: User?) {
+        if firebaseUser == nil, !UIApplication.shared.isProtectedDataAvailable {
+            // iOS can prewarm/launch the app before the first unlock after a reboot. The keychain
+            // is unreadable then, so Firebase reports "no user" even though one is saved. Treating
+            // that as a sign-out kicks people to the login screen, so wait for the unlock instead.
+            waitForProtectedDataThenRecheck()
+            return
+        }
+
+        // A restored Firebase session arrives while the store is still `.checking`; that is
+        // an app launch, not a new sign-in. A real signed-out -> signed-in transition must
+        // always replay the welcome journey, even when this account completed it before.
+        if phase == .signedOut, let userID = firebaseUser?.uid {
+            PostSignInActivationProgressStore.reset(for: userID)
+        }
+
+        let sessionUser = firebaseUser.map(SessionUser.init(firebaseUser:))
+        user = sessionUser
+        phase = firebaseUser == nil ? .signedOut : .signedIn
+        AIScendPaywallAnalytics.setUserID(firebaseUser?.uid)
+        if let firebaseUID = firebaseUser?.uid {
+            AnalyticsManager.identifyUser(firebaseUID: firebaseUID)
+        } else {
+            AnalyticsManager.resetUser()
+        }
+        AIScendPaywallAnalytics.track(
+            "auth_state_changed",
+            params: ["signed_in": firebaseUser != nil]
+        )
+
+        // Premium state is refreshed by ContentView's user-keyed task; refreshing it here too
+        // raced that call and could leave the previous account's entitlement applied.
+        Task {
+            if let sessionUser {
+                await syncAuthenticatedUserDocument(sessionUser)
+            }
+            await RetentionAnalyticsManager.shared.mirrorSummaryToFirestore(userID: firebaseUser?.uid)
+        }
+    }
+
+    private func waitForProtectedDataThenRecheck() {
+        guard protectedDataObserver == nil else { return }
+
+        protectedDataObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.protectedDataDidBecomeAvailableNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let observer = self.protectedDataObserver {
+                    NotificationCenter.default.removeObserver(observer)
+                    self.protectedDataObserver = nil
+                }
+
+                // Firebase reloads the saved user on its own queue after unlock and notifies the
+                // listener if one exists. Only settle the state ourselves if that never arrives.
+                Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(2))
+                    guard let self, self.phase == .checking else { return }
+                    self.applyAuthState(Auth.auth().currentUser)
+                }
+            }
+        }
+    }
+    #endif
 
     private func completeAppleSignIn(_ result: Result<ASAuthorization, Error>) async {
         refreshAvailability()
@@ -454,7 +588,12 @@ final class AuthSessionStore {
             try await signInToFirebase(with: firebaseCredential)
             errorMessage = nil
         } catch {
-            errorMessage = userFacingMessage(for: error)
+            if capturePendingLink(from: error) {
+                await continueWithOriginalProvider()
+            } else {
+                Self.logAuthFailed(error)
+                errorMessage = userFacingMessage(for: error)
+            }
         }
         #else
         errorMessage = "Apple Sign-In is unavailable in this build."
@@ -481,15 +620,113 @@ final class AuthSessionStore {
 
     #if canImport(FirebaseAuth)
     private func signInToFirebase(with credential: AuthCredential) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            Auth.auth().signIn(with: credential) { _, error in
+        let authResult: AuthDataResult? = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<AuthDataResult?, Error>) in
+            Auth.auth().signIn(with: credential) { result, error in
                 if let error {
                     continuation.resume(throwing: error)
                 } else {
-                    continuation.resume(returning: ())
+                    continuation.resume(returning: result)
                 }
             }
         }
+        let signedInUser = authResult?.user
+        if let uid = signedInUser?.uid {
+            // Every interactive sign-in runs the scan flow again, even for a returning account.
+            PostSignInActivationProgressStore.requireScanFlowAfterSignIn(for: uid)
+        }
+        let method = credential.provider.replacingOccurrences(of: ".com", with: "")
+        if authResult?.additionalUserInfo?.isNewUser == true {
+            Self.logAuthEvent(.signupCompleted, method: method)
+            AnalyticsManager.trackSignUp(method: method)
+        } else {
+            Self.logAuthEvent(.authCompleted, method: method)
+            AnalyticsManager.trackLogin(method: method)
+        }
+
+        guard let signedInUser, let pendingCredential = pendingLinkCredential else { return }
+        let expectedEmail = pendingLinkEmail
+        pendingLinkCredential = nil
+        pendingLinkEmail = nil
+        // Only link into the account that owns the colliding email, never whoever signs in next.
+        guard let expectedEmail,
+              signedInUser.email?.lowercased() == expectedEmail
+        else { return }
+        do {
+            _ = try await signedInUser.link(with: pendingCredential)
+            AnalyticsManager.logRaw("auth_provider_linked", parameters: ["app_area": "auth"])
+        } catch {
+            // Linking is best effort: the user is signed into their original account either way.
+            #if DEBUG
+            print("AIscend provider linking failed:", error.localizedDescription)
+            #endif
+        }
+    }
+
+    #endif
+
+    private static func logAuthEvent(_ event: AnalyticsEventName, method: String) {
+        AnalyticsManager.log(event, parameters: [
+            AnalyticsPropertyKey.method.rawValue: method,
+            AnalyticsPropertyKey.appArea.rawValue: "auth"
+        ])
+    }
+
+    /// Reports the error domain and code only; messages can contain the user's email.
+    private static func logAuthFailed(_ error: Error) {
+        let nsError = error as NSError
+        AnalyticsManager.log(.authFailed, parameters: [
+            AnalyticsPropertyKey.errorCode.rawValue: "\(nsError.domain)_\(nsError.code)",
+            AnalyticsPropertyKey.appArea.rawValue: "auth"
+        ])
+    }
+
+    #if canImport(FirebaseAuth)
+    /// Stores the colliding credential so it can be linked into the existing account.
+    private func capturePendingLink(from error: Error) -> Bool {
+        let nsError = error as NSError
+        guard !isAutoLinking,
+              nsError.domain == AuthErrors.domain,
+              AuthErrorCode(rawValue: nsError.code) == .accountExistsWithDifferentCredential,
+              let credential = nsError.userInfo[AuthErrors.userInfoUpdatedCredentialKey] as? AuthCredential,
+              let email = (nsError.userInfo[AuthErrors.userInfoEmailKey] as? String)?.lowercased()
+        else {
+            return false
+        }
+
+        pendingLinkCredential = credential
+        pendingLinkEmail = email
+        return true
+    }
+
+    /// The email already belongs to an account on the other provider, so sign in with that
+    /// provider right away; `signInToFirebase` then links the new method automatically.
+    private func continueWithOriginalProvider() async {
+        guard let pendingCredential = pendingLinkCredential else { return }
+        isAutoLinking = true
+        defer { isAutoLinking = false }
+        errorMessage = nil
+
+        if pendingCredential.provider == "google.com" {
+            await signInWithAppleForAccountLink()
+        } else {
+            await signInWithGoogle()
+        }
+
+        if Auth.auth().currentUser == nil {
+            pendingLinkCredential = nil
+            pendingLinkEmail = nil
+        }
+    }
+
+    private func signInWithAppleForAccountLink() async {
+        let nonce = Self.randomNonceString()
+        currentNonce = nonce
+        let request = ASAuthorizationAppleIDProvider().createRequest()
+        request.requestedScopes = [.fullName, .email]
+        request.nonce = Self.sha256(nonce)
+
+        let result = await AppleAuthorizationRunner.perform(request)
+        await completeAppleSignIn(result)
     }
 
     private func commitProfileChanges(_ request: UserProfileChangeRequest) async throws {
@@ -578,6 +815,15 @@ final class AuthSessionStore {
             return
         }
 
+        // Once the Users doc is known to exist and this device's pre-sign-in preview
+        // has been handled, every later launch would re-read it (and the preview docs)
+        // for nothing. A new pre-sign-in upload starts a new attempt ID, which re-arms it.
+        let syncedKey = "aiscend.userDocSynced.\(sessionUser.id)"
+        let attemptID = PreauthImageUploadStore.activeUploadAttemptID()
+        if UserDefaults.standard.string(forKey: syncedKey) == attemptID {
+            return
+        }
+
         let firestore = Firestore.firestore()
         let userReference = firestore.collection("Users").document(sessionUser.id)
         let snapshot: DocumentSnapshot?
@@ -586,7 +832,7 @@ final class AuthSessionStore {
             snapshot = try await getDocument(userReference)
         } catch {
             #if DEBUG
-            print("AIScend user document lookup failed:", error.localizedDescription)
+            print("AIscend user document lookup failed:", error.localizedDescription)
             #endif
             return
         }
@@ -609,6 +855,7 @@ final class AuthSessionStore {
                         userID: sessionUser.id
                     )
                 }
+                UserDefaults.standard.set(attemptID, forKey: syncedKey)
                 return
             }
 
@@ -642,6 +889,7 @@ final class AuthSessionStore {
             }
 
             try await setData(createData, on: userReference, merge: false)
+            UserDefaults.standard.set(attemptID, forKey: syncedKey)
 
             if let preview {
                 try? await PreauthImageUploadStore.markMigrated(
@@ -651,23 +899,32 @@ final class AuthSessionStore {
             }
         } catch {
             #if DEBUG
-            print("AIScend user document sync failed:", error.localizedDescription)
+            print("AIscend user document sync failed:", error.localizedDescription)
             #endif
         }
     }
 
     private func bestVersionPreviewForCurrentDevice() async -> PreauthBestVersionPreview? {
-        let deviceID = PreauthImageUploadStore.currentDeviceID()
-
-        if let cachedPreview = PreauthImageUploadStore.cachedPreview(deviceID: deviceID) {
+        if let cachedPreview = PreauthImageUploadStore.cachedPreview() {
             return cachedPreview
         }
 
+        let uploadAttemptID = PreauthImageUploadStore.activeUploadAttemptID()
+
         do {
-            return try await PreauthImageUploadStore.remotePreview(deviceID: deviceID)
+            if let preview = try await PreauthImageUploadStore.remotePreview(deviceID: uploadAttemptID) {
+                return preview
+            }
+
+            // Fall back to the stable device document written by older builds.
+            let legacyDeviceID = PreauthImageUploadStore.currentDeviceID()
+            guard legacyDeviceID != uploadAttemptID else {
+                return nil
+            }
+            return try await PreauthImageUploadStore.remotePreview(deviceID: legacyDeviceID)
         } catch {
             #if DEBUG
-            print("AIScend preauth preview lookup failed:", error.localizedDescription)
+            print("AIscend preauth preview lookup failed:", error.localizedDescription)
             #endif
             return nil
         }
@@ -696,6 +953,24 @@ final class AuthSessionStore {
         if let normalizedEmail, !normalizedEmail.isEmpty {
             collect(firestore.collection("Users").document(normalizedEmail))
             collect(firestore.collection("Routines").document(normalizedEmail))
+        }
+
+        var growthOwnerIDs: Set<String> = [userID]
+        if let normalizedEmail, !normalizedEmail.isEmpty {
+            growthOwnerIDs.insert(normalizedEmail)
+        }
+        for ownerID in growthOwnerIDs {
+            let userReference = firestore.collection(GrowthFirestoreSchema.users).document(ownerID)
+            collect(
+                userReference
+                    .collection(GrowthFirestoreSchema.profile)
+                    .document(GrowthFirestoreSchema.profileDocument)
+            )
+            for subcollection in GrowthFirestoreSchema.userSubcollections {
+                if let snapshot = try? await getDocuments(userReference.collection(subcollection)) {
+                    snapshot.documents.forEach { collect($0.reference) }
+                }
+            }
         }
 
         for collectionName in Set(collectionNames) {
@@ -727,6 +1002,37 @@ final class AuthSessionStore {
         for reference in referencesByPath.values {
             try? await delete(reference)
         }
+    }
+
+    private func recordAccountDeletionRequest(userID: String, email: String?) async throws {
+        var request: [String: Any] = [
+            "userId": userID,
+            "status": "pending",
+            "source": "ios_profile",
+            "requestedAt": FieldValue.serverTimestamp(),
+            "appVersion": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+        ]
+        if let email = email?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !email.isEmpty {
+            request["email"] = email
+        }
+        try await setData(
+            request,
+            on: Firestore.firestore().collection("accountDeletionRequests").document(userID),
+            merge: true
+        )
+    }
+
+    /// Takes the public Ratings photo out of voting immediately, before the
+    /// server worker deletes the profile.
+    private func withdrawRatingsProfile(userID: String) async {
+        try? await updateData(
+            [
+                "eligibleForRatings": false,
+                "isActive": false,
+                "updatedAt": FieldValue.serverTimestamp()
+            ],
+            on: Firestore.firestore().collection("ratingsProfiles").document(userID)
+        )
     }
 
     private func getDocument(_ reference: DocumentReference) async throws -> DocumentSnapshot {
@@ -797,6 +1103,10 @@ final class AuthSessionStore {
         let _ = userID
         let _ = email
     }
+
+    private func recordAccountDeletionRequest(userID: String, email: String?) async throws {}
+
+    private func withdrawRatingsProfile(userID: String) async {}
     #endif
 
     private func userFacingMessage(for error: Error) -> String? {
@@ -827,12 +1137,18 @@ final class AuthSessionStore {
         let nsError = error as NSError
 
         #if canImport(FirebaseAuth)
-        if AuthErrorCode(rawValue: nsError.code) == .requiresRecentLogin {
+        switch AuthErrorCode(rawValue: nsError.code) {
+        case .requiresRecentLogin, .userTokenExpired, .invalidUserToken, .userMismatch:
             return "For security, sign in again and then return to Profile to delete the account."
+        case .networkError:
+            return "You're offline. Connect to the internet and try deleting the account again."
+        default:
+            break
         }
         #endif
 
-        return userFacingMessage(for: error) ?? "Account deletion could not be completed right now."
+        // Never surface raw Firebase/NSError descriptions here; they read like a log dump.
+        return "Account deletion could not be completed right now. Please try again."
     }
 
     private static func sha256(_ input: String) -> String {
@@ -908,6 +1224,45 @@ private extension SessionUser {
     }
 }
 #endif
+
+/// Runs a Sign in with Apple request without a button, for automatic account linking.
+private final class AppleAuthorizationRunner: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+    private var continuation: CheckedContinuation<Result<ASAuthorization, Error>, Never>?
+    private var retainedSelf: AppleAuthorizationRunner?
+
+    @MainActor
+    static func perform(_ request: ASAuthorizationAppleIDRequest) async -> Result<ASAuthorization, Error> {
+        let runner = AppleAuthorizationRunner()
+        return await withCheckedContinuation { continuation in
+            runner.continuation = continuation
+            runner.retainedSelf = runner
+            let controller = ASAuthorizationController(authorizationRequests: [request])
+            controller.delegate = runner
+            controller.presentationContextProvider = runner
+            controller.performRequests()
+        }
+    }
+
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
+        finish(.success(authorization))
+    }
+
+    func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
+        finish(.failure(error))
+    }
+
+    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+        MainActor.assumeIsolated {
+            UIApplication.shared.aiscendTopViewController?.view.window ?? ASPresentationAnchor()
+        }
+    }
+
+    private func finish(_ result: Result<ASAuthorization, Error>) {
+        continuation?.resume(returning: result)
+        continuation = nil
+        retainedSelf = nil
+    }
+}
 
 private extension UIApplication {
     var aiscendTopViewController: UIViewController? {

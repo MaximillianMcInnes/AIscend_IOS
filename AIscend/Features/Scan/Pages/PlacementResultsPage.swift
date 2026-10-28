@@ -12,6 +12,7 @@ struct PlacementResultsPage: View {
     let title: String
     let subtitle: String
     let result: PersistedScanRecord?
+    let onSave: () -> Void
     let onShare: () -> Void
     let onContinue: () -> Void
 
@@ -24,7 +25,7 @@ struct PlacementResultsPage: View {
             showsBottomCTA: false,
             showsStepPill: false,
             topRight: {
-                AIScendShareEntryButton(title: "Share", action: onShare)
+                AIScendShareEntryActions(onSave: onSave, onShare: onShare)
             },
             bottomCTA: {
                 EmptyView()
@@ -41,25 +42,28 @@ struct PlacementResultsPage: View {
                     PlacementBellCurveHero(stats: placementStats)
                         .resultsCardEntrance(index: 1)
 
-                    PlacementDistributionDisclosure()
+                    PlacementShareActionsRow(onSave: onSave, onShare: onShare)
                         .resultsCardEntrance(index: 2)
+
+                    PlacementDistributionDisclosure()
+                        .resultsCardEntrance(index: 3)
                 }
 
                 if !placementFeatures.isEmpty {
                     PlacementScoreBreakdownCard(features: placementFeatures)
-                        .resultsCardEntrance(index: 3)
+                        .resultsCardEntrance(index: 4)
                 }
 
                 if let bestFeature {
                     PlacementBestFeatureCard(feature: bestFeature)
-                        .resultsCardEntrance(index: 4)
+                        .resultsCardEntrance(index: 5)
                 }
 
                 ResultsNextButton(
                     title: "Continue to the 4 Pillars",
                     action: onContinue
                 )
-                .resultsCardEntrance(index: 5)
+                .resultsCardEntrance(index: 6)
             }
         }
     }
@@ -126,18 +130,40 @@ enum ScanPlacementDistribution {
     }
 }
 
+enum ScanPlacementTier: String, CaseIterable, Hashable, Sendable {
+    case subLTN = "Sub LTN"
+    case ltn = "LTN"
+    case mtn = "MTN"
+    case htn = "HTN"
+    case chadlite = "Chadlite"
+    case chad = "Chad"
+    case adamlite = "Adamlite"
+
+    static func tier(for score: Double) -> ScanPlacementTier {
+        switch min(max(score.isFinite ? score : 0, 0), 100) {
+        case 90...: .adamlite
+        case 80...: .chad
+        case 70...: .chadlite
+        case 60...: .htn
+        case 50...: .mtn
+        case 40...: .ltn
+        default: .subLTN
+        }
+    }
+}
+
 private struct PlacementStats {
     let score: Double
     let percentile: Double
     let topPercent: Double
-    let tier: ScoringBand
+    let tier: ScanPlacementTier
 
     init(score: Double) {
         let safeScore = min(max(score.isFinite ? score : 0, 0), 100)
         self.score = safeScore
         self.percentile = Self.percentile(forScore: safeScore)
         self.topPercent = max(0.0001, 100 - percentile)
-        self.tier = ScoringBand.band(for: safeScore)
+        self.tier = ScanPlacementTier.tier(for: safeScore)
     }
 
     var topPercentLabel: String {
@@ -347,16 +373,9 @@ private struct PlacementBellCurveHero: View {
                         .frame(width: chartRect.width, height: 2)
                         .position(x: chartRect.midX, y: chartRect.maxY)
 
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        Text("Base")
-                        Spacer()
-                        Text("Average")
-                        Spacer()
-                        Text("Elite")
-                    }
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    .padding(.horizontal, 28)
-                    .position(x: size.width / 2, y: chartRect.maxY + 30)
+                    PlacementTierAxis(activeTier: stats.tier)
+                        .frame(width: chartRect.width)
+                        .position(x: size.width / 2, y: chartRect.maxY + 30)
 
                     Text(stats.topPercentLabel)
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
@@ -414,6 +433,59 @@ private struct PlacementBellCurveHero: View {
                 annotationVisible = true
             }
         }
+    }
+}
+
+private struct PlacementShareActionsRow: View {
+    let onSave: () -> Void
+    let onShare: () -> Void
+
+    var body: some View {
+        HStack(spacing: AIscendTheme.Spacing.small) {
+            Button(action: onSave) {
+                AIscendButtonLabel(title: "Save", leadingSymbol: "arrow.down.to.line")
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .secondary))
+
+            Button(action: onShare) {
+                AIscendButtonLabel(title: "Share", leadingSymbol: "square.and.arrow.up")
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .primary))
+        }
+    }
+}
+
+private struct PlacementTierAxis: View {
+    let activeTier: ScanPlacementTier
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(ScanPlacementTier.allCases, id: \.self) { tier in
+                Text(tier.rawValue)
+                    .font(.system(size: 8, weight: tier == activeTier ? .bold : .medium, design: .rounded))
+                    .foregroundStyle(
+                        tier == activeTier
+                            ? AIscendTheme.Colors.textPrimary
+                            : AIscendTheme.Colors.textMuted
+                    )
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.62)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(
+                                tier == activeTier
+                                    ? AIscendTheme.Colors.accentPrimary.opacity(0.24)
+                                    : Color.clear
+                            )
+                    )
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "Placement tiers from Sub LTN through Adamlite. Current tier: \(activeTier.rawValue)."
+        )
     }
 }
 

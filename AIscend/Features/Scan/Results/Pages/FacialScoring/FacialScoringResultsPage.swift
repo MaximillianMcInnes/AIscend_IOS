@@ -12,7 +12,10 @@ struct FacialScoringResultsPage: View {
     private let isPaid: Bool
     private let step: Int
     private let total: Int
+    private let onSave: () -> Void
+    private let onShare: () -> Void
     private let goNext: () -> Void
+    private let onUpgrade: () -> Void
 
     @Namespace private var scoreNamespace
     @Namespace private var ratioNamespace
@@ -26,13 +29,19 @@ struct FacialScoringResultsPage: View {
         isPaid: Bool,
         step: Int,
         total: Int,
-        goNext: @escaping () -> Void
+        onSave: @escaping () -> Void,
+        onShare: @escaping () -> Void,
+        goNext: @escaping () -> Void,
+        onUpgrade: @escaping () -> Void = {}
     ) {
         presentation = FacialScoringPresentation(result: result)
         self.isPaid = isPaid
         self.step = step
         self.total = total
+        self.onSave = onSave
+        self.onShare = onShare
         self.goNext = goNext
+        self.onUpgrade = onUpgrade
     }
 
     var body: some View {
@@ -42,7 +51,16 @@ struct FacialScoringResultsPage: View {
                 subtitle: "Calculated from landmark geometry and measured facial proportions.",
                 step: step,
                 total: total,
-                topRight: { scoringPill },
+                topRight: {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: AIscendTheme.Spacing.small) {
+                            scoringPill
+                            AIScendShareEntryActions(onSave: onSave, onShare: onShare)
+                        }
+
+                        AIScendShareEntryActions(onSave: onSave, onShare: onShare)
+                    }
+                },
                 bottomCTA: {
                     ResultsNextButton(title: "Next: Facial harmony", systemImage: "arrow.right", action: goNext)
                 },
@@ -52,13 +70,18 @@ struct FacialScoringResultsPage: View {
                             score: presentation.overallScore,
                             confidence: presentation.overallConfidence,
                             valid: presentation.overallValid,
-                            animate: appeared
+                            animate: appeared,
+                            isPaid: isPaid,
+                            onUpgrade: onUpgrade
                         )
                             .resultsCardEntrance(index: 0)
 
+                        ResultsBrandWatermarkBar()
+                            .resultsCardEntrance(index: 1)
+
                         if !presentation.qualityWarnings.isEmpty {
                             ScanQualitySummary(warnings: presentation.qualityWarnings)
-                                .resultsCardEntrance(index: 1)
+                                .resultsCardEntrance(index: 2)
                         }
 
                         CoreScoringGrid(
@@ -66,11 +89,21 @@ struct FacialScoringResultsPage: View {
                             animate: appeared,
                             namespace: scoreNamespace,
                             selectedScore: selectedScore,
-                            onSelect: openScore
+                            onSelect: openScore,
+                            isPaid: isPaid,
+                            onUpgrade: onUpgrade
                         )
-                        .resultsCardEntrance(index: 2)
+                        .resultsCardEntrance(index: 3)
 
-                        if !presentation.ratioRankings.isEmpty {
+                        if !isPaid {
+                            PremiumLockedCard(
+                                feature: .advancedHarmony,
+                                title: "Unlock your ratio breakdown",
+                                detail: "See which ratios lift your score and which ones hold it back, ranked against ideal ranges.",
+                                onUnlock: onUpgrade
+                            )
+                            .resultsCardEntrance(index: 4)
+                        } else if !presentation.ratioRankings.isEmpty {
                             RatioContributionPreview(
                                 positive: presentation.topPositiveContributors,
                                 weakest: presentation.weakestContributors,
@@ -82,7 +115,7 @@ struct FacialScoringResultsPage: View {
                                     showsRatioAnalysis = true
                                 }
                             )
-                            .resultsCardEntrance(index: 3)
+                            .resultsCardEntrance(index: 4)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -360,6 +393,8 @@ private struct ScoringHero: View {
     let confidence: Double?
     let valid: Bool
     let animate: Bool
+    let isPaid: Bool
+    let onUpgrade: () -> Void
 
     var body: some View {
         ResultsAuroraPanel(intensity: .hero, cornerRadius: 30) {
@@ -372,27 +407,54 @@ private struct ScoringHero: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                AnimatedMetricRing(
-                    score: score,
-                    diameter: 168,
-                    lineWidth: 14,
-                    tint: score.map { ScoringBand.band(for: $0).tint } ?? AIscendTheme.Colors.textMuted,
-                    animate: animate
-                )
-                .frame(maxWidth: .infinity)
+                ZStack {
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                        AnimatedMetricRing(
+                            score: score,
+                            diameter: 168,
+                            lineWidth: 14,
+                            tint: score.map { ScoringBand.band(for: $0).tint } ?? AIscendTheme.Colors.textMuted,
+                            animate: animate
+                        )
+                        .frame(maxWidth: .infinity)
 
-                if let score {
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        ScoringBandBadge(band: .band(for: score))
-                        ConfidenceBadge(confidence: confidence)
+                        if let score {
+                            HStack(spacing: AIscendTheme.Spacing.small) {
+                                ScoringBandBadge(band: .band(for: score))
+                                ConfidenceBadge(confidence: confidence)
+                            }
+                            .frame(maxWidth: .infinity)
+                        } else {
+                            Text(valid
+                                 ? "An overall score is not available for this scan."
+                                 : "The overall landmark score could not be calculated.")
+                                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-                    .frame(maxWidth: .infinity)
-                } else {
-                    Text(valid
-                         ? "An overall score is not available for this scan."
-                         : "The overall landmark score could not be calculated.")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .blur(radius: isPaid ? 0 : 16)
+                    .saturation(isPaid ? 1 : 0.45)
+                    .opacity(isPaid ? 1 : 0.5)
+                    .allowsHitTesting(isPaid)
+                    .accessibilityHidden(!isPaid)
+
+                    if !isPaid {
+                        Button(action: onUpgrade) {
+                            VStack(spacing: AIscendTheme.Spacing.xSmall) {
+                                Image(systemName: "lock.fill")
+                                Text("Premium Analysis")
+                                    .aiscendTextStyle(.cardTitle)
+                                Text("Unlock your overall landmark score")
+                                    .aiscendTextStyle(.caption)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .padding(AIscendTheme.Spacing.medium)
+                            .frame(maxWidth: .infinity)
+                            .background(Color.black.opacity(0.56), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Premium analysis. Unlock your overall landmark score.")
+                    }
                 }
             }
         }
@@ -418,13 +480,20 @@ private struct ScanQualitySummary: View {
 }
 
 private struct CoreScoringGrid: View {
+    static let freePillarID = "symmetry"
+
     let metrics: [LandmarkScoreMetric]
     let animate: Bool
     let namespace: Namespace.ID
     let selectedScore: LandmarkScoreMetric?
     let onSelect: (LandmarkScoreMetric) -> Void
+    let isPaid: Bool
+    let onUpgrade: () -> Void
 
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: AIscendTheme.Spacing.small)]
+    private let columns = [
+        GridItem(.flexible(), spacing: AIscendTheme.Spacing.small, alignment: .top),
+        GridItem(.flexible(), spacing: AIscendTheme.Spacing.small, alignment: .top)
+    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
@@ -433,16 +502,52 @@ private struct CoreScoringGrid: View {
                 subtitle: "Each system is calculated independently and reported out of 100."
             )
 
-            LazyVGrid(columns: columns, spacing: AIscendTheme.Spacing.small) {
+            LazyVGrid(columns: columns, alignment: .center, spacing: AIscendTheme.Spacing.small) {
                 ForEach(Array(metrics.enumerated()), id: \.element.id) { index, metric in
-                    LandmarkScoreCard(
-                        metric: metric,
-                        animate: animate,
-                        namespace: namespace,
-                        isMatchedSource: selectedScore?.id != metric.id,
-                        onTap: { onSelect(metric) }
-                    )
-                    .resultsCardEntrance(index: index)
+                    // Free accounts get the symmetry pillar; the other three stay locked.
+                    if isPaid || metric.id == Self.freePillarID {
+                        LandmarkScoreCard(
+                            metric: metric,
+                            animate: animate,
+                            namespace: namespace,
+                            isMatchedSource: selectedScore?.id != metric.id,
+                            onTap: { onSelect(metric) }
+                        )
+                        .resultsCardEntrance(index: index)
+                    } else {
+                        ZStack {
+                            LandmarkScoreCard(
+                                metric: metric,
+                                animate: false,
+                                namespace: namespace,
+                                isMatchedSource: false,
+                                onTap: {}
+                            )
+                            .blur(radius: 14)
+                            .saturation(0.45)
+                            .opacity(0.48)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+
+                            Button(action: onUpgrade) {
+                                VStack(spacing: AIscendTheme.Spacing.xSmall) {
+                                    Image(systemName: "lock.fill")
+                                    Text("Premium Analysis")
+                                        .aiscendTextStyle(.cardTitle)
+                                    Text("Unlock pillar score + ranking")
+                                        .aiscendTextStyle(.caption)
+                                        .multilineTextAlignment(.center)
+                                }
+                                .padding(AIscendTheme.Spacing.medium)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(Color.black.opacity(0.62))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Premium analysis. Unlock pillar score and ranking")
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+                        .resultsCardEntrance(index: index)
+                    }
                 }
             }
         }

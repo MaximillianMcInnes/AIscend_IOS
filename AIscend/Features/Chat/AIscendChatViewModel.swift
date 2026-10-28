@@ -8,6 +8,7 @@
 import Foundation
 import Observation
 import UIKit
+import UserNotifications
 
 @MainActor
 @Observable
@@ -19,14 +20,19 @@ final class AIscendChatViewModel {
     var isBootstrapping: Bool = false
     var isSending: Bool = false
     var isAwaitingReply: Bool = false
+    /// When the current question was sent; drives the ~15s web search countdown.
+    var replyStartedAt: Date?
+    /// Set by the screen. While false (other tab, app in background) replies skip the
+    /// typing animation and a finished reply posts a notification instead.
+    var isScreenVisible: Bool = false
     var isHistoryPresented: Bool = false
     var isPremiumUpsellPresented: Bool = false
+    /// Shown before the first message is sent; nothing is sent until the user allows it.
+    var isAIDataConsentPresented: Bool = false
     var errorMessage: String?
     var transientNotice: String?
     var scrollTrigger: Int = 0
     var composerFocusRequestToken: Int = 0
-    var reviewBonusRemaining: Int
-    var didClaimReviewBonus: Bool
 
     private(set) var isDraftConversation: Bool = true
     private(set) var activeThreadID: String?
@@ -40,9 +46,23 @@ final class AIscendChatViewModel {
     @ObservationIgnored private let repository: AIscendChatRepositoryProtocol
     @ObservationIgnored private let service: AIscendChatServiceProtocol
     @ObservationIgnored private let premiumAccessManager: PremiumAccessManager
-    @ObservationIgnored private let reviewRewardStore: AIscendChatReviewRewardStore
     @ObservationIgnored private var loadedIdentityKey: String?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private let localStore: AIscendChatLocalStore
+    /// Document ID reserved for a new conversation before its first save.
+    @ObservationIgnored private var draftThreadID: String?
+    @ObservationIgnored private var replyBackgroundTask: UIBackgroundTaskIdentifier = .invalid
+
+    private static var sharedInstance: AIscendChatViewModel?
+
+    /// One chat for the whole app, so switching tabs mid-reply keeps the request, the
+    /// "searching" state and the answer instead of starting a fresh screen.
+    static func shared(session: AuthSessionStore) -> AIscendChatViewModel {
+        if let sharedInstance { return sharedInstance }
+        let model = AIscendChatViewModel(session: session)
+        sharedInstance = model
+        return model
+    }
 
     init(
         session: AuthSessionStore,
@@ -51,17 +71,15 @@ final class AIscendChatViewModel {
         configuration: AIscendChatConfiguration = .live,
         filters: AIscendChatFilters? = nil,
         premiumAccessManager: PremiumAccessManager? = nil,
-        reviewRewardStore: AIscendChatReviewRewardStore = AIscendChatReviewRewardStore()
+        localStore: AIscendChatLocalStore = .shared
     ) {
         self.session = session
+        self.localStore = localStore
         self.repository = repository
         self.service = service
         self.configuration = configuration
         self.filters = filters
         self.premiumAccessManager = premiumAccessManager ?? PremiumAccessManager.shared
-        self.reviewRewardStore = reviewRewardStore
-        self.reviewBonusRemaining = reviewRewardStore.remainingBonusChats
-        self.didClaimReviewBonus = reviewRewardStore.didClaimReviewBonus
     }
 
     var currentTitle: String {
@@ -116,7 +134,7 @@ final class AIscendChatViewModel {
     }
 
     var shouldBlockNewConversation: Bool {
-        quota.isExhausted && reviewBonusRemaining <= 0 && activeThreadID == nil && messages.isEmpty
+        quota.isExhausted && activeThreadID == nil && messages.isEmpty
     }
 
     var showEmptyState: Bool {
@@ -125,10 +143,6 @@ final class AIscendChatViewModel {
 
     var premiumURL: URL? {
         configuration.premiumURL
-    }
-
-    var canClaimReviewBonus: Bool {
-        false
     }
 
     func syncWithSession(force: Bool = false) async {
@@ -163,6 +177,15 @@ final class AIscendChatViewModel {
             return
         }
 
+        // Show the on-device copy straight away; Firestore refines it below.
+        if threads.isEmpty, let userID {
+            let cached = await localStore.threads(for: userID).map(\.thread)
+            if !cached.isEmpty, threads.isEmpty {
+                threads = cached.sorted { $0.updatedAt > $1.updatedAt }
+                restoreActiveConversation(from: threads)
+            }
+        }
+
         let shouldShowLoadingState = messages.isEmpty && threads.isEmpty && !prefersFreshConversation
         if shouldShowLoadingState {
             isBootstrapping = true
@@ -174,14 +197,27 @@ final class AIscendChatViewModel {
             async let repositoryQuota = repository.loadQuota(for: chatIdentity.email, userID: chatIdentity.userID)
             async let authQuota = service.loadAuthQuotaSnapshot()
 
-            let threads = try await loadedThreads
+            let remoteThreads = try await loadedThreads
             let mergedQuota = mergeQuota(repository: await repositoryQuota, auth: await authQuota)
 
-            self.threads = threads
+            var pending: [AIscendChatThread] = []
+            if let userID {
+                let merged = await localStore.merge(remote: remoteThreads, for: userID)
+                threads = merged.threads
+                pending = merged.pending
+            } else {
+                threads = remoteThreads
+            }
             quota = mergedQuota
-            restoreActiveConversation(from: threads)
+            if !isSending {
+                restoreActiveConversation(from: threads)
+            }
+            retrySync(pending)
         } catch {
-            errorMessage = userFacingMessage(for: error)
+            // Offline with a local copy is fine; only surface the error when there's nothing to show.
+            if threads.isEmpty {
+                errorMessage = userFacingMessage(for: error)
+            }
         }
 
         isBootstrapping = false
@@ -190,6 +226,7 @@ final class AIscendChatViewModel {
     func startNewConversation() {
         isDraftConversation = true
         activeThreadID = nil
+        draftThreadID = nil
         activeTitle = AIscendChatTitleBuilder.untitledFallback
         currentCreatedAt = nil
         messages = []
@@ -232,10 +269,26 @@ final class AIscendChatViewModel {
         isHistoryPresented = false
     }
 
+    func allowAIDataSharing() async {
+        AIscendChatDataConsentStore.recordConsent()
+        isAIDataConsentPresented = false
+        await sendCurrentDraft()
+    }
+
+    func declineAIDataSharing() {
+        isAIDataConsentPresented = false
+        errorMessage = "AI Coach needs your permission to send your messages. Nothing was sent."
+    }
+
     func sendCurrentDraft() async {
         let trimmedDraft = draft.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !trimmedDraft.isEmpty else {
+            return
+        }
+
+        guard AIscendChatDataConsentStore.hasValidConsent else {
+            isAIDataConsentPresented = true
             return
         }
 
@@ -259,10 +312,20 @@ final class AIscendChatViewModel {
         errorMessage = nil
         isSending = true
         isAwaitingReply = true
+        replyStartedAt = .now
+
+        // Keep the request alive for a while if the user leaves the app mid-reply.
+        beginReplyBackgroundTask()
+        defer { endReplyBackgroundTask() }
 
         if currentCreatedAt == nil {
             currentCreatedAt = .now
         }
+
+        if activeThreadID == nil, draftThreadID == nil {
+            draftThreadID = AIscendChatThreadID.make()
+        }
+        let threadID = activeThreadID ?? draftThreadID
 
         let userMessage = AIscendChatMessage.user(trimmedDraft)
         isDraftConversation = false
@@ -274,64 +337,123 @@ final class AIscendChatViewModel {
 
         scrollTrigger += 1
 
+        // Save the question straight away so it's in history even if the app is closed.
+        let pendingSnapshot = AIscendChatThread(
+            id: threadID,
+            email: chatIdentity.requestEmail,
+            title: activeTitle,
+            messages: messages,
+            updatedAt: .now,
+            createdAt: currentCreatedAt ?? .now,
+            sources: []
+        )
+        let previousLocalThread = threads.first { $0.id == threadID }
+        await saveLocally(pendingSnapshot, needsSync: true)
+
         do {
-            let result = try await service.sendQuery(
+            let result = try await sendWithRetry(
                 message: trimmedDraft,
-                email: chatIdentity.email,
-                userID: chatIdentity.userID,
-                filters: filters
+                identity: chatIdentity
             )
+            let answer = AIscendChatAnswerCleaner.clean(result.answer)
             AnalyticsManager.log(.aiCoachMessageSent, parameters: [
                 "conversation_state": isCreatingNewThread ? "new" : "existing"
             ])
 
             isAwaitingReply = false
+            replyStartedAt = nil
 
             let assistantID = UUID().uuidString
-            messages.append(
-                AIscendChatMessage(
-                    id: assistantID,
-                    sender: .bot,
-                    text: "",
-                    sources: []
-                )
-            )
-            scrollTrigger += 1
-
-            await revealAssistantMessage(
-                answer: result.answer,
-                sources: result.sources,
-                assistantMessageID: assistantID
+            let assistantMessage = AIscendChatMessage(
+                id: assistantID,
+                sender: .bot,
+                text: answer,
+                sources: []
             )
 
-            let persistedThread = buildPersistedThread(
+            // Save the finished exchange before the typing animation, from a snapshot, so
+            // leaving the tab or switching threads mid-reveal can't lose or mix it up.
+            let snapshot = AIscendChatThread(
+                id: threadID,
                 email: chatIdentity.requestEmail,
-                sources: result.sources
+                title: activeTitle,
+                messages: messages.filter { $0.id != assistantID } + [assistantMessage],
+                updatedAt: .now,
+                createdAt: currentCreatedAt ?? .now,
+                sources: []
             )
+            await saveLocally(snapshot, needsSync: true)
+            upsert(snapshot)
+            let remoteSave = Task { [repository, userID] in
+                try await repository.save(thread: snapshot, userID: userID)
+            }
 
-            let savedThread = try await repository.save(thread: persistedThread, userID: userID)
-            upsert(savedThread)
-            activate(savedThread, closeHistory: false)
+            // Only animate into the screen if it still shows this conversation.
+            if viewingThread(threadID) {
+                let isForeground = UIApplication.shared.applicationState == .active
+                messages.append(
+                    AIscendChatMessage(
+                        id: assistantID,
+                        sender: .bot,
+                        text: isScreenVisible && isForeground ? "" : answer,
+                        sources: []
+                    )
+                )
+                if activeThreadID == nil {
+                    activeThreadID = threadID
+                    draftThreadID = nil
+                }
+                scrollTrigger += 1
+
+                if isScreenVisible && isForeground {
+                    await revealAssistantMessage(
+                        answer: answer,
+                        sources: [],
+                        assistantMessageID: assistantID
+                    )
+                }
+            }
+            notifyReplyIfAway(answer: answer, title: snapshot.displayTitle)
+
+            do {
+                let savedThread = try await remoteSave.value
+                await saveLocally(savedThread, needsSync: false)
+                upsert(savedThread)
+                if viewingThread(savedThread.id) {
+                    activeThreadID = savedThread.id
+                    activeTitle = savedThread.displayTitle
+                }
+            } catch {
+                showTransientNotice("Saved on this device · will sync")
+            }
 
             await refreshQuota(for: chatIdentity)
             let referralViewModel = ReferralViewModel()
             await referralViewModel.activateAfterFirstChatIfNeeded()
 
-            do {
-                let refreshedThreads = try await repository.loadThreads(for: chatIdentity.email, userID: chatIdentity.userID)
-                threads = refreshedThreads
-
-                if let refreshedThread = refreshedThreads.first(where: { $0.id == savedThread.id }) {
-                    activate(refreshedThread, closeHistory: false)
-                }
-            } catch {
-                errorMessage = userFacingMessage(for: error)
-            }
-
             isSending = false
         } catch {
             isAwaitingReply = false
+            replyStartedAt = nil
             isSending = false
+            // Undo the early save of the unanswered question.
+            if let userID {
+                if let previousLocalThread {
+                    await localStore.restore(previousLocalThread, for: userID)
+                } else if let threadID {
+                    await localStore.remove(threadID: threadID, for: userID)
+                }
+            }
+            // Nothing was answered: take the question back off screen and put it in the
+            // composer, so one tap resends it instead of it being lost.
+            messages.removeAll { $0.id == userMessage.id }
+            if messages.isEmpty {
+                activeTitle = AIscendChatTitleBuilder.untitledFallback
+                isDraftConversation = true
+            }
+            if draft.isEmpty {
+                draft = trimmedDraft
+            }
             errorMessage = userFacingMessage(for: error)
         }
     }
@@ -354,18 +476,6 @@ final class AIscendChatViewModel {
         isPremiumUpsellPresented = false
     }
 
-    func claimReviewBonusAfterVerifiedFiveStarReview() {
-        showTransientNotice("Thanks for supporting AIScend.")
-    }
-
-    func noteReviewBonusRequiresVerifiedReview() {
-        showTransientNotice("Reviews are optional and do not affect chat access.")
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-    }
-
-    func declineReviewBonus() {
-        showTransientNotice("Reviews are optional and do not affect chat access.")
-    }
 }
 
 private extension AIscendChatViewModel {
@@ -428,8 +538,32 @@ private extension AIscendChatViewModel {
         }
     }
 
+    /// True while the screen still shows the conversation with this ID (or the new one
+    /// that is about to get it).
+    func viewingThread(_ id: String?) -> Bool {
+        guard let id else { return false }
+        return activeThreadID == id || (activeThreadID == nil && draftThreadID == id)
+    }
+
+    func saveLocally(_ thread: AIscendChatThread, needsSync: Bool) async {
+        guard let userID else { return }
+        await localStore.upsert(thread, needsSync: needsSync, for: userID)
+    }
+
+    /// Re-sends threads whose last cloud save failed.
+    func retrySync(_ pending: [AIscendChatThread]) {
+        guard !pending.isEmpty, let userID else { return }
+        Task { [repository, localStore] in
+            for thread in pending {
+                guard let saved = try? await repository.save(thread: thread, userID: userID) else { continue }
+                await localStore.upsert(saved, needsSync: false, for: userID)
+            }
+        }
+    }
+
     func activate(_ thread: AIscendChatThread, closeHistory: Bool = true) {
         isDraftConversation = false
+        draftThreadID = nil
         activeThreadID = thread.id
         activeTitle = thread.displayTitle
         currentCreatedAt = thread.createdAt
@@ -440,21 +574,6 @@ private extension AIscendChatViewModel {
         }
 
         scrollTrigger += 1
-    }
-
-    func buildPersistedThread(
-        email: String,
-        sources: [AIscendChatSource]
-    ) -> AIscendChatThread {
-        AIscendChatThread(
-            id: activeThreadID,
-            email: email,
-            title: activeTitle,
-            messages: messages,
-            updatedAt: .now,
-            createdAt: currentCreatedAt ?? .now,
-            sources: sources
-        )
     }
 
     func upsert(_ thread: AIscendChatThread) {
@@ -470,9 +589,7 @@ private extension AIscendChatViewModel {
     func mergeQuota(repository: AIscendChatQuota, auth: AIscendChatQuota) -> AIscendChatQuota {
         var merged = repository
 
-        if auth.isPremium || premiumAccessManager.isPremium {
-            merged.isPremium = true
-        }
+        merged.isPremium = premiumAccessManager.isPremium
 
         if merged.remainingChats == nil {
             merged.remainingChats = auth.remainingChats
@@ -496,14 +613,7 @@ private extension AIscendChatViewModel {
             merged.monthlyLimit = threshold
         }
 
-        return quotaWithBonusApplied(merged)
-    }
-
-    func quotaWithBonusApplied(_ quota: AIscendChatQuota) -> AIscendChatQuota {
-        reviewBonusRemaining = reviewRewardStore.remainingBonusChats
-        didClaimReviewBonus = reviewRewardStore.didClaimReviewBonus
-
-        return quota
+        return merged
     }
 
     func refreshQuota(for identity: AIscendChatIdentity) async {
@@ -518,7 +628,7 @@ private extension AIscendChatViewModel {
             return false
         }
 
-        if quota.isExhausted, reviewBonusRemaining <= 0 {
+        if quota.isExhausted {
             errorMessage = AIscendChatError.quotaExhausted.localizedDescription
             isPremiumUpsellPresented = true
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
@@ -597,6 +707,60 @@ private extension AIscendChatViewModel {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             transientNotice = nil
         }
+    }
+
+    func beginReplyBackgroundTask() {
+        endReplyBackgroundTask()
+        replyBackgroundTask = UIApplication.shared.beginBackgroundTask(withName: "aiscend.chat.reply") { [weak self] in
+            MainActor.assumeIsolated { self?.endReplyBackgroundTask() }
+        }
+    }
+
+    func endReplyBackgroundTask() {
+        guard replyBackgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(replyBackgroundTask)
+        replyBackgroundTask = .invalid
+    }
+
+    /// Retries once when the connection dropped, which happens when iOS suspends the app
+    /// mid-request and the user comes back.
+    func sendWithRetry(message: String, identity: AIscendChatIdentity) async throws -> AIscendChatRAGResult {
+        do {
+            return try await service.sendQuery(message: message, email: identity.email, userID: identity.userID, filters: filters)
+        } catch let error as URLError where [.networkConnectionLost, .timedOut, .notConnectedToInternet, .cancelled].contains(error.code) {
+            if UIApplication.shared.applicationState != .active {
+                await waitUntilActive()
+            }
+            return try await service.sendQuery(message: message, email: identity.email, userID: identity.userID, filters: filters)
+        }
+    }
+
+    func waitUntilActive() async {
+        for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification) {
+            return
+        }
+    }
+
+    /// The reply landed while the user was elsewhere: tell them it's ready.
+    func notifyReplyIfAway(answer: String, title: String) {
+        let isForeground = UIApplication.shared.applicationState == .active
+        guard !(isForeground && isScreenVisible) else { return }
+        if isForeground {
+            showTransientNotice("Coach replied · saved in chat")
+            return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = "Your coach replied"
+        let preview = answer
+            .replacingOccurrences(of: #"[#*_`>]"#, with: "", options: .regularExpression)
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .first
+            .map(String.init) ?? answer
+        content.body = String(preview.prefix(140))
+        content.sound = .default
+        content.userInfo = ["deep_link": "aiscend://chat"]
+        let request = UNNotificationRequest(identifier: "aiscend.chat.reply", content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
     }
 
     func userFacingMessage(for error: Error) -> String {

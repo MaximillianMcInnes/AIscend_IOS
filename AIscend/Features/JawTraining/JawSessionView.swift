@@ -108,9 +108,10 @@ struct JawSessionView: View {
     private var currentExerciseCard: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
             HStack(alignment: .center, spacing: AIscendTheme.Spacing.large) {
-                SessionProgressRing(
+                FocusRingView(
                     progress: currentProgress,
-                    remainingSeconds: max(currentExercise.durationSeconds - elapsedInExercise, 0),
+                    centerLabel: Self.timeLabel(for: max(currentExercise.durationSeconds - elapsedInExercise, 0)),
+                    caption: "left",
                     accent: currentExercise.accent
                 )
 
@@ -323,38 +324,8 @@ struct JawSessionView: View {
     }
 }
 
-private struct SessionProgressRing: View {
-    let progress: Double
-    let remainingSeconds: Int
-    let accent: RoutineAccent
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 14)
-
-            Circle()
-                .trim(from: 0, to: max(CGFloat(progress), 0.04))
-                .stroke(
-                    accent.gradient,
-                    style: StrokeStyle(lineWidth: 14, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
-                .shadow(color: accent.glow, radius: 18, x: 0, y: 0)
-
-            VStack(spacing: AIscendTheme.Spacing.xxSmall) {
-                Text(timeLabel)
-                    .aiscendTextStyle(.metricCompact, color: AIscendTheme.Colors.textPrimary)
-                    .monospacedDigit()
-
-                Text("left")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-            }
-        }
-        .frame(width: 128, height: 128)
-    }
-
-    private var timeLabel: String {
+extension JawSessionView {
+    fileprivate static func timeLabel(for remainingSeconds: Int) -> String {
         let minutes = remainingSeconds / 60
         let seconds = remainingSeconds % 60
         return String(format: "%d:%02d", minutes, seconds)

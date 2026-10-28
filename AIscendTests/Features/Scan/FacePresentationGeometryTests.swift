@@ -154,9 +154,9 @@ struct FacePresentationGeometryTests {
         #expect(FaceCandidateSelector.score(landmarked) > FaceCandidateSelector.score(plain))
     }
 
-    @Test func cropUsesFourByFiveAspect() throws {
+    @Test func cropUsesThreeByFourAspect() throws {
         let crop = try FaceCropGeometry.cropRect(around: faceRect(), imageSize: size, options: .skinLabs)
-        #expect(close(crop.width / crop.height, 0.8, tolerance: 0.002))
+        #expect(close(crop.width / crop.height, 0.75, tolerance: 0.002))
     }
 
     @Test func cropContainsFaceCenter() throws {
@@ -238,6 +238,18 @@ struct FacePresentationGeometryTests {
         let left = try #require(result.points[.leftUnderEye])
         let right = try #require(result.points[.rightUnderEye])
         #expect(left.x > right.x)
+    }
+
+    @Test func missingEyeLandmarksKeepCheeksBelowTheEyeLine() throws {
+        let result = FaceRegionDeriver.derive(
+            faceRect: faceRect(),
+            cropRect: CGRect(x: 100, y: 300, width: 800, height: 1_000),
+            landmarks: FaceLandmarkMap(points: [:]),
+            minimumReliability: 0.5
+        )
+        let leftCheek = try #require(result.points[.leftCheek])
+        let faceTopInCrop = (faceRect().minY - 300) / 1_000
+        #expect(leftCheek.y > faceTopInCrop + 0.2)
     }
 
     @Test func missingLandmarksUseLowerReliabilityFallbacks() throws {
@@ -343,7 +355,7 @@ struct FacePresentationGeometryTests {
             return
         }
         #expect(result.extractionMode == .faceCrop)
-        #expect(close(Double(result.displayImage.width) / Double(result.displayImage.height), 0.8, tolerance: 0.01))
+        #expect(close(Double(result.displayImage.width) / Double(result.displayImage.height), 0.75, tolerance: 0.01))
         #expect(result.regionPoints[.nose]?.isValid == true)
         #expect(result.faceConfidence >= options.minimumFaceConfidence)
     }

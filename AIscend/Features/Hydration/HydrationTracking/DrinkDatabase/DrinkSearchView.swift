@@ -10,7 +10,6 @@ import UIKit
 
 struct DrinkSearchView: View {
     @ObservedObject var store: HydrationTrackingStore
-    @ObservedObject var electrolyteStore: ElectrolyteTrackingStore
 
     var library: DrinkLibraryProviding = DrinkLibrary.shared
 

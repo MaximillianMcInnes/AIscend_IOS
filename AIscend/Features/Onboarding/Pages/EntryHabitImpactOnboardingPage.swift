@@ -9,7 +9,7 @@ struct EntryHabitImpactOnboardingPage: View {
     var body: some View {
         EntryOnboardingPageContainer(
             title: "Control the part that moves",
-            subtitle: "AIScend separates fixed signals from daily choices so the next action feels obvious."
+            subtitle: "AIscend separates fixed signals from daily choices so the next action feels obvious."
         ) {
             VStack(alignment: .leading, spacing: 48) {
                 HabitImpactCard()
