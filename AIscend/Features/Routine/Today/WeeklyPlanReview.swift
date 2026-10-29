@@ -422,7 +422,7 @@ struct HonestProgressOverviewCard: View {
                 value: activity.totalDone == 0 ? "Nothing yet" : "\(activity.activeDays)/7 days",
                 detail: activity.totalDone == 0
                     ? "Tick off a step today and it shows up here."
-                    : "\(activity.totalDone) steps done in the last 7 days. This shows what you did, not how you look."
+                    : "\(activity.totalDone) \(activity.totalDone == 1 ? "step" : "steps") done in the last 7 days. This shows what you did, not how you look."
             )
 
             lane(

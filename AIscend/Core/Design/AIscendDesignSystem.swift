@@ -1285,21 +1285,28 @@ struct AIscendCachedImage<Placeholder: View>: View {
 /// Covers the status bar with the canvas colour and fades out just below it, so
 /// scrolled content never sits under the clock.
 struct AIscendStatusBarScrim: View {
+    // Read from the window: screens hosted under the tab shell report a zero
+    // SwiftUI safe-area inset, which left the scrim only 22pt tall.
+    private var statusBarHeight: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow?.safeAreaInsets.top }
+            .first ?? 0
+    }
+
     var body: some View {
-        GeometryReader { proxy in
-            let inset = proxy.safeAreaInsets.top
-            let total = inset + 22
-            LinearGradient(
-                stops: [
-                    .init(color: AIscendTheme.Colors.canvasTop, location: 0),
-                    .init(color: AIscendTheme.Colors.canvasTop.opacity(0.92), location: total > 0 ? inset / total : 0),
-                    .init(color: AIscendTheme.Colors.canvasTop.opacity(0), location: 1)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: total)
-        }
+        let inset = statusBarHeight
+        let total = inset + 22
+        LinearGradient(
+            stops: [
+                .init(color: AIscendTheme.Colors.canvasTop, location: 0),
+                .init(color: AIscendTheme.Colors.canvasTop.opacity(0.92), location: inset / total),
+                .init(color: AIscendTheme.Colors.canvasTop.opacity(0), location: 1)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        .frame(height: total)
+        .frame(maxHeight: .infinity, alignment: .top)
         .ignoresSafeArea(edges: .top)
         .allowsHitTesting(false)
         .accessibilityHidden(true)

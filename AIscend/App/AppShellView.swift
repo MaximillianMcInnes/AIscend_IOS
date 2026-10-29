@@ -339,7 +339,9 @@ struct RoutineCleanSlateView: View {
                             + AIscendTheme.Spacing.large
                     )
             }
-            .overlay(alignment: .top) { AIscendStatusBarScrim() }
+
+            // Outside the ScrollView: its safeAreaPadding starts it below the clock.
+            AIscendStatusBarScrim()
 
             if let routineConfettiEvent {
                 RoutineCompletionConfettiOverlay(
