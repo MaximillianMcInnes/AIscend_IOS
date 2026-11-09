@@ -174,29 +174,25 @@ enum SleepAccountabilityEngine {
         }
     }
 
+    /// Notification copy in Cendi's voice: the real planned times, never guilt.
+    /// The in-app banner keeps its punchier lines; a push arrives uninvited.
     private static func pushLines(
         for severity: SleepSeverity,
         context c: RoastContext
     ) -> [(title: String, body: String)] {
         switch severity {
         case .rested:
-            [("Wind-down time 🌙", "Keep the \(c.planned) streak alive. Screens down soon.")]
+            [("Wind-down time 🌙", "Screens down soon. You’ve planned \(c.planned) tonight.")]
         case .slacking:
             [
-                ("Bedtime or bust 😤", "You planned \(c.planned). Your under-eyes want the other \(c.deficit). Lights out by \(c.bedBy)."),
-                ("Free glow-up available", "It's called sleep. Be in bed by \(c.bedBy) tonight.")
+                ("Wind-down time 🌙", "You’ve planned \(c.planned). Bed by \(c.bedBy) adds the other \(c.deficit)."),
+                ("Free glow-up step", "It’s called sleep. Bed by \(c.bedBy) tonight.")
             ]
-        case .cooked:
+        case .cooked, .criminal:
             [
-                ("Put. The. Phone. Down. 📵", "\(c.planned) of sleep won't build a jawline. Bed by \(c.bedBy)."),
-                ("Your skin is filing a complaint", "You're \(c.deficit) short every night. Lights out by \(c.bedBy)."),
-                ("Cortisol says hi 👋", "Running on \(c.planned) again? Bed by \(c.bedBy) or keep the puffy eyes.")
-            ]
-        case .criminal:
-            [
-                ("This is an intervention 🚨", "\(c.planned) of sleep is sabotage. Bed by \(c.bedBy). No excuses."),
-                ("Your glow-up is on hold", "\(c.deficit) of sleep debt tonight. Get in bed by \(c.bedBy)."),
-                ("It's bedtime. Seriously.", "\(c.planned) is not a sleep schedule. Lights out at \(c.bedBy).")
+                ("Cendi’s putting the night cap on 🌙", "\(c.planned) planned tonight. Lights out by \(c.bedBy) gets you closer to rested."),
+                ("Wind-down time", "Phone on charge, lights low. Bed by \(c.bedBy) is the plan."),
+                ("Early night?", "You’re \(c.deficit) short of 8h 30m. Bed by \(c.bedBy) closes the gap.")
             ]
         }
     }

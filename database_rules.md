@@ -37,6 +37,20 @@ service cloud.firestore {
       return signedIn() && request.auth.uid == uid;
     }
 
+    function growthOwnerIncoming(uid) {
+      return signedIn()
+             && request.auth.uid == uid
+             && request.resource.data.userId == uid
+             && request.resource.data.ownerUid == uid;
+    }
+
+    function growthOwnerExisting(uid) {
+      return signedIn()
+             && request.auth.uid == uid
+             && resource.data.userId == uid
+             && resource.data.ownerUid == uid;
+    }
+
     function optionalVoiceNumber(data, key, minimum, maximum) {
       return !(key in data)
              || (data[key] is number && data[key] >= minimum && data[key] <= maximum);
@@ -386,22 +400,65 @@ service cloud.firestore {
 
     /* ========== Subscription Safety ========== */
 
+    // Fields only the Admin SDK (subscription webhooks, verify endpoint, Stripe,
+    // RevenueCat, quota services) may write on Users/{uid}. Clients may read
+    // them but may never add, remove, or change one.
+    function serverOwnedUserFields() {
+      return [
+        'subscriptionSource',
+        'entitlements',
+        'apple',
+        'billing',
+        'revenueCat',
+        'stripeCustomerId',
+        'stripeCustomerID',
+        'stripeSubscriptionId',
+        'stripeSubscriptionID',
+        'stripePriceId',
+        'stripeStatus',
+        'scansLeft',
+        'monthlyChatsLeft',
+        'role',
+        'roles',
+        'admin',
+        'isAdmin',
+        'customClaims'
+      ];
+    }
+
     function planImmutable() {
-      return hasExisting('plan') == hasIncoming('plan')
-             && (
-               !hasExisting('plan')
-               || request.resource.data.plan == resource.data.plan
-             )
-             && hasExisting('subscription') == hasIncoming('subscription')
-             && (
-               !hasExisting('subscription')
-               || request.resource.data.subscription == resource.data.subscription
-             )
-             && hasExisting('tier') == hasIncoming('tier')
-             && (
-               !hasExisting('tier')
-               || request.resource.data.tier == resource.data.tier
-             );
+      // Admin SDK and the verified Apple-subscription backend bypass these
+      // rules. Clients may read these compatibility aliases but may never add,
+      // remove, or change one to manufacture an entitlement.
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(serverOwnedUserFields())
+             && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+        'plan',
+        'subscription',
+        'tier',
+        'subscriptionStatus',
+        'premiumUntil',
+        'premiumExpiresAt',
+        'subscriptionExpiresAt',
+        'expiresAt',
+        'expirationDate',
+        'lifetimePremium',
+        'isPremium',
+        'premium',
+        'paid',
+        'hasPremium',
+        'entitlementSource',
+        'lastPurchaseAt',
+        'premiumProductID',
+        'productID',
+        'appleProductID',
+        'storeKitProductID',
+        'premiumTransactionID',
+        'transactionID',
+        'appleTransactionID',
+        'premiumOriginalTransactionID',
+        'originalTransactionID',
+        'appleOriginalTransactionID'
+      ]);
     }
 
     function referralsCountImmutable() {
@@ -410,6 +467,131 @@ service cloud.firestore {
                !hasExisting('referralsCount')
                || request.resource.data.referralsCount == resource.data.referralsCount
              );
+    }
+
+    function validSkinScanWrite(uid, scanId) {
+      return signedIn()
+             && request.auth.uid == uid
+             && requires([
+               'scanID',
+               'userUID',
+               'ownerUid',
+               'schemaVersion',
+               'createdAt',
+               'updatedAt',
+               'metrics',
+               'faceRegionResults',
+               'warnings',
+               'modelVersions'
+             ])
+             && onlyIncoming([
+               'scanID',
+               'userUID',
+               'ownerUid',
+               'schemaVersion',
+               'createdAt',
+               'updatedAt',
+               'originalImageURL',
+               'improvedImageURL',
+               'metrics',
+               'skinType',
+               'estimatedSkinAge',
+               'faceRegionResults',
+               'warnings',
+               'modelVersions',
+               'processingVersion',
+               'processingTimeMilliseconds',
+               'appVersion',
+               'source',
+               'captureType'
+             ])
+             && request.resource.data.scanID == scanId
+             && request.resource.data.userUID == uid
+             && request.resource.data.ownerUid == uid
+             && request.resource.data.schemaVersion == 1
+             && request.resource.data.createdAt is timestamp
+             && request.resource.data.updatedAt is timestamp
+             && request.resource.data.metrics is list
+             && request.resource.data.metrics.size() <= 100
+             && request.resource.data.faceRegionResults is list
+             && request.resource.data.faceRegionResults.size() <= 50
+             && request.resource.data.warnings is list
+             && request.resource.data.warnings.size() <= 100
+             && request.resource.data.modelVersions is map
+             && (!hasIncoming('originalImageURL') || request.resource.data.originalImageURL is string)
+             && (!hasIncoming('improvedImageURL') || request.resource.data.improvedImageURL is string)
+             && (!hasIncoming('skinType') || request.resource.data.skinType is map)
+             && (!hasIncoming('estimatedSkinAge') || request.resource.data.estimatedSkinAge is number)
+             && (!hasIncoming('processingVersion') || request.resource.data.processingVersion is string)
+             && (!hasIncoming('processingTimeMilliseconds') || request.resource.data.processingTimeMilliseconds is number)
+             && (!hasIncoming('appVersion') || request.resource.data.appVersion is string)
+             && (!hasIncoming('source') || request.resource.data.source is string)
+             && (!hasIncoming('captureType') || request.resource.data.captureType is string);
+    }
+
+    function validAppFeedbackCreate(uid) {
+      return signedIn()
+             && request.auth.uid == uid
+             && requires([
+               'score',
+               'source',
+               'appVersion',
+               'appBuild',
+               'operatingSystemVersion',
+               'localeIdentifier',
+               'clientCreatedAt',
+               'serverCreatedAt',
+               'schemaVersion'
+             ])
+             && onlyIncoming([
+               'score',
+               'category',
+               'message',
+               'source',
+               'appVersion',
+               'appBuild',
+               'operatingSystemVersion',
+               'localeIdentifier',
+               'clientCreatedAt',
+               'serverCreatedAt',
+               'schemaVersion'
+             ])
+             && request.resource.data.score is int
+             && request.resource.data.score >= 1
+             && request.resource.data.score <= 5
+             && request.resource.data.source == 'meaningful_action'
+             && request.resource.data.appVersion is string
+             && request.resource.data.appVersion.size() > 0
+             && request.resource.data.appVersion.size() <= 40
+             && request.resource.data.appBuild is string
+             && request.resource.data.appBuild.size() > 0
+             && request.resource.data.appBuild.size() <= 40
+             && request.resource.data.operatingSystemVersion is string
+             && request.resource.data.operatingSystemVersion.size() > 0
+             && request.resource.data.operatingSystemVersion.size() <= 160
+             && request.resource.data.localeIdentifier is string
+             && request.resource.data.localeIdentifier.size() > 0
+             && request.resource.data.localeIdentifier.size() <= 100
+             && request.resource.data.clientCreatedAt is timestamp
+             && request.resource.data.serverCreatedAt is timestamp
+             && request.resource.data.serverCreatedAt == request.time
+             && request.resource.data.schemaVersion == 1
+             && (!hasIncoming('category')
+                 || request.resource.data.category in [
+                   'app_problem',
+                   'inaccurate_result_or_advice',
+                   'confusing_experience',
+                   'premium_or_billing',
+                   'privacy_or_safety',
+                   'other'
+                 ])
+             && (!hasIncoming('message')
+                 || (request.resource.data.message is string
+                     && request.resource.data.message.size() <= 1000))
+             && (request.resource.data.score >= 4
+                 || (hasIncoming('category')
+                     && hasIncoming('message')
+                     && request.resource.data.message.size() >= 10));
     }
 
     function isLegacyEmailOwnerExisting() {
@@ -451,6 +633,11 @@ service cloud.firestore {
              && (!hasIncoming('plan') || request.resource.data.plan == 'free')
              && (!hasIncoming('tier') || request.resource.data.tier == 'free')
              && (!hasIncoming('scansLeft') || request.resource.data.scansLeft == 0)
+             // Older builds seeded the free monthly chat allowance (1); never more.
+             && (!hasIncoming('monthlyChatsLeft')
+                 || (request.resource.data.monthlyChatsLeft is int
+                     && request.resource.data.monthlyChatsLeft >= 0
+                     && request.resource.data.monthlyChatsLeft <= 1))
              && (!hasIncoming('referralsCount') || request.resource.data.referralsCount == 0);
     }
 
@@ -664,7 +851,11 @@ service cloud.firestore {
     /* ========== Referral Directory ========== */
 
     match /ReferralDirectory/{code} {
-      allow read: if true;
+      // Codes resolve by exact lookup. Listing would let anyone scrape every
+      // owner's email_lower/displayName, so only an owner may query their own.
+      allow get: if true;
+      allow list: if signedIn()
+                  && resource.data.ownerUid == request.auth.uid;
 
       allow create: if signedIn()
                     && requires(['ownerUid'])
@@ -860,6 +1051,22 @@ service cloud.firestore {
                               && request.auth.uid == uid
                               && isValidLevelModelFor(uid);
       }
+
+      match /metrics/{metricId} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+
+      match /documents/{documentId} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+
+      match /journal_entries/{entryId} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+
+      match /bloodwork_results/{resultId} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
     }
 
     match /Users/{uid} {
@@ -877,6 +1084,22 @@ service cloud.firestore {
       allow update: if isReferralIncrementFor(uid);
 
       allow delete: if false;
+
+      // Skin Labs stores private analysis history below the capitalized Users
+      // collection. Parent-document permissions do not apply to subcollections.
+      match /skinScans/{scanId} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if validSkinScanWrite(uid, scanId);
+        allow update: if validSkinScanWrite(uid, scanId)
+                      && request.resource.data.createdAt == resource.data.createdAt;
+        allow delete: if signedIn() && request.auth.uid == uid;
+      }
+
+      match /feedback/{feedbackId} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if validAppFeedbackCreate(uid);
+        allow update, delete: if false;
+      }
 
       match /profile/{doc} {
         allow read, write: if signedIn() && request.auth.uid == uid;
@@ -915,6 +1138,110 @@ service cloud.firestore {
         allow read, write: if signedIn() && request.auth.uid == uid;
       }
 
+      match /dailyCheckIn/{doc} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+
+      match /dailyCheckIns/{doc} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+
+      match /dailyPhotos/{doc} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+
+      match /analyticsSummary/{doc} {
+        allow read, write: if signedIn() && request.auth.uid == uid;
+      }
+
+      // AIscend Growth System. The profile remains in the established profile
+      // subcollection above; actions and plans are bounded documents, while
+      // completions and progress events are append-only during normal use.
+      match /growthActions/{doc} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if growthOwnerIncoming(uid);
+        allow update: if growthOwnerExisting(uid)
+                      && growthOwnerIncoming(uid)
+                      && request.resource.data.userId == resource.data.userId
+                      && request.resource.data.ownerUid == resource.data.ownerUid;
+        allow delete: if growthOwnerExisting(uid);
+      }
+
+      match /growthPlans/{doc} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if growthOwnerIncoming(uid);
+        allow update: if growthOwnerExisting(uid)
+                      && growthOwnerIncoming(uid)
+                      && request.resource.data.userId == resource.data.userId
+                      && request.resource.data.ownerUid == resource.data.ownerUid;
+        allow delete: if growthOwnerExisting(uid);
+      }
+
+      match /growthActionCompletions/{doc} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if growthOwnerIncoming(uid);
+        allow update: if false;
+        allow delete: if growthOwnerExisting(uid);
+      }
+
+      match /growthProgressEvents/{doc} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if growthOwnerIncoming(uid);
+        allow update: if false;
+        allow delete: if growthOwnerExisting(uid);
+      }
+
+      match /growthHabitPlans/{doc} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if growthOwnerIncoming(uid);
+        allow update: if growthOwnerExisting(uid)
+                      && growthOwnerIncoming(uid)
+                      && request.resource.data.userId == resource.data.userId
+                      && request.resource.data.ownerUid == resource.data.ownerUid;
+        allow delete: if growthOwnerExisting(uid);
+      }
+
+      match /growthHabitOpportunities/{doc} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if growthOwnerIncoming(uid);
+        allow update: if growthOwnerExisting(uid)
+                      && growthOwnerIncoming(uid)
+                      && request.resource.data.userId == resource.data.userId
+                      && request.resource.data.ownerUid == resource.data.ownerUid;
+        allow delete: if growthOwnerExisting(uid);
+      }
+
+      match /growthAutomaticityCheckIns/{doc} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if growthOwnerIncoming(uid);
+        allow update: if false;
+        allow delete: if growthOwnerExisting(uid);
+      }
+
+      match /growthWeeklyReports/{doc} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if growthOwnerIncoming(uid);
+        allow update: if false;
+        allow delete: if growthOwnerExisting(uid);
+      }
+
+      match /growthNotificationDecisions/{doc} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if growthOwnerIncoming(uid);
+        allow update: if false;
+        allow delete: if growthOwnerExisting(uid);
+      }
+
+      // XP events are canonical, append-only awards. The client may create an
+      // idempotent event while offline; confirmed totals are reconciled from
+      // the server profile and never incremented again during local refresh.
+      match /growthXPEvents/{doc} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if growthOwnerIncoming(uid);
+        allow update: if false;
+        allow delete: if growthOwnerExisting(uid);
+      }
+
       match /routineTasks/{doc} {
         allow read: if signedIn() && request.auth.uid == uid;
         allow create, update: if signedIn()
@@ -932,6 +1259,37 @@ service cloud.firestore {
                               && routineChildOwnerIncoming(uid);
         allow delete: if false;
       }
+
+    }
+
+    // Ascend Together membership and rate limits are server authoritative.
+    // Admin SDK writes bypass these rules; clients can only read documents in
+    // which they are explicit members and cannot accept invites or mutate
+    // membership directly.
+    match /GrowthInvites/{inviteId} {
+      allow read, write: if false;
+    }
+
+    match /GrowthPartnerships/{partnershipId} {
+      allow read: if signedIn()
+                  && request.auth.uid in resource.data.memberUserIds;
+      allow write: if false;
+    }
+
+    match /GrowthChallenges/{challengeId} {
+      allow read: if signedIn()
+                  && request.auth.uid in resource.data.memberUserIds;
+      allow write: if false;
+    }
+
+    match /GrowthEncouragements/{encouragementId} {
+      allow read: if signedIn()
+                  && request.auth.uid in resource.data.memberUserIds;
+      allow write: if false;
+    }
+
+    match /GrowthSocialBlocks/{blockId} {
+      allow read, write: if false;
     }
 
     /* ========== Routines ========== */
@@ -972,6 +1330,190 @@ service cloud.firestore {
                       && request.auth.uid == uid
                       && routineChildOwnerIncoming(uid)
                       && onlyChanged(routineChildFields());
+
+        allow delete: if false;
+      }
+
+      // Local-first daily execution summary. Writes are idempotent by date key;
+      // task definitions and their canonical completion fields remain in routineTasks.
+      match /routineDays/{dateKey} {
+        allow read: if signedIn() && request.auth.uid == uid;
+
+        allow create: if signedIn()
+                      && request.auth.uid == uid
+                      && request.resource.data.userId == uid
+                      && request.resource.data.ownerUid == uid
+                      && request.resource.data.dateKey == dateKey
+                      && request.resource.data.keys().hasOnly([
+                        'dateKey', 'userId', 'ownerUid', 'mode', 'qualification',
+                        'completedMeaningfulTaskCount', 'totalScheduledTaskCount',
+                        'minimumTaskIds', 'skippedTaskIds', 'reminderDates',
+                        'completions', 'schemaVersion', 'clientUpdatedAt', 'updatedAt'
+                      ]);
+
+        allow update: if signedIn()
+                      && request.auth.uid == uid
+                      && resource.data.userId == uid
+                      && request.resource.data.userId == uid
+                      && request.resource.data.ownerUid == uid
+                      && request.resource.data.dateKey == dateKey
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                        'mode', 'qualification', 'completedMeaningfulTaskCount',
+                        'totalScheduledTaskCount', 'minimumTaskIds', 'skippedTaskIds',
+                        'reminderDates', 'completions', 'schemaVersion',
+                        'clientUpdatedAt', 'updatedAt'
+                      ]);
+
+        allow delete: if false;
+      }
+
+      // Compact rolling history for mature home views. It keeps aggregate
+      // totals plus at most the recent daily buckets; raw task history remains
+      // in routineDays/routineTasks.
+      match /longTerm/{doc} {
+        allow read: if signedIn() && request.auth.uid == uid;
+
+        allow create: if signedIn()
+                      && request.auth.uid == uid
+                      && doc == 'state'
+                      && request.resource.data.userId == uid
+                      && request.resource.data.ownerUid == uid
+                      && request.resource.data.activeDays is int
+                      && request.resource.data.activeDays >= 0
+                      && request.resource.data.meaningfulActions is int
+                      && request.resource.data.meaningfulActions >= 0
+                      && request.resource.data.scheduledActions is int
+                      && request.resource.data.scheduledActions >= 0
+                      && request.resource.data.recentDays is list
+                      && request.resource.data.recentDays.size() <= 370
+                      && request.resource.data.keys().hasOnly([
+                        'userId', 'ownerUid', 'activeDays', 'meaningfulActions', 'scheduledActions',
+                        'qualifiedDays', 'longestStreak', 'firstActivityAt',
+                        'lastActivityAt', 'achievedMilestoneIds', 'recentDays',
+                        'schemaVersion', 'updatedAt'
+                      ]);
+
+        allow update: if signedIn()
+                      && request.auth.uid == uid
+                      && doc == 'state'
+                      && resource.data.userId == uid
+                      && request.resource.data.userId == uid
+                      && request.resource.data.ownerUid == uid
+                      && request.resource.data.activeDays is int
+                      && request.resource.data.activeDays >= 0
+                      && request.resource.data.meaningfulActions is int
+                      && request.resource.data.meaningfulActions >= 0
+                      && request.resource.data.scheduledActions is int
+                      && request.resource.data.scheduledActions >= 0
+                      && request.resource.data.recentDays is list
+                      && request.resource.data.recentDays.size() <= 370
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                        'activeDays', 'meaningfulActions', 'scheduledActions', 'qualifiedDays',
+                        'longestStreak', 'firstActivityAt', 'lastActivityAt',
+                        'achievedMilestoneIds', 'recentDays', 'schemaVersion',
+                        'updatedAt'
+                      ]);
+
+        allow delete: if false;
+      }
+
+      // Day-by-day glow-up plan: one owner-only document holding the plan,
+      // its occurrence records and the user's answers. The plan contains scan
+      // observation labels, so only the owner may read it.
+      match /glowPlan/{doc} {
+        allow read: if signedIn() && request.auth.uid == uid;
+
+        allow create, update: if signedIn()
+                              && request.auth.uid == uid
+                              && doc == 'current'
+                              && request.resource.data.userId == uid
+                              && request.resource.data.ownerUid == uid
+                              && request.resource.data.revision is int
+                              && request.resource.data.revision >= 0
+                              && (!exists(/databases/$(database)/documents/Routines/$(uid)/glowPlan/$(doc))
+                                  || request.resource.data.revision >= resource.data.revision)
+                              && request.resource.data.mode in ['basic', 'personalised']
+                              && request.resource.data.planJson is string
+                              && request.resource.data.planJson.size() < 900000
+                              && request.resource.data.preferencesJson is string
+                              && request.resource.data.preferencesJson.size() < 20000
+                              && request.resource.data.keys().hasOnly([
+                                'userId', 'ownerUid', 'revision', 'mode', 'schemaVersion',
+                                'planJson', 'preferencesJson', 'clientUpdatedAt', 'updatedAt'
+                              ]);
+
+        allow delete: if signedIn() && request.auth.uid == uid;
+      }
+
+      // Generic (non-scan-personalised) skincare routine completion state,
+      // keyed off the user's onboarding wake/bed schedule. One bounded
+      // singleton document, mirroring the longTerm/state shape above.
+      match /genericSkinCare/{doc} {
+        allow read: if signedIn() && request.auth.uid == uid;
+
+        allow create: if signedIn()
+                      && request.auth.uid == uid
+                      && doc == 'state'
+                      && request.resource.data.dateKey is string
+                      && request.resource.data.completedStepIDs is list
+                      && request.resource.data.completedStepIDs.size() <= 50
+                      && request.resource.data.currentStreak is int
+                      && request.resource.data.currentStreak >= 0
+                      && request.resource.data.longestStreak is int
+                      && request.resource.data.longestStreak >= 0
+                      && request.resource.data.keys().hasOnly([
+                        'dateKey', 'completedStepIDs', 'currentStreak',
+                        'longestStreak', 'lastCompletedDateKey', 'updatedAt'
+                      ]);
+
+        allow update: if signedIn()
+                      && request.auth.uid == uid
+                      && doc == 'state'
+                      && request.resource.data.dateKey is string
+                      && request.resource.data.completedStepIDs is list
+                      && request.resource.data.completedStepIDs.size() <= 50
+                      && request.resource.data.currentStreak is int
+                      && request.resource.data.currentStreak >= 0
+                      && request.resource.data.longestStreak is int
+                      && request.resource.data.longestStreak >= 0
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                        'dateKey', 'completedStepIDs', 'currentStreak',
+                        'longestStreak', 'lastCompletedDateKey', 'updatedAt'
+                      ]);
+
+        allow delete: if false;
+      }
+
+      // Resumable first-scan Ascension Plan. The canonical plan snapshot lives
+      // here while executable actions are mirrored into routineTasks above.
+      match /ascensionPlans/{doc} {
+        allow read: if signedIn() && request.auth.uid == uid;
+
+        allow create: if signedIn()
+                      && request.auth.uid == uid
+                      && request.resource.data.userId == uid
+                      && request.resource.data.ownerUid == uid
+                      && request.resource.data.keys().hasOnly([
+                        'id', 'userId', 'ownerUid', 'sourceScanId', 'sourceScanType',
+                        'baselineScore', 'strongestAreaTitle', 'selectedGoalId',
+                        'recommendedGoalId', 'priorities', 'tasks', 'onboardingStage',
+                        'firstActionCompleted', 'journeyDay', 'journeyDefinitionId',
+                        'recordedAnalyticsEvents', 'snapshotJSON', 'schemaVersion',
+                        'isActive', 'createdAt', 'updatedAt', 'completedAt'
+                      ]);
+
+        allow update: if signedIn()
+                      && request.auth.uid == uid
+                      && resource.data.userId == uid
+                      && request.resource.data.userId == uid
+                      && request.resource.data.ownerUid == uid
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                        'sourceScanId', 'sourceScanType', 'baselineScore',
+                        'strongestAreaTitle', 'selectedGoalId', 'recommendedGoalId',
+                        'priorities', 'tasks', 'onboardingStage',
+                        'firstActionCompleted', 'journeyDay', 'recordedAnalyticsEvents',
+                        'snapshotJSON', 'isActive', 'updatedAt', 'completedAt'
+                      ]);
 
         allow delete: if false;
       }
@@ -1234,6 +1776,19 @@ service cloud.firestore {
     match /ratingExposureMetrics/{metricId} { allow read, write: if false; }
     match /ratingActiveOwners/{uid} { allow read, write: if false; }
 
+    /* ========== Feature Board ========== */
+
+    // All feature board reads and writes (submitting, voting, reporting,
+    // moderation decisions) go through the authenticated backend API, which
+    // uses the Admin SDK and bypasses these rules. Clients never touch these
+    // collections directly.
+    match /featureRequests/{requestId} {
+      allow read, write: if false;
+      match /votes/{voterId} { allow read, write: if false; }
+      match /reports/{reporterId} { allow read, write: if false; }
+    }
+    match /featureRequestRateLimits/{uid} { allow read, write: if false; }
+
     // Direct-Firestore Ratings profile and battle flow. Profile owners may
     // manage their photo and record choices, but cannot directly edit Elo.
     // Candidate Elo changes must be tied to a comparison created atomically.
@@ -1380,6 +1935,17 @@ service cloud.firestore {
              );
     }
 
+    // Moderation fields are written only by the Admin SDK. While a profile is
+    // held for review nobody (owner or voter) can make it votable again.
+    function ratingsModerationRespected() {
+      let held = 'moderationHold' in resource.data && resource.data.moderationHold == true;
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+               'moderationHold', 'moderationStatus', 'moderationReason',
+               'moderationUpdatedAt', 'reportCount'
+             ])
+             && (!held || request.resource.data.get('eligibleForRatings', false) != true);
+    }
+
     function validRatingsComparisonCreate(comparisonId) {
       let data = request.resource.data;
       let left = get(/databases/$(database)/documents/ratingsProfiles/$(data.leftUserId)).data;
@@ -1451,15 +2017,37 @@ service cloud.firestore {
                          || (resource.data.eligibleForRatings == true
                              && resource.data.isActive == true)
                        );
+      // A profile starts private: the cooldown probe or a first vote creates it,
+      // and only the photo-activation update can make it votable.
       allow create: if signedIn()
                     && request.auth.uid == uid
                     && request.resource.data.userId == uid
-                    && (!('elo' in request.resource.data)
-                        || (request.resource.data.elo == 1000
-                            && request.resource.data.league == 'silver'));
+                    && request.resource.data.keys().hasOnly([
+                      'userId', 'cooldownCheckedAt', 'updatedAt', 'ratingsGivenCount',
+                      'lastRatingGivenComparisonId', 'lastRatingGivenAt'
+                    ])
+                    && (!('ratingsGivenCount' in request.resource.data)
+                        || (request.resource.data.ratingsGivenCount is int
+                            && request.resource.data.ratingsGivenCount >= 0
+                            && request.resource.data.ratingsGivenCount <= 1));
       allow update: if signedIn()
+                    && ratingsModerationRespected()
                     && (validOwnerRatingsProfileUpdate(uid) || validCandidateEloUpdate(uid));
       allow delete: if false;
+
+      // Users this voter never wants to see again. Read only by the owner.
+      match /blockedUsers/{blockedUid} {
+        allow read, delete: if signedIn() && request.auth.uid == uid;
+        allow create: if signedIn()
+                      && request.auth.uid == uid
+                      && blockedUid != uid
+                      && request.resource.data.keys().hasOnly(['blockedUserId', 'createdAt', 'reason'])
+                      && request.resource.data.blockedUserId == blockedUid
+                      && request.resource.data.createdAt == request.time
+                      && (!('reason' in request.resource.data)
+                          || request.resource.data.reason in ['blocked', 'reported']);
+        allow update: if false;
+      }
 
       match /choices/{comparisonId} {
         allow read: if signedIn() && request.auth.uid == uid;
@@ -1518,6 +2106,33 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // In-app reports of another user's Ratings photo. Reporters can create one
+    // report per photo; only the Admin SDK (moderation) reads or changes them.
+    match /ratingsPhotoReports/{reportId} {
+      allow create: if signedIn()
+                    && reportId == request.auth.uid + '_' + request.resource.data.reportedPhotoId
+                    && request.resource.data.keys().hasOnly([
+                      'reporterUserId', 'reportedUserId', 'reportedPhotoId', 'reason',
+                      'details', 'status', 'createdAt'
+                    ])
+                    && request.resource.data.reporterUserId == request.auth.uid
+                    && request.resource.data.reportedUserId is string
+                    && request.resource.data.reportedUserId != request.auth.uid
+                    && request.resource.data.reportedPhotoId is string
+                    && request.resource.data.reportedPhotoId.size() > 0
+                    && request.resource.data.reportedPhotoId.size() <= 64
+                    && request.resource.data.reason in [
+                      'nudity_or_sexual', 'minor', 'not_a_real_face', 'harassment_or_hate',
+                      'violence', 'spam', 'impersonation', 'other'
+                    ]
+                    && (!('details' in request.resource.data)
+                        || (request.resource.data.details is string
+                            && request.resource.data.details.size() <= 500))
+                    && request.resource.data.status == 'open'
+                    && request.resource.data.createdAt == request.time;
+      allow read, update, delete: if false;
+    }
+
     match /CHATBOT_CHATS/{chatId} {
       allow read: if isOwnerExisting()
                   || (
@@ -1556,6 +2171,43 @@ service cloud.firestore {
                       && request.auth.uid in resource.data.participantUids
                     )
                     || isLegacyEmailOwnerExisting();
+    }
+
+    /* ========== Account Deletion ========== */
+
+    // Written by the app right before it deletes the Firebase user; the Admin
+    // SDK worker deletes the account's data and records the outcome. A user can
+    // re-submit (retry) but can never mark their own request as processed.
+    function validAccountDeletionRequest(uid) {
+      return request.resource.data.keys().hasOnly([
+               'userId', 'email', 'status', 'source', 'requestedAt', 'appVersion'
+             ])
+             && request.resource.data.userId == uid
+             && request.resource.data.status == 'pending'
+             && request.resource.data.requestedAt == request.time
+             && (!('email' in request.resource.data)
+                 || (request.resource.data.email is string
+                     && request.resource.data.email.size() <= 320))
+             && (!('source' in request.resource.data)
+                 || request.resource.data.source in ['ios_profile', 'web'])
+             && (!('appVersion' in request.resource.data)
+                 || (request.resource.data.appVersion is string
+                     && request.resource.data.appVersion.size() <= 40));
+    }
+
+    match /accountDeletionRequests/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn()
+                    && request.auth.uid == uid
+                    && validAccountDeletionRequest(uid);
+      allow update: if signedIn()
+                    && request.auth.uid == uid
+                    && resource.data.userId == uid
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                      'email', 'status', 'source', 'requestedAt', 'appVersion'
+                    ])
+                    && validAccountDeletionRequest(uid);
+      allow list, delete: if false;
     }
 
     /* ========== Default Deny ========== */

@@ -9,6 +9,7 @@
 //
 
 import AppIntents
+import UserNotifications
 import WidgetKit
 
 struct LogWaterIntent: AppIntent {
@@ -31,6 +32,7 @@ struct LogWaterIntent: AppIntent {
         AIscendWidgetStore.appendPendingAction(
             AIscendWidgetPendingAction(kind: .water, amountMl: amountMl)
         )
+        await WidgetWaterReminderCleanup.run()
         WidgetCenter.shared.reloadAllTimelines()
         return .result()
     }
@@ -47,5 +49,25 @@ struct LogElectrolytesIntent: AppIntent {
         )
         WidgetCenter.shared.reloadAllTimelines()
         return .result()
+    }
+}
+
+/// A widget tap logs water without opening the app, so the app can't re-plan its
+/// reminders. Remove the ones this tap made untrue: "nothing logged yet" always,
+/// and today's water-slot reminders once the goal is reached.
+enum WidgetWaterReminderCleanup {
+    // Must match NotificationManager / RoutineReminderScheduler identifiers in the app target.
+    static let firstGlassNudge = "aiscend.notifications.smart.hydrationNudge"
+    static let routineWaterPrefix = "aiscend.routineReminder.water."
+
+    static func run(now: Date = .now) async {
+        let center = UNUserNotificationCenter.current()
+        var stale = [firstGlassNudge]
+        let snapshot = AIscendWidgetStore.snapshotIncludingPendingActions()
+        if snapshot.hydrationTargetMl > 0, snapshot.hydrationTotalMl >= snapshot.hydrationTargetMl {
+            let todayPrefix = routineWaterPrefix + AIscendWidgetDateKey.value(for: now) + "."
+            stale += await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(todayPrefix) }
+        }
+        center.removePendingNotificationRequests(withIdentifiers: stale)
     }
 }

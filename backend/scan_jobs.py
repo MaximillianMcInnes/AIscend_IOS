@@ -177,13 +177,42 @@ async def create_face_scan(
     front_path = _validated_user_upload_path(body.front_path, uid, "front")
     side_path = _validated_user_upload_path(body.side_path, uid, "side")
 
+    # Validate both photos before failing so the app can tell the user exactly
+    # which photo (or both) needs replacing, instead of stopping at the first.
+    validated: dict[str, ValidatedImage] = {}
+    rejections: list[dict[str, str]] = []
     try:
-        front_image = _validate_storage_image(front_path, uid, "front")
-        side_image = _validate_storage_image(side_path, uid, "side")
-        await _enforce_duplicate_image_guard(redis, uid, [front_image, side_image])
+        for kind, path in (("front", front_path), ("side", side_path)):
+            try:
+                validated[kind] = _validate_storage_image(path, uid, kind)
+            except HTTPException as exc:
+                photos = _rejected_photos(exc)
+                if photos is None:
+                    raise
+                rejections.extend(photos)
+        if not rejections:
+            rejections.extend(await _duplicate_image_rejections(redis, uid, list(validated.values())))
     except Exception:
         await _record_failed_upload(redis, uid)
         raise
+
+    if rejections:
+        await _record_failed_upload(redis, uid)
+        all_duplicates = all(item["reason"] == "duplicate" for item in rejections)
+        raise HTTPException(
+            status.HTTP_409_CONFLICT if all_duplicates else status.HTTP_400_BAD_REQUEST,
+            {
+                "code": "PHOTO_REJECTED",
+                "message": " ".join(item["message"] for item in rejections),
+                "photos": rejections,
+            },
+        )
+
+    front_image = validated["front"]
+    side_image = validated["side"]
+    # Start the cooldown only once a scan is actually queued, so fixing a
+    # rejected photo and retrying straight away is not blocked.
+    await redis.set(f"cooldown:user:{uid}:facial_scan", "1", ex=30)
 
     db = _firestore_client()
     scan_ref = db.collection(SCANS_COLLECTION).document(scan_id)
@@ -326,6 +355,11 @@ def run_facial_scan(scan_id: str) -> None:
                 "updatedAt": SERVER_TIMESTAMP,
             }
         )
+        image_hashes = [value for value in (data.get("imageHashes") or {}).values() if value]
+        if image_hashes:
+            hashes_key = _scan_image_hashes_key(uid)
+            redis.sadd(hashes_key, *image_hashes)
+            redis.expire(hashes_key, 30 * 24 * 60 * 60)
     except Exception as exc:
         scan_ref.update(
             {
@@ -433,16 +467,55 @@ async def _enforce_rate_limits(redis: AsyncRedis, uid: str, ip_address: str, dev
         if count > limit:
             raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, message)
 
-    await redis.set(cooldown_key, "1", ex=30)
+
+def _scan_image_hashes_key(uid: str) -> str:
+    return f"abuse:user:{uid}:scan_image_hashes"
 
 
-async def _enforce_duplicate_image_guard(redis: AsyncRedis, uid: str, images: list[ValidatedImage]) -> None:
-    key = f"abuse:user:{uid}:scan_image_hashes"
+async def _duplicate_image_rejections(redis: AsyncRedis, uid: str, images: list[ValidatedImage]) -> list[dict[str, str]]:
+    """Reject photos already used in a *completed* scan.
+
+    Hashes are only recorded when a scan completes (see run_facial_scan), so
+    retrying the same photos after a failed or cancelled scan still works.
+    """
+    key = _scan_image_hashes_key(uid)
+    rejections = []
     for image in images:
-        was_added = await redis.sadd(key, image.sha256)
-        await redis.expire(key, 30 * 24 * 60 * 60)
-        if was_added == 0:
-            raise HTTPException(status.HTTP_409_CONFLICT, "This image was already submitted recently.")
+        if await redis.sismember(key, image.sha256):
+            rejections.append(_photo_rejection_item(image.kind, "duplicate"))
+    return rejections
+
+
+PHOTO_REJECTION_MESSAGES: dict[str, str] = {
+    "no_face_front": "We couldn't find a face in your front photo. Look straight at the camera with your whole face in frame.",
+    "no_face_side": "We couldn't find a side profile in your side photo. Turn fully sideways so your nose, lips, and chin show in outline.",
+    "multiple_faces": "More than one face is in your {photo}. Make sure only you are in the shot.",
+    "face_too_small": "Your face is too small in the {photo}. Move closer so your face fills the guide.",
+    "unreadable": "Your {photo} couldn't be read. Pick a different photo or retake it in AIScend.",
+    "bad_dimensions": "Your {photo} is too small or an unusual size. Use a normal camera photo.",
+    "too_large": "Your {photo} file is too large. Retake it in AIScend.",
+    "unsafe": "Your {photo} was blocked by our safety checks. Use a different photo.",
+    "duplicate": "Your {photo} was already used in a recent scan. Take a new {photo}.",
+    "missing": "Your {photo} didn't finish uploading. Try again.",
+}
+
+
+def _photo_rejection_item(kind: str, reason: str) -> dict[str, str]:
+    template = PHOTO_REJECTION_MESSAGES.get(f"{reason}_{kind}") or PHOTO_REJECTION_MESSAGES[reason]
+    return {"photo": kind, "reason": reason, "message": template.format(photo=f"{kind} photo")}
+
+
+def _photo_rejection(kind: str, reason: str, status_code: int = status.HTTP_400_BAD_REQUEST) -> HTTPException:
+    """An HTTP error that names the rejected photo so the app can point at it."""
+    item = _photo_rejection_item(kind, reason)
+    return HTTPException(status_code, {"code": "PHOTO_REJECTED", "message": item["message"], "photos": [item]})
+
+
+def _rejected_photos(exc: HTTPException) -> list[dict[str, str]] | None:
+    detail = exc.detail
+    if isinstance(detail, dict) and detail.get("code") == "PHOTO_REJECTED":
+        return list(detail.get("photos") or [])
+    return None
 
 
 async def _record_failed_upload(redis: AsyncRedis, uid: str) -> None:
@@ -474,16 +547,16 @@ def _validated_user_upload_path(path: str, uid: str, expected_kind: str) -> str:
 def _validate_storage_image(path: str, uid: str, kind: Literal["front", "side"]) -> ValidatedImage:
     blob = _bucket().blob(path)
     if not blob.exists():
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{kind.title()} image was not found.")
+        raise _photo_rejection(kind, "missing", status.HTTP_404_NOT_FOUND)
 
     blob.reload()
     content_type = (blob.content_type or "").lower()
     if content_type not in ALLOWED_CONTENT_TYPES:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{kind.title()} image has an unsupported MIME type.")
+        raise _photo_rejection(kind, "unreadable")
 
     size = int(blob.size or 0)
     if size <= 0 or size > MAX_IMAGE_SIZE_BYTES:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"{kind.title()} image is too large.")
+        raise _photo_rejection(kind, "too_large", status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
 
     if blob.metadata and blob.metadata.get("uid") != uid:
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"{kind.title()} image metadata owner does not match.")
@@ -516,12 +589,12 @@ def _decode_and_strip_metadata(raw_bytes: bytes, kind: str) -> tuple[bytes, int,
         image.verify()
         image = Image.open(io.BytesIO(raw_bytes))
     except (UnidentifiedImageError, OSError) as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{kind.title()} image is corrupted or unreadable.") from exc
+        raise _photo_rejection(kind, "unreadable") from exc
 
     image = ImageOps.exif_transpose(image).convert("RGB")
     width, height = image.size
     if min(width, height) < MIN_DIMENSION_PIXELS or max(width, height) > MAX_DIMENSION_PIXELS:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{kind.title()} image dimensions are outside the allowed range.")
+        raise _photo_rejection(kind, "bad_dimensions")
 
     output = io.BytesIO()
     image.save(output, format="JPEG", quality=92, optimize=True)
@@ -535,7 +608,7 @@ def _validate_face_geometry(image_bytes: bytes, kind: Literal["front", "side"]) 
     image_array = np.frombuffer(image_bytes, dtype=np.uint8)
     image = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
     if image is None:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{kind.title()} image could not be decoded.")
+        raise _photo_rejection(kind, "unreadable")
 
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     cascade_name = "haarcascade_frontalface_default.xml" if kind == "front" else "haarcascade_profileface.xml"
@@ -544,22 +617,60 @@ def _validate_face_geometry(image_bytes: bytes, kind: Literal["front", "side"]) 
     if detector.empty():
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Face detector is unavailable on the scan server.")
 
-    faces = list(detector.detectMultiScale(gray, scaleFactor=1.08, minNeighbors=5, minSize=(80, 80)))
-    if kind == "side":
-        flipped = cv2.flip(gray, 1)
-        faces.extend(detector.detectMultiScale(flipped, scaleFactor=1.08, minNeighbors=5, minSize=(80, 80)))
-
-    if len(faces) != 1:
-        message = "No face detected." if len(faces) == 0 else "Multiple faces detected."
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{kind.title()} image rejected: {message}")
-
-    x, y, width, height = [float(value) for value in faces[0]]
     image_height, image_width = gray.shape[:2]
+    faces = [tuple(float(v) for v in face) for face in detector.detectMultiScale(gray, scaleFactor=1.08, minNeighbors=5, minSize=(80, 80))]
+    if kind == "side":
+        # The profile cascade only finds faces looking one way, so also search the
+        # mirrored image. Map those boxes back to original coordinates so the same
+        # face found both ways is not counted as two faces.
+        flipped = cv2.flip(gray, 1)
+        for x, y, w, h in detector.detectMultiScale(flipped, scaleFactor=1.08, minNeighbors=5, minSize=(80, 80)):
+            faces.append((float(image_width - x - w), float(y), float(w), float(h)))
+
+    faces = _distinct_faces(faces)
+    if not faces:
+        raise _photo_rejection(kind, "no_face")
+    if len(faces) > 1:
+        raise _photo_rejection(kind, "multiple_faces")
+
+    x, y, width, height = faces[0]
     area_ratio = (width * height) / float(image_width * image_height)
     if area_ratio < MIN_FACE_AREA_RATIO:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{kind.title()} face is too small in the image.")
+        raise _photo_rejection(kind, "face_too_small")
 
     return 1, area_ratio
+
+
+def _distinct_faces(boxes: list[tuple[float, float, float, float]]) -> list[tuple[float, float, float, float]]:
+    """Merge duplicate detections of one face and drop tiny background hits.
+
+    Haar cascades often return the same face twice (or a small false positive
+    in the background), which used to reject valid photos as "multiple faces".
+    """
+    if not boxes:
+        return []
+
+    def area(box: tuple[float, float, float, float]) -> float:
+        return box[2] * box[3]
+
+    def overlap(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+        left, top = max(a[0], b[0]), max(a[1], b[1])
+        right, bottom = min(a[0] + a[2], b[0] + b[2]), min(a[1] + a[3], b[1] + b[3])
+        if right <= left or bottom <= top:
+            return 0.0
+        # Relative to the smaller box so a box nested inside another counts as a duplicate.
+        return (right - left) * (bottom - top) / min(area(a), area(b))
+
+    ordered = sorted(boxes, key=area, reverse=True)
+    largest_area = area(ordered[0])
+    distinct: list[tuple[float, float, float, float]] = []
+    for box in ordered:
+        if area(box) < largest_area * 0.2:
+            continue
+        if any(overlap(box, kept) > 0.3 for kept in distinct):
+            continue
+        distinct.append(box)
+    return distinct
 
 
 def _run_nsfw_check_if_configured(image_bytes: bytes, kind: str) -> None:
@@ -568,7 +679,7 @@ def _run_nsfw_check_if_configured(image_bytes: bytes, kind: str) -> None:
         return
     verdict = _load_callable(callable_path)(image_bytes=image_bytes, kind=kind)
     if verdict is False or (isinstance(verdict, dict) and verdict.get("is_nsfw") is True):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{kind.title()} image was rejected by safety checks.")
+        raise _photo_rejection(kind, "unsafe")
 
 
 def _upload_private_scan_image(path: str, image_bytes: bytes) -> None:

@@ -93,6 +93,40 @@ final class WidgetBridge {
         update { $0.health = health }
     }
 
+    /// Today's unified plan, as the Routine tab shows it. Also read by reminders.
+    func updateToday(_ summary: TodayPlanSummary, now: Date = .now) {
+        let next = summary.nextItem
+        // Step-based outfit only; the widget adds the night cap itself late in the evening.
+        let noon = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: now) ?? now
+        let today = WidgetTodayPlanSnapshot(
+            dateKey: AIscendWidgetDateKey.value(for: now),
+            doneCount: summary.doneCount,
+            totalCount: summary.totalCount,
+            nextTitle: next?.title,
+            nextKind: next?.kind.rawValue,
+            nextIsEvening: next.map { $0.period == .evening },
+            nextOutfit: next.map { RoutineCendiRow.outfit(for: $0, now: noon).rawValue }
+        )
+        update { $0.today = today }
+    }
+
+    /// Tonight's bedtime per weekday (Sunday first) from the sleep coach, or the routine schedule.
+    func updateBedtime(bedMinutesByWeekday: [Int]?, windDownMinutes: Int) {
+        update { snapshot in
+            snapshot.bedtime = bedMinutesByWeekday.map {
+                WidgetBedtimeSnapshot(bedMinutesByWeekday: $0, windDownMinutes: windDownMinutes)
+            }
+        }
+    }
+
+    func setHidesPersonalDetails(_ hides: Bool) {
+        update { $0.hidesPersonalDetails = hides }
+    }
+
+    var hidesPersonalDetails: Bool {
+        AIscendWidgetStore.readSnapshot().hidesPersonalDetails == true
+    }
+
     func updateWeek(_ week: WidgetWeekSnapshot, consistency: [Bool]) {
         update { snapshot in
             snapshot.week = week
@@ -147,4 +181,25 @@ final class WidgetBridge {
         // Always republish so the widget rolls over at midnight and after account switches.
         hydrationStore.refreshWidgetSnapshot()
     }
+}
+
+/// Set by the `aiscend://routine/next` widget link; the Routine tab consumes it once
+/// it's on screen (it may not exist yet when the link arrives).
+@MainActor
+enum PendingNextStepLaunch {
+    private static var isPending = false
+
+    static func request() {
+        isPending = true
+        NotificationCenter.default.post(name: .aiscendStartNextStepRequested, object: nil)
+    }
+
+    static func take() -> Bool {
+        defer { isPending = false }
+        return isPending
+    }
+}
+
+extension Notification.Name {
+    static let aiscendStartNextStepRequested = Notification.Name("aiscendStartNextStepRequested")
 }

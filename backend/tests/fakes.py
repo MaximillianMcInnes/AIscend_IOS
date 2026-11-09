@@ -19,16 +19,21 @@ def _field(data: dict[str, Any], path: str) -> Any:
 def _apply(current: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
     result = copy.deepcopy(current)
     for key, value in changes.items():
+        target = result
+        parts = key.split(".")
+        for part in parts[:-1]:
+            target = target.setdefault(part, {})
+        leaf = parts[-1]
         if value is firestore.DELETE_FIELD:
-            result.pop(key, None)
+            target.pop(leaf, None)
         elif value is firestore.SERVER_TIMESTAMP:
-            result[key] = datetime.now(UTC)
+            target[leaf] = datetime.now(UTC)
         elif value.__class__.__name__ == "Increment":
-            result[key] = result.get(key, 0) + value._value
+            target[leaf] = target.get(leaf, 0) + value._value
         elif value.__class__.__name__ == "ArrayUnion":
-            result[key] = list(dict.fromkeys([*result.get(key, []), *value._values]))
+            target[leaf] = list(dict.fromkeys([*target.get(leaf, []), *value._values]))
         else:
-            result[key] = copy.deepcopy(value)
+            target[leaf] = copy.deepcopy(value)
     return result
 
 
@@ -94,7 +99,11 @@ class FakeQuery:
             matches = True
             for field, op, expected in self.filters:
                 actual = _field(data, field)
-                matches = matches and ({"==": actual == expected, "in": actual in expected if op == "in" else False}.get(op, False))
+                matches = matches and ({
+                    "==": actual == expected,
+                    "in": actual in expected if op == "in" else False,
+                    "array_contains": expected in actual if op == "array_contains" and isinstance(actual, list) else False,
+                }.get(op, False))
             if matches:
                 rows.append(FakeSnapshot(FakeDocument(self.db, path), data))
         if self.ordering:
@@ -123,7 +132,11 @@ class FakeBatch:
 class FakeTransaction:
     def __init__(self, db: "FakeDB"): self.db = db
     def set(self, ref, data, merge=False): ref.set(data, merge=merge)
+    def create(self, ref, data):
+        if ref.get().exists: raise ValueError("already_exists")
+        ref.set(data, merge=False)
     def update(self, ref, data): ref.update(data)
+    def delete(self, ref): ref.delete()
 
 
 class FakeDB:

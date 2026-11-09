@@ -1452,8 +1452,14 @@ private struct ScanCaptureCendiHeader: View {
                 .accessibilityAddTraits(.isHeader)
 
             HStack(alignment: .center, spacing: 4) {
-                CendiView(mood: guide == .front ? .happy : .curious, size: 54)
-                    .frame(width: 58, height: 58)
+                // Cendi shows the pose: face front and level for the selfie, a turn for the profile.
+                CendiCharacter(
+                    size: 54,
+                    cue: guide == .front
+                        ? CendiCue(.demonstrateScan, id: "scan-front")
+                        : CendiCue(.lookToward(CGPoint(x: 0.9, y: 0)), then: .curiosity, id: "scan-side")
+                )
+                .frame(width: 58, height: 58)
                 CendiBubble(text: subtitle, fontSize: 14)
             }
         }

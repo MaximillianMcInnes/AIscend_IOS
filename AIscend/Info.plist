@@ -55,6 +55,8 @@
 	<false/>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<key>NSAlarmKitUsageDescription</key>
+	<string>AIscend sets the morning wake-up alarm you choose. You can stop it from the alarm screen at any time.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>POSTHOG_HOST</key>

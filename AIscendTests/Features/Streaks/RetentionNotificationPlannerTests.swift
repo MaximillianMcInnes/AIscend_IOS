@@ -32,6 +32,7 @@ struct RetentionNotificationPlannerTests {
             includeDailyNudges: true,
             includeEveningStreakCheck: true,
             includeComebacks: true,
+            finishedToday: false,
             now: now,
             calendar: calendar
         )
@@ -63,11 +64,13 @@ struct RetentionNotificationPlannerTests {
         let result = plan(streak: 6, best: 6, freezes: 1, coveredThrough: "2026-09-26", now: now)
 
         let tomorrow = try #require(result.first { $0.identifier == "aiscend.retention.dailyNudge.1" })
-        #expect(tomorrow.title == "A freeze saved your 6-day streak")
-        #expect(tomorrow.body.hasPrefix("No freezes left."))
+        #expect(tomorrow.title == "A freeze kept your 6-day streak")
+        #expect(!tomorrow.body.lowercased().contains("no freezes"))
 
+        // The streak is gone by then: a fresh start, never "your streak reset".
         let dayAfter = try #require(result.first { $0.identifier == "aiscend.retention.dailyNudge.2" })
-        #expect(dayAfter.title == "Your streak reset")
+        #expect(["Fresh start today", "Ready when you are"].contains(dayAfter.title))
+        #expect(dayAfter.body.contains("saved") || dayAfter.body.contains("still here") || dayAfter.body.contains("all here"))
     }
 
     @Test func finalKickstartDayMentionsReward() throws {
@@ -84,7 +87,8 @@ struct RetentionNotificationPlannerTests {
         let result = plan(streak: 12, best: 12, coveredThrough: "2026-09-27", now: now)
 
         let tomorrow = try #require(result.first { $0.identifier == "aiscend.retention.dailyNudge.1" })
-        #expect(tomorrow.title == "12-day streak")
+        // Rotates by day between two lines; both state tomorrow's real streak.
+        #expect(tomorrow.title == "12-day streak" || tomorrow.body.contains("Day 13"))
     }
 
     @Test func eveningCheckSkippedWithoutLiveStreak() throws {

@@ -145,7 +145,6 @@ struct PostSignInFeatureTourView: View {
 
     @State private var pageIndex = 0
     @State private var appeared = false
-    @State private var visualProgress = 0.0
 
     private var pages: [PostSignInFeatureTourPage] {
         PostSignInFeatureTourPage.pages(
@@ -182,31 +181,30 @@ struct PostSignInFeatureTourView: View {
 
                     Spacer(minLength: compactHeight ? 12 : 24)
 
-                    visual
-                        .frame(height: compactHeight ? 220 : 270)
-                        .padding(.horizontal, 24)
+                    CendiView(
+                        mood: activePage.mood,
+                        size: compactHeight ? 150 : 190,
+                        wavesOnAppear: true,
+                        outfit: activePage.outfit
+                    )
 
-                    VStack(spacing: compactHeight ? 8 : 11) {
-                        Text(activePage.eyebrow.uppercased())
-                            .font(.system(size: 11, weight: .black, design: .rounded))
-                            .tracking(1.7)
-                            .foregroundStyle(EntryOnboardingStyle.purpleSoft)
-
+                    VStack(spacing: compactHeight ? 12 : 16) {
                         Text(activePage.title)
-                            .font(.system(size: compactHeight ? 30 : 37, weight: .heavy, design: .rounded))
+                            .font(.system(size: compactHeight ? 28 : 34, weight: .heavy, design: .rounded))
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.center)
                             .lineLimit(2)
                             .minimumScaleFactor(0.78)
                             .accessibilityAddTraits(.isHeader)
 
-                        Text(activePage.subtitle)
-                            .font(.system(size: compactHeight ? 15 : 17, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.68))
-                            .multilineTextAlignment(.center)
-                            .lineSpacing(3)
-                            .fixedSize(horizontal: false, vertical: true)
+                        CendiBubble(
+                            text: activePage.cendiLine,
+                            fontSize: compactHeight ? 15 : 17,
+                            tailEdge: .top,
+                            alignment: .center
+                        )
                     }
+                    .padding(.top, compactHeight ? 10 : 16)
                     .id("activation-copy-\(pageIndex)")
                     .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
                     .padding(.horizontal, 25)
@@ -239,11 +237,9 @@ struct PostSignInFeatureTourView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("post-sign-in-feature-tour")
         .onAppear(perform: reveal)
-        .onChange(of: pageIndex) { _, _ in
-            animateVisual()
-        }
     }
 
     private var activationBackground: some View {
@@ -307,26 +303,6 @@ struct PostSignInFeatureTourView: View {
         .frame(height: 44)
     }
 
-    @ViewBuilder
-    private var visual: some View {
-        switch activePage.visual {
-        case .direction:
-            PostSignInDirectionVisual(
-                generatedBestVersion: generatedBestVersion,
-                goalTitles: goalTitles,
-                progress: visualProgress
-            )
-        case .baseline:
-            PostSignInBaselineVisual(progress: visualProgress)
-        case .actions:
-            PostSignInActionsVisual(progress: visualProgress)
-        case .tracking:
-            PostSignInTrackingVisual(progress: visualProgress)
-        case .ready:
-            PostSignInReadyVisual(progress: visualProgress)
-        }
-    }
-
     private var progress: some View {
         HStack(spacing: 7) {
             ForEach(pages.indices, id: \.self) { index in
@@ -361,25 +337,8 @@ struct PostSignInFeatureTourView: View {
 
     private func reveal() {
         guard !appeared else { return }
-        if reduceMotion {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.28)) {
             appeared = true
-            visualProgress = 1
-        } else {
-            withAnimation(.easeOut(duration: 0.28)) {
-                appeared = true
-            }
-            animateVisual()
-        }
-    }
-
-    private func animateVisual() {
-        guard !reduceMotion else {
-            visualProgress = 1
-            return
-        }
-        visualProgress = 0
-        withAnimation(.easeOut(duration: 0.48).delay(0.06)) {
-            visualProgress = 1
         }
     }
 }
@@ -569,254 +528,44 @@ struct PostSignInReviewMomentView: View {
     }
 }
 
-private enum PostSignInFeatureVisual {
-    case direction
-    case baseline
-    case actions
-    case tracking
-    case ready
-}
-
 private struct PostSignInFeatureTourPage {
-    let eyebrow: String
     let title: String
-    let subtitle: String
-    let visual: PostSignInFeatureVisual
+    /// What Cendi says, first person and plain.
+    let cendiLine: String
+    let mood: AIscendMascot.Mood
+    var outfit: AIscendMascot.Outfit = .none
 
     static func pages(
         firstName: String?,
         goalTitles: [String],
         generatedBestVersion: Bool
     ) -> [PostSignInFeatureTourPage] {
-        let greeting = firstName.map { "Welcome to AIscend, \($0)" } ?? "Welcome to AIscend"
-        let goalSummary = goalTitles
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let goals = goalTitles
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
             .filter { !$0.isEmpty }
             .prefix(2)
             .joined(separator: " and ")
-        let direction = goalSummary.isEmpty
-            ? "Your choices now shape the first baseline and the actions that follow."
-            : "Your path will keep \(goalSummary.lowercased()) in focus without pretending progress is guaranteed."
+        let goalLine = goals.isEmpty
+            ? "I'll be with you every day and keep it simple."
+            : "You told me you want to work on \(goals). I'll keep us focused on that."
 
         return [
             PostSignInFeatureTourPage(
-                eyebrow: generatedBestVersion ? "Your Best Version" : "Your workspace",
-                title: greeting,
-                subtitle: generatedBestVersion
-                    ? "Your genuine Best Version preview is connected to the priorities you chose. \(direction)"
-                    : "You skipped the optional preview, and your free path is still ready. \(direction)",
-                visual: .direction
+                title: firstName.map { "Hey \($0), I'm Cendi" } ?? "Hey, I'm Cendi",
+                cendiLine: goalLine,
+                mood: .happy
             ),
             PostSignInFeatureTourPage(
-                eyebrow: "Understand your baseline",
-                title: "Scan the signals that are really there",
-                subtitle: "Your first facial scan creates the source-backed baseline. Missing or unavailable signals stay clearly unavailable.",
-                visual: .baseline
+                title: "First, a quick face scan",
+                cendiLine: "It takes about a minute and shows me where you're starting from.",
+                mood: .scanning
             ),
             PostSignInFeatureTourPage(
-                eyebrow: "Turn insight into action",
-                title: "Know exactly what to do next",
-                subtitle: "Daily Ascend, your routine, and AI Coach connect the analysis to small actions you can actually repeat.",
-                visual: .actions
-            ),
-            PostSignInFeatureTourPage(
-                eyebrow: "Track what changes",
-                title: "Your full toolkit stays connected",
-                subtitle: "Progress, Skin Labs, Ratings, and Protocol Tracker keep their own clear boundaries while supporting the same journey.",
-                visual: .tracking
-            ),
-            PostSignInFeatureTourPage(
-                eyebrow: "Included free",
-                title: "All of this is yours, free",
-                subtitle: "Scans, Daily Ascend, your routine and AI Coach are ready to go. Next: see what Pro adds on top.",
-                visual: .ready
+                title: "Then one short plan a day",
+                cendiLine: "Each day I'll show you the next step. Tap Start and follow me. Scan again later to see what changed.",
+                mood: .proud,
+                outfit: .skincare
             )
         ]
-    }
-}
-
-private struct PostSignInDirectionVisual: View {
-    let generatedBestVersion: Bool
-    let goalTitles: [String]
-    let progress: Double
-
-    var body: some View {
-        VStack(spacing: 16) {
-            AIscendBrandMark(size: 82, showsWordmark: false)
-                .scaleEffect(0.9 + (0.1 * progress))
-                .shadow(color: EntryOnboardingStyle.purple.opacity(0.42 * progress), radius: 26, y: 12)
-
-            Label(
-                generatedBestVersion ? "Best Version preview connected" : "Free path ready",
-                systemImage: generatedBestVersion ? "checkmark.seal.fill" : "arrow.forward.circle.fill"
-            )
-            .font(.system(size: 14, weight: .bold, design: .rounded))
-            .foregroundStyle(EntryOnboardingStyle.purpleSoft)
-            .padding(.horizontal, 16)
-            .frame(minHeight: 42)
-            .background(EntryOnboardingStyle.purple.opacity(0.13), in: Capsule(style: .continuous))
-
-            if !goalTitles.isEmpty {
-                HStack(spacing: 8) {
-                    ForEach(Array(goalTitles.prefix(2)), id: \.self) { goal in
-                        Text(goal)
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.78))
-                            .padding(.horizontal, 12)
-                            .frame(height: 36)
-                            .background(Color.white.opacity(0.06), in: Capsule(style: .continuous))
-                    }
-                }
-                .opacity(progress)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct PostSignInBaselineVisual: View {
-    let progress: Double
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 36, style: .continuous)
-                .fill(Color.white.opacity(0.045))
-                .overlay(RoundedRectangle(cornerRadius: 36, style: .continuous).stroke(Color.white.opacity(0.11)))
-
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .trim(from: 0, to: progress)
-                .stroke(
-                    EntryOnboardingStyle.primaryGradient,
-                    style: StrokeStyle(lineWidth: 3, lineCap: .round)
-                )
-                .frame(width: 122, height: 156)
-                .rotationEffect(.degrees(-90))
-
-            Image(systemName: "faceid")
-                .font(.system(size: 70, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.94))
-
-            Capsule(style: .continuous)
-                .fill(EntryOnboardingStyle.primaryGradient)
-                .frame(width: 150, height: 4)
-                .offset(y: -68 + (136 * progress))
-                .opacity(progress < 1 ? 1 : 0.45)
-        }
-        .frame(maxWidth: 330, maxHeight: 220)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Illustration of a private facial baseline scan")
-    }
-}
-
-private struct PostSignInActionsVisual: View {
-    let progress: Double
-
-    private let actions = [
-        ("Daily Ascend", "sparkles", "One clear move"),
-        ("Routine", "checklist", "Repeatable steps"),
-        ("AI Coach", "message.badge.waveform.fill", "Context when needed")
-    ]
-
-    var body: some View {
-        VStack(spacing: 10) {
-            ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
-                HStack(spacing: 13) {
-                    Image(systemName: action.1)
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(EntryOnboardingStyle.purpleSoft)
-                        .frame(width: 38, height: 38)
-                        .background(EntryOnboardingStyle.purple.opacity(0.14), in: Circle())
-
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(action.0)
-                            .font(.system(size: 15, weight: .heavy, design: .rounded))
-                            .foregroundStyle(.white)
-                        Text(action.2)
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.54))
-                    }
-
-                    Spacer()
-
-                    Image(systemName: index == actions.count - 1 ? "checkmark.circle.fill" : "arrow.down.circle.fill")
-                        .foregroundStyle(EntryOnboardingStyle.purpleSoft.opacity(0.82))
-                }
-                .padding(.horizontal, 15)
-                .frame(maxWidth: 340, minHeight: 56)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .opacity(progress == 0 ? 0 : 1)
-                .offset(y: progress == 0 ? 10 : 0)
-                .animation(.easeOut(duration: 0.24).delay(Double(index) * 0.06), value: progress)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct PostSignInTrackingVisual: View {
-    let progress: Double
-
-    private let tools = [
-        ("Progress", "chart.line.uptrend.xyaxis", "Saved change"),
-        ("Skin Labs", "sparkles", "Cosmetic signals"),
-        ("Ratings", "star.bubble.fill", "Subjective context"),
-        ("Protocols", "waveform.path.ecg.rectangle.fill", "Educational log")
-    ]
-
-    var body: some View {
-        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-            ForEach(Array(tools.enumerated()), id: \.offset) { index, tool in
-                VStack(alignment: .leading, spacing: 7) {
-                    Image(systemName: tool.1)
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(EntryOnboardingStyle.purpleSoft)
-                    Text(tool.0)
-                        .font(.system(size: 14, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white)
-                    Text(tool.2)
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.52))
-                }
-                .frame(maxWidth: .infinity, minHeight: 82, alignment: .leading)
-                .padding(13)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .opacity(progress == 0 ? 0 : 1)
-                .scaleEffect(progress == 0 ? 0.94 : 1)
-                .animation(.easeOut(duration: 0.24).delay(Double(index) * 0.05), value: progress)
-            }
-        }
-        .frame(maxWidth: 350, maxHeight: .infinity)
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct PostSignInReadyVisual: View {
-    let progress: Double
-
-    var body: some View {
-        ZStack {
-            ForEach(0..<3, id: \.self) { index in
-                Circle()
-                    .stroke(EntryOnboardingStyle.purpleSoft.opacity(0.22 - Double(index) * 0.045), lineWidth: 1)
-                    .frame(width: 220 - CGFloat(index * 42), height: 220 - CGFloat(index * 42))
-                    .scaleEffect(1.18 - (0.18 * progress))
-            }
-
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(EntryOnboardingStyle.primaryGradient, lineWidth: 3)
-                .frame(width: 116, height: 150)
-                .scaleEffect(0.88 + (0.12 * progress))
-                .shadow(color: EntryOnboardingStyle.purple.opacity(0.48 * progress), radius: 24)
-
-            AIscendBrandMark(size: 54, showsWordmark: false)
-                .opacity(0.55 + (0.45 * progress))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Your first face scan is ready")
     }
 }

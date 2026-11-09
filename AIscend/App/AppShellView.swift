@@ -29,7 +29,7 @@ private enum RoutineSectionDestination: String, CaseIterable, Identifiable {
         switch self {
         case .today: "Today"
         case .plan: "Plan"
-        case .progress: "Insights"
+        case .progress: "Tracking"
         }
     }
 }
@@ -84,6 +84,7 @@ struct RoutineCleanSlateView: View {
     @ObservedObject var glowPlanStore: GlowPlanStore
     var onOpenGlowPlan: () -> Void = {}
     var onUnlockGlowPlan: () -> Void = {}
+    var onOpenLearn: () -> Void = {}
 
     @State private var showingGlowPlanIntake = false
     @State private var selectedTab: RoutineSectionDestination = .today
@@ -121,11 +122,27 @@ struct RoutineCleanSlateView: View {
     @State private var hasLoadedScanArchive = false
     /// Bumped at midnight and on returning to the app so "today" is re-read.
     @State private var dayRolloverToken = 0
+    @ObservedObject private var careStore = CareRoutineStore.shared
+    @ObservedObject private var wakeUpStore = WakeUpStore.shared
+    @State private var activeCareLaunch: CareSessionLaunch?
+    @State private var showingWakeUpSession = false
+    @State private var showingLearning = false
+    @State private var showingActivities = false
+    @State private var skinCareGuidePeriod: SkinCareSessionPeriod?
     var onAskCoach: (String) -> Void = { _ in }
     /// Saved progress photos, nil while unknown. Feeds the progress overview only.
     var progressPhotoCount: Int?
     var onOpenProgressPhotos: () -> Void = {}
     var onCaptureProgressPhoto: () -> Void = {}
+    @ObservedObject var supplementStore: SupplementStore
+    var onOpenSleep: () -> Void = {}
+    var onOpenSupplements: () -> Void = {}
+    @StateObject private var sleepStore = SleepLogStore()
+    @AppStorage(TrackerLayout.storageKey) private var trackerLayoutStored = ""
+    @AppStorage(RestartGently.completedDayKey) private var restartGentlyDay = ""
+    @State private var showingTrackerLayout = false
+    @State private var showingRestartGently = false
+    @State private var celebratingMilestone: TrackingMilestone?
 
     private var hydrationDrinkSummary: HydrationDaySummary {
         hydrationStore.todayHydrationSummary
@@ -317,14 +334,7 @@ struct RoutineCleanSlateView: View {
                         onOpenStreak: onOpenConsistency
                     )
                     routineTabBar
-                    if selectedTab == .today,
-                       !KickstartChallenge.isComplete(bestStreak: dailyCheckInStore.snapshot.bestStreak) {
-                        RoutineKickstartCard(
-                            currentStreak: dailyCheckInStore.snapshot.currentStreak,
-                            checkedInToday: dailyCheckInStore.snapshot.checkedInToday,
-                            onOpenStreak: onOpenConsistency
-                        )
-                    }
+                    // Kickstart progress stays behind the header's streak chip; Today keeps one job.
                     selectedRoutineContent
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
@@ -516,6 +526,7 @@ struct RoutineCleanSlateView: View {
             guard authenticatedUserID != nil else { return }
             todayRoutineStore.applyAuthenticatedUserID(authenticatedUserID)
             todayPlanStore.applyAuthenticatedUserID(authenticatedUserID)
+            careStore.applyAuthenticatedUserID(authenticatedUserID)
             routineLongTermStore.applyAuthenticatedUserID(authenticatedUserID)
             refreshLongTermSummary()
             gamificationStore.refreshForCurrentDate(streakSnapshot: dailyCheckInStore.snapshot)
@@ -546,6 +557,14 @@ struct RoutineCleanSlateView: View {
         }
         .onChange(of: hydrationNavigationRequest) { _, newValue in
             openHydrationTrackerIfRequested(newValue)
+        }
+        // Widgets and Cendi's reminders read the same plan the Today tab shows.
+        .onChange(of: todayPlanSummary, initial: true) { _, summary in
+            WidgetBridge.shared.updateToday(summary)
+        }
+        .onAppear(perform: startPendingNextStep)
+        .onReceive(NotificationCenter.default.publisher(for: .aiscendStartNextStepRequested)) { _ in
+            startPendingNextStep()
         }
         .onChange(of: selectedTab) { _, destination in
             RoutineTodayAnalytics.track(
@@ -599,7 +618,7 @@ struct RoutineCleanSlateView: View {
         let summary = todayPlanSummary
         let actions = todayPlanActions
 
-        if todayRoutineStore.hasSyncProblem || glowPlanStore.hasSyncProblem || todayPlanStore.lastSaveFailed {
+        if todayRoutineStore.hasSyncProblem || glowPlanStore.hasSyncProblem || todayPlanStore.lastSaveFailed || careStore.lastSaveFailed {
             TodayPlanSyncNotice(onRetry: retryTodayPlanSaving)
         }
 
@@ -622,8 +641,8 @@ struct RoutineCleanSlateView: View {
 
         routineScheduleSection
 
-        // Today stays to the plan and water. The glow-up plan, schedule and settings
-        // live under Plan; the week, electrolytes and calories under Insights.
+        // Today stays to the plan and water. The glow-up plan, schedule, settings, guides
+        // and activities live under Plan; the week, electrolytes and calories under Insights.
         RoutineWaterRow(
             totalMl: hydrationWaterSummary.totalWaterMl,
             targetMl: hydrationWaterSummary.targetWaterMl,
@@ -678,6 +697,15 @@ struct RoutineCleanSlateView: View {
         activeSkinCareSession = period
     }
 
+    /// The Cendi "Next step" widget: open Today and start the guided flow at the next step.
+    private func startPendingNextStep() {
+        guard PendingNextStepLaunch.take() else { return }
+        selectedTab = .today
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            startGuidedRoutine(at: nil)
+        }
+    }
+
     private func openPendingSkinCareSession() {
         guard let period = pendingSkinCareSession else { return }
         pendingSkinCareSession = nil
@@ -687,60 +715,10 @@ struct RoutineCleanSlateView: View {
         }
     }
 
-    // MARK: Daily check-in trackers
-
-    private var dailyCheckInSection: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            RoutineHomeSectionTitle(title: "Daily check-in", detail: nil)
-
-            HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-                RoutineWaterTrackerCard(
-                    totalMl: hydrationWaterSummary.totalWaterMl,
-                    targetMl: hydrationWaterSummary.targetWaterMl,
-                    glassMl: waterGlassMl,
-                    canRemove: latestTodayWaterLog != nil,
-                    onAdd: addWaterGlass,
-                    onRemove: removeLatestWaterLog,
-                    onOpen: { openQuickLog(.hydration) }
-                )
-                RoutineElectrolyteTrackerCard(
-                    progress: electrolyteTargetProgress,
-                    stateTitle: hydrationElectrolyteSummary.balanceState == .unknown
-                        ? "Nothing logged yet"
-                        : hydrationElectrolyteSummary.balanceState.title,
-                    presetTitle: electrolyteStore.defaultPreset.title,
-                    onQuickAdd: {
-                        electrolyteStore.addPreset(electrolyteStore.defaultPreset)
-                        AIscendHaptics.lightTap()
-                    },
-                    onOpen: { openQuickLog(.electrolytes) }
-                )
-            }
-
-            RoutineHealthCaloriesRow(
-                isConnected: healthData.isConnected,
-                isAvailable: healthData.isAvailable,
-                eaten: Int((healthData.dietaryEnergyToday ?? 0).rounded()),
-                burned: Int(healthData.totalEnergyBurnedToday.rounded()),
-                onConnect: {
-                    RoutineTodayAnalytics.track(
-                        .routineQuickLogOpened,
-                        routine: resolvedTodayRoutine,
-                        extra: ["tracker": "health_calories"]
-                    )
-                    Task { await healthData.connect() }
-                }
-            )
-        }
-        .task { await healthData.refresh() }
-    }
+    // MARK: Water
 
     private var waterGlassMl: Int {
         hydrationStore.quickAddAmountsMl.first ?? 250
-    }
-
-    private var latestTodayWaterLog: DrinkLogEntry? {
-        hydrationStore.todayDrinkLogs().first { hydrationStore.goalEngine.isWaterLog($0) }
     }
 
     private var electrolyteTargetProgress: Double {
@@ -760,13 +738,8 @@ struct RoutineCleanSlateView: View {
             RoutineFeedbackService.progressImproved(
                 preferences: .standard(soundEnabled: routineIntelligenceStore.isSoundFeedbackEnabled)
             )
+            completeWaterPlanStep()
         }
-    }
-
-    private func removeLatestWaterLog() {
-        guard let latestTodayWaterLog else { return }
-        hydrationStore.deleteLog(latestTodayWaterLog)
-        AIscendHaptics.selection()
     }
 
     // MARK: Week progress
@@ -838,6 +811,14 @@ struct RoutineCleanSlateView: View {
         }
         AIscendHaptics.success()
         requestReminderPermission()
+    }
+
+    private func setWaterReminder(_ enabled: Bool) {
+        seedReminderPreferencesIfNeeded()
+        reminderStore.preferences.hasConfigured = true
+        reminderStore.preferences.waterEnabled = enabled
+        // `.task(id: reminderPlan)` reschedules on any change; turning on also asks for permission.
+        if enabled { requestReminderPermission() }
     }
 
     private func requestReminderPermission() {
@@ -1775,6 +1756,12 @@ struct RoutineCleanSlateView: View {
                 onOpenSettings: { showingScheduleSettings = true }
             )
 
+            RoutineLearnAndActivitiesRows(
+                activityCount: careActivityCount,
+                onOpenLearning: { showingLearning = true },
+                onOpenActivities: { showingActivities = true }
+            )
+
             // The plans that feed Today, as one list rather than a card per row.
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                 RoutineHomeSectionTitle(title: "Plans")
@@ -1816,6 +1803,18 @@ struct RoutineCleanSlateView: View {
                             onRequestPremiumFeature(.routineWeekly, "routine-plan-weekly")
                         }
                     }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                RoutineHomeSectionTitle(title: "Learn")
+                RoutinePlanList {
+                    planButton(
+                        title: "Lessons with Cendi",
+                        detail: "Two-minute lessons with sources, each ending in one thing to try.",
+                        symbol: "book.fill",
+                        action: onOpenLearn
+                    )
                 }
             }
 
@@ -1891,12 +1890,74 @@ struct RoutineCleanSlateView: View {
     /// Kept to the essentials: this week, one trend, skin care, steps and long-term
     /// momentum. The full charts live behind the analytics card.
     private var habitFirstProgressTab: some View {
-        LazyVStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+        let maturity = routineMaturitySnapshot
+        let activity = weeklyPlanActivity
+        let milestoneInput = trackingMilestoneInput(routineActions: maturity.history.meaningfulActions)
+        let reached = TrackingMilestones.reached(milestoneInput)
+        let showsRestart = RestartGently.shouldOffer(
+            recovery: maturity.recoveryState,
+            isWelcomeBackDay: CendiCompanionStore.shared.memory.welcomeBackDay == DailyCheckInStore.ymd(for: .now),
+            completedDay: restartGentlyDay
+        )
+
+        return LazyVStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+            if showsRestart {
+                RestartGentlyCard(daysAway: maturity.recoveryState.daysAway) { showingRestartGently = true }
+            }
+
+            TrackingTodayCard(
+                summary: todayPlanSummary,
+                goals: trackingGoals,
+                activeDays: activity.activeDays,
+                onOpenToday: { withAnimation(AIscendTheme.Motion.reveal) { selectedTab = .today } }
+            )
+
+            SleepTrackingCard(
+                store: sleepStore,
+                profileWakeMinutes: model.profile.lifestyle.wakeMinutes,
+                profileBedMinutes: model.profile.lifestyle.bedMinutes,
+                onOpenCoach: onOpenSleep
+            )
+
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                HStack {
+                    RoutineHomeSectionTitle(title: "Your trackers")
+                    Spacer()
+                    Button("Edit") { showingTrackerLayout = true }
+                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                        .frame(minHeight: 44)
+                        .accessibilityLabel("Choose and reorder trackers")
+                        .accessibilityIdentifier("tracking-edit-trackers")
+                }
+                let layout = TrackerLayout(stored: trackerLayoutStored)
+                if layout.visible.isEmpty {
+                    Text("All trackers are hidden. Tap Edit to bring some back.")
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                }
+                ForEach(layout.visible) { kind in
+                    trackerCard(kind)
+                }
+            }
+
+            TrackingWeekCard(
+                days: routineWeekProgress,
+                routineActiveDays: activity.activeDays,
+                routineStepsDone: activity.totalDone,
+                trackerDays: trackerLoggingDays
+            )
+
             honestProgressOverview
 
-            RoutineWeekProgressStrip(days: routineWeekProgress)
-
-            dailyCheckInSection
+            TrackingMilestonesCard(
+                reached: reached,
+                upcoming: TrackingMilestones.upcoming(milestoneInput),
+                celebrating: celebratingMilestone,
+                onDismissCelebration: { withAnimation(AIscendTheme.Motion.soft) { celebratingMilestone = nil } }
+            )
+            .task(id: reached.map(\.id).joined(separator: ",")) {
+                evaluateMilestoneCelebration(reached)
+            }
 
             routineAnalyticsEntryCard
 
@@ -1908,8 +1969,6 @@ struct RoutineCleanSlateView: View {
 
             skinCareInsightCard
 
-            HealthStepInsightsCard()
-
             routineLongTermProgressCard
 
             LevelProgressCard(xpState: gamificationStore.xpState)
@@ -1918,8 +1977,189 @@ struct RoutineCleanSlateView: View {
                 AIscendButtonLabel(title: "Streaks & badges", leadingSymbol: "flame.fill")
             }
             .buttonStyle(AIscendButtonStyle(variant: .secondary))
+
+            if !showsRestart {
+                Button("Restart gently") { showingRestartGently = true }
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
         }
         .accessibilityIdentifier("routine-progress-content")
+        .task(id: authenticatedUserID) { sleepStore.applyAuthenticatedUserID(authenticatedUserID) }
+        .task { await healthData.refresh() }
+        .sheet(isPresented: $showingTrackerLayout) {
+            TrackerLayoutSheet(stored: $trackerLayoutStored)
+        }
+        .sheet(isPresented: $showingRestartGently) {
+            RestartGentlySheet(
+                historyLine: restartHistoryLine(maturity),
+                initialFocus: CendiCompanionStore.shared.memory.focus ?? CendiCompanionStore.onboardingGoals().first,
+                initialShortVersion: todayPlanSummary.isShortVersion,
+                choices: restartChoices,
+                lifestyle: model.profile.lifestyle,
+                onSaveSchedule: applyRoutineSchedule,
+                onFinish: finishRestartGently
+            )
+        }
+    }
+
+    // MARK: Tracking page
+
+    @ViewBuilder
+    private func trackerCard(_ kind: TrackerKind) -> some View {
+        switch kind {
+        case .water:
+            WaterBottleTrackerCard(
+                store: hydrationStore,
+                onOpen: { openQuickLog(.hydration) },
+                onReachedTarget: completeWaterPlanStep
+            )
+        case .supplements:
+            SupplementTrackerCard(store: supplementStore, onOpen: onOpenSupplements)
+        case .electrolytes:
+            RoutineElectrolyteTrackerCard(
+                progress: electrolyteTargetProgress,
+                stateTitle: hydrationElectrolyteSummary.balanceState == .unknown
+                    ? "Nothing logged yet"
+                    : hydrationElectrolyteSummary.balanceState.title,
+                presetTitle: electrolyteStore.defaultPreset.title,
+                onQuickAdd: {
+                    electrolyteStore.addPreset(electrolyteStore.defaultPreset)
+                    AIscendHaptics.lightTap()
+                },
+                onOpen: { openQuickLog(.electrolytes) }
+            )
+        case .calories:
+            VStack(alignment: .leading, spacing: 6) {
+                RoutineHealthCaloriesRow(
+                    isConnected: healthData.isConnected,
+                    isAvailable: healthData.isAvailable,
+                    eaten: Int((healthData.dietaryEnergyToday ?? 0).rounded()),
+                    burned: Int(healthData.totalEnergyBurnedToday.rounded()),
+                    onConnect: {
+                        RoutineTodayAnalytics.track(
+                            .routineQuickLogOpened,
+                            routine: resolvedTodayRoutine,
+                            extra: ["tracker": "health_calories"]
+                        )
+                        Task { await healthData.connect() }
+                    }
+                )
+                Label("Logging food in AIscend is coming soon. For now I show what Apple Health has.", systemImage: "clock.badge")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .steps:
+            HealthStepInsightsCard()
+        case .gym:
+            ComingSoonTrackerCard(
+                kind: .gym,
+                line: "Gym tracking isn’t ready yet. I’d rather wait than show you half-finished numbers."
+            )
+        }
+    }
+
+    /// Reaching the water target ticks the plan's hydration check, if today's plan has one.
+    private func completeWaterPlanStep() {
+        guard resolvedTodayRoutine.tasks.contains(where: { $0.id == "hydration-check" && !$0.isComplete }) else { return }
+        completeTodayTask(byID: "hydration-check")
+    }
+
+    private var trackingGoals: [EntryOutcomeGoal] {
+        var goals = CendiCompanionStore.shared.memory.focus.map { [$0] } ?? []
+        for goal in CendiCompanionStore.onboardingGoals() where !goals.contains(goal) { goals.append(goal) }
+        return goals
+    }
+
+    private var trackerLoggingDays: [TrackingConsistency.TrackerDays] {
+        let keys = TrackingConsistency.dayKeys()
+        let layout = TrackerLayout(stored: trackerLayoutStored)
+        var rows = [TrackingConsistency.TrackerDays(title: "Sleep", days: TrackingConsistency.loggedDays(in: keys, loggedKeys: Set(sleepStore.entries.map(\.wakeDayKey))))]
+        if layout.isVisible(.water) {
+            let waterKeys = Set(hydrationStore.drinkLogsByDay.filter { !$0.value.isEmpty }.keys)
+            rows.append(.init(title: "Water", days: TrackingConsistency.loggedDays(in: keys, loggedKeys: waterKeys)))
+        }
+        if layout.isVisible(.supplements), !supplementStore.active.isEmpty {
+            rows.append(.init(title: "Supplements", days: TrackingConsistency.loggedDays(in: keys, loggedKeys: supplementStore.loggedDayKeys)))
+        }
+        return rows
+    }
+
+    private func trackingMilestoneInput(routineActions: Int) -> TrackingMilestoneInput {
+        // Water target days over the last 60 days with logs; older days rarely change the count.
+        let waterDays = hydrationStore.drinkLogsByDay.keys.sorted().suffix(60).filter { key in
+            guard let date = TrackingDayKey.date(from: key) else { return false }
+            return hydrationStore.hydrationSummary(for: date).hasReachedGoal
+        }.count
+        return TrackingMilestoneInput(
+            sleepNightsLogged: sleepStore.entries.count,
+            waterTargetDays: waterDays,
+            supplementDaysLogged: supplementStore.loggedDayKeys.count,
+            routineActions: routineActions
+        )
+    }
+
+    private func evaluateMilestoneCelebration(_ reached: [TrackingMilestone]) {
+        guard !reached.isEmpty else { return }
+        let celebrated = TrackingMilestoneLedger.celebrated(userID: authenticatedUserID)
+        if let milestone = TrackingMilestones.toCelebrate(reached: reached, celebrated: celebrated) {
+            celebratingMilestone = milestone
+            AnalyticsManager.logEvent("tracking_milestone_reached", parameters: ["milestone": milestone.id])
+        }
+        TrackingMilestoneLedger.mark(reached.map(\.id), userID: authenticatedUserID)
+    }
+
+    private func restartHistoryLine(_ maturity: RoutineMaturitySnapshot) -> String {
+        var parts = ["\(maturity.history.meaningfulActions) routine steps done"]
+        if !sleepStore.entries.isEmpty { parts.append("\(sleepStore.entries.count) nights logged") }
+        if !supplementStore.logs.isEmpty { parts.append("\(supplementStore.logs.count) supplement entries") }
+        return "Your history is safe: \(parts.joined(separator: ", ")). Nothing has been reset and there’s nothing to catch up on. Today starts from here."
+    }
+
+    private var restartChoices: [RestartGentlyChoice] {
+        var choices: [RestartGentlyChoice] = []
+        if let next = todayPlanSummary.items.first(where: \.isOpen) {
+            choices.append(RestartGentlyChoice(id: "step", title: next.title, detail: "The next step in today’s plan.", symbol: "checkmark.circle"))
+        }
+        choices.append(RestartGentlyChoice(
+            id: "water",
+            title: "Log a glass of water",
+            detail: "\(WaterUnitFormatter.format(ml: waterGlassMl, unit: WaterDisplayPreferences.load().unit)) into today’s bottle.",
+            symbol: "drop.fill"
+        ))
+        choices.append(RestartGentlyChoice(
+            id: "sleep",
+            title: sleepStore.coach == nil ? "Plan tonight’s sleep" : "Check in on sleep",
+            detail: sleepStore.coach == nil ? "Pick a wake time and I’ll suggest a bedtime." : "Log last night or look at tonight’s plan.",
+            symbol: "moon.fill"
+        ))
+        if !supplementStore.active.isEmpty {
+            choices.append(RestartGentlyChoice(id: "supplements", title: "Open my supplement log", detail: "Record anything you’ve taken today.", symbol: "pills.fill"))
+        }
+        return choices
+    }
+
+    private func finishRestartGently(focus: EntryOutcomeGoal?, shortVersion: Bool, choiceID: String) {
+        restartGentlyDay = PlanDay.key(for: .now)
+        if let focus, CendiCompanionStore.shared.memory.introCompleted {
+            CendiCompanionStore.shared.completeIntro(focus: focus)
+        }
+        if shortVersion != todayPlanSummary.isShortVersion { toggleShortVersion() }
+        // The growth system's own fresh start discards stale backlog; history stays.
+        if let userID = authenticatedUserID, growthJourneyCoordinator.newChapterOffer?.shouldOffer == true {
+            Task { _ = try? await growthJourneyCoordinator.startNewChapter(userID: userID, goals: [], reason: "restart_gently") }
+        }
+        AnalyticsManager.logEvent("restart_gently_completed", parameters: ["choice": choiceID, "short_version": shortVersion])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            switch choiceID {
+            case "step": withAnimation(AIscendTheme.Motion.reveal) { selectedTab = .today }
+            case "water": addWaterGlass()
+            case "sleep": onOpenSleep()
+            case "supplements": onOpenSupplements()
+            default: break
+            }
+        }
     }
 
     private var skinCareInsightCard: some View {
@@ -2457,7 +2697,10 @@ struct RoutineCleanSlateView: View {
             store: hydrationStore,
             electrolyteStore: electrolyteStore,
             onOpenElectrolytes: { showingElectrolytesFromHydration = true },
-            onOpenChat: onOpenHydrationChat
+            onOpenChat: onOpenHydrationChat,
+            waterReminderEnabled: reminderStore.preferences.waterEnabled,
+            onSetWaterReminder: setWaterReminder,
+            onReachedTarget: completeWaterPlanStep
         )
     }
 
@@ -3216,7 +3459,7 @@ extension RoutineCleanSlateView {
     fileprivate var todayPlanSummary: TodayPlanSummary {
         _ = dayRolloverToken
         return TodayPlanSummary.make(
-            items: todayRoutinePlanItems + todaySkinCarePlanItems + todayGlowPlanItems,
+            items: todayRoutinePlanItems + todaySkinCarePlanItems + todayGlowPlanItems + todayCarePlanItems,
             shortVersion: todayPlanStore.isShortVersion(on: todayDateKey)
         )
     }
@@ -3269,7 +3512,8 @@ extension RoutineCleanSlateView {
                 analyticsCategory: task.category,
                 timeLabel: timeLabel,
                 isEssential: essential,
-                isScheduleAnchor: isAnchor
+                isScheduleAnchor: isAnchor,
+                section: TodayPlanSection.movementRoutineIDs.contains(task.sourceTaskID) ? .movement : .habits
             )
         }
     }
@@ -3350,7 +3594,8 @@ extension RoutineCleanSlateView {
             isTreatment: isTreatment,
             isOptional: isOptional,
             safetyNote: isTreatment ? brief.safetyNote : nil,
-            productKind: TodayProductKind.inferred(from: step.title)
+            productKind: TodayProductKind.inferred(from: step.title),
+            section: .skinCare
         )
     }
 
@@ -3412,9 +3657,123 @@ extension RoutineCleanSlateView {
                 noPurchaseAlternative: template.noPurchaseAlternative,
                 safetyNote: template.safety,
                 hasEasierOption: template.easierAlternativeID != nil,
-                productKind: TodayProductKind.inferred(from: template.materials.joined(separator: " "))
+                productKind: TodayProductKind.inferred(from: template.materials.joined(separator: " ")),
+                section: TodayPlanSection.forGlowPlan(category: template.category.rawValue)
             )
         }
+    }
+
+    // MARK: Care and movement
+
+    fileprivate var careActivityCount: Int {
+        let p = careStore.preferences
+        return [wakeUpStore.preferences.enabled, p.neckMobilityEnabled, p.brushingEnabled, p.flossEnabled, p.waterFlossEnabled, p.whiteningEnabled]
+            .filter { $0 }.count
+    }
+
+    private var todayCarePlanItems: [TodayStep] {
+        let dateKey = todayDateKey
+        let wakeUp = wakeUpStore.preferences
+        let preferences = careStore.preferences
+        return careStore.occurrences(on: .now, wakeUpScheduled: wakeUp.isScheduled(on: .now)).compactMap { occurrence in
+            let status: TodayStepStatus = careStore.isDone(occurrence.id, on: dateKey)
+                ? .done
+                : (careStore.isSkipped(occurrence.id, on: dateKey) ? .skipped : .open)
+            if occurrence.id == CareRoutineStore.wakeUpOccurrenceID {
+                return TodayStep(
+                    id: "care:\(occurrence.id)",
+                    kind: .care,
+                    sourceID: occurrence.id,
+                    title: "Morning wake-up",
+                    summary: wakeUp.task.detail,
+                    instructions: [],
+                    why: TodayPlanWhy(basis: .preference, text: "You set a \(wakeUp.timeLabel) wake-up with \(wakeUp.task.title.lowercased()). It's a way to get up and moving, not a fitness test."),
+                    period: occurrence.period,
+                    order: occurrence.order,
+                    estimatedSeconds: 120,
+                    timerSeconds: nil,
+                    status: status,
+                    analyticsCategory: "movement",
+                    timeLabel: wakeUp.timeLabel,
+                    isEssential: false,
+                    section: .movement
+                )
+            }
+            guard let session = CareSessionCatalogue.session(id: occurrence.sessionID, whiteningMinutes: preferences.whiteningMinutes) else {
+                return nil
+            }
+            let finished = careStore.stepsFinished(occurrence.id, on: dateKey)
+            var summary = session.purpose
+            if status == .open, finished > 0 {
+                summary = "Paused at step \(finished + 1) of \(session.steps.count). " + summary
+            }
+            return TodayStep(
+                id: "care:\(occurrence.id)",
+                kind: .care,
+                sourceID: occurrence.id,
+                title: occurrence.id == "oral.brush@pm" ? "Brush before bed" : session.title,
+                summary: summary,
+                instructions: session.steps.map(\.title),
+                why: TodayPlanWhy(
+                    basis: .preference,
+                    text: "You added this in Activities. " + session.purpose,
+                    evidence: session.sources.map { "Source: \($0.title)" }
+                ),
+                period: occurrence.period,
+                order: occurrence.order,
+                estimatedSeconds: session.estimatedSeconds,
+                timerSeconds: nil,
+                status: status,
+                analyticsCategory: session.category == .oralCare ? "oral_care" : "movement",
+                isEssential: !session.isOptional,
+                isOptional: session.isOptional,
+                materials: [],
+                safetyNote: session.stopConditions.first,
+                section: session.category == .oralCare ? .oralCare : .movement
+            )
+        }
+    }
+
+    fileprivate func openCareSession(_ item: TodayStep) {
+        AIscendHaptics.mediumImpact()
+        if item.sourceID == CareRoutineStore.wakeUpOccurrenceID {
+            showingWakeUpSession = true
+            return
+        }
+        guard let occurrence = careStore.occurrences(on: .now, wakeUpScheduled: false).first(where: { $0.id == item.sourceID }),
+              let session = CareSessionCatalogue.session(id: occurrence.sessionID, whiteningMinutes: careStore.preferences.whiteningMinutes)
+        else { return }
+        activeCareLaunch = CareSessionLaunch(occurrenceID: occurrence.id, session: session)
+    }
+
+    /// The wake-up and care sessions record through the same path as a checklist tick,
+    /// so a completion is counted once whichever way it happens.
+    fileprivate func completeCare(_ occurrenceID: String) -> Bool {
+        if let item = todayPlanSummary.items.first(where: { $0.kind == .care && $0.sourceID == occurrenceID }) {
+            return completeTodayPlanItem(item, mode: .guided)
+        }
+        // Not on today's plan (opened on a day it isn't scheduled): store it anyway.
+        careStore.complete(occurrenceID, on: todayDateKey)
+        return careStore.isDone(occurrenceID, on: todayDateKey)
+    }
+
+    private func skinCareSessionSteps(for period: SkinCareSessionPeriod) -> [SkinCareSessionStep] {
+        skinCareSessionSection(for: period).steps.map { step in
+            SkinCareSessionStep(
+                id: step.id,
+                title: step.title,
+                detail: step.detail,
+                symbol: step.symbol,
+                timeLabel: step.timeLabel,
+                isComplete: step.isComplete,
+                guide: step.guide
+            )
+        }
+    }
+
+    /// Product routines from Skin Labs have no planner guide.
+    fileprivate var hasSkinCareGuide: Bool {
+        !SkinCareSessionPeriod.allCases.contains { skinCareSessionSection(for: $0).steps.contains(where: \.isGenerated) }
     }
 
     // MARK: Actions
@@ -3475,6 +3834,10 @@ extension RoutineCleanSlateView {
             glowPlanStore.complete(occurrence)
             saved = glowPlanStore.plan?.records[occurrence.id]?.status == .completed
             if saved { TodayPlanAnalytics.step(.taskCompleted, item: item, mode: mode, summary: before) }
+        case .care:
+            careStore.complete(item.sourceID, on: todayDateKey)
+            saved = careStore.isDone(item.sourceID, on: todayDateKey)
+            if saved { TodayPlanAnalytics.step(.taskCompleted, item: item, mode: mode, summary: before) }
         }
 
         guard saved else { return false }
@@ -3496,6 +3859,9 @@ extension RoutineCleanSlateView {
         case .glowPlan:
             guard let occurrence = glowOccurrence(for: item) else { return }
             glowPlanStore.skip(occurrence)
+            TodayPlanAnalytics.step(.taskSkipped, item: item, mode: mode, summary: summary)
+        case .care:
+            careStore.skip(item.sourceID, on: todayDateKey)
             TodayPlanAnalytics.step(.taskSkipped, item: item, mode: mode, summary: summary)
         }
         refreshLongTermSummary()
@@ -3523,6 +3889,8 @@ extension RoutineCleanSlateView {
             if let occurrence = glowOccurrence(for: item) {
                 glowPlanStore.reopen(occurrence)
             }
+        case .care:
+            careStore.reopen(item.sourceID, on: todayDateKey)
         }
     }
 
@@ -3537,7 +3905,7 @@ extension RoutineCleanSlateView {
                 glowPlanStore.snooze(occurrence)
                 AIscendHaptics.selection()
             }
-        case .skinCare:
+        case .skinCare, .care:
             break
         }
     }
@@ -3550,6 +3918,10 @@ extension RoutineCleanSlateView {
         let target = item.flatMap { $0.isOpen ? $0 : nil } ?? summary.nextItem
         if let target, target.kind == .skinCare {
             openSkinCareSession(target.period == .evening ? .evening : .morning)
+            return
+        }
+        if let target, target.kind == .care {
+            openCareSession(target)
             return
         }
         AIscendHaptics.mediumImpact()
@@ -3571,7 +3943,9 @@ extension RoutineCleanSlateView {
             TodayPlanAnalytics.planCompleted(summary: summary)
         }
         let reachedFull = previousProgress < 1 && summary.progress >= 1
-        let celebrate = reachedFull && CendiCompanionStore.shared.claimRoutineCelebration()
+        let level = CendiReminderSettingsStore.celebration
+        guard level != .minimal else { return }
+        let celebrate = level == .full && reachedFull && CendiCompanionStore.shared.claimRoutineCelebration()
         todayCendiEvent = CendiEvent(celebrate ? .routineComplete : .smallSuccess, id: "\(todayDateKey)|\(item.id)")
     }
 
@@ -3610,6 +3984,9 @@ extension RoutineCleanSlateView {
         glowPlanStore.retrySync()
         if todayPlanStore.lastSaveFailed {
             todayPlanStore.retrySave()
+        }
+        if careStore.lastSaveFailed {
+            careStore.retrySave()
         }
         AIscendHaptics.selection()
     }
@@ -3880,6 +4257,63 @@ extension RoutineCleanSlateView {
             .sheet(item: $feedbackItem) { item in
                 todayFeedbackSheet(for: item, mode: .checklist, dismiss: { feedbackItem = nil })
             }
+            .fullScreenCover(item: $activeCareLaunch) { launch in
+                FollowAlongSessionView(
+                    session: launch.session,
+                    initialStepsFinished: careStore.stepsFinished(launch.occurrenceID, on: todayDateKey),
+                    onProgress: { careStore.setStepsFinished($0, for: launch.occurrenceID, on: todayDateKey) },
+                    onComplete: { completeCare(launch.occurrenceID) },
+                    onClose: { activeCareLaunch = nil }
+                )
+            }
+            .fullScreenCover(isPresented: $showingWakeUpSession) {
+                WakeUpSessionView(
+                    onComplete: { completeCare(CareRoutineStore.wakeUpOccurrenceID) },
+                    onClose: { showingWakeUpSession = false }
+                )
+            }
+            .sheet(isPresented: $showingLearning) {
+                RoutineLearningSheet(
+                    onOpenSkinCareGuide: hasSkinCareGuide
+                        ? { period in
+                            showingLearning = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { skinCareGuidePeriod = period }
+                        }
+                        : nil,
+                    onOpenActivities: {
+                        showingLearning = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showingActivities = true }
+                    },
+                    onOpenLessons: {
+                        showingLearning = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { onOpenLearn() }
+                    }
+                )
+            }
+            .sheet(isPresented: $showingActivities) {
+                CareActivitiesSheet(appNotificationsEnabled: notificationManager.preferences.notificationsEnabled)
+            }
+            .fullScreenCover(item: $skinCareGuidePeriod) { period in
+                ZStack {
+                    AIscendBackdrop()
+                    SkinCareRoutineGuideView(
+                        period: period,
+                        brief: skinCareRoutinePlan(for: period).brief,
+                        steps: skinCareSessionSteps(for: period),
+                        onUnlock: {
+                            skinCareGuidePeriod = nil
+                            if !isPremium { onRequestPremiumFeature(.routineSkinCare, "routine-learning-guide") }
+                        },
+                        onStart: {
+                            // The guide was just read, so the session goes straight to step one.
+                            UserDefaults.standard.set(skinCareRoutinePlan(for: period).brief.signature, forKey: "aiscend.skincare.guideSeen.\(period.rawValue)")
+                            skinCareGuidePeriod = nil
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { openSkinCareSession(period) }
+                        }
+                    )
+                }
+                .preferredColorScheme(.dark)
+            }
             .sheet(isPresented: $showingWeeklyPlanReview) {
                 weeklyPlanReviewSheet
                     .presentationDetents([.large])
@@ -3952,6 +4386,12 @@ extension RoutineCleanSlateView {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }
+}
+
+struct CareSessionLaunch: Identifiable {
+    let occurrenceID: String
+    let session: CareSession
+    var id: String { occurrenceID }
 }
 
 /// What the user actually did over the last seven days, across every source.
@@ -5266,6 +5706,7 @@ struct MoreHubView: View {
     let onOpenPreferences: () -> Void
     let onOpenNotifications: () -> Void
     let onOpenWidgets: () -> Void
+    let onOpenLearn: () -> Void
     @State private var isVoiceMaxxingPresented = false
 
     var body: some View {
@@ -5343,6 +5784,12 @@ struct MoreHubView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("more-voice-maxxing")
+                            } else if tab == .learn {
+                                Button(action: onOpenLearn) {
+                                    MoreHubTabChip(tab: tab)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier(tab.accessibilityIdentifier)
                             } else if tab == .peptideTracking {
                                 Button {
                                     isProtocolTrackerPresented = true
@@ -5429,13 +5876,20 @@ struct MoreHubView: View {
             PremiumFeatureLockGate(feature: .styleAnalysis, content: .style) {
                 AIscendStyleDashboardView(onStartScan: onStartStyleScan)
             }
+        case .sleep:
+            SleepCoachView(
+                notificationManager: notificationManager,
+                userID: session.user?.id,
+                profileWakeMinutes: model.profile.lifestyle.wakeMinutes,
+                profileBedMinutes: model.profile.lifestyle.bedMinutes
+            )
         case .peptideTracking, .gymaxxing, .hormones:
             EmptyView()
         case .ratings:
             PremiumFeatureLockGate(feature: .advancedRatings, content: .ratings) {
                 RatingsView()
             }
-        case .voiceMaxxing, .preferences, .notifications, .widgets:
+        case .voiceMaxxing, .preferences, .notifications, .widgets, .learn:
             EmptyView()
         }
     }
@@ -5521,6 +5975,8 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
     case lookalike = "Lookalike"
     case style = "Style"
     case peptideTracking = "Peptide Tracking"
+    case sleep = "Sleep"
+    case learn = "Learn"
     case ratings = "Ratings"
     case voiceMaxxing = "Voice Maxxing"
     case gymaxxing = "Gymaxxing"
@@ -5537,7 +5993,7 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
     static var availableTabs: [MoreHubTab] {
         // Unreleased sections stay hidden: App Review rejects "coming soon"
         // placeholders (Guideline 2.1). Flip `isComingSoon` to ship one.
-        [.growth, .skinLabs, .ratings, .voiceMaxxing, .gymaxxing, .hormones, .peptideTracking, .style, .lookalike]
+        [.learn, .sleep, .growth, .skinLabs, .ratings, .voiceMaxxing, .gymaxxing, .hormones, .peptideTracking, .style, .lookalike]
             .filter { !$0.isComingSoon }
     }
 
@@ -5578,6 +6034,10 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
             "tshirt.fill"
         case .peptideTracking:
             "waveform.path.ecg.rectangle.fill"
+        case .sleep:
+            "moon.zzz.fill"
+        case .learn:
+            "book.fill"
         case .ratings:
             "rectangle.split.2x1.fill"
         case .voiceMaxxing:
@@ -5607,6 +6067,10 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
             "Celebrity matching is temporarily unavailable."
         case .style:
             "Palette, grooming, and outfit guidance from face analysis."
+        case .sleep:
+            "Log nights, see your rhythm, and plan a wind-down with Cendi."
+        case .learn:
+            "Two-minute lessons with Cendi, sources linked."
         case .peptideTracking:
             "Peptides, doses, inventory, active levels, bloodwork, documents, and daily notes inside AIscend."
         case .ratings:
@@ -5648,6 +6112,10 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
             Color(hex: "FB7185")
         case .peptideTracking:
             Color(hex: "F472B6")
+        case .sleep:
+            Color(hex: "8DA2FF")
+        case .learn:
+            Color(hex: "F0ABFC")
         case .style:
             Color(hex: "FB923C")
         case .lookalike:
@@ -7425,6 +7893,11 @@ struct AccountView: View {
         let didDelete = await session.deleteAccount {
             // Wipe local data before the session flips, while this screen is still showing.
             ScanLocalAccountDataStore.clear(user: deletingUser)
+            SleepLogStore.clearStoredData(userID: deletingUser?.id)
+            LearnProgressStore.clearStoredData(userID: deletingUser?.id)
+            SleepReminderScheduler.cancelAll()
+            SupplementStore.clearStoredData(userID: deletingUser?.id)
+            Task { await SupplementReminderScheduler.cancelAll() }
             model.clearLocalAccountData()
         }
         if didDelete {
@@ -8184,7 +8657,7 @@ private struct AIDataSharingPermissionsCard: View {
                 .font(.system(size: 16, weight: .heavy, design: .rounded))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
-            Text("AIscend asks before uploading photos or sending chat messages. Only face scan photos go to OpenAI, a third-party AI provider, to check they're real and not AI-generated or spam. Withdraw permission here and you'll be asked again before anything else is sent.")
+            Text("AIscend asks before uploading photos or sending chat messages. Face scan photos go to OpenAI, a third-party AI provider, to check they're real and not AI-generated or spam, and your Best Version photo goes to OpenAI to generate your Best Version image. Withdraw permission here and you'll be asked again before anything else is sent.")
                 .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -8324,7 +8797,8 @@ private struct FaceDataDisclosureView: View {
                 detail: ScanFaceDataConsentCopy.thirdPartyAIDisclosure,
                 bullets: [
                     "OpenAI: checks face scan photos are real, not AI-generated or spam",
-                    "Not sent to OpenAI: Skin Labs, Best Version, Mog Battle or chat",
+                    "OpenAI: generates your Best Version image from your photo and goals",
+                    "Not sent to OpenAI: Skin Labs, Mog Battle or chat",
                     "Asked before your first photo is uploaded"
                 ]
             )

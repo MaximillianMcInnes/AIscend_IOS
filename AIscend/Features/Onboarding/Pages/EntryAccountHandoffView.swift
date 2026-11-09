@@ -144,7 +144,8 @@ struct EntryAccountHandoffView: View {
                     )
                     .frame(width: 200, height: 200)
 
-                CendiView(mood: .celebrating, size: 120, wavesOnAppear: true) {
+                // Onboarding is done: the one big-ish celebration, still no bouncing.
+                CendiCharacter(size: 120, cue: CendiCue(.celebrate, id: "plan-ready")) {
                     showNudge()
                 }
 

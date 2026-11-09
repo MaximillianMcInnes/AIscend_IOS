@@ -7,6 +7,12 @@ import Foundation
 import Testing
 @testable import AIscend
 
+/// A missing page fails the check instead of force-unwrapping nil and crashing the whole test run.
+private func page(_ page: EntryOnboardingPage, follows previous: EntryOnboardingPage, in pages: [EntryOnboardingPage]) -> Bool {
+    guard let index = pages.firstIndex(of: previous) else { return false }
+    return pages.firstIndex(of: page) == index + 1
+}
+
 struct EntryOnboardingProgressStoreTests {
     @Test func inProgressDraftRoundTripsAndKeepsTheCurrentPage() throws {
         let suiteName = "EntryOnboardingProgressStoreTests.\(UUID().uuidString)"
@@ -124,14 +130,14 @@ struct EntryOnboardingProgressStoreTests {
         #expect(!pages.contains(.confidence))
         #expect(!pages.contains(.blindspots))
         #expect(!pages.contains(.journeyStartsNow))
-        #expect(pages.firstIndex(of: .celebrities)! + 1 == pages.firstIndex(of: .haloEffect)!)
-        #expect(pages.firstIndex(of: .haloEffect)! + 1 == pages.firstIndex(of: .dedication)!)
-        #expect(pages.firstIndex(of: .dedication)! + 1 == pages.firstIndex(of: .firstSteps)!)
-        #expect(pages.firstIndex(of: .firstSteps)! + 1 == pages.firstIndex(of: .symmetry)!)
-        #expect(pages.firstIndex(of: .routineWorkEnd)! + 1 == pages.firstIndex(of: .everythingNeeded)!)
-        #expect(pages.firstIndex(of: .everythingNeeded)! + 1 == pages.firstIndex(of: .routineBuild)!)
+        #expect(page(.haloEffect, follows: .celebrities, in: pages))
+        #expect(page(.dedication, follows: .haloEffect, in: pages))
+        #expect(page(.firstSteps, follows: .dedication, in: pages))
+        #expect(page(.symmetry, follows: .firstSteps, in: pages))
+        #expect(page(.everythingNeeded, follows: .routineWorkEnd, in: pages))
+        #expect(page(.routineBuild, follows: .everythingNeeded, in: pages))
         #expect(!pages.contains(.appReview))
-        #expect(pages.firstIndex(of: .starterProgress)! + 1 == pages.firstIndex(of: .notifications)!)
+        #expect(page(.notifications, follows: .starterProgress, in: pages))
         #expect(!pages.contains(.growthIntro))
         #expect(!pages.contains(.routineOpportunity))
         #expect(!pages.contains(.routineContextAnchor))
@@ -144,8 +150,9 @@ struct EntryOnboardingProgressStoreTests {
         let classic = EntryOnboardingFlowView.classicPages
         let streamlined = EntryOnboardingFlowView.streamlinedPages
 
-        #expect(streamlined.count == 24)
-        #expect(streamlined.first == .meetCendi)
+        // Gender/name/age and the goal pages are back to one question per page; only Your day stays merged.
+        #expect(streamlined.count == 27)
+        #expect(streamlined.first == .gender)
         #expect(streamlined.last == .faceScan)
         #expect(Set(streamlined).count == streamlined.count)
 
@@ -155,19 +162,23 @@ struct EntryOnboardingProgressStoreTests {
             #expect(host.map(streamlined.contains) == true, "\(page) has no home in the streamlined journey")
         }
 
-        // Merged pages sit where the first question they replace used to be.
-        #expect(streamlined.firstIndex(of: .aboutYou)! + 1 == streamlined.firstIndex(of: .heightWeight)!)
-        #expect(streamlined.firstIndex(of: .focusGoals)! + 1 == streamlined.firstIndex(of: .outcomePlan)!)
-        #expect(streamlined.firstIndex(of: .compoundUse)! + 1 == streamlined.firstIndex(of: .yourDay)!)
-        #expect(streamlined.firstIndex(of: .yourDay)! + 1 == streamlined.firstIndex(of: .everythingNeeded)!)
-        #expect(!streamlined.contains(.gender))
-        #expect(!streamlined.contains(.goals))
+        #expect(page(.heightWeight, follows: .age, in: streamlined))
+        #expect(page(.outcomePlan, follows: .goals, in: streamlined))
+        // Your day sits where the first routine-time question used to be.
+        #expect(page(.yourDay, follows: .compoundUse, in: streamlined))
+        #expect(page(.everythingNeeded, follows: .yourDay, in: streamlined))
+        #expect(!streamlined.contains(.aboutYou))
+        #expect(!streamlined.contains(.focusGoals))
+        #expect(!streamlined.contains(.meetCendi))
         #expect(!streamlined.contains(.routineBedTime))
     }
 
     @Test func savedProgressMovesBetweenVariants() {
-        #expect(EntryOnboardingFlowView.resumePage(for: .name, in: .streamlined) == .aboutYou)
-        #expect(EntryOnboardingFlowView.resumePage(for: .goals, in: .streamlined) == .focusGoals)
+        #expect(EntryOnboardingFlowView.resumePage(for: .name, in: .streamlined) == .name)
+        #expect(EntryOnboardingFlowView.resumePage(for: .goals, in: .streamlined) == .goals)
+        #expect(EntryOnboardingFlowView.resumePage(for: .aboutYou, in: .streamlined) == .gender)
+        #expect(EntryOnboardingFlowView.resumePage(for: .meetCendi, in: .streamlined) == .gender)
+        #expect(EntryOnboardingFlowView.resumePage(for: .focusGoals, in: .streamlined) == .outcomeGoals)
         #expect(EntryOnboardingFlowView.resumePage(for: .routineWorkEnd, in: .streamlined) == .yourDay)
         #expect(EntryOnboardingFlowView.resumePage(for: .routineMeals, in: .streamlined) == .routineBuild)
         #expect(EntryOnboardingFlowView.resumePage(for: .aboutYou, in: .classic) == .gender)

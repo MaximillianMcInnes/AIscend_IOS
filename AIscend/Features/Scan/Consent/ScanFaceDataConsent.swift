@@ -16,7 +16,7 @@ import FirebaseAuth
 
 enum ScanFaceDataConsentStore {
     // Bumped when the disclosure changes so everyone sees the new text once.
-    static let consentVersion = "ai-photo-openai-consent-2026-10-15"
+    static let consentVersion = "ai-photo-openai-consent-2026-10-28"
     private static let globalConsentKey = "aiscend.scan.faceDataConsent.global"
     private static let globalConsentVersionKey = "aiscend.scan.faceDataConsent.global.version"
 
@@ -168,14 +168,14 @@ enum ScanLocalAccountDataStore {
 
 enum ScanFaceDataConsentCopy {
     static let requiredDisclosure = "AIscend uploads the photos you choose for a face scan, Skin Labs, Best Version or a Mog Battle to generate your results, save history where enabled, keep the service reliable, and meet legal obligations. Analysis may create landmarks, ratios, symmetry, placement, harmony, skin and style classifications, metadata, timestamps, and other outputs. Only upload photos of yourself, or of people who have agreed to it."
-    static let thirdPartyAIDisclosure = "Only face scan photos are sent to OpenAI, a third-party AI provider, and only to check that each photo is real and not AI-generated or spam. OpenAI does not score your face, and it processes the photo on AIscend's behalf. Skin Labs, Best Version and Mog Battle photos are not sent to OpenAI. Results are estimates of appearance, not medical advice."
+    static let thirdPartyAIDisclosure = "Two kinds of photo are sent to OpenAI, a third-party AI provider, which processes them on AIscend's behalf: face scan photos, only to check that each photo is real and not AI-generated or spam, and your Best Version photo with the goals you pick, to generate your Best Version image. OpenAI does not score your face. Skin Labs and Mog Battle photos are not sent to OpenAI. Results are estimates of appearance, not medical advice."
     static let storageDisclosure = "Scan photos and scan outputs may be stored in Firebase Storage/Firestore and processed by AIscend backend services on Google Cloud infrastructure. Service providers process data only as needed to operate the service."
     static let limitsDisclosure = "AIscend does not use face data for identity verification, authentication, surveillance, advertising, or matching users against external databases. AIscend does not sell face data."
     static let deletionDisclosure = "Face data is retained only as long as needed for scan history, app functionality, security, debugging, legal compliance, or until deletion is requested. You can request deletion in-app or by emailing maxmcinnes08@gmail.com."
-    static let consentLabel = "I agree to AIscend processing my photos and scan data to produce my results, including the OpenAI check on face scan photos."
+    static let consentLabel = "I agree to AIscend processing my photos and scan data to produce my results, including the OpenAI check on face scan photos and OpenAI generating my Best Version image."
     static let promptTitle = "Allow AIscend to analyse your photos?"
     static let whatIsSent = "The photos you choose for a face scan, Skin Labs, Best Version or a Mog Battle, the measurements taken from them (landmarks, ratios, symmetry, skin and style signals), and for Best Version the goals and improvements you pick."
-    static let whoReceivesIt = "AIscend's own servers on Google Cloud process and store them. Face scan photos are also sent to OpenAI, a third-party AI provider, only to check they are real and not AI-generated or spam. Skin Labs, Best Version and Mog Battle photos are not sent to OpenAI."
+    static let whoReceivesIt = "AIscend's own servers on Google Cloud process and store them. Face scan photos are also sent to OpenAI, a third-party AI provider, only to check they are real and not AI-generated or spam. Your Best Version photo and chosen goals are sent to OpenAI to generate your Best Version image. Skin Labs and Mog Battle photos are not sent to OpenAI."
     static let whyItIsSent = "Only to create the results you ask for and keep your scan history. Never sold, and never used for advertising or identity checks."
     static let declineNote = "If you choose Don't Allow, no photo is uploaded. You can change this any time in Profile › Privacy & reset › AI data sharing."
 }

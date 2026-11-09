@@ -15,16 +15,21 @@ struct RoutineProgressWidgetView: View {
     let snapshot: AIscendWidgetSnapshot
     let family: WidgetFamily
 
+    // Prefer the unified Today plan (what the Routine tab and Cendi widgets count);
+    // fall back to the lifestyle routine counts written by older builds.
     private var progress: Double {
-        snapshot.isRoutineDataFromToday ? snapshot.routineProgress : 0
+        if let plan = snapshot.todayPlan { return plan.progress }
+        return snapshot.isRoutineDataFromToday ? snapshot.routineProgress : 0
     }
 
     private var completedCount: Int {
-        snapshot.isRoutineDataFromToday ? snapshot.routineCompletedCount : 0
+        if let plan = snapshot.todayPlan { return plan.doneCount }
+        return snapshot.isRoutineDataFromToday ? snapshot.routineCompletedCount : 0
     }
 
     private var totalCount: Int {
-        snapshot.isRoutineDataFromToday ? snapshot.routineTotalCount : 0
+        if let plan = snapshot.todayPlan { return plan.totalCount }
+        return snapshot.isRoutineDataFromToday ? snapshot.routineTotalCount : 0
     }
 
     private var percentText: String {

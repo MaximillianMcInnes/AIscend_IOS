@@ -118,7 +118,7 @@ struct ScanReportUnlockView: View {
         }
         .frame(maxWidth: .infinity)
         .overlay(alignment: .bottom) {
-            Text("Top \(record.percentile)% · \(record.tierTitle) tier")
+            Text("\(record.tierTitle) tier")
                 .font(.system(size: 13, weight: .heavy, design: .rounded))
                 .foregroundStyle(PremiumOnboardingPalette.textSecondary)
                 .padding(.horizontal, 12)

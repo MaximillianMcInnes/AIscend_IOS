@@ -5,6 +5,7 @@
 
 import Foundation
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 #if canImport(PostHog)
 import PostHog
@@ -15,6 +16,12 @@ enum PostHogBootstrapper {
     private static let fallbackHost = "https://eu.i.posthog.com"
 
     private(set) static var isReady = false
+
+    /// Off since 2026-11-06 at the user's request: even with `ReplayGuard`, each replay frame
+    /// was a full-window redraw on the main thread (~570 ms in a Debug simulator), so the app
+    /// still stuttered. Events, screen names and identity are unaffected. Turning it back on
+    /// also re-arms `ReplayGuard`.
+    static let isSessionReplayEnabled = false
 
     /// PostHog collects in every build. Debug events carry `app_environment = dev` so dashboards
     /// can filter them out; pass `--disable-posthog` to silence a local run entirely.
@@ -56,7 +63,7 @@ enum PostHogBootstrapper {
         // are unreadable. Free-text fields are masked with `.aiscendReplayMask()`, and screens
         // holding private content (chat, protocols, check-ins) pause recording with
         // `.aiscendReplayPrivate()`. Secure fields are always masked by the SDK.
-        config.sessionReplay = true
+        config.sessionReplay = isSessionReplayEnabled
         config.sessionReplayConfig.screenshotMode = true
         config.sessionReplayConfig.maskAllImages = true
         config.sessionReplayConfig.maskAllTextInputs = false
@@ -64,14 +71,15 @@ enum PostHogBootstrapper {
         config.sessionReplayConfig.captureNetworkTelemetry = false
         // Every replay frame is a full-window drawHierarchy on the main thread (~100–150ms with
         // our blurs and shadows). At the default 1s that dropped frames every second and froze
-        // fast scrolls, so shoot half as often and let `ReplayGuard` pause it while scrolling or
-        // while the screen is being recorded.
+        // fast scrolls, so shoot half as often and let `ReplayGuard` pause it while scrolling,
+        // while a finger is down (tap bursts froze the tab bar) or while the screen is recorded.
         config.sessionReplayConfig.throttleDelay = 2
 
         PostHogSDK.shared.setup(config)
         isReady = true
 
         registerSuperProperties()
+        guard isSessionReplayEnabled else { return }
         if Thread.isMainThread {
             MainActor.assumeIsolated { ReplayGuard.install() }
         } else {
@@ -96,6 +104,7 @@ enum PostHogBootstrapper {
 
     private static var privateAreaDepth = 0
     private static var isScrolling = false
+    private static var isTouching = false
     private static var isScreenCaptured = false
     private static var isReplayPaused = false
 
@@ -122,21 +131,30 @@ enum PostHogBootstrapper {
     }
 
     @MainActor
+    fileprivate static func setTouching(_ touching: Bool) {
+        guard touching != isTouching else { return }
+        isTouching = touching
+        updateReplayRecording()
+    }
+
+    @MainActor
     fileprivate static func setScreenCaptured(_ captured: Bool) {
         guard captured != isScreenCaptured else { return }
         isScreenCaptured = captured
         updateReplayRecording()
     }
 
-    /// Replay records only when no private screen is up, nothing is scrolling and the screen
-    /// is not being recorded or mirrored. Start/stop fire only on a change of that verdict.
+    /// Replay records only when no private screen is up, nothing is scrolling or being touched,
+    /// and the screen is not being recorded or mirrored. Start/stop fire only on a change of
+    /// that verdict.
     @MainActor
     private static func updateReplayRecording() {
-        let shouldPause = privateAreaDepth > 0 || isScrolling || isScreenCaptured
+        let shouldPause = privateAreaDepth > 0 || isScrolling || isTouching || isScreenCaptured
         guard shouldPause != isReplayPaused else { return }
         isReplayPaused = shouldPause
         #if canImport(PostHog)
-        guard isReady else { return }
+        // `startSessionRecording` would install replay even when the config turned it off.
+        guard isReady, isSessionReplayEnabled else { return }
         if shouldPause {
             PostHogSDK.shared.stopSessionRecording()
         } else {
@@ -145,16 +163,21 @@ enum PostHogBootstrapper {
         #endif
     }
 
-    /// Keeps replay screenshots out of the way of the two moments they froze the app:
-    /// fast scrolling (a snapshot landed mid-fling every throttle tick) and screen recording
-    /// (the snapshot and ReplayKit both wait on the render server, so each one stalled for
-    /// far longer).
+    /// Keeps replay screenshots out of the way of the moments they froze the app:
+    /// fast scrolling (a snapshot landed mid-fling every throttle tick), tap bursts (any layout
+    /// arms a snapshot, so rapid taps on the tab bar or buttons got a full-window drawHierarchy
+    /// plus two view-tree walks on the main thread every 2s, in between the taps) and screen
+    /// recording (the snapshot and ReplayKit both wait on the render server, so each one
+    /// stalled for far longer).
     #if canImport(PostHog)
     @MainActor
     private enum ReplayGuard {
         private static var isInstalled = false
         private static var trackingObserver: CFRunLoopObserver?
         private static var pendingResume: DispatchWorkItem?
+        private static var pendingTouchResume: DispatchWorkItem?
+        /// How long input must be quiet before the next full-window snapshot may run.
+        private static let settleDelay: TimeInterval = 1.2
 
         static func install() {
             guard !isInstalled else { return }
@@ -192,9 +215,23 @@ enum PostHogBootstrapper {
                 object: nil,
                 queue: .main
             ) { _ in
-                MainActor.assumeIsolated { refreshCaptureState() }
+                MainActor.assumeIsolated {
+                    refreshCaptureState()
+                    observeTouchesInAllWindows()
+                }
+            }
+            // Sheets, alerts and covers can bring their own window; watch each as it becomes key.
+            NotificationCenter.default.addObserver(
+                forName: UIWindow.didBecomeKeyNotification,
+                object: nil,
+                queue: .main
+            ) { notification in
+                MainActor.assumeIsolated {
+                    if let window = notification.object as? UIWindow { observeTouches(in: window) }
+                }
             }
             refreshCaptureState()
+            observeTouchesInAllWindows()
 
             // A private screen or a recording that began before setup already flipped the
             // paused verdict, but the SDK started recording on its own when it was set up.
@@ -217,7 +254,66 @@ enum PostHogBootstrapper {
                 MainActor.assumeIsolated { PostHogBootstrapper.setScrolling(false) }
             }
             pendingResume = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay, execute: work)
+        }
+
+        fileprivate static func touchBegan() {
+            pendingTouchResume?.cancel()
+            pendingTouchResume = nil
+            PostHogBootstrapper.setTouching(true)
+        }
+
+        fileprivate static func touchesEnded() {
+            // Coalesce a burst of taps into one pause; resume once the user has stopped.
+            pendingTouchResume?.cancel()
+            let work = DispatchWorkItem {
+                MainActor.assumeIsolated { PostHogBootstrapper.setTouching(false) }
+            }
+            pendingTouchResume = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay, execute: work)
+        }
+
+        private static func observeTouchesInAllWindows() {
+            for scene in UIApplication.shared.connectedScenes {
+                guard let windowScene = scene as? UIWindowScene else { continue }
+                windowScene.windows.forEach(observeTouches(in:))
+            }
+        }
+
+        private static func observeTouches(in window: UIWindow) {
+            let recognizers = window.gestureRecognizers ?? []
+            guard !recognizers.contains(where: { $0 is TouchObserver }) else { return }
+            let observer = TouchObserver(target: nil, action: nil)
+            observer.cancelsTouchesInView = false
+            observer.delaysTouchesBegan = false
+            observer.delaysTouchesEnded = false
+            window.addGestureRecognizer(observer)
+        }
+
+        /// Sees every touch in its window without taking part in gesture recognition: it never
+        /// recognises, never cancels or delays touches, and can't block or be blocked by others.
+        private final class TouchObserver: UIGestureRecognizer {
+            override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+                ReplayGuard.touchBegan()
+            }
+
+            override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+                finishIfLifted(event)
+            }
+
+            override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+                finishIfLifted(event)
+            }
+
+            override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+            override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+            private func finishIfLifted(_ event: UIEvent) {
+                let stillDown = event.allTouches?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
+                guard !stillDown else { return }
+                ReplayGuard.touchesEnded()
+                state = .failed
+            }
         }
 
         private static func refreshCaptureState() {

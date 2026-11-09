@@ -1076,9 +1076,16 @@ private struct EntryFaceScanGuidancePanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Photo checklist")
-                .font(.system(size: 15, weight: .black, design: .rounded))
-                .foregroundStyle(.white)
+            HStack(spacing: 10) {
+                Text("Photo checklist")
+                    .font(.system(size: 15, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                Spacer(minLength: 0)
+                // Shows the pose: face front, a slow turn each way, back to centre.
+                CendiCharacter(size: 40, cue: CendiCue(.demonstrateScan, id: "checklist"), showsHalo: false)
+                    .frame(width: 40, height: 24)
+                    .accessibilityHidden(true)
+            }
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 ForEach(items, id: \.0) { item in
@@ -1123,9 +1130,8 @@ private struct EntryFacePhotoRecoveryCallout: View {
                         EntryOnboardingStyle.purpleSoft,
                         style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])
                     )
-                Image(systemName: "face.smiling")
-                    .font(.system(size: 26, weight: .light))
-                    .foregroundStyle(.white)
+                // After a failed photo: reassure first, about the photo, never the face.
+                CendiCharacter(size: 46, cue: CendiCue(.reassure, id: message), showsHalo: false)
             }
             .frame(width: 62, height: 76)
 

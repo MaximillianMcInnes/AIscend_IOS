@@ -15,9 +15,13 @@ struct CendiPlaygroundView: View {
     @State private var mood: AIscendMascot.Mood = .happy
     @State private var event: CendiEvent?
     @State private var lastPlayed = "—"
+    @State private var outfit: AIscendMascot.Outfit = .none
+    @State private var confidence: CGFloat = 0
+    @State private var jawline: CGFloat = 0
+    @State private var acne: CGFloat = 1
 
     private let faces: [AIscendMascot.Mood] = [
-        .happy, .proud, .curious, .thinking, .surprised, .dizzy, .celebrating, .waiting
+        .happy, .proud, .curious, .thinking, .sleepy, .surprised, .dizzy, .celebrating, .waiting
     ]
 
     var body: some View {
@@ -27,7 +31,7 @@ struct CendiPlaygroundView: View {
                     .font(.system(size: 22, weight: .heavy, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
-                CendiView(mood: mood, size: 170, state: state, event: event) {
+                CendiView(mood: mood, size: 170, state: state, outfit: outfit, event: event) {
                     lastPlayed = "tap"
                 }
                 .frame(height: 230)
@@ -56,11 +60,37 @@ struct CendiPlaygroundView: View {
                     }
                 }
 
+                section("Outfit") {
+                    ForEach(AIscendMascot.Outfit.allCases, id: \.self) { value in
+                        chip(value.rawValue, isOn: outfit == value) { outfit = value }
+                    }
+                }
+
                 section("Resting face") {
                     ForEach(faces, id: \.self) { face in
                         chip("\(face)", isOn: mood == face) { mood = face }
                     }
                 }
+
+                // The launch glow-up as one continuous face: scrub it to check every in-between.
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("GLOW-UP STORY (.growing)")
+                        .font(.system(size: 11, weight: .heavy, design: .rounded))
+                        .tracking(1)
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    AIscendMascot(mood: .growing, size: 170, acne: acne, glowUp: confidence * 0.6, frameRate: 60, confidence: confidence, jawline: jawline)
+                        .frame(maxWidth: .infinity)
+                    LabeledContent("Confidence") { Slider(value: $confidence) }
+                    LabeledContent("Jawline") { Slider(value: $jawline) }
+                    LabeledContent("Acne") { Slider(value: $acne) }
+                    chip("Play story") {
+                        confidence = 0; jawline = 0; acne = 1
+                        withAnimation(.linear(duration: 1.5).delay(0.2)) { acne = 0 }
+                        withAnimation(.easeInOut(duration: 2.3).delay(0.35)) { confidence = 1 }
+                        withAnimation(.easeInOut(duration: 1.5).delay(1.0)) { jawline = 1 }
+                    }
+                }
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
                 Text("Turn on Settings › Accessibility › Motion › Reduce Motion to check the static fallbacks.")
                     .font(.system(size: 12, weight: .medium, design: .rounded))

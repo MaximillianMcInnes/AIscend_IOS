@@ -122,24 +122,35 @@ struct EntryMetricBarMeterCard: View {
                 .frame(width: 30, height: 30)
                 .background(Circle().fill(headline.accentColor.opacity(0.14)))
 
-            Text(row.title)
-                .font(.system(size: 16, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(width: 96, alignment: .leading)
-
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule(style: .continuous)
-                        .fill(Color.white.opacity(0.08))
-
-                    Capsule(style: .continuous)
-                        .fill(Color.white.opacity(0.42))
-                        .frame(width: geometry.size.width * (animate ? row.value : 0.10))
+            // Title sits above the bar so long feature names never truncate.
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(row.title)
+                        .font(.system(size: 15, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Text("\(Int((row.value * 100).rounded()))")
+                        .font(.system(size: 15, weight: .black, design: .rounded))
+                        .foregroundStyle(headline.accentColor)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
                 }
+
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule(style: .continuous)
+                            .fill(Color.white.opacity(0.08))
+
+                        Capsule(style: .continuous)
+                            .fill(headline.gradient)
+                            .frame(width: geometry.size.width * (animate ? row.value : 0.10))
+                            .shadow(color: headline.accentColor.opacity(0.45), radius: 6)
+                    }
+                }
+                .frame(height: 8)
             }
-            .frame(height: 10)
         }
     }
 }

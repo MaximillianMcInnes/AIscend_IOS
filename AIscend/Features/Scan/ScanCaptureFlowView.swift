@@ -403,6 +403,10 @@ struct ScanCaptureFlowView: View {
             }
         }
 
+        if data != nil {
+            AIscendSound.capture.play()
+        }
+
         switch slot {
         case .front:
             frontPreview = image

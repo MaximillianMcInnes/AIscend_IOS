@@ -84,7 +84,7 @@ final class AIscendChatViewModel {
 
     var currentTitle: String {
         if !isAuthenticated && messages.isEmpty && activeThreadID == nil {
-            return "Private Advisor"
+            return "Cendi"
         }
 
         return activeTitle
@@ -746,11 +746,11 @@ private extension AIscendChatViewModel {
         let isForeground = UIApplication.shared.applicationState == .active
         guard !(isForeground && isScreenVisible) else { return }
         if isForeground {
-            showTransientNotice("Coach replied · saved in chat")
+            showTransientNotice("Cendi replied · saved in chat")
             return
         }
         let content = UNMutableNotificationContent()
-        content.title = "Your coach replied"
+        content.title = "Cendi replied"
         let preview = answer
             .replacingOccurrences(of: #"[#*_`>]"#, with: "", options: .regularExpression)
             .split(separator: "\n", omittingEmptySubsequences: true)

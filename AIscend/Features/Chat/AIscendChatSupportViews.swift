@@ -19,14 +19,7 @@ enum AIscendChatPalette {
         endPoint: .bottomTrailing
     )
 
-    static let assistantBubble = LinearGradient(
-        colors: [
-            AIscendTheme.Colors.surfaceGlass.opacity(0.96),
-            AIscendTheme.Colors.cardGradientEnd.opacity(0.98)
-        ],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
+    static let assistantBubble = AIscendTheme.Colors.surfaceHighlight.opacity(0.78)
 
     static let chrome = LinearGradient(
         colors: [
@@ -70,34 +63,19 @@ struct AIscendChatGlassCard: ViewModifier {
                     .fill(AIscendChatPalette.chrome)
                     .overlay(
                         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                            .fill(Color.white.opacity(0.03))
-                            .blur(radius: 24)
+                            .fill(AIscendTheme.Colors.accentPrimary.opacity(glowOpacity))
                     )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .stroke(AIscendChatPalette.surfaceBorder, lineWidth: 1)
             )
-            .shadow(color: Color.black.opacity(0.34), radius: 22, x: 0, y: 12)
-            .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(glowOpacity), radius: 28, x: 0, y: 0)
     }
 }
 
 extension View {
     func aiscendChatGlassCard(cornerRadius: CGFloat = 28, glowOpacity: Double = 0.08) -> some View {
         modifier(AIscendChatGlassCard(cornerRadius: cornerRadius, glowOpacity: glowOpacity))
-    }
-}
-
-struct AIscendBlurView: UIViewRepresentable {
-    var style: UIBlurEffect.Style = .systemUltraThinMaterialDark
-
-    func makeUIView(context: Context) -> UIVisualEffectView {
-        UIVisualEffectView(effect: UIBlurEffect(style: style))
-    }
-
-    func updateUIView(_ uiView: UIVisualEffectView, context: Context) {
-        uiView.effect = UIBlurEffect(style: style)
     }
 }
 
@@ -158,7 +136,7 @@ struct AIscendChatMarkdownText: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(AIscendChatBlock.parse(text).enumerated()), id: \.offset) { _, block in
+            ForEach(Array(AIscendChatBlock.cachedBlocks(for: text).enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
         }
@@ -237,6 +215,18 @@ enum AIscendChatBlock: Equatable {
     case numbered(Int, String)
     case code(String)
     case divider
+
+    /// Regex cleaning + parsing ran on every bubble for every frame of a streaming reply.
+    /// shortcut: unbounded-ish cache, cleared at 200 entries; fine for a chat screen.
+    @MainActor private static var cache: [String: [AIscendChatBlock]] = [:]
+
+    @MainActor static func cachedBlocks(for raw: String) -> [AIscendChatBlock] {
+        if let hit = cache[raw] { return hit }
+        let blocks = parse(AIscendChatAnswerCleaner.clean(raw))
+        if cache.count > 200 { cache.removeAll(keepingCapacity: true) }
+        cache[raw] = blocks
+        return blocks
+    }
 
     static func parse(_ raw: String) -> [AIscendChatBlock] {
         var blocks: [AIscendChatBlock] = []
@@ -320,153 +310,74 @@ enum AIscendChatBlock: Equatable {
     }
 }
 
-/// Shown while a reply is coming: the coach searches the web first, which takes ~15s.
+/// Shown while a reply is coming: Cendi searches the web first, which takes ~15s.
 struct AIscendChatSearchingIndicator: View {
     let startedAt: Date
     static let expectedSeconds: Double = 15
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.25)) { timeline in
-            let elapsed = max(0, timeline.date.timeIntervalSince(startedAt))
-            // Eases towards 95% so the bar never sits "full" while still waiting.
-            let progress = min(0.95, 1 - exp(-elapsed / (Self.expectedSeconds * 0.6)))
-            let remaining = Int((Self.expectedSeconds - elapsed).rounded(.up))
+        HStack(alignment: .top, spacing: 10) {
+            CendiView(mood: .thinking, size: 34, state: .thinking, isInteractive: false)
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "globe")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                        .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
-                    Text(elapsed < 4 ? "Searching the web…" : elapsed < 10 ? "Reading sources…" : "Writing your answer…")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .contentTransition(.opacity)
-                    Spacer(minLength: 8)
-                    Text(remaining > 0 ? "~\(remaining)s" : "Almost done")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textMuted)
-                        .monospacedDigit()
-                }
+            // 4 updates a second is plenty for a label and a bar.
+            TimelineView(.periodic(from: .now, by: 0.25)) { timeline in
+                let elapsed = max(0, timeline.date.timeIntervalSince(startedAt))
+                // Eases towards 95% so the bar never sits "full" while still waiting.
+                let progress = min(0.95, 1 - exp(-elapsed / (Self.expectedSeconds * 0.6)))
+                let remaining = Int((Self.expectedSeconds - elapsed).rounded(.up))
 
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.08))
-                        Capsule()
-                            .fill(LinearGradient(
-                                colors: [AIscendTheme.Colors.accentPrimary, AIscendTheme.Colors.accentGlow],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            ))
-                            .frame(width: proxy.size.width * progress)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Text(elapsed < 4 ? "Looking it up for you…" : elapsed < 10 ? "Reading what I found…" : "Writing your answer…")
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                            .contentTransition(.opacity)
+                        Spacer(minLength: 8)
+                        Text(remaining > 0 ? "~\(remaining)s" : "Almost done")
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textMuted)
+                            .monospacedDigit()
                     }
-                }
-                .frame(height: 4)
-                .animation(.linear(duration: 0.25), value: progress)
 
-                Text("We search the web for an up-to-date answer. This usually takes about 15 seconds — you can leave this screen and we'll save the reply.")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
+                    SwiftUI.ProgressView(value: progress)
+                        .progressViewStyle(.linear)
+                        .tint(AIscendTheme.Colors.accentGlow)
+
+                    Text("I check the web so the answer is up to date. You can leave, I'll save the reply.")
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(
+                    UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 20, bottomTrailingRadius: 20, topTrailingRadius: 20, style: .continuous)
+                        .fill(AIscendChatPalette.assistantBubble)
+                )
             }
-            .padding(14)
-            .frame(maxWidth: 300, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.84))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-            )
+            .frame(maxWidth: 290, alignment: .leading)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Searching the web. This usually takes about 15 seconds.")
-    }
-}
-
-struct AIscendChatTypingIndicator: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var animate = false
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.medium) {
-            HStack(spacing: 7) {
-                ForEach(0..<3, id: \.self) { index in
-                    Circle()
-                        .fill(AIscendTheme.Colors.accentGlow.opacity(0.88))
-                        .frame(width: 8, height: 8)
-                        .scaleEffect(animate ? 1 : 0.58)
-                        .opacity(animate ? 1 : 0.42)
-                        .animation(
-                            .easeInOut(duration: 0.72)
-                            .repeatForever()
-                            .delay(Double(index) * 0.14),
-                            value: animate
-                        )
-                }
-            }
-
-            Text("Thinking")
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-        }
-        .padding(.horizontal, AIscendTheme.Spacing.medium)
-        .padding(.vertical, AIscendTheme.Spacing.small)
-        .background(
-            Capsule(style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.84))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-        .onAppear {
-            animate = !reduceMotion
-        }
+        .accessibilityLabel("Cendi is searching the web. This usually takes about 15 seconds.")
     }
 }
 
 struct AIscendChatBootOverlay: View {
     var body: some View {
         ZStack {
-            Color.black.opacity(0.36)
+            AIscendTheme.Colors.appBackground.opacity(0.9)
                 .ignoresSafeArea()
 
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                AIscendBrandMark(size: 52)
-
-                AIscendBadge(
-                    title: "Private advisor",
-                    symbol: "sparkles.rectangle.stack.fill",
-                    style: .accent
-                )
-
-                AIscendLoadingIndicator()
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    Text("Preparing your secure chat workspace")
-                        .aiscendTextStyle(.sectionTitle)
-
-                    Text("AIscend is restoring recent conversations, validating quota, and loading the current advisor context.")
-                        .aiscendTextStyle(.body)
-                }
+            VStack(spacing: AIscendTheme.Spacing.medium) {
+                CendiView(mood: .thinking, size: 96, state: .thinking, isInteractive: false)
+                Text("Grabbing your chats…")
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
             }
-            .padding(AIscendTheme.Spacing.xLarge)
-            .frame(maxWidth: 440, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 30, style: .continuous)
-                    .fill(AIscendChatPalette.chrome)
-                    .overlay(AIscendChatPalette.heroGlow.clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous)))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 30, style: .continuous)
-                    .stroke(AIscendChatPalette.surfaceBorder, lineWidth: 1)
-            )
-            .shadow(color: Color.black.opacity(0.46), radius: 36, x: 0, y: 18)
-            .padding(AIscendTheme.Spacing.screenInset)
         }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Loading your chats")
     }
 }
 
@@ -491,41 +402,39 @@ struct AIscendChatTransientToast: View {
             Capsule(style: .continuous)
                 .stroke(AIscendTheme.Colors.borderStrong, lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.34), radius: 16, x: 0, y: 10)
     }
 }
 
+/// First thing on a fresh chat: Cendi says hi and offers a few starting points.
 struct AIscendChatEmptyState: View {
-    let onStart: () -> Void
     let onPromptTap: (String) -> Void
 
     private let topics: [(title: String, symbol: String, prompt: String)] = [
         ("Skin", "drop.fill", "Build me a simple skincare routine for clearer skin."),
         ("Jawline", "face.smiling", "What actually helps define my jawline?"),
         ("Style", "tshirt.fill", "What colours and haircut suit my face?"),
-        ("Routine", "checklist", "What should I focus on this week to improve fastest?"),
+        ("This week", "checklist", "What should I focus on this week to improve fastest?"),
         ("Hair", "comb.fill", "How do I get better hair texture and volume?"),
-        ("Confidence", "bolt.heart.fill", "How do I look more confident in photos?")
+        ("Photos", "camera.fill", "How do I look more confident in photos?")
     ]
 
     private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            HStack(spacing: AIscendTheme.Spacing.medium) {
-                AIscendCoachAvatar(size: 58, isThinking: true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Hey, I’m your coach")
-                        .font(.system(size: 24, weight: .black, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    Text("Ask me anything about your glow-up. Your messages and scan context are sent to AIscend's servers to write answers, which can be wrong and aren't medical advice.")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+        VStack(spacing: AIscendTheme.Spacing.large) {
+            VStack(spacing: AIscendTheme.Spacing.small) {
+                CendiView(mood: .happy, size: 112, wavesOnAppear: true)
 
-            Text("PICK A TOPIC")
-                .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
+                Text("Hey, I'm Cendi")
+                    .font(.system(size: 26, weight: .black, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+
+                Text("Ask me anything about your skin, face, hair or routine.")
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.top, AIscendTheme.Spacing.large)
 
             LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(topics, id: \.title) { topic in
@@ -533,174 +442,35 @@ struct AIscendChatEmptyState: View {
                         AIscendHaptics.selection()
                         onPromptTap(topic.prompt)
                     } label: {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Image(systemName: topic.symbol)
-                                .font(.system(size: 18, weight: .bold))
-                                .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                            Text(topic.title)
-                                .font(.system(size: 15, weight: .heavy, design: .rounded))
-                                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 6) {
+                                Image(systemName: topic.symbol)
+                                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                                Text(topic.title)
+                                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                            }
+                            .font(.system(size: 14, weight: .heavy, design: .rounded))
                             Text(topic.prompt)
-                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                .font(.system(size: 12, weight: .medium, design: .rounded))
                                 .foregroundStyle(AIscendTheme.Colors.textMuted)
-                                .lineLimit(2)
+                                .lineLimit(2, reservesSpace: true)
                                 .multilineTextAlignment(.leading)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                         .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72)))
-                        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.7)))
+                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AIscendTheme.Colors.accentGlow.opacity(0.14), lineWidth: 1))
                     }
                     .buttonStyle(PressableScaleButtonStyle())
                 }
             }
 
-            Button(action: onStart) {
-                AIscendButtonLabel(title: "Ask my own question", leadingSymbol: "square.and.pencil")
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .secondary))
+            // Kept: tells people what leaves the device and that answers aren't medical advice.
+            Text("Messages and scan context go to AIscend's servers to write answers. Answers can be wrong and aren't medical advice.")
+                .font(.system(size: 11, weight: .medium, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(AIscendTheme.Spacing.large)
-        .aiscendChatGlassCard(cornerRadius: 30, glowOpacity: 0.12)
-    }
-}
-
-struct AIscendChatDraftState: View {
-    let hasHistory: Bool
-    let onOpenHistory: () -> Void
-    let onPromptTap: (String) -> Void
-
-    private let prompts = [
-        "Give me the highest-leverage looksmaxing moves for the next 30 days.",
-        "What should I improve first based on presentation and consistency?",
-        "Turn my current routine into a sharper daily plan."
-    ]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            AIscendBadge(
-                title: "New chat",
-                symbol: "square.and.pencil",
-                style: .accent
-            )
-
-            AIscendSectionHeader(
-                title: "Start a fresh conversation",
-                subtitle: hasHistory
-                ? "Your previous chats are still loading quietly in the background and stay available from History whenever you want them."
-                : "Ask for strategy, analysis, or the next best move. The advisor is ready as soon as you send."
-            )
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                ForEach(prompts, id: \.self) { prompt in
-                    Button {
-                        onPromptTap(prompt)
-                    } label: {
-                        HStack(spacing: AIscendTheme.Spacing.small) {
-                            Image(systemName: "arrow.up.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(AIscendTheme.Colors.accentGlow)
-
-                            Text(prompt)
-                                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, AIscendTheme.Spacing.medium)
-                        .padding(.vertical, AIscendTheme.Spacing.medium)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            if hasHistory {
-                Button(action: onOpenHistory) {
-                    AIscendButtonLabel(title: "Open history", leadingSymbol: "sidebar.left")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .secondary))
-            }
-        }
-        .padding(AIscendTheme.Spacing.xLarge)
-        .aiscendChatGlassCard(cornerRadius: 30, glowOpacity: 0.12)
-    }
-}
-
-struct AIscendChatHistoryRecoveryState: View {
-    let onOpenHistory: () -> Void
-    let onStartNew: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            AIscendBadge(
-                title: "History found",
-                symbol: "clock.arrow.circlepath",
-                style: .accent
-            )
-
-            AIscendSectionHeader(
-                title: "Your previous chats are available",
-                subtitle: "AIscend found conversation history, but the current thread is not loaded into the main chat view yet. Open history to jump back in, or start fresh."
-            )
-
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                Button(action: onOpenHistory) {
-                    AIscendButtonLabel(title: "Open history", leadingSymbol: "sidebar.left")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
-
-                Button(action: onStartNew) {
-                    AIscendButtonLabel(title: "New chat", leadingSymbol: "plus")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .secondary))
-            }
-        }
-        .padding(AIscendTheme.Spacing.xLarge)
-        .aiscendChatGlassCard(cornerRadius: 30, glowOpacity: 0.12)
-    }
-}
-
-struct AIscendChatPremiumUpsellSheet: View {
-    let premiumURL: URL?
-    let onDismiss: () -> Void
-    let trialEligible: Bool
-    private let presentation: AIScendPremiumPaywallPresentation
-
-    @MainActor
-    init(
-        premiumURL: URL?,
-        onDismiss: @escaping () -> Void,
-        trialEligible: Bool = false
-    ) {
-        self.premiumURL = premiumURL
-        self.onDismiss = onDismiss
-        self.trialEligible = trialEligible
-        self.presentation = PaywallRouter.shared.makePresentation(
-            feature: .chatQuota,
-            placement: .aiCoachLimit,
-            source: "chat_premium_upsell"
-        )
-    }
-
-    var body: some View {
-        AIScendPremiumPaywallView(
-            presentation: presentation,
-            onDismiss: onDismiss,
-            onPurchase: { productID in
-                await PremiumAccessManager.shared.purchase(productID: productID)
-            },
-            onRestore: {
-                await PremiumAccessManager.shared.restorePurchases()
-            }
-        )
-        .onAppear { _ = trialEligible }
     }
 }

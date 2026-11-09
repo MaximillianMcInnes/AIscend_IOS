@@ -37,16 +37,6 @@ struct PreviousScanCard: View {
         return nonEmpty(record.tierTitle) ?? "Analysis"
     }
 
-    private var percentileText: String? {
-        guard isUserPremium else {
-            return nil
-        }
-        guard record.overallScoreValue != nil else { return nil }
-
-        let percentile = min(max(record.percentile, 1), 100)
-        return "Top \(percentile)%"
-    }
-
     private var dateText: String {
         guard let savedAt = record.savedAt else {
             return "Saved scan"
@@ -159,12 +149,6 @@ struct PreviousScanCard: View {
                         .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.accentGlow)
                         .lineLimit(1)
                         .minimumScaleFactor(0.72)
-
-                    if let percentileText {
-                        Text(percentileText)
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                            .lineLimit(1)
-                    }
                 }
             }
 

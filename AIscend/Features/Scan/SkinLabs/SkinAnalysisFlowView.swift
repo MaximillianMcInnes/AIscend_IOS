@@ -799,11 +799,12 @@ struct SkinAnalysisFlowView: View {
     /// Uses the app-wide analysis by default so closing this screen never
     /// stops a running job.
     init(
-        viewModel: SkinAnalysisFlowViewModel = .shared,
+        viewModel: SkinAnalysisFlowViewModel? = nil,
         onOpenRoutine: @escaping () -> Void = {},
         onDismiss: @escaping () -> Void
     ) {
-        self._viewModel = ObservedObject(wrappedValue: viewModel)
+        // Resolved here, not as a default argument: defaults run off the main actor in Swift 5 mode.
+        self._viewModel = ObservedObject(wrappedValue: viewModel ?? .shared)
         self.onOpenRoutine = onOpenRoutine
         self.onDismiss = onDismiss
     }

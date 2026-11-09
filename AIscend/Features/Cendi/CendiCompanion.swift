@@ -47,8 +47,9 @@ struct CendiMemory: Codable, Equatable {
 final class CendiCompanionStore: ObservableObject {
     static let shared = CendiCompanionStore()
 
-    private static let onboardingFocusKey = "aiscend.cendi.onboardingFocus"
-    private static let metDuringOnboardingKey = "aiscend.cendi.metDuringOnboarding"
+    nonisolated private static let onboardingFocusKey = "aiscend.cendi.onboardingFocus"
+    nonisolated private static let metDuringOnboardingKey = "aiscend.cendi.metDuringOnboarding"
+    nonisolated private static let onboardingGoalsKey = "aiscend.cendi.onboardingGoals"
     /// Gaps shorter than this are normal life, not an absence worth mentioning.
     private static let welcomeBackGapDays = 3
     /// Repeatable reactions stay rare so they keep their charm.
@@ -98,6 +99,15 @@ final class CendiCompanionStore: ObservableObject {
     nonisolated static func rememberOnboardingFocus(_ goal: EntryOutcomeGoal?, defaults: UserDefaults = .standard) {
         guard let goal else { return }
         defaults.set(goal.rawValue, forKey: onboardingFocusKey)
+    }
+
+    /// Every outcome goal picked in onboarding, so the intro can name them all.
+    nonisolated static func rememberOnboardingGoals(_ goals: [EntryOutcomeGoal], defaults: UserDefaults = .standard) {
+        defaults.set(goals.map(\.rawValue), forKey: onboardingGoalsKey)
+    }
+
+    nonisolated static func onboardingGoals(defaults: UserDefaults = .standard) -> [EntryOutcomeGoal] {
+        (defaults.stringArray(forKey: onboardingGoalsKey) ?? []).compactMap(EntryOutcomeGoal.init(rawValue:))
     }
 
     /// Set by the hello page at the start of entry onboarding, so the post-sign-in
@@ -464,5 +474,46 @@ extension EntryOutcomeGoal {
         case .career: "your career"
         case .overallLife: "a better life"
         }
+    }
+}
+
+// MARK: - Chatter
+
+/// The user's control over how much Cendi talks. Quiet keeps Cendi on screen but
+/// drops pop-up toasts, the daily question and contextual speech bubbles; every
+/// core action still works without them. Bubbles can also be dismissed for the day.
+enum CendiChatter {
+    static let enabledKey = "aiscend.cendi.chatterEnabled"
+    private static let dismissedKeyPrefix = "aiscend.cendi.bubbleDismissed."
+
+    static func isEnabled(defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: enabledKey) as? Bool ?? true
+    }
+
+    /// Bubble `id` (e.g. "home", "sleep") was closed today.
+    static func isDismissedToday(_ id: String, now: Date = .now, defaults: UserDefaults = .standard) -> Bool {
+        defaults.string(forKey: dismissedKeyPrefix + id) == DailyCheckInStore.ymd(for: now)
+    }
+
+    static func dismissForToday(_ id: String, now: Date = .now, defaults: UserDefaults = .standard) {
+        defaults.set(DailyCheckInStore.ymd(for: now), forKey: dismissedKeyPrefix + id)
+    }
+}
+
+/// The small close button on a Cendi bubble. Hides that bubble until tomorrow.
+struct CendiDismissButton: View {
+    let onDismiss: () -> Void
+
+    var body: some View {
+        Button(action: onDismiss) {
+            Image(systemName: "xmark")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Hide Cendi's message for today")
+        .accessibilityIdentifier("cendi-bubble-dismiss")
     }
 }

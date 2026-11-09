@@ -16,11 +16,7 @@ struct EntryRoutineBuildOnboardingPage: View {
     @Binding var isComplete: Bool
     let onPlanReady: () -> Void
 
-    @State private var ringsVisible = false
-    @State private var stepsVisible = false
-    @State private var orbitRotates = false
-    @State private var sparklePulse = false
-    @State private var buildProgress: Double = 0
+    @State private var buildStart = Date()
     @State private var activeStep = 0
     @State private var buildTask: Task<Void, Never>?
 
@@ -102,60 +98,23 @@ struct EntryRoutineBuildOnboardingPage: View {
             subtitle: "AIscend is combining your goals, \(minutesLabel)-minute commitment, and schedule into a plan that fits your day.",
             usesTypewriterSubtitle: false
         ) {
-            VStack(spacing: 12) {
-                routineOrb
+            VStack(spacing: 16) {
+                routineCore
                     .frame(maxWidth: .infinity)
 
-                VStack(spacing: 8) {
-                    ForEach(Array(buildSteps.enumerated()), id: \.element.id) { index, step in
-                        routineStep(step: step, index: index)
-                            .opacity(stepsVisible ? 1 : 0)
-                            .offset(y: stepsVisible ? 0 : 18)
-                            .animation(
-                                reduceMotion ? nil : .smooth(duration: 0.32).delay(Double(index) * 0.08),
-                                value: stepsVisible
-                            )
-                    }
+                if !isComplete {
+                    stepTicker
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
 
-                if isComplete {
-                    starterRoutinePreview
-                        .padding(.top, 6)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .accessibilityIdentifier("routine-plan-ready")
-                }
+                dayTimeline
+                    .accessibilityIdentifier(isComplete ? "routine-plan-ready" : "routine-plan-building")
             }
+            .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.84), value: isComplete)
             .onAppear {
                 isComplete = false
-                ringsVisible = false
-                stepsVisible = false
-                orbitRotates = false
-                sparklePulse = false
-                buildProgress = 0
                 activeStep = 0
-
-                if reduceMotion {
-                    ringsVisible = true
-                    orbitRotates = false
-                    sparklePulse = false
-                } else {
-                    withAnimation(.easeInOut(duration: 1.7).repeatForever(autoreverses: true)) {
-                        ringsVisible = true
-                    }
-
-                    withAnimation(.linear(duration: 5.2).repeatForever(autoreverses: false)) {
-                        orbitRotates = true
-                    }
-
-                    withAnimation(.easeInOut(duration: 0.86).repeatForever(autoreverses: true)) {
-                        sparklePulse = true
-                    }
-                }
-
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.1).delay(0.18)) {
-                    stepsVisible = true
-                }
-
+                buildStart = Date()
                 startBuildSequence()
             }
             .onDisappear {
@@ -165,219 +124,239 @@ struct EntryRoutineBuildOnboardingPage: View {
         }
     }
 
-    private var routineOrb: some View {
-        ZStack {
-            Circle()
-                .trim(from: 0, to: max(buildProgress, 0.04))
-                .stroke(
-                    AngularGradient(
-                        colors: [
-                            EntryOnboardingStyle.purpleSoft,
-                            .white.opacity(0.88),
-                            EntryOnboardingStyle.purple,
-                            EntryOnboardingStyle.purpleSoft
-                        ],
-                        center: .center
-                    ),
-                    style: StrokeStyle(lineWidth: 8, lineCap: .round)
-                )
-                .frame(width: 162, height: 162)
-                .rotationEffect(.degrees(-90))
-                .shadow(color: EntryOnboardingStyle.purpleSoft.opacity(0.36), radius: 18)
-                .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.82), value: buildProgress)
+    private var totalBuildSeconds: Double {
+        Double(buildSteps.count) * Self.stepSeconds
+    }
 
-            ForEach(0..<3, id: \.self) { ring in
+    /// Smooth, continuous percentage driven by the clock, so it climbs instead of jumping in 20% steps.
+    private var routineCore: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: isComplete)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            let elapsed = timeline.date.timeIntervalSince(buildStart)
+            let progress = isComplete ? 1 : min(max(elapsed / totalBuildSeconds, 0), 0.99)
+            let spin = reduceMotion ? 0 : t
+
+            ZStack {
                 Circle()
-                    .stroke(
-                        EntryOnboardingStyle.purpleSoft.opacity(0.18 + Double(ring) * 0.11),
-                        lineWidth: CGFloat(10 - ring * 2)
-                    )
-                    .frame(width: CGFloat(112 + ring * 26), height: CGFloat(112 + ring * 26))
-                    .scaleEffect(ringsVisible ? 1 + CGFloat(ring) * 0.025 : 0.96)
-                    .opacity(ringsVisible ? 1 : 0.58)
-            }
-
-            ForEach(0..<6, id: \.self) { index in
-                Capsule(style: .continuous)
-                    .fill(index.isMultiple(of: 2) ? EntryOnboardingStyle.purpleSoft : .white.opacity(0.72))
-                    .frame(width: 6, height: index.isMultiple(of: 2) ? 18 : 12)
-                    .offset(y: -88)
-                    .rotationEffect(.degrees(Double(index) * 60 + (orbitRotates ? 360 : 0)))
-                    .opacity(isComplete ? 0.26 : 0.78)
-                    .blur(radius: index.isMultiple(of: 2) ? 0 : 0.5)
-            }
-
-            Circle()
-                .fill(
-                    RadialGradient(
-                        colors: [
-                            EntryOnboardingStyle.purple.opacity(0.58),
-                            EntryOnboardingStyle.purpleDeep.opacity(0.26),
-                            Color.white.opacity(0.06)
-                        ],
+                    .fill(RadialGradient(
+                        colors: [EntryOnboardingStyle.purple.opacity(isComplete ? 0.5 : 0.34 + 0.1 * sin(spin * 2)), .clear],
                         center: .center,
-                        startRadius: 10,
-                        endRadius: 132
+                        startRadius: 8,
+                        endRadius: 140
+                    ))
+                    .frame(width: 280, height: 280)
+
+                Circle()
+                    .stroke(EntryOnboardingStyle.purpleSoft.opacity(0.28), style: StrokeStyle(lineWidth: 1.2, dash: [2, 6]))
+                    .frame(width: 214, height: 214)
+                    .rotationEffect(.degrees(spin * 14))
+
+                // The user's own focus areas orbit the core while it builds.
+                ForEach(Array(primaryGoals.enumerated()), id: \.offset) { index, goal in
+                    let angle = Angle.degrees(spin * 26 + Double(index) * 120)
+                    Image(systemName: goal.symbol)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(EntryOnboardingStyle.panelStrong))
+                        .overlay(Circle().stroke(EntryOnboardingStyle.purpleSoft.opacity(0.6), lineWidth: 1))
+                        .shadow(color: EntryOnboardingStyle.purpleSoft.opacity(0.6), radius: 8)
+                        .offset(x: 107 * cos(angle.radians), y: 107 * sin(angle.radians))
+                        .opacity(isComplete ? 0 : 1)
+                }
+
+                Circle()
+                    .trim(from: 0, to: 0.18)
+                    .stroke(EntryOnboardingStyle.mint, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .shadow(color: EntryOnboardingStyle.mint.opacity(0.8), radius: 5)
+                    .frame(width: 186, height: 186)
+                    .rotationEffect(.degrees(-spin * 120))
+                    .opacity(isComplete ? 0 : 1)
+
+                Circle()
+                    .stroke(Color.white.opacity(0.08), lineWidth: 11)
+                    .frame(width: 156, height: 156)
+                Circle()
+                    .trim(from: 0, to: max(progress, 0.02))
+                    .stroke(
+                        AngularGradient(colors: [EntryOnboardingStyle.purpleDeep, EntryOnboardingStyle.purpleSoft, .white, EntryOnboardingStyle.mint], center: .center),
+                        style: StrokeStyle(lineWidth: 11, lineCap: .round)
                     )
-                )
-                .frame(width: 128, height: 128)
-                .shadow(color: EntryOnboardingStyle.purple.opacity(0.38), radius: 34, x: 0, y: 16)
+                    .rotationEffect(.degrees(-90))
+                    .shadow(color: EntryOnboardingStyle.purpleSoft.opacity(0.55), radius: 12)
+                    .frame(width: 156, height: 156)
 
-            VStack(spacing: 7) {
-                Image(systemName: isComplete ? "checkmark" : "sparkles")
-                    .font(.system(size: 24, weight: .bold))
-                    .foregroundStyle(.white)
-                    .contentTransition(.symbolEffect(.replace))
-                    .scaleEffect(sparklePulse && !isComplete ? 1.16 : 1)
-                    .shadow(color: EntryOnboardingStyle.purpleSoft.opacity(sparklePulse ? 0.62 : 0.22), radius: 14)
+                Circle()
+                    .fill(RadialGradient(
+                        colors: [EntryOnboardingStyle.purple.opacity(0.55), EntryOnboardingStyle.canvasBottom.opacity(0.9)],
+                        center: .center,
+                        startRadius: 6,
+                        endRadius: 70
+                    ))
+                    .frame(width: 124, height: 124)
 
-                Text(isComplete ? "Ready" : "\(Int(buildProgress * 100))%")
-                    .font(.system(size: 30, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                    .contentTransition(.numericText())
-
-                Text(isComplete ? "daily plan" : "building")
-                    .font(.system(size: 13, weight: .black, design: .rounded))
-                    .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                VStack(spacing: 4) {
+                    Image(systemName: isComplete ? "checkmark" : "sparkles")
+                        .font(.system(size: 22, weight: .bold))
+                        .foregroundStyle(isComplete ? EntryOnboardingStyle.mint : .white)
+                        .contentTransition(.symbolEffect(.replace))
+                    Text(isComplete ? "Ready" : "\(Int(progress * 100))%")
+                        .font(.system(size: 30, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                    Text(isComplete ? "daily plan" : "building")
+                        .font(.system(size: 12, weight: .black, design: .rounded))
+                        .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                }
             }
+            .frame(height: 236)
         }
-        .frame(height: 178)
-        .rotationEffect(.degrees(isComplete ? 0 : 0.001))
-        .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: buildProgress)
-        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.76), value: isComplete)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(isComplete ? "Plan ready" : "Building your plan")
         .accessibilityIdentifier("routine-build-progress")
     }
 
-    private func routineStep(step: PlanBuildStep, index: Int) -> some View {
-        let isActive = index == activeStep && !isComplete
-        let isDone = isComplete || index < activeStep
+    /// One live step at a time, with a segment bar for all five, so nothing gets cut off.
+    private var stepTicker: some View {
+        let step = buildSteps[min(activeStep, buildSteps.count - 1)]
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                Image(systemName: step.symbol)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                    .frame(width: 40, height: 40)
+                    .background(Circle().fill(EntryOnboardingStyle.purple.opacity(0.22)))
+                    .symbolEffect(.pulse, isActive: !reduceMotion)
 
-        return HStack(spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill((isDone || isActive) ? EntryOnboardingStyle.purple.opacity(0.22) : Color.white.opacity(0.07))
-
-                Image(systemName: isDone ? "checkmark" : step.symbol)
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundStyle((isDone || isActive) ? EntryOnboardingStyle.purpleSoft : Color.white.opacity(0.44))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(step.title)
+                        .font(.system(size: 16, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(step.detail)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(EntryOnboardingStyle.mutedText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 0)
             }
-            .frame(width: 34, height: 34)
-            .scaleEffect(isActive ? 1.08 : 1)
+            .id(activeStep)
+            .transition(reduceMotion ? .opacity : .push(from: .bottom))
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(step.title)
-                    .font(.system(size: 15, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
-
-                Text(step.detail.isEmpty ? "Balancing your first routine" : step.detail)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
-                    .foregroundStyle(EntryOnboardingStyle.mutedText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.84)
+            HStack(spacing: 5) {
+                ForEach(buildSteps.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(index <= activeStep ? AnyShapeStyle(EntryOnboardingStyle.primaryGradient) : AnyShapeStyle(Color.white.opacity(0.10)))
+                        .frame(height: 4)
+                        .shadow(color: EntryOnboardingStyle.purpleSoft.opacity(index == activeStep ? 0.8 : 0), radius: 4)
+                }
             }
-
-            Spacer(minLength: 0)
-
-            Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(isDone ? EntryOnboardingStyle.purpleSoft : Color.white.opacity(0.20))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(isActive ? EntryOnboardingStyle.purple.opacity(0.13) : EntryOnboardingStyle.panelStrong)
-        )
-        .shadow(
-            color: EntryOnboardingStyle.purple.opacity(isActive ? 0.18 : 0),
-            radius: isActive ? 18 : 0,
-            x: 0,
-            y: 8
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(isActive ? EntryOnboardingStyle.purpleSoft.opacity(0.48) : Color.white.opacity(0.07), lineWidth: 1)
-        )
-        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.82), value: activeStep)
-        .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: isComplete)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(EntryOnboardingStyle.purple.opacity(0.12)))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(EntryOnboardingStyle.purpleSoft.opacity(0.4), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .animation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.85), value: activeStep)
     }
 
-    private var starterRoutinePreview: some View {
-        VStack(alignment: .leading, spacing: 10) {
+    /// The day assembles block by block as the build runs; when it finishes this is the plan.
+    private var dayTimeline: some View {
+        let visible = isComplete ? recommendations.count : min(activeStep, recommendations.count)
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 9) {
                 Image(systemName: "calendar.badge.clock")
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(EntryOnboardingStyle.purpleSoft)
-
-                Text("Your starter plan")
+                Text(isComplete ? "Your starter plan" : "Your day, taking shape")
                     .font(.system(size: 15, weight: .black, design: .rounded))
                     .foregroundStyle(.white)
-
+                    .contentTransition(.opacity)
                 Spacer()
-
                 Text("\(minutesLabel) min/day")
                     .font(.system(size: 11, weight: .black, design: .rounded))
                     .foregroundStyle(EntryOnboardingStyle.mutedText)
                     .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.bottom, 12)
+
+            ForEach(Array(recommendations.prefix(visible).enumerated()), id: \.element.id) { index, item in
+                timelineRow(item, isLast: index == recommendations.count - 1)
+                    .transition(reduceMotion ? .opacity : .asymmetric(
+                        insertion: .move(edge: .leading).combined(with: .opacity).combined(with: .scale(scale: 0.9, anchor: .leading)),
+                        removal: .opacity
+                    ))
             }
 
-            ForEach(recommendations.prefix(6)) { item in
-                HStack(alignment: .top, spacing: 11) {
-                    ZStack {
-                        Circle()
-                            .fill(color(for: item.accent).opacity(0.18))
-
-                        Image(systemName: item.symbol)
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(color(for: item.accent))
-                    }
-                    .frame(width: 30, height: 30)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(item.timeLabel)
-                                .font(.system(size: 12, weight: .black, design: .rounded))
-                                .foregroundStyle(color(for: item.accent))
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.78)
-
-                            Text(item.title)
-                                .font(.system(size: 14, weight: .heavy, design: .rounded))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.82)
+            if visible < recommendations.count {
+                HStack(spacing: 11) {
+                    Circle()
+                        .stroke(EntryOnboardingStyle.purpleSoft.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+                        .frame(width: 30, height: 30)
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(Color.white.opacity(0.05))
+                        .frame(height: 44)
+                        .overlay(alignment: .leading) {
+                            Text("Placing your next block…")
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color.white.opacity(0.4))
+                                .padding(.leading, 12)
                         }
-
-                        Text(item.detail)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(EntryOnboardingStyle.mutedText)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.86)
-                    }
+                        .phaseAnimator([0.45, 1.0]) { content, phase in
+                            content.opacity(reduceMotion ? 1 : phase)
+                        } animation: { _ in .easeInOut(duration: 0.7) }
                 }
-                .padding(10)
-                .background(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(EntryOnboardingStyle.panelStrong)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .stroke(Color.white.opacity(0.06), lineWidth: 1)
-                )
             }
         }
         .padding(14)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(Color.white.opacity(0.055))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-        )
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.8), value: visible)
+    }
+
+    private func timelineRow(_ item: EntryPersonalizedPlanItem, isLast: Bool) -> some View {
+        let tint = color(for: item.accent)
+        return HStack(alignment: .top, spacing: 11) {
+            VStack(spacing: 0) {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(tint)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(tint.opacity(0.18)))
+                    .shadow(color: tint.opacity(0.5), radius: 6)
+                if !isLast {
+                    Rectangle()
+                        .fill(LinearGradient(colors: [tint.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom))
+                        .frame(width: 2)
+                        .frame(minHeight: 18)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(item.timeLabel)
+                        .font(.system(size: 12, weight: .black, design: .rounded))
+                        .foregroundStyle(tint)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                    Text(item.title)
+                        .font(.system(size: 14, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+                Text(item.detail)
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .foregroundStyle(EntryOnboardingStyle.mutedText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.bottom, isLast ? 0 : 12)
+            Spacer(minLength: 0)
+        }
     }
 
     private func color(for accent: RoutineAccent) -> Color {
@@ -391,6 +370,8 @@ struct EntryRoutineBuildOnboardingPage: View {
         }
     }
 
+    private static let stepSeconds: Double = 1.0
+
     private func startBuildSequence() {
         buildTask?.cancel()
         let steps = buildSteps.count
@@ -402,24 +383,18 @@ struct EntryRoutineBuildOnboardingPage: View {
                 }
 
                 await MainActor.run {
-                    withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
-                        activeStep = step
-                        buildProgress = Double(step) / Double(max(steps, 1))
-                    }
+                    activeStep = step
                     AIscendHaptics.selectionHapticOnly()
                 }
 
-                try? await Task.sleep(nanoseconds: 840_000_000)
+                try? await Task.sleep(for: .seconds(Self.stepSeconds))
             }
 
             guard !Task.isCancelled else { return }
 
             await MainActor.run {
-                withAnimation(reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.78)) {
-                    buildProgress = 1
-                    activeStep = steps
-                    isComplete = true
-                }
+                activeStep = steps
+                isComplete = true
                 onPlanReady()
             }
 

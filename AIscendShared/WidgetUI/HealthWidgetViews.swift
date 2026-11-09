@@ -284,7 +284,8 @@ struct DailyStackWidgetView: View {
     }
 
     private var routineProgress: Double {
-        snapshot.isRoutineDataFromToday ? snapshot.routineProgress : 0
+        if let plan = snapshot.todayPlan { return plan.progress }
+        return snapshot.isRoutineDataFromToday ? snapshot.routineProgress : 0
     }
 
     private var waterProgress: Double {

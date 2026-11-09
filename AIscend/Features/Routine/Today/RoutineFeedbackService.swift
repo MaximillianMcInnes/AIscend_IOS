@@ -28,7 +28,7 @@ enum RoutineFeedbackService {
 
     static func streakMilestone(preferences: RoutineFeedbackPreferences) {
         if preferences.hapticsEnabled { AIscendHaptics.mediumImpact() }
-        AIscendRoutineFeedbackSound.apply.play(enabled: preferences.soundEnabled)
+        AIscendRoutineFeedbackSound.streak.play(enabled: preferences.soundEnabled)
     }
 
     static func progressImproved(preferences: RoutineFeedbackPreferences) {

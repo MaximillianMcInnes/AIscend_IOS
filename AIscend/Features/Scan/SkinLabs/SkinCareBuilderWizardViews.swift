@@ -377,6 +377,7 @@ struct SkinCareBuildingVisual: View {
                     mood: isDone ? .celebrating : .thinking,
                     size: 108,
                     state: isDone ? .idle : .thinking,
+                    outfit: .skincare,
                     isInteractive: false
                 )
 

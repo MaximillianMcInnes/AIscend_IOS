@@ -1,0 +1,9 @@
+functions-framework==3.*
+Flask==3.*
+firebase-admin==6.*
+google-cloud-firestore==2.*
+app-store-server-library==1.*
+cryptography>=42
+pyOpenSSL>=24
+PyJWT>=2.8
+requests>=2.31

@@ -22,6 +22,10 @@ struct EntryMeetCendiOnboardingPage: View {
     @State private var tapCount = 0
     @State private var tapLine: String?
     @State private var sequenceTask: Task<Void, Never>?
+    @State private var cendiCue: CendiCue?
+    @State private var cendiFrame: CGRect = .zero
+    @State private var handoffOffset: CGSize = .zero
+    @State private var handoffScale: CGFloat = 1
 
     static let messages = [
         "I’m your glow-up coach. Think of me as the friend who actually remembers your routine.",
@@ -114,8 +118,12 @@ struct EntryMeetCendiOnboardingPage: View {
 
             EntryCendiSparkles(trigger: sparkleBurst)
 
-            CendiView(mood: .happy, size: 172, keepsWaving: dropped, onTap: cendiTapped)
+            // He already waved on the welcome screen, so here he introduces himself.
+            CendiCharacter(size: 172, cue: cendiCue, onTap: cendiTapped)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { cendiFrame = $0 }
                 .scaleEffect(x: 1 / squash, y: squash, anchor: .bottom)
+                .scaleEffect(handoffScale)
+                .offset(handoffOffset)
                 .offset(y: dropped || reduceMotion ? 0 : -260)
                 .opacity(dropped ? 1 : 0)
                 .accessibilityIdentifier("entry-meet-cendi-mascot")
@@ -127,24 +135,51 @@ struct EntryMeetCendiOnboardingPage: View {
         CendiCompanionStore.rememberMetDuringOnboarding()
         sequenceTask?.cancel()
 
+        let handoff = CendiHandoff.take()
+
         guard !reduceMotion else {
             dropped = true
             titleShown = true
             shownMessages = Self.messages.count
+            cendiCue = CendiCue(.settle(.happiness))
             return
         }
 
         sequenceTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(150))
-            // Drop in, squash on landing, spring back up with a sparkle pop.
-            withAnimation(.easeIn(duration: 0.34)) { dropped = true }
-            try? await Task.sleep(for: .milliseconds(330))
+            if let handoff {
+                // Grow out of the spot the welcome screen's Cendi was sitting in.
+                try? await Task.sleep(for: .milliseconds(40))
+                guard !Task.isCancelled else { return }
+                if cendiFrame.width > 0 {
+                    var still = Transaction()
+                    still.disablesAnimations = true
+                    withTransaction(still) {
+                        handoffOffset = CGSize(width: handoff.midX - cendiFrame.midX, height: handoff.midY - cendiFrame.midY)
+                        handoffScale = handoff.width / cendiFrame.width
+                        dropped = true
+                    }
+                }
+                withAnimation(.spring(response: 0.62, dampingFraction: 0.78)) {
+                    dropped = true
+                    handoffOffset = .zero
+                    handoffScale = 1
+                }
+                cendiCue = CendiCue(.introduce(toward: CGPoint(x: 0.35, y: 0.7)))
+                try? await Task.sleep(for: .milliseconds(420))
+            } else {
+                try? await Task.sleep(for: .milliseconds(150))
+                // Drop in, squash on landing, spring back up with a sparkle pop.
+                withAnimation(.easeIn(duration: 0.34)) { dropped = true }
+                try? await Task.sleep(for: .milliseconds(330))
+                guard !Task.isCancelled else { return }
+                withAnimation(.spring(response: 0.16, dampingFraction: 0.5)) { squash = 0.82 }
+                AIscendHaptics.softImpact()
+                try? await Task.sleep(for: .milliseconds(120))
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.45)) { squash = 1 }
+                cendiCue = CendiCue(.introduce(toward: CGPoint(x: 0.35, y: 0.7)))
+            }
             guard !Task.isCancelled else { return }
-            withAnimation(.spring(response: 0.16, dampingFraction: 0.5)) { squash = 0.82 }
-            AIscendHaptics.softImpact()
             sparkleBurst += 1
-            try? await Task.sleep(for: .milliseconds(120))
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.45)) { squash = 1 }
             withAnimation(.spring(response: 0.5, dampingFraction: 0.8).delay(0.1)) { titleShown = true }
 
             try? await Task.sleep(for: .milliseconds(700))
@@ -158,6 +193,9 @@ struct EntryMeetCendiOnboardingPage: View {
                     shownMessages = index + 1
                 }
                 EntryOnboardingHaptics.selection()
+                if index == Self.messages.count - 1 {
+                    cendiCue = CendiCue(.acknowledge, then: .happiness)
+                }
                 try? await Task.sleep(for: .milliseconds(450))
             }
         }

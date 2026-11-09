@@ -16,7 +16,11 @@
     {"collectionGroup":"ratingLeaderboardEntries","queryScope":"COLLECTION","fields":[{"fieldPath":"poolId","order":"ASCENDING"},{"fieldPath":"position","order":"ASCENDING"}]},
     {"collectionGroup":"photoHistory","queryScope":"COLLECTION_GROUP","fields":[{"fieldPath":"ownerUserId","order":"ASCENDING"},{"fieldPath":"activatedAt","order":"DESCENDING"}]},
     {"collectionGroup":"ratingVotes","queryScope":"COLLECTION","fields":[{"fieldPath":"voterUserId","order":"ASCENDING"},{"fieldPath":"serverReceivedAt","order":"DESCENDING"}]},
-    {"collectionGroup":"ratingReports","queryScope":"COLLECTION","fields":[{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"createdAt","order":"ASCENDING"}]}
+    {"collectionGroup":"ratingReports","queryScope":"COLLECTION","fields":[{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"createdAt","order":"ASCENDING"}]},
+    {"collectionGroup":"GrowthEncouragements","queryScope":"COLLECTION","fields":[{"fieldPath":"recipientUserId","order":"ASCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"}]},
+    {"collectionGroup":"GrowthChallenges","queryScope":"COLLECTION","fields":[{"fieldPath":"memberUserIds","arrayConfig":"CONTAINS"},{"fieldPath":"createdAt","order":"DESCENDING"}]},
+    {"collectionGroup":"featureRequests","queryScope":"COLLECTION","fields":[{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"voteCount","order":"DESCENDING"}]},
+    {"collectionGroup":"featureRequests","queryScope":"COLLECTION","fields":[{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"createdAt","order":"DESCENDING"}]}
   ],
   "fieldOverrides": []
 }

@@ -383,7 +383,7 @@ struct SkinCareSessionView: View {
 
     private var allDoneCard: some View {
         VStack(spacing: AIscendTheme.Spacing.small) {
-            AIscendMascot(mood: .celebrating, size: 120, tint: period.tint)
+            AIscendMascot(mood: .celebrating, size: 120, tint: period.tint, outfit: .skincare)
             Text("Every step done")
                 .font(.system(size: 24, weight: .black, design: .rounded))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
@@ -1197,7 +1197,7 @@ private struct SkinCareSessionCompleteView: View {
                     .fill(period.tint.opacity(0.16))
                     .frame(width: 190, height: 190)
                     .scaleEffect(appeared ? 1 : 0.6)
-                AIscendMascot(mood: .celebrating, size: 150, tint: period.tint)
+                AIscendMascot(mood: .celebrating, size: 150, tint: period.tint, outfit: .skincare)
                     .scaleEffect(appeared || reduceMotion ? 1 : 0.5)
             }
 

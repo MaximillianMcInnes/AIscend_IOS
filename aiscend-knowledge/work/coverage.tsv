@@ -1,0 +1,174 @@
+start	end	outcome	destination	note
+1	17	retained	01-framework.md#the-five-pillars	pillar list + weights; conflict R-01
+18	89	retained	02-mindset.md	
+90	252	retained	03-sleep.md	phenibut flagged R-02
+253	256	retained	01-framework.md#feature-ranking-note-midface-length	opinion kept as opinion
+257	259	retained	05-debloating.md	intro
+260	312	retained	04-facial-structure.md	surgical/filler options removed (L279, L291-297); MARPE R-03
+313	394	retained	05-debloating.md	AI drug R-04; eplerenone R-05
+395	512	retained	06-eyes.md	lash drugs R-09/removed; under-eye fillers removed; brow minoxidil conflict R-08
+513	528	retained	04-facial-structure.md#canine-fossa	bone smashing removed; Volufilline R-06; thumb pulling R-07
+529	538	retained	04-facial-structure.md#hormones-and-the-face	
+539	582	retained	07-nose.md	surgery advice + radix augmentation removed
+583	603	retained	08-hair.md	transplant mentions removed
+605	633	retained	09-jaw-chin-lips.md	jaw surgery L613-621 removed
+634	677	retained	10-posture-neck.md	
+678	704	retained	11-fascia-facial-massage.md	
+705	753	retained	12-training.md	
+754	788	retained	13-fat-loss.md	L789 orphan fragment dropped
+789	880	merged	(exact duplicate of L512-603)	verified identical by diff
+881	1065	merged	(exact duplicate of L604-788)	verified identical by diff
+1066	1092	retained	14-mewing-oral-habits.md	
+1093	1108	removed	—	DIY face-pulling appliance (extreme intervention)
+1109	1125	retained	01-framework.md#the-miscellaneous-pillar-colouring-and-health-indicators	
+1126	1149	retained	15-dimorphism-youth-health.md#quick-notes-how-to-improve-male-dimorphism	L1131 "HAIR:" orphan label dropped
+1150	1357	retained	15-dimorphism-youth-health.md	image placeholders dropped; Latisse R-09
+1358	1359	removed	—	editor's provenance note (not fact-checked) → R-11
+1360	1415	retained	16-facial-hair.md	product promo blurbs condensed to tool table
+1416	1423	removed	—	heading with image-only content
+1424	1461	retained	16-facial-hair.md#growing-facial-hair	
+1462	1477	removed	—	beard transplant (surgery) + clinic promo videos
+1478	1545	retained	17-symmetry.md	filler removed (L1507, L1538, L1545 part); microimplant R-10
+1546	1555	retained	06-eyes.md#personal-experience-log-post-a	
+1556	1562	removed	—	merged-guide title/byline/about box (provenance metadata; editor safety notes reused inline)
+1563	1595	retained	06-eyes.md#canthal-tilt	surgery list L1581-1585 removed
+1596	1616	retained	06-eyes.md#lower-eye-area-infraorbital	implant image L1605 + canthopexy/plasty L1615-1616 removed
+1617	1624	removed	—	lower-eye surgery list (Volufiline L1624 → R-06)
+1625	1639	retained	06-eyes.md#improving-under-eye-colour-and-skin	monobenzone + collagen injection removed; hydroquinone R-14
+1640	1644	retained	06-eyes.md#personal-experience-log-post-a	eye muscles → squinching counterpoint R-16
+1645	1657	retained	06-eyes.md#upper-eye-area	
+1658	1663	removed	—	upper-eye surgeries/implants/fillers; Volufiline at fat pads → R-06
+1664	1672	retained	06-eyes.md#eyelashes	minoxidil/bimatoprost → R-08/R-09
+1673	1675	retained	06-eyes.md#personal-experience-log-post-a	safety notes kept
+1676	1731	retained	06-eyes.md#personal-experience-log-post-a	oral topical-minox + bonesmash removed
+1732	1741	retained	06-eyes.md#eye-colour-sclera-and-limbal-rings	conflict R-15
+1742	1800	retained	06-eyes.md#why-eye-colour-can-change-background	DIY eye-drop recipe/usage/promo/personal results removed
+1801	1810	retained	06-eyes.md#eye-shape-spacing-and-scleral-show	scleral-show surgeries + rhinoplasty removed
+1811	1820	retained	06-eyes.md#personal-experience-log-post-a	PDO threads + rim implants removed
+1821	1954	merged	06-eyes.md#eyebrows	merged with L437-457; transplant + Latisse handled
+1955	1958	removed	—	forum boilerplate ("Symmetry:", date, "Add bookmark")
+1959	1975	retained	17-symmetry.md	guide title/byline/TOC dropped; fusion claim R-12
+1976	1992	retained	17-symmetry.md#genetics-vs-habits-the-twin-study	
+1993	2015	retained	14-mewing-oral-habits.md#why-tongue-posture-matters	
+2016	2030	merged	14-mewing-oral-habits.md#nasal-breathing	merged with L1529-1531
+2031	2048	retained	17-symmetry.md#nutrition-for-facial-development	
+2049	2060	retained	17-symmetry.md#whole-body-symmetry	
+2061	2077	retained	17-symmetry.md#daily-habits	intraoral face pulling L2075 removed
+2078	2112	retained	17-symmetry.md#asymmetry-by-feature-non-surgical-options-only	fillers/implants removed
+2113	2178	removed	—	rhinoplasty, septoplasty, brow lift, Botox, blepharoplasty, canthoplasty, infraorbital implants, surgeon promo
+2179	2203	retained	17-symmetry.md#asymmetry-by-feature-non-surgical-options-only	slur removed; jaw implants advice removed
+2204	2225	removed	—	jaw implants/fillers; otoplasty (with insults)
+2226	2231	retained	17-symmetry.md#prevention-habits	conflict R-17
+2232	2302	review	R-18	topical hydrocortisone to shrink the nose; tret/Accutane nose claims
+2303	2306	retained	10-posture-neck.md#neck-position-not-the-same-as-forward-head-posture	
+2307	2352	retained	10-posture-neck.md#neckmaxxing	L2339 orphan "Facia" dropped
+2353	2404	merged	(duplicate of L2325-2352)	repeated twice, near-identical
+2405	2427	retained	10-posture-neck.md#neckmaxxing	
+2429	2720	retained	10-posture-neck.md#neck-training-guide	
+2721	2721	removed	—	forum "last edited" line (date kept in attribution)
+2722	2724	retained	01-framework.md#looks-and-personality	
+2725	2738	retained	10-posture-neck.md#neck-training-guide	attribution kept
+2739	2754	retained	01-framework.md#striking-features-checklist	
+2755	2864	retained	15-dimorphism-youth-health.md#male-archetypes-spectrum	conflict R-19
+2865	3071	merged	03-sleep.md	merged with L90-252; unique details + circadian table added; conflicts R-20
+3072	3129	retained	18-voice.md	smoking advice L3124 removed; primal screaming R-21
+3130	3166	removed	—	voice surgeries, clinic links, garbled Turkish clinic text
+3167	3169	removed	—	stray pillar labels ("Symmetry", "Angularity", "Full guide")
+3170	3254	retained	19-angularity.md	
+3255	3286	removed	—	surgical/procedural options table (implants, osteotomies, buccal fat removal, injections, fat grafting)
+3287	3304	retained	19-angularity.md#disputed-or-risky-advice-from-the-merged-guide	surgeon-consult checklist item dropped
+3305	3329	retained	04-facial-structure.md#hyoid-bone-and-side-profile-jawline	insults removed
+3330	3330	removed	—	"Also body fat and aqualyx" (injectable fat dissolver); body-fat point covered elsewhere
+3331	3348	merged	04-facial-structure.md	hollow-cheeks megaguide intro + TOC (structure only)
+3349	3377	merged	04-facial-structure.md#the-ogee-curve	merged with L263-269
+3378	3407	merged	04-facial-structure.md#malar-prominence-and-palate-expansion	SARPE removed; MARPE R-03
+3408	3447	merged	04-facial-structure.md#gonion-traits-and-the-gonial-angle	osteotomies/implants/fillers/fat grafting removed
+3448	3462	merged	04-facial-structure.md#canine-fossa	Le Fort + fillers removed
+3463	3481	merged	04-facial-structure.md#maxillary-projection-and-forward-growth	treatment list removed
+3482	3506	merged	04-facial-structure.md#hyoid-bone-and-side-profile-jawline	
+3507	3535	retained	04-facial-structure.md#measuring-your-own-facial-growth	
+3536	3546	retained	04-facial-structure.md#putting-it-together	
+3547	3830	merged	05-debloating.md	methods 1-31 merged with L314-394; buccinator conflict R-24
+3831	3895	removed	—	methods 32-41: smoking, Accutane skin thinning (R-18), fillers, Aqualyx, fat grafting, implants, bone smashing, furosemide, bichectomy, lateral osteotomy
+3896	3920	merged	04-facial-structure.md#hyoid-bone-and-side-profile-jawline	slur removed
+3921	3961	retained	09-jaw-chin-lips.md#how-to-actually-improve-your-jaw-no-cope-thread	injectables/surgery line L3939 removed
+3962	3984	retained	09-jaw-chin-lips.md#softmaxxing-guide-to-mandibular-development	
+3985	3997	retained	09-jaw-chin-lips.md#jaw-and-lower-third-guide-non-surgical-parts	implants/genioplasty/DHT gel/RU-58841 removed; R-25
+3998	4020	retained	09-jaw-chin-lips.md#forward-jaw-growth-guide-rejected	methods removed
+4021	4035	merged	01-framework.md#the-miscellaneous-pillar-colouring-and-health-indicators	
+4036	4086	retained	20-facial-ratios-photos.md	
+4087	4139	merged	03-sleep.md	duplicates dropped; unique details kept
+4140	4140	removed	—	off-topic motivational rant about social media
+4141	4201	retained	09-jaw-chin-lips.md#chewing-for-bone-change-speculative-thread	insults removed; MSE mention removed; R-26
+4202	4219	retained	10-posture-neck.md#why-posture-matters-for-looks	thread intro/keywords condensed
+4220	4325	merged	10-posture-neck.md	merged with L635-677
+4326	4341	retained	10-posture-neck.md#does-posture-change-hormones-or-confidence	conflict R-27
+4342	4430	merged	10-posture-neck.md	test, routine, causes, frontal posture
+4431	4462	retained	21-nutrition.md	protein conflict R-28
+4463	4494	retained	22-skincare.md#collagenmaxxing	
+4495	4651	retained	22-skincare.md#model-skin-guide	PRP/fillers removed; affiliate links dropped; hydroquinone R-14
+4652	4700	review	R-29	skin lightening/undertone/darkening stacks; Melanotan 2 removed
+4701	4709	retained	22-skincare.md#model-skin-guide	links kept; "please heart this" plea dropped
+4710	4713	removed	—	empty "blackpills" spoiler header
+4714	4746	retained	13-fat-loss.md#how-much-difference-fat-loss-makes	
+4747	4763	removed	—	table of contents of pharmaceutical fat-loss methods
+4764	4910	removed	—	GLP-1 agonist protocols (R-31), DNP, clenbuterol/salbutamol, BAM15
+4911	4931	retained	13-fat-loss.md#protein-sparing-modified-fast-psmf	GLP-1 pairing R-31
+4932	4978	removed	—	trenbolone, cardarine, T3
+4979	5000	retained	13-fat-loss.md#water-fasting	DNP comparisons removed
+5001	5024	removed	—	ECA stack (ephedrine/caffeine/aspirin)
+5025	5030	retained	13-fat-loss.md#find-your-maintenance-calories-the-normie-method	nicotine R-31
+5031	5036	retained	06-eyes.md#dark-circles-from-thin-skin	
+5037	5048	review	R-06	topical lipofilling agents; Amazon product text
+5049	5132	retained	22-skincare.md#nasolabial-folds	Botox/fillers/fat grafting removed
+5133	5163	review	R-05	MR-antagonist (eplerenone/spironolactone) debloating pitch; body-fat prerequisite covered elsewhere
+5164	5187	retained	08-hair.md#what-a-natural-hairline-looks-like	transplant planning removed
+5188	5192	merged	08-hair.md#temple-points-the-most-important-hairline-feature	
+5193	5225	retained	22-skincare.md#basic-daily-routine	insult removed
+5226	5261	retained	22-skincare.md#nutrition-for-skin	R-33, R-34
+5262	5329	removed	—	Melanotan 1/2 injection dosing and side effects
+5330	5347	review	R-29	supplement tanning (beta-carotene, lycopene, astaxanthin, MSM, L-tyrosine)
+5348	5355	merged	22-skincare.md#basic-daily-routine	red light study links
+5356	5406	retained	22-skincare.md#acne-treatment	grey-market tretinoin source removed
+5407	5460	retained	22-skincare.md#acne-scars	R-35
+5461	5488	retained	06-eyes.md#whiter-sclera	R-36
+5489	5523	retained	23-teeth-oral.md#daily-oral-care	
+5524	5665	retained	23-teeth-oral.md#teeth-whitening	racial joke L5538 removed
+5666	5692	review	R-37	dental veneers
+5693	5717	retained	23-teeth-oral.md#1-whitening-gel-in-trays-the-authors-main-method	@MoeZart anecdote
+5718	5739	retained	23-teeth-oral.md#strengthening-enamel	
+5740	5797	retained	23-teeth-oral.md#smile-aesthetics	DIY ortho plan images/offers removed
+5798	5818	retained	23-teeth-oral.md#smile-aesthetics	MSE, jaw surgery, implants, veneers, gum laser removed; "contact me" offers removed
+5819	5906	retained	23-teeth-oral.md#gum-health	aligner consult promo L5906 removed
+5907	5955	merged	09-jaw-chin-lips.md#lips	Volufiline R-06
+5956	5980	removed	—	lip flip, fillers, permanent fillers, implants, fat grafting, lip lift; lip blushing R-38
+5981	6075	retained	08-hair.md#hair-loss-minoxidil	
+6076	6202	merged	16-facial-hair.md#minoxidil-for-beard-and-brows-mens-hair-forum-guide	product links + photo captions dropped
+6203	6277	retained	24-colouring-style.md	R-39
+6278	6305	review	R-29	skin lightening/undertone/tanning incl. Melanostatin and Melanotan (removed)
+6306	6318	retained	24-colouring-style.md#improving-your-colouring	
+6319	6323	removed	—	iridial depigmentation surgery clinics (warning about keratopigmentation/iris implants kept)
+6324	6336	removed	—	reaction plea + paste note (note reused in intro)
+6337	6465	retained	08-hair.md#anti-hair-loss-guide	
+6466	6546	retained	08-hair.md#treatments-that-work-per-the-guide	RU-58841, spironolactone, MK-677/HGH removed; R-40, R-41
+6547	6590	retained	08-hair.md#scam-or-cope-products-per-the-guide	
+6591	6645	retained	08-hair.md#treatment-plans	RU-58841 option + level 3 removed
+6646	6725	retained	08-hair.md#grooming-notes	
+6726	6737	retained	06-eyes.md#eyelashes	
+6738	6739	removed	—	stray "FraudMaxxing" label
+6740	6827	retained	07-nose.md#the-nose-is-super-important-guide-anatomy-and-landmarks	decorative dividers/TOC/hype condensed
+6828	6949	retained	07-nose.md#facial-proportions-around-the-nose	genioplasty/rhinoplasty planning removed
+6950	7284	retained	07-nose.md#external-landmarks-top-to-bottom	surgical notes (incisions, grafts, Weir excision, surgeon tips) removed; slur removed
+7285	7293	removed	—	empty spoiler + author venting
+7294	7346	retained	07-nose.md#nasal-aesthetic-subunits	insults/asides removed
+7347	7362	removed	—	"50% rule" for surgical subunit replacement
+7363	7387	retained	07-nose.md#nasal-thirds-and-skin-thickness	slurs + surgery remarks removed
+7388	7565	retained	07-nose.md#structural-elements	surgical techniques (sutures, grafts, osteotomies, inverted-V surgery, septal harvest) removed
+7566	7656	merged	07-nose.md#nasal-thirds-and-skin-thickness	surgical-outcome detail removed
+7657	7698	retained	07-nose.md#light-reflexes-and-shadow-lines	
+7699	7749	retained	07-nose.md#tip-shape-types	
+7750	7808	retained	07-nose.md#common-nasal-deformities-descriptive	
+7809	7885	retained	20-facial-ratios-photos.md#photo-standards-for-tracking-from-the-nose-guide	insults removed
+7886	7925	removed	—	surgical reference table
+7926	7935	removed	—	empty "gpt tldr" spoiler
+7936	7944	retained	01-framework.md#reference-links-flagged-for-the-app	

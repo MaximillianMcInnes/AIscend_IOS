@@ -14,9 +14,11 @@ struct HydrationTrackingView: View {
     @ObservedObject var electrolyteStore: ElectrolyteTrackingStore
     var onOpenElectrolytes: (() -> Void)?
     var onOpenChat: ((String) -> Void)?
+    var waterReminderEnabled: Bool?
+    var onSetWaterReminder: ((Bool) -> Void)?
+    var onReachedTarget: (() -> Void)?
 
     @State private var showingGoalEditor = false
-    @State private var showingCustomAmount = false
 
     private var summary: HydrationDaySummary {
         store.todayHydrationSummary
@@ -24,16 +26,28 @@ struct HydrationTrackingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            HydrationPageHeader(
-                summary: summary,
-                hydrationState: store.hydrationState(for: summary),
-                isBehindPace: store.isBehindPace(),
-                onEditGoal: { showingGoalEditor = true },
-                onToggleWorkout: { store.setWorkoutDay(!summary.isWorkoutDay) }
+            WaterBottleHero(
+                store: store,
+                waterReminderEnabled: waterReminderEnabled,
+                onSetWaterReminder: onSetWaterReminder,
+                onReachedTarget: onReachedTarget
             )
 
-            HydrationQuickWaterLogSection(store: store) {
-                showingCustomAmount = true
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                Button { store.setWorkoutDay(!summary.isWorkoutDay) } label: {
+                    Label("Training day", systemImage: summary.isWorkoutDay ? "figure.run.circle.fill" : "figure.run.circle")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                }
+                .buttonStyle(HydrationChipButtonStyle(isActive: summary.isWorkoutDay))
+                .accessibilityValue(summary.isWorkoutDay ? "On" : "Off")
+                .accessibilityHint("Adds \(HydrationGoalProfile.workoutBonusMl)ml to today’s target and raises electrolyte targets")
+
+                Button { showingGoalEditor = true } label: {
+                    Label("How the target is worked out", systemImage: "info.circle")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
+                }
+                .buttonStyle(HydrationChipButtonStyle(isActive: false))
+                Spacer(minLength: 0)
             }
 
             HydrationActivityCard(store: store)
@@ -67,9 +81,6 @@ struct HydrationTrackingView: View {
         .accessibilityIdentifier("hydration-tracking-view")
         .sheet(isPresented: $showingGoalEditor) {
             HydrationGoalEditorSheet(store: store)
-        }
-        .sheet(isPresented: $showingCustomAmount) {
-            HydrationCustomAmountSheet(store: store)
         }
     }
 }
@@ -114,55 +125,6 @@ enum HydrationStateTint {
             AIscendTheme.Colors.accentAmber
         case .low, .behind:
             AIscendTheme.Colors.accentGlow
-        }
-    }
-}
-
-struct HydrationQuickAddButton: View {
-    let amountMl: Int
-    let highlighted: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            Text("+\(amountMl)ml")
-                .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-                .monospacedDigit()
-
-            Text(label)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(AIscendTheme.Spacing.mediumLarge)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            AIscendTheme.Colors.surfaceHighlight.opacity(highlighted ? 0.94 : 0.78),
-                            AIscendTheme.Colors.surfaceInteractive.opacity(highlighted ? 0.92 : 0.74)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(
-                    highlighted ? AIscendTheme.Colors.accentGlow.opacity(0.42) : AIscendTheme.Colors.borderSubtle,
-                    lineWidth: 1
-                )
-        )
-        .scaleEffect(highlighted ? 1.02 : 1)
-        .shadow(color: highlighted ? AIscendTheme.Colors.accentPrimary.opacity(0.18) : .clear, radius: 16, x: 0, y: 10)
-    }
-
-    private var label: String {
-        switch amountMl {
-        case ..<300: "Glass"
-        case ..<400: "Can"
-        case ..<600: "Bottle"
-        default: "Large bottle"
         }
     }
 }
@@ -391,38 +353,6 @@ struct HydrationHealthSyncCard: View {
 
 // MARK: - Sheets
 
-struct HydrationCustomAmountSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    @ObservedObject var store: HydrationTrackingStore
-
-    @State private var amountText = ""
-
-    private var parsedAmount: Int? {
-        Int(amountText.filter(\.isNumber))
-    }
-
-    var body: some View {
-        HydrationNumericEntrySheet(
-            badgeTitle: "Custom amount",
-            title: "Log a custom amount of water",
-            subtitle: "For when the quick amounts are close but not quite right.",
-            valueText: $amountText,
-            buttonTitle: "Log water",
-            onSave: {
-                guard let parsedAmount, parsedAmount > 0, parsedAmount <= 3_000 else {
-                    AIscendHaptics.warning()
-                    return
-                }
-
-                store.addWater(amountMl: parsedAmount)
-                AIscendHaptics.success()
-                dismiss()
-            }
-        )
-    }
-}
-
 struct HydrationGoalEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -615,74 +545,6 @@ struct HydrationGoalEditorSheet: View {
             heightInches = total % 12
             heightTouched = true
         }
-    }
-}
-
-private struct HydrationNumericEntrySheet: View {
-    let badgeTitle: String
-    let title: String
-    let subtitle: String
-    @Binding var valueText: String
-    let buttonTitle: String
-    let onSave: () -> Void
-
-    @FocusState private var isFocused: Bool
-
-    private var canSave: Bool {
-        (Int(valueText.filter(\.isNumber)) ?? 0) > 0
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                AIscendBadge(title: badgeTitle, symbol: "drop.fill", style: .accent)
-
-                Text(title)
-                    .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
-
-                Text(subtitle)
-                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Text("Amount (ml)")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
-                    TextField("Enter ml", text: $valueText)
-                        .keyboardType(.numberPad)
-                        .focused($isFocused)
-                        .font(AIscendTheme.Typography.input)
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .padding(.horizontal, AIscendTheme.Spacing.medium)
-                        .padding(.vertical, AIscendTheme.Spacing.medium)
-                        .background(
-                            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                                .fill(AIscendTheme.Colors.fieldFill)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                        )
-                }
-
-                Button(action: onSave) {
-                    AIscendButtonLabel(title: buttonTitle, leadingSymbol: "checkmark")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
-                .opacity(canSave ? 1 : 0.5)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-            .padding(.top, AIscendTheme.Spacing.large)
-            .padding(.bottom, AIscendTheme.Spacing.xxLarge)
-            .background(AIscendTheme.Colors.appBackground.ignoresSafeArea())
-            .toolbar(.hidden, for: .navigationBar)
-            .onAppear { isFocused = true }
-        }
-        .presentationDetents([.fraction(0.52)])
-        .presentationDragIndicator(.visible)
-        .presentationCornerRadius(30)
-        .presentationBackground(.ultraThinMaterial)
     }
 }
 

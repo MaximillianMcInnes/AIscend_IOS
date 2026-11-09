@@ -51,12 +51,12 @@ enum AIscendHaptics {
 
     static func warning() {
         notification(.warning)
-        AIscendSound.warning.play()
+        AIscendSound.blocked.play()
     }
 
     static func error() {
         notification(.error)
-        AIscendSound.warning.play()
+        AIscendSound.blocked.play()
     }
 
     private static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle, intensity: CGFloat? = nil) {
@@ -94,6 +94,7 @@ enum AIscendRoutineFeedbackSound {
     case undo
     case apply
     case selection
+    case streak
 
     /// Routine cues use the shared AIscend palette instead of system clicks.
     func play(enabled: Bool) {
@@ -105,13 +106,15 @@ enum AIscendRoutineFeedbackSound {
         case .completion:
             AIscendSound.success.play()
         case .routineCompletion:
-            AIscendSound.unlock.play()
+            AIscendSound.milestone.play()
         case .undo:
-            AIscendSound.select.play()
+            AIscendSound.undo.play()
         case .apply:
             AIscendSound.advance.play()
         case .selection:
             AIscendSound.select.play()
+        case .streak:
+            AIscendSound.streak.play()
         }
     }
 }

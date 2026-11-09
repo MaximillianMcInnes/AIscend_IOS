@@ -281,7 +281,7 @@ extension AIScendSharePayload {
             heroValue: overall,
             heroSuffix: "/100",
             heroRedaction: record.tierTitle,
-            supportingLine: "Top \(record.percentile)% placement",
+            supportingLine: "\(record.tierTitle) tier",
             callout: record.accessLevel == .premium ? "Full report active" : "Preview report active",
             footer: "AIscend // Private analysis",
             symbol: "sparkles.rectangle.stack.fill",
@@ -290,12 +290,6 @@ extension AIScendSharePayload {
             frontImageRawValue: record.meta.frontUrl,
             sideImageRawValue: record.meta.sideUrl,
             metrics: [
-                AIScendShareMetric(
-                    id: "placement",
-                    title: "Placement",
-                    value: "Top \(record.percentile)%",
-                    detail: "Current standing"
-                ),
                 AIScendShareMetric(
                     id: "potential",
                     title: "Potential",
@@ -317,7 +311,7 @@ extension AIScendSharePayload {
             ],
             recommendedTemplate: .obsidian,
             availableTemplates: [.obsidian, .precision, .signal],
-            shareCaption: "Just scored \(overall)/100 on AIscend — top \(record.percentile)%, \(record.tierTitle) tier. Think you can beat it? 👀",
+            shareCaption: "Just scored \(overall)/100 on AIscend, \(record.tierTitle) tier. Think you can beat it? 👀",
             distribution: distribution(forScore: record.overallScoreValue)
         )
     }
@@ -332,8 +326,8 @@ extension AIScendSharePayload {
             eyebrow: "Placement",
             title: "Current position",
             subtitle: record.placementNarrative,
-            heroValue: "\(record.percentile)",
-            heroSuffix: "% top",
+            heroValue: ScanJSONValue.formatted(number: record.overallScore.rounded()),
+            heroSuffix: "/100",
             heroRedaction: record.tierTitle,
             supportingLine: "\(record.tierTitle) tier with visible upside still open",
             callout: "AIscend contextualises the read, not just the score",
@@ -351,12 +345,6 @@ extension AIScendSharePayload {
                     detail: "Current band"
                 ),
                 AIScendShareMetric(
-                    id: "overall",
-                    title: "Overall",
-                    value: ScanJSONValue.formatted(number: record.overallScore.rounded()),
-                    detail: "Global read"
-                ),
-                AIScendShareMetric(
                     id: "upside",
                     title: "Upside",
                     value: ScanJSONValue.formatted(number: (record.potentialScore - record.overallScore).rounded()),
@@ -365,7 +353,7 @@ extension AIScendSharePayload {
             ],
             recommendedTemplate: .precision,
             availableTemplates: [.precision, .obsidian, .signal],
-            shareCaption: "AIscend put me in the top \(record.percentile)% (\(record.tierTitle) tier). Where do you land?",
+            shareCaption: "AIscend put me in the \(record.tierTitle) tier. Where do you land?",
             distribution: distribution(forScore: record.overallScoreValue)
         )
     }
@@ -386,7 +374,7 @@ extension AIScendSharePayload {
             heroSuffix: nil,
             heroRedaction: sectionTitle,
             supportingLine: trait.locked ? "Premium insight preview" : "Highlighted from the current AIscend read",
-            callout: record.map { "\($0.tierTitle) tier // top \($0.percentile)%" },
+            callout: record.map { "\($0.tierTitle) tier" },
             footer: "AIscend // Feature highlight",
             symbol: "eye.fill",
             accent: trait.locked ? .dawn : .mint,

@@ -93,6 +93,10 @@ struct MainTabContainer: View {
     @State private var showingHealthConnect = false
     @State private var showingWidgetGallery = false
     @State private var showingPreferences = false
+    @State private var showingSleepCoach = false
+    @State private var showingSupplements = false
+    @State private var showingWakeUpSession = false
+    @State private var showingLearn = false
     @State private var showingNotificationSettings = false
     /// Covers the shell after launch until home has rendered and the main thread settles.
     @State private var isSettingUpAfterLaunch = AppLaunchSetupGate.shouldShowOverlay
@@ -104,6 +108,7 @@ struct MainTabContainer: View {
     @StateObject private var dailyCheckInStore = DailyCheckInStore()
     @StateObject private var dailyPhotoStore = DailyPhotoStore()
     @StateObject private var hydrationStore = HydrationTrackingStore()
+    @StateObject private var supplementStore = SupplementStore()
     @StateObject private var routineIntelligenceStore = RoutineIntelligenceStore()
     @StateObject private var notificationManager = NotificationManager()
     @StateObject private var growthJourneyCoordinator = GrowthJourneyCoordinator()
@@ -219,7 +224,13 @@ struct MainTabContainer: View {
             }
 
             if showingCendiIntro {
-                CendiIntroView(initialFocus: cendi.memory.focus, name: model.profile.name, onFinish: finishCendiIntro)
+                CendiIntroView(
+                    initialFocus: cendi.memory.focus,
+                    name: model.profile.name,
+                    goals: CendiCompanionStore.onboardingGoals(),
+                    focusAreas: model.analysisGoals,
+                    onFinish: finishCendiIntro
+                )
                     .transition(.opacity)
                     .zIndex(40)
             } else if canShowCendiToast, let line = cendi.pendingToast() {
@@ -292,6 +303,7 @@ struct MainTabContainer: View {
             CendiCheckInStore.shared.configure(userID: session.user?.id)
             dailyPhotoStore.applyAuthenticatedUserID(session.user?.id)
             hydrationStore.applyAuthenticatedUserID(session.user?.id)
+            supplementStore.applyAuthenticatedUserID(session.user?.id)
             hydrationStore.applyBodyMetrics(heightCm: model.profile.heightCm, weightKg: model.profile.weightKg)
             CalorieReminderCleanup.removeLegacyReminders()
             routineIntelligenceStore.applyAuthenticatedUserID(session.user?.id)
@@ -430,6 +442,14 @@ struct MainTabContainer: View {
         .onChange(of: hasPremiumAccess) { _, isPremium in
             AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: isPremium)
             WidgetBridge.shared.updatePremium(isPremium)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiscendReminderSettingsChanged)) { _ in
+            Task { await syncSleepSchedule() }
+        }
+        .onChange(of: showingSleepCoach) { _, isShowing in
+            // A schedule saved in the coach reaches the bedtime widget straight away.
+            guard !isShowing else { return }
+            Task { await syncSleepSchedule() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .aiscendHealthDataRefreshed)) { _ in
             let health = HealthDataManager.shared
@@ -578,6 +598,44 @@ struct MainTabContainer: View {
             )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
+        }
+        .fullScreenCover(isPresented: $showingWakeUpSession) {
+            WakeUpSessionView(
+                onComplete: {
+                    let store = CareRoutineStore.shared
+                    let today = RoutineDateKey.value(for: .now)
+                    store.complete(CareRoutineStore.wakeUpOccurrenceID, on: today)
+                    return store.isDone(CareRoutineStore.wakeUpOccurrenceID, on: today)
+                },
+                onClose: { showingWakeUpSession = false }
+            )
+        }
+        .fullScreenCover(isPresented: $showingSleepCoach) {
+            NavigationStack {
+                SleepCoachView(
+                    notificationManager: notificationManager,
+                    userID: session.user?.id,
+                    profileWakeMinutes: model.profile.lifestyle.wakeMinutes,
+                    profileBedMinutes: model.profile.lifestyle.bedMinutes
+                )
+            }
+        }
+        .fullScreenCover(isPresented: $showingSupplements) {
+            SupplementTrackerView(store: supplementStore, notificationManager: notificationManager)
+        }
+        .fullScreenCover(isPresented: $showingLearn) {
+            LearnView(
+                model: model,
+                notificationManager: notificationManager,
+                userID: session.user?.id,
+                onOpen: openFromLearn,
+                onUpgrade: { feature, source in
+                    showingLearn = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                        presentPremiumPaywall(for: feature, source: source)
+                    }
+                }
+            )
         }
         .sheet(isPresented: $showingPreferences) {
             PreferencesView(model: model, notificationManager: notificationManager)
@@ -1090,11 +1148,15 @@ struct MainTabContainer: View {
                 onUnlockGlowPlan: {
                     presentPremiumPaywall(for: .glowUpRoutine, source: "glow-plan-value-card")
                 },
+                onOpenLearn: { showingLearn = true },
                 // Opens the existing AI Coach with the step or finding prefilled for the user to review.
                 onAskCoach: openHydrationChat,
                 progressPhotoCount: dailyPhotoStore.entriesByDay.count,
                 onOpenProgressPhotos: { showingDailyPhotoArchive = true },
-                onCaptureProgressPhoto: { showingDailyPhotoCapture = true }
+                onCaptureProgressPhoto: { showingDailyPhotoCapture = true },
+                supplementStore: supplementStore,
+                onOpenSleep: { showingSleepCoach = true },
+                onOpenSupplements: { showingSupplements = true }
             )
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -1169,7 +1231,8 @@ struct MainTabContainer: View {
                 onStartGrowthAction: { select(.routine) },
                 onOpenPreferences: { showingPreferences = true },
                 onOpenNotifications: { showingNotificationSettings = true },
-                onOpenWidgets: { showingWidgetGallery = true }
+                onOpenWidgets: { showingWidgetGallery = true },
+                onOpenLearn: { showingLearn = true }
             )
             .toolbar(.hidden, for: .navigationBar)
         }
@@ -1189,6 +1252,10 @@ struct MainTabContainer: View {
             || activePremiumPaywall != nil
             || showingMogBattle
             || showingPreferences
+            || showingSleepCoach
+            || showingSupplements
+            || showingWakeUpSession
+            || showingLearn
             || showingNotificationSettings
             || showingWidgetGallery
             || showingContextualNotificationChoice
@@ -1317,6 +1384,10 @@ struct MainTabContainer: View {
             pendingSkinCareSession = .evening
         case ["routine", "water"]:
             openRoutineHydration()
+        case ["routine", "next"]:
+            // Cendi's "Next step" widget: start the guided flow at the next open step.
+            select(.routine)
+            PendingNextStepLaunch.request()
         case let components where components.starts(with: ["growth", "weekly-report"]):
             select(.home)
             homePath = [.growth]
@@ -1351,11 +1422,26 @@ struct MainTabContainer: View {
             presentPremiumPaywall(for: .glowUpProgress, source: source, placement: .widgetUnlock)
         case ["chat"]:
             select(.chat)
+        case ["style"]:
+            select(.home)
+            homePath = [.style]
         case ["nutrition"], ["health"]:
             // Old calorie reminders still point at nutrition; calories now come from Apple Health.
             showingHealthConnect = true
         case ["widgets"]:
             showingWidgetGallery = true
+        case ["sleep"]:
+            // Wind-down and bedtime notifications open Cendi's sleep coach.
+            showingSleepCoach = true
+        case ["supplements"]:
+            // Supplement reminders open the user's own supplement log.
+            showingSupplements = true
+        case ["wakeup"]:
+            // The wake-up alarm's Start button or its reminder notification.
+            CareRoutineStore.shared.applyAuthenticatedUserID(session.user?.id)
+            showingWakeUpSession = true
+        case ["learn"]:
+            showingLearn = true
         default:
             AnalyticsManager.logRaw(
                 "deep_link_unhandled",
@@ -1592,6 +1678,7 @@ struct MainTabContainer: View {
 
     private var canShowCendiToast: Bool {
         postSignInActivationStage == nil && !isPresentingBlockingModal && !isSettingUpAfterLaunch
+            && CendiChatter.isEnabled()
     }
 
     /// Meets Cendi once per account, in the app proper: after activation, the launch
@@ -1607,17 +1694,26 @@ struct MainTabContainer: View {
         return true
     }
 
-    private func finishCendiIntro(focus: EntryOutcomeGoal?, startsFirstAction: Bool) {
+    private func finishCendiIntro(focus: EntryOutcomeGoal?, firstAction: CendiIntroFirstAction?) {
         cendi.completeIntro(focus: focus)
         AnalyticsManager.logEvent("cendi_intro_finished", parameters: [
             "focus": focus?.rawValue ?? "none",
-            "skipped": !startsFirstAction
+            "skipped": firstAction == nil,
+            "first_action": firstAction?.rawValue ?? "none"
         ])
-        // The first real action: today's routine, where every small win is tracked.
-        // Switch while the intro still covers the shell, so tab-change prompts stay quiet.
-        if startsFirstAction {
+        // The first real action: today's routine, where every small win is tracked, or
+        // the sleep schedule. Switch while the intro still covers the shell, so tab-change
+        // prompts stay quiet.
+        switch firstAction {
+        case .routine:
             select(.routine)
+        case .sleep:
+            showingSleepCoach = true
+        case nil:
+            // No pick here: open what they chose to start with on the welcome screen, once.
+            if let route = CendiWelcomeRole.takePendingRoute() { handleDeepLink(route) }
         }
+        if firstAction != nil { _ = CendiWelcomeRole.takePendingRoute() }
         withAnimation(.easeInOut(duration: 0.3)) { showingCendiIntro = false }
     }
 
@@ -1760,6 +1856,18 @@ struct MainTabContainer: View {
         activeGlowUpRoutine = .saved
     }
 
+    /// A lesson's "Try this" or offer preview: close Learn, then open the place it names.
+    private func openFromLearn(_ link: LearnLink) {
+        showingLearn = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+            switch link {
+            case .sleep: showingSleepCoach = true
+            case .glowPlan: openSavedGlowUpRoutine()
+            case .routine: select(.routine)
+            }
+        }
+    }
+
     /// Routes a Home premium checklist row to the feature it teaches.
     private func openPremiumPillar(_ pillar: PremiumPillar) {
         AIScendPaywallAnalytics.track("premium_checklist_opened_item", params: ["pillar": pillar.rawValue])
@@ -1888,6 +1996,34 @@ struct MainTabContainer: View {
 
     private func rescheduleNotificationsForCurrentContext() async {
         await notificationManager.rescheduleSmartNotifications(context: currentNotificationContext())
+        await syncSleepSchedule()
+    }
+
+    /// Publishes tonight's bedtime to widgets and re-applies the sleep coach's own
+    /// reminders, which a pause cancels and smart rescheduling leaves alone.
+    private func syncSleepSchedule() async {
+        let store = SleepLogStore(userID: session.user?.id)
+        if let coach = store.coach {
+            WidgetBridge.shared.updateBedtime(
+                bedMinutesByWeekday: (1...7).map { coach.bedMinutes(eveningOf: $0, goalMinutes: store.goalMinutes) },
+                windDownMinutes: coach.windDownMinutes
+            )
+        } else if let bed = model.profile.lifestyle.bedMinutes {
+            WidgetBridge.shared.updateBedtime(bedMinutesByWeekday: Array(repeating: bed, count: 7), windDownMinutes: 30)
+        } else {
+            WidgetBridge.shared.updateBedtime(bedMinutesByWeekday: nil, windDownMinutes: 0)
+        }
+        guard !notificationManager.cendiSettings.isPaused(at: .now) else { return }
+        _ = await SleepReminderScheduler.apply(
+            preferences: store.coach,
+            goalMinutes: store.goalMinutes,
+            appNotificationsEnabled: notificationManager.preferences.notificationsEnabled
+        )
+        // Pausing all reminders clears supplement ones too; resuming brings them back here.
+        _ = await SupplementReminderScheduler.apply(
+            supplementStore.supplements,
+            appNotificationsEnabled: notificationManager.preferences.notificationsEnabled
+        )
     }
 
     private func handleRoutineNotificationChange() async {

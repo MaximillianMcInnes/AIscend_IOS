@@ -308,7 +308,7 @@ final class AIscendUITests: XCTestCase {
     }
 
     @MainActor
-    func testPostSignInActivationStaysFullScreenThroughTourReviewPaywallAndScan() throws {
+    func testPostSignInActivationStaysFullScreenThroughTourPaywallAndScan() throws {
         let app = XCUIApplication()
         app.launchArguments = [
             "--uitest-reset-onboarding",
@@ -325,34 +325,29 @@ final class AIscendUITests: XCTestCase {
         XCTAssertTrue(featureTour.waitForExistence(timeout: 10))
         XCTAssertFalse(app.otherElements["scan-studio-new-scan-root"].exists)
 
+        // The launch loader overlays the first screen while it builds, so wait until Skip is tappable.
         let skip = app.buttons["post-sign-in-feature-skip"]
-        XCTAssertTrue(skip.isHittable)
+        wait(for: [expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: skip)], timeout: 10)
         skip.tap()
 
-        let reviewMoment = app.descendants(matching: .any)["post-sign-in-review-moment"]
-        XCTAssertTrue(reviewMoment.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["YOU’RE PART OF THIS"].exists)
+        // The review moment and the separate paywall stage were retired from activation
+        // (PostSignInActivationProgressStore.stage); a free user now meets one activation paywall.
+        XCTAssertFalse(app.descendants(matching: .any)["post-sign-in-review-moment"].exists)
+        let activationPaywall = app.descendants(matching: .any)["post-sign-in-premium-upsell"]
+        XCTAssertTrue(activationPaywall.waitForExistence(timeout: 10))
         XCTAssertFalse(app.otherElements["scan-studio-new-scan-root"].exists)
 
-        let reviewContinue = app.buttons["post-sign-in-review-continue"]
-        XCTAssertTrue(reviewContinue.waitForExistence(timeout: 5))
-        XCTAssertTrue(reviewContinue.isHittable)
-        reviewContinue.tap()
-
-        let teaserNext = app.buttons["premium-carousel-next"]
-        XCTAssertTrue(teaserNext.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.otherElements["scan-studio-new-scan-root"].exists)
-
-        let continueFree = app.buttons["premium-carousel-close"]
-        XCTAssertTrue(continueFree.waitForExistence(timeout: 5))
-        XCTAssertTrue(continueFree.isHittable)
+        // The close button appears after a short delay.
+        let continueFree = app.buttons["activation-paywall-close"]
+        XCTAssertTrue(continueFree.waitForExistence(timeout: 8))
+        let hittable = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: continueFree)
+        wait(for: [hittable], timeout: 6)
         continueFree.tap()
 
         XCTAssertTrue(
             app.descendants(matching: .any)["post-sign-in-first-face-scan"]
                 .waitForExistence(timeout: 8)
         )
-        XCTAssertTrue(app.staticTexts["Front selfie"].exists)
         XCTAssertFalse(app.otherElements["scan-studio-new-scan-root"].exists)
     }
 

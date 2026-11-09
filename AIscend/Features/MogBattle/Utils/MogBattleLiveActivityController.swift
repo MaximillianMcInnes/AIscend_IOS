@@ -23,7 +23,7 @@ final class MogBattleLiveActivityController {
     /// Scoring can take a couple of minutes and iOS suspends the app ~30s after
     /// it's backgrounded. Past this the Lock Screen asks the person to open
     /// AIscend instead of showing a frozen stage as live.
-    private static let staleInterval: TimeInterval = 4 * 60
+    nonisolated private static let staleInterval: TimeInterval = 4 * 60
     private static let finishedDismissDelay: TimeInterval = 15 * 60
     private static let notificationID = "aiscend.notifications.mogBattle.finished"
 

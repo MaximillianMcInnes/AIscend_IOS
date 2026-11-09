@@ -1,0 +1,713 @@
+//
+//  FaceMeshScan.swift
+//  AIscend
+//
+//  Guided 3D face scan, the last step of onboarding's "Your face" chapter, on
+//  devices ARKit face tracking supports (TrueDepth iPhones, and since iOS 14 A12+ devices from the front camera
+//  alone, where the mesh is estimated and less precise).
+//
+//  What ARKit actually gives us, and so all this screen promises:
+//  - one fitted face surface with a fixed topology (~1,220 points, ~2,304 triangles)
+//    covering the front of the face only: no ears, hair, back or sides of the head;
+//  - eye centres (left/rightEyeTransform) and 52 expression coefficients.
+//  It does NOT label anatomy, so the landmark map estimates points from the mesh's
+//  shape (FaceMeshLandmarks) and calls them approximate. Because it is a template
+//  fitted to the face, its left/right differences mostly reflect expression, so it
+//  never drives the symmetry score (that stays the photo analysis). The mesh stays
+//  in memory on the device and is dropped when the page goes away.
+//
+
+import ARKit
+import AVFoundation
+import SceneKit
+import SwiftUI
+
+enum FaceMeshScan {
+    static var isSupported: Bool { ARFaceTrackingConfiguration.isSupported }
+}
+
+/// The captured face. In memory only: never saved or uploaded.
+struct FaceMeshCapture {
+    let vertices: [SIMD3<Float>]
+    let triangleIndices: [Int16]
+    let leftEye: SIMD3<Float>
+    let rightEye: SIMD3<Float>
+}
+
+/// One live reading of where the face is, from the AR frame.
+struct FaceMeshPose: Equatable {
+    /// Metres from the camera.
+    var distance: Float
+    /// 0 = face centred on screen, 1 = at the screen edge (fraction of screen width).
+    var centerOffset: CGFloat
+    /// Head rotation (radians) about the two screen axes. Which one is "turn" vs
+    /// "nod" depends on the camera's native orientation, so the guide only cares
+    /// about magnitude and opposite signs on whichever axis the user turns on.
+    var rotationA: Float
+    var rotationB: Float
+    var eyesOpen: Bool
+    var isDim: Bool
+}
+
+/// Capture steps and live hints, kept free of ARKit so they can be unit tested.
+struct FaceMeshScanGuide {
+    enum Step: Equatable {
+        case findFace, turnFirst, turnBack, center, capture
+    }
+
+    static let turnThreshold: Float = 20 * .pi / 180
+    static let frontalLimit: Float = 10 * .pi / 180
+    static let noFaceTimeout: TimeInterval = 20
+
+    private(set) var step: Step = .findFace
+    private(set) var hint = "Fit your face inside the circle"
+    private var holdStart: TimeInterval?
+    private var turn: (axis: Int, sign: Float)?
+    private var lastFaceAt: TimeInterval?
+    private var startedAt: TimeInterval?
+
+    var progress: Double {
+        switch step {
+        case .findFace: 0.1
+        case .turnFirst: 0.35
+        case .turnBack: 0.6
+        case .center: 0.85
+        case .capture: 1
+        }
+    }
+
+    /// True once no face has been seen for `noFaceTimeout` seconds.
+    func hasTimedOut(now: TimeInterval) -> Bool {
+        guard step != .capture, let reference = lastFaceAt ?? startedAt else { return false }
+        return now - reference > Self.noFaceTimeout
+    }
+
+    mutating func update(_ pose: FaceMeshPose?, now: TimeInterval) {
+        if startedAt == nil { startedAt = now }
+        guard step != .capture else { return }
+        guard let pose else {
+            holdStart = nil
+            hint = "Fit your face inside the circle"
+            return
+        }
+        lastFaceAt = now
+
+        // Turning moves the projected face a little, so centring is looser then.
+        let centerLimit: CGFloat = (step == .turnFirst || step == .turnBack) ? 0.3 : 0.2
+        if pose.distance > 0.6 {
+            return block("Move a little closer")
+        }
+        if pose.distance < 0.18 {
+            return block("Move back a little")
+        }
+        if pose.centerOffset > centerLimit {
+            return block("Center your face in the circle")
+        }
+
+        let frontal = abs(pose.rotationA) < Self.frontalLimit && abs(pose.rotationB) < Self.frontalLimit
+        switch step {
+        case .findFace:
+            guard frontal else { return block("Look straight at the screen") }
+            hint = pose.isDim ? "Good. A bit more light will help" : "Hold still"
+            if hold(0.6, now: now) { advance(to: .turnFirst, hint: "Slowly turn your head to one side") }
+        case .turnFirst:
+            hint = "Slowly turn your head to one side"
+            let axis = abs(pose.rotationA) >= abs(pose.rotationB) ? 0 : 1
+            let value = axis == 0 ? pose.rotationA : pose.rotationB
+            if abs(value) > Self.turnThreshold {
+                turn = (axis, value > 0 ? 1 : -1)
+                advance(to: .turnBack, hint: "Now slowly turn to the other side")
+            }
+        case .turnBack:
+            hint = "Now slowly turn to the other side"
+            guard let turn else { return advance(to: .turnFirst, hint: "Slowly turn your head to one side") }
+            let value = turn.axis == 0 ? pose.rotationA : pose.rotationB
+            if value * -turn.sign > Self.turnThreshold {
+                advance(to: .center, hint: "Look straight at the screen")
+            }
+        case .center:
+            guard frontal else { return block("Look straight at the screen") }
+            guard pose.eyesOpen else { return block("Keep your eyes open") }
+            hint = "Hold still"
+            if hold(0.7, now: now) { advance(to: .capture, hint: "Got it") }
+        case .capture:
+            break
+        }
+    }
+
+    private mutating func block(_ message: String) {
+        holdStart = nil
+        hint = message
+    }
+
+    private mutating func hold(_ seconds: TimeInterval, now: TimeInterval) -> Bool {
+        guard let holdStart else {
+            self.holdStart = now
+            return false
+        }
+        return now - holdStart >= seconds
+    }
+
+    private mutating func advance(to next: Step, hint: String) {
+        step = next
+        self.hint = hint
+        holdStart = nil
+    }
+}
+
+// MARK: - Live capture
+
+@MainActor
+final class FaceMeshScanController: NSObject, ObservableObject, ARSCNViewDelegate, ARSessionDelegate {
+    enum Phase: Equatable {
+        case scanning
+        case captured
+        case failed(String)
+    }
+
+    @Published private(set) var phase: Phase = .scanning
+    @Published private(set) var guide = FaceMeshScanGuide()
+    private(set) var capture: FaceMeshCapture?
+
+    private weak var view: ARSCNView?
+    private var faceNode: SCNNode?
+    private var lastEvaluation: TimeInterval = 0
+
+    func attach(_ view: ARSCNView) {
+        self.view = view
+        view.delegate = self
+        view.session.delegate = self
+        view.automaticallyUpdatesLighting = false
+    }
+
+    func start() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            run()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                Task { @MainActor in
+                    granted ? self.run() : self.fail("Camera access is off. You can turn it on in Settings, or skip this step.")
+                }
+            }
+        default:
+            fail("Camera access is off. You can turn it on in Settings, or skip this step.")
+        }
+    }
+
+    func stop() {
+        view?.session.pause()
+    }
+
+    func retry() {
+        capture = nil
+        guide = FaceMeshScanGuide()
+        phase = .scanning
+        faceNode?.isHidden = false
+        run()
+    }
+
+    private func run() {
+        guard FaceMeshScan.isSupported, let view else {
+            return fail("3D scanning isn’t available on this device. You can skip this step.")
+        }
+        let configuration = ARFaceTrackingConfiguration()
+        configuration.isLightEstimationEnabled = true
+        // Sharpest available feed gives the steadiest fitted mesh.
+        if let best = ARFaceTrackingConfiguration.supportedVideoFormats.max(by: {
+            $0.imageResolution.width * $0.imageResolution.height < $1.imageResolution.width * $1.imageResolution.height
+        }) {
+            configuration.videoFormat = best
+        }
+        view.session.run(configuration, options: [.resetTracking, .removeExistingAnchors])
+    }
+
+    private func fail(_ message: String) {
+        stop()
+        phase = .failed(message)
+        AIscendHaptics.warning()
+    }
+
+    // MARK: ARSCNViewDelegate (render thread)
+
+    nonisolated func renderer(_ renderer: SCNSceneRenderer, nodeFor anchor: ARAnchor) -> SCNNode? {
+        guard anchor is ARFaceAnchor, let device = renderer.device,
+              let geometry = ARSCNFaceGeometry(device: device) else { return nil }
+        let material = geometry.firstMaterial
+        material?.fillMode = .lines
+        material?.lightingModel = .constant
+        material?.diffuse.contents = UIColor(red: 0.45, green: 0.88, blue: 0.82, alpha: 0.55)
+        let node = SCNNode(geometry: geometry)
+        Task { @MainActor in self.faceNode = node }
+        return node
+    }
+
+    nonisolated func renderer(_ renderer: SCNSceneRenderer, didUpdate node: SCNNode, for anchor: ARAnchor) {
+        guard let faceAnchor = anchor as? ARFaceAnchor,
+              let geometry = node.geometry as? ARSCNFaceGeometry else { return }
+        geometry.update(from: faceAnchor.geometry)
+        Task { @MainActor in self.evaluate() }
+    }
+
+    // MARK: ARSessionDelegate
+
+    nonisolated func session(_ session: ARSession, didFailWithError error: Error) {
+        Task { @MainActor in
+            self.fail("The scan stopped (\(error.localizedDescription)). Try again, or skip for now.")
+        }
+    }
+
+    nonisolated func sessionWasInterrupted(_ session: ARSession) {
+        Task { @MainActor in
+            guard self.phase == .scanning else { return }
+            self.guide = FaceMeshScanGuide()
+        }
+    }
+
+    nonisolated func sessionInterruptionEnded(_ session: ARSession) {
+        Task { @MainActor in
+            guard self.phase == .scanning else { return }
+            self.run()
+        }
+    }
+
+    // MARK: Pose → guide
+
+    private func evaluate() {
+        guard phase == .scanning, let view, let frame = view.session.currentFrame else { return }
+        let now = frame.timestamp
+        // ~15 updates a second is plenty for hints and keeps main-thread work small.
+        guard now - lastEvaluation > 1.0 / 15 else { return }
+        lastEvaluation = now
+
+        let face = frame.anchors.compactMap { $0 as? ARFaceAnchor }.first(where: \.isTracked)
+        var updated = guide
+        updated.update(face.map { pose(for: $0, frame: frame, viewSize: view.bounds.size) }, now: now)
+        if updated.step != guide.step {
+            AIscendHaptics.selection()
+            AccessibilityNotification.Announcement(updated.hint).post()
+        }
+        guide = updated
+
+        if updated.hasTimedOut(now: now) {
+            fail("We couldn’t find your face. Try brighter, even light, then scan again.")
+        } else if updated.step == .capture, let face {
+            finishCapture(face: face, view: view)
+        }
+    }
+
+    private func pose(for face: ARFaceAnchor, frame: ARFrame, viewSize: CGSize) -> FaceMeshPose {
+        let faceInCamera = simd_mul(simd_inverse(frame.camera.transform), face.transform)
+        let position = SIMD3(faceInCamera.columns.3.x, faceInCamera.columns.3.y, faceInCamera.columns.3.z)
+        let forward = simd_normalize(SIMD3(faceInCamera.columns.2.x, faceInCamera.columns.2.y, faceInCamera.columns.2.z))
+        let worldPosition = SIMD3(face.transform.columns.3.x, face.transform.columns.3.y, face.transform.columns.3.z)
+        let screen = frame.camera.projectPoint(worldPosition, orientation: .portrait, viewportSize: viewSize)
+        let offset = hypot(screen.x - viewSize.width / 2, screen.y - viewSize.height * 0.42) / max(viewSize.width, 1)
+        let blinkLeft = face.blendShapes[.eyeBlinkLeft]?.floatValue ?? 0
+        let blinkRight = face.blendShapes[.eyeBlinkRight]?.floatValue ?? 0
+        return FaceMeshPose(
+            distance: simd_length(position),
+            centerOffset: offset,
+            rotationA: atan2(forward.x, forward.z),
+            rotationB: atan2(forward.y, forward.z),
+            eyesOpen: blinkLeft < 0.45 && blinkRight < 0.45,
+            isDim: (frame.lightEstimate?.ambientIntensity ?? 1000) < 250
+        )
+    }
+
+    private func finishCapture(face: ARFaceAnchor, view: ARSCNView) {
+        let geometry = face.geometry
+        capture = FaceMeshCapture(
+            vertices: Array(geometry.vertices),
+            triangleIndices: Array(geometry.triangleIndices),
+            leftEye: SIMD3(face.leftEyeTransform.columns.3.x, face.leftEyeTransform.columns.3.y, face.leftEyeTransform.columns.3.z),
+            rightEye: SIMD3(face.rightEyeTransform.columns.3.x, face.rightEyeTransform.columns.3.y, face.rightEyeTransform.columns.3.z)
+        )
+        stop()
+        AIscendHaptics.success()
+        phase = .captured
+    }
+}
+
+private struct FaceMeshARView: UIViewRepresentable {
+    let controller: FaceMeshScanController
+
+    func makeUIView(context: Context) -> ARSCNView {
+        let view = ARSCNView(frame: .zero)
+        view.rendersContinuously = true
+        controller.attach(view)
+        return view
+    }
+
+    func updateUIView(_ uiView: ARSCNView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: ARSCNView, coordinator: ()) {
+        uiView.session.pause()
+    }
+}
+
+// MARK: - Flow
+
+/// Full-screen guided scan; hands the captured mesh back when the guide completes.
+struct FaceMeshScanFlowView: View {
+    let onCaptured: (FaceMeshCapture) -> Void
+    let onCancel: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
+    @StateObject private var controller = FaceMeshScanController()
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            switch controller.phase {
+            case .scanning, .captured:
+                scanningView
+            case .failed(let message):
+                failureView(message)
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            Button {
+                controller.stop()
+                onCancel()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(Color.black.opacity(0.45)))
+            }
+            .accessibilityLabel("Cancel 3D scan")
+            .padding(.leading, 16)
+            .padding(.top, 8)
+        }
+        .preferredColorScheme(.dark)
+        .onChange(of: controller.phase) { _, phase in
+            if phase == .captured, let capture = controller.capture { onCaptured(capture) }
+        }
+        .onAppear { controller.start() }
+        .onDisappear { controller.stop() }
+        .aiscendScreen("onboarding_face_mesh_scan")
+    }
+
+    private var scanningView: some View {
+        GeometryReader { geometry in
+            let ovalWidth = geometry.size.width * 0.72
+            let ovalRect = CGRect(
+                x: (geometry.size.width - ovalWidth) / 2,
+                y: geometry.size.height * 0.42 - ovalWidth * 0.66,
+                width: ovalWidth,
+                height: ovalWidth * 1.32
+            )
+
+            ZStack {
+                FaceMeshARView(controller: controller)
+                    .ignoresSafeArea()
+                    .accessibilityHidden(true)
+
+                // Dim everything outside the oval so the target is obvious.
+                Path { path in
+                    path.addRect(CGRect(origin: .zero, size: geometry.size).insetBy(dx: -200, dy: -200))
+                    path.addEllipse(in: ovalRect)
+                }
+                .fill(EntryOnboardingStyle.canvasBottom.opacity(0.78), style: FillStyle(eoFill: true))
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+
+                Ellipse()
+                    .trim(from: 0, to: controller.guide.progress)
+                    .stroke(EntryOnboardingStyle.mint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: ovalRect.width + 14, height: ovalRect.height + 14)
+                    .position(x: ovalRect.midX, y: ovalRect.midY)
+                    .animation(reduceMotion ? nil : .smooth(duration: 0.4), value: controller.guide.progress)
+                    .accessibilityHidden(true)
+
+                VStack(spacing: 10) {
+                    Spacer()
+                    Text(controller.guide.hint)
+                        .font(.system(size: 22, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.center)
+                        .contentTransition(.opacity)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: controller.guide.hint)
+                        .accessibilityAddTraits(.updatesFrequently)
+                    Text("The 3D mesh stays on this phone.")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.6))
+                }
+                .padding(.horizontal, 24)
+                .padding(.bottom, 24)
+            }
+        }
+    }
+
+    private func failureView(_ message: String) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "faceid")
+                .font(.system(size: 44, weight: .semibold))
+                .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+            Text("3D scan didn’t finish")
+                .font(.system(size: 22, weight: .black, design: .rounded))
+                .foregroundStyle(.white)
+            Text(message)
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(EntryOnboardingStyle.mutedText)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if AVCaptureDevice.authorizationStatus(for: .video) == .denied {
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                .frame(minHeight: 44)
+            } else {
+                Button("Try again") { controller.retry() }
+                    .font(.system(size: 17, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(Capsule().fill(Color.white.opacity(0.12)))
+            }
+
+            Button {
+                onCancel()
+            } label: {
+                Text("Not now")
+                    .font(.system(size: 17, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(Capsule().fill(EntryOnboardingStyle.primaryGradient))
+            }
+            .buttonStyle(EntryOnboardingTactileButtonStyle())
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(EntryOnboardingBackdrop())
+    }
+}
+
+// MARK: - Landmark map
+
+/// Points estimated from the shape of the fitted mesh (ARKit names none of them),
+/// in face-anchor space: metres, +y up, +z out of the face. Approximate by design.
+struct FaceMeshLandmarks {
+    let noseTip: SIMD3<Float>
+    let chin: SIMD3<Float>
+    /// Highest midline point of the mesh, around the mid forehead (not the hairline).
+    let foreheadTop: SIMD3<Float>
+    let leftEye: SIMD3<Float>
+    let rightEye: SIMD3<Float>
+    let cheekLeft: SIMD3<Float>
+    let cheekRight: SIMD3<Float>
+    let jawLeft: SIMD3<Float>
+    let jawRight: SIMD3<Float>
+
+    init?(_ capture: FaceMeshCapture) {
+        let vertices = capture.vertices
+        let midline = vertices.filter { abs($0.x) < 0.006 }
+        guard let nose = vertices.max(by: { $0.z < $1.z }),
+              let chin = midline.min(by: { $0.y < $1.y }),
+              let top = midline.max(by: { $0.y < $1.y }) else { return nil }
+        let eyeY = (capture.leftEye.y + capture.rightEye.y) / 2
+
+        // Widest points in a thin horizontal band at a given height.
+        func extremes(atY y: Float) -> (SIMD3<Float>, SIMD3<Float>)? {
+            let band = vertices.filter { abs($0.y - y) < 0.006 }
+            guard let left = band.min(by: { $0.x < $1.x }), let right = band.max(by: { $0.x < $1.x }),
+                  right.x - left.x > 0.02 else { return nil }
+            return (left, right)
+        }
+        // Cheek level sits just below the eyes; the jaw a third of the way from chin to eyes.
+        guard let cheeks = extremes(atY: eyeY - 0.025),
+              let jaw = extremes(atY: chin.y + (eyeY - chin.y) * 0.33) else { return nil }
+
+        noseTip = nose
+        self.chin = chin
+        foreheadTop = top
+        leftEye = capture.leftEye
+        rightEye = capture.rightEye
+        cheekLeft = cheeks.0
+        cheekRight = cheeks.1
+        jawLeft = jaw.0
+        jawRight = jaw.1
+    }
+
+    var eyeSpacing: Float { simd_distance(leftEye, rightEye) }
+    var cheekWidth: Float { simd_distance(cheekLeft, cheekRight) }
+    var jawWidth: Float { simd_distance(jawLeft, jawRight) }
+    var faceLength: Float { simd_distance(foreheadTop, chin) }
+}
+
+/// Slowly turning holographic mesh with the estimated landmarks and measurement lines.
+struct FaceMeshLandmarkMapView: View {
+    let capture: FaceMeshCapture
+    let landmarks: FaceMeshLandmarks
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var scene: SCNScene?
+
+    static let eyeColor = UIColor.white
+    static let noseColor = UIColor(red: 0.38, green: 0.94, blue: 0.71, alpha: 1)
+    static let chinColor = UIColor(red: 0.96, green: 0.72, blue: 0.29, alpha: 1)
+    static let cheekColor = UIColor(red: 0.70, green: 0.45, blue: 1, alpha: 1)
+    static let jawColor = UIColor(red: 0.34, green: 0.84, blue: 1, alpha: 1)
+
+    var body: some View {
+        ZStack {
+            if let scene {
+                SceneView(scene: scene, pointOfView: scene.rootNode.childNode(withName: "camera", recursively: false),
+                          options: [.allowsCameraControl])
+                    .accessibilityLabel("3D landmark map of your face. Drag to rotate.")
+            }
+        }
+        .onAppear { if scene == nil { scene = Self.makeScene(capture, landmarks: landmarks, animated: !reduceMotion) } }
+    }
+
+    static func makeScene(_ capture: FaceMeshCapture, landmarks: FaceMeshLandmarks, animated: Bool) -> SCNScene {
+        let scene = SCNScene()
+        scene.background.contents = UIColor.clear
+        let face = SCNNode()
+        face.name = "face"
+        scene.rootNode.addChildNode(face)
+
+        let positions = capture.vertices.map { SCNVector3($0.x, $0.y, $0.z) }
+        let normals = vertexNormals(capture.vertices, indices: capture.triangleIndices).map { SCNVector3($0.x, $0.y, $0.z) }
+        let sources = [SCNGeometrySource(vertices: positions), SCNGeometrySource(normals: normals)]
+        let element = SCNGeometryElement(indices: capture.triangleIndices, primitiveType: .triangles)
+
+        let surface = SCNGeometry(sources: sources, elements: [element])
+        let solid = SCNMaterial()
+        solid.lightingModel = .physicallyBased
+        solid.diffuse.contents = UIColor(red: 0.30, green: 0.18, blue: 0.58, alpha: 1)
+        solid.roughness.contents = 0.45
+        solid.emission.contents = UIColor(red: 0.12, green: 0.05, blue: 0.28, alpha: 1)
+        solid.isDoubleSided = true
+        surface.materials = [solid]
+        face.addChildNode(SCNNode(geometry: surface))
+
+        let wire = SCNGeometry(sources: sources, elements: [element])
+        let wireMaterial = SCNMaterial()
+        wireMaterial.lightingModel = .constant
+        wireMaterial.fillMode = .lines
+        wireMaterial.diffuse.contents = UIColor(red: 0.75, green: 0.55, blue: 1, alpha: 0.45)
+        wire.materials = [wireMaterial]
+        let wireNode = SCNNode(geometry: wire)
+        wireNode.scale = SCNVector3(1.002, 1.002, 1.002)
+        face.addChildNode(wireNode)
+
+        // Lines and markers always draw on top, so they read through the surface.
+        let overlays = SCNNode()
+        face.addChildNode(overlays)
+        let lines: [(SIMD3<Float>, SIMD3<Float>, UIColor)] = [
+            (landmarks.leftEye, landmarks.rightEye, eyeColor),
+            (landmarks.cheekLeft, landmarks.cheekRight, cheekColor),
+            (landmarks.jawLeft, landmarks.jawRight, jawColor),
+            (landmarks.foreheadTop, landmarks.chin, noseColor)
+        ]
+        for (a, b, color) in lines {
+            overlays.addChildNode(line(from: a, to: b, color: color.withAlphaComponent(0.85)))
+        }
+        let markers: [(SIMD3<Float>, UIColor)] = [
+            (landmarks.leftEye, eyeColor), (landmarks.rightEye, eyeColor),
+            (landmarks.noseTip, noseColor), (landmarks.foreheadTop, noseColor), (landmarks.chin, chinColor),
+            (landmarks.cheekLeft, cheekColor), (landmarks.cheekRight, cheekColor),
+            (landmarks.jawLeft, jawColor), (landmarks.jawRight, jawColor)
+        ]
+        for (index, (point, color)) in markers.enumerated() {
+            let marker = SCNNode(geometry: SCNSphere(radius: 0.0034))
+            marker.geometry?.firstMaterial = overlayMaterial(color)
+            marker.renderingOrder = 10
+            // Eye centres sit inside the eyeball; nudge those markers to the surface.
+            marker.position = SCNVector3(point.x, point.y, point.z + (index < 2 ? 0.012 : 0.002))
+            if animated {
+                marker.scale = SCNVector3(0, 0, 0)
+                marker.runAction(.sequence([
+                    .wait(duration: 0.3 + Double(index) * 0.12),
+                    .scale(to: 1.6, duration: 0.18),
+                    .scale(to: 1, duration: 0.14)
+                ]))
+            }
+            overlays.addChildNode(marker)
+        }
+
+        if animated {
+            let sway = SCNAction.sequence([
+                .rotateTo(x: 0, y: 0.6, z: 0, duration: 3.2, usesShortestUnitArc: true),
+                .rotateTo(x: 0, y: -0.6, z: 0, duration: 3.2, usesShortestUnitArc: true)
+            ])
+            sway.timingMode = .easeInEaseOut
+            face.runAction(.repeatForever(sway))
+        }
+
+        let key = SCNNode()
+        key.light = SCNLight()
+        key.light?.type = .directional
+        key.light?.intensity = 900
+        key.light?.color = UIColor(red: 0.85, green: 0.78, blue: 1, alpha: 1)
+        key.eulerAngles = SCNVector3(-0.5, -0.6, 0)
+        scene.rootNode.addChildNode(key)
+        let rim = SCNNode()
+        rim.light = SCNLight()
+        rim.light?.type = .directional
+        rim.light?.intensity = 700
+        rim.light?.color = UIColor(red: 0.34, green: 0.84, blue: 1, alpha: 1)
+        rim.eulerAngles = SCNVector3(0.2, 2.6, 0)
+        scene.rootNode.addChildNode(rim)
+        let fill = SCNNode()
+        fill.light = SCNLight()
+        fill.light?.type = .ambient
+        fill.light?.intensity = 300
+        scene.rootNode.addChildNode(fill)
+
+        let camera = SCNNode()
+        camera.name = "camera"
+        camera.camera = SCNCamera()
+        camera.camera?.zNear = 0.01
+        camera.camera?.fieldOfView = 34
+        camera.position = SCNVector3(0, 0, 0.44)
+        scene.rootNode.addChildNode(camera)
+        return scene
+    }
+
+    private static func overlayMaterial(_ color: UIColor) -> SCNMaterial {
+        let material = SCNMaterial()
+        material.lightingModel = .constant
+        material.diffuse.contents = color
+        material.readsFromDepthBuffer = false
+        material.writesToDepthBuffer = false
+        return material
+    }
+
+    /// A thin cylinder between two points (SceneKit line primitives are 1 px).
+    private static func line(from a: SIMD3<Float>, to b: SIMD3<Float>, color: UIColor) -> SCNNode {
+        let lift = SIMD3<Float>(0, 0, 0.004)
+        let start = a + lift, end = b + lift
+        let cylinder = SCNCylinder(radius: 0.0007, height: CGFloat(simd_distance(start, end)))
+        cylinder.firstMaterial = overlayMaterial(color)
+        let node = SCNNode(geometry: cylinder)
+        let mid = (start + end) / 2
+        node.position = SCNVector3(mid.x, mid.y, mid.z)
+        node.look(at: SCNVector3(end.x, end.y, end.z), up: SCNVector3(0, 0, 1), localFront: SCNVector3(0, 1, 0))
+        node.renderingOrder = 9
+        return node
+    }
+
+    /// Area-weighted vertex normals (ARKit gives none), so the surface shades as a solid.
+    static func vertexNormals(_ vertices: [SIMD3<Float>], indices: [Int16]) -> [SIMD3<Float>] {
+        var normals = [SIMD3<Float>](repeating: .zero, count: vertices.count)
+        var index = 0
+        while index + 2 < indices.count {
+            let a = Int(indices[index]), b = Int(indices[index + 1]), c = Int(indices[index + 2])
+            index += 3
+            guard a < vertices.count, b < vertices.count, c < vertices.count else { continue }
+            let normal = simd_cross(vertices[b] - vertices[a], vertices[c] - vertices[a])
+            normals[a] += normal
+            normals[b] += normal
+            normals[c] += normal
+        }
+        return normals.map { simd_length($0) > 0 ? simd_normalize($0) : SIMD3(0, 0, 1) }
+    }
+}

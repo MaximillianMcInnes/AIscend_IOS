@@ -18,8 +18,13 @@ struct EntryYourPotentialOnboardingPage: View {
             title: "Your glow-up potential",
             subtitle: "Where you are now, where casual effort lands, and where a Premium plan can take you."
         ) {
-            content
-                .padding(.top, 8)
+            EntryResultsReveal(
+                title: "Projecting your potential",
+                steps: ["Starting from your baseline", "Modelling casual effort", "Modelling a full plan"]
+            ) {
+                content
+            }
+            .padding(.top, 8)
         }
     }
 

@@ -8,9 +8,9 @@
 import SwiftUI
 
 struct InitialAppLoader: View {
-    /// Polled after the intro plays; the loader holds on its last step until this
-    /// returns true (or a safety timeout passes) so the hand-off never lands on a
-    /// half-loaded screen.
+    /// Polled after the intro plays; the loader holds on its first step until this
+    /// returns true (or forever, with a "still connecting" note) so the hand-off never
+    /// lands on a half-loaded screen.
     var isReady: () -> Bool = { true }
     /// Runs while the loader is still fully on screen: the host swaps in the next
     /// screen underneath and returns once it has finished building, so the exit
@@ -25,10 +25,6 @@ struct InitialAppLoader: View {
     @State private var convergeDate: Date?
     @State private var burstDate: Date?
     @State private var logoRevealed = false
-    @State private var skinScore: Double = 0
-    @State private var metricsProgress: Double = 0
-    @State private var metricsRevealed = false
-    @State private var scoreLocked = false
     @State private var wordmarkRevealed = false
     @State private var taglineRevealed = false
     @State private var stepsRevealed = false
@@ -36,21 +32,31 @@ struct InitialAppLoader: View {
     @State private var completedStepCount = 0
     @State private var isFinishing = false
     @State private var didCallComplete = false
-    @State private var mascotMood: AIscendMascot.Mood = .uneasy
+    // Cendi's story values. All animatable, so the face morphs instead of swapping.
+    @State private var confidence: CGFloat = 0
     @State private var acne: CGFloat = 1
+    @State private var jawline: CGFloat = 0
     @State private var glowUp: CGFloat = 0
+    @State private var scanProgress: CGFloat = 0
     @State private var finaleRevealed = false
+    // The old loader's score story, merged in: a weak reading climbs as the acne
+    // clears, then locks and Cendi goes from sad to mogging.
+    @State private var skinScore: Double = 0
+    @State private var metricsProgress: Double = 0
+    @State private var metricsRevealed = false
+    @State private var scoreLocked = false
     /// Bumped to fire Cendi's sparkle burst and wave.
     @State private var celebrationCount = 0
     @State private var isSlow = false
 
     private let steps = InitialAppLoaderStep.defaultSteps
 
-    /// The "before" score the scan lands on, and the cleared-skin score it climbs to.
+    /// One downward pass of the scan. Spots are ordered top to bottom, so a linear
+    /// clear over the same time pops each one as the beam reaches it.
+    private static let scanDuration: Double = 1.7
+    /// Mascot story numbers, not the user's: the "before" reading and the cleared one.
     private static let startScore: Double = 38
     private static let finalScore: Double = 96
-    /// How long the spots take to pop off. Linear so the pop haptics line up with each spot.
-    private static let clearDuration: Double = 1.4
 
     var body: some View {
         ZStack {
@@ -60,9 +66,11 @@ struct InitialAppLoader: View {
                 Spacer(minLength: 0)
 
                 LaunchScanEmblem(
-                    mascotMood: mascotMood,
+                    confidence: confidence,
                     acne: acne,
+                    jawline: jawline,
                     glowUp: glowUp,
+                    scanProgress: scanProgress,
                     skinScore: skinScore,
                     scoreLocked: scoreLocked,
                     finaleRevealed: finaleRevealed,
@@ -132,90 +140,98 @@ struct InitialAppLoader: View {
         }
         .preferredColorScheme(.dark)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("AIscend. \(activeStep.message)")
+        .accessibilityLabel("AIscend. \(accessibilityStatus)")
         .task {
             await runSequence()
         }
     }
 
-    private var activeStep: InitialAppLoaderStep {
-        steps[min(currentStepIndex, steps.count - 1)]
+    private var accessibilityStatus: String {
+        completedStepCount >= steps.count ? "Ready" : steps[min(currentStepIndex, steps.count - 1)].message
     }
 
+    /// The labels follow real work only: step 0 completes when `isReady` says the
+    /// session (and a signed-in account) is loaded, step 1 when the next screen has
+    /// been built by `onHandOff`. Cendi's glow-up runs alongside as a mascot story and
+    /// never claims anything about the user.
     @MainActor
     private func runSequence() async {
         guard !didCallComplete else {
             return
         }
 
+        hasStarted = true
+        stepsRevealed = true
+
         if reduceMotion {
-            hasStarted = true
+            // No beam, particles, bob or wave: the face settles from unsure to
+            // confident with one gentle cross-change, then waits on the real work.
             logoRevealed = true
-            mascotMood = .mogging
-            acne = 0
-            glowUp = 1
-            skinScore = Self.finalScore
-            metricsProgress = 1
-            metricsRevealed = true
-            scoreLocked = true
-            finaleRevealed = true
             wordmarkRevealed = true
             taglineRevealed = true
-            stepsRevealed = true
-            currentStepIndex = steps.count - 1
-            completedStepCount = steps.count
+            guard await pause(350) else { return }
+            withAnimation(.easeInOut(duration: 0.9)) {
+                confidence = 1
+                acne = 0
+                jawline = 1
+                glowUp = 0.6
+                skinScore = Self.finalScore
+                metricsProgress = 1
+                metricsRevealed = true
+                scoreLocked = true
+            }
+            guard await pause(900) else { return }
             await waitUntilReady()
+            guard !Task.isCancelled else { return }
+            completeStep(0)
             await onHandOff()
+            guard !Task.isCancelled else { return }
+            completeStep(1)
             AIscendHaptics.success()
-            withAnimation(.easeOut(duration: 0.2)) {
+            withAnimation(.easeOut(duration: 0.25)) {
                 isFinishing = true
             }
-            guard await pause(220) else { return }
+            guard await pause(260) else { return }
             completeOnce()
             return
         }
 
-        // 1. Backdrop wakes and the broken-out face eases in out of a blur.
-        withAnimation(.easeOut(duration: 0.8)) {
-            hasStarted = true
-        }
+        // 1. The unsure, broken-out face eases in out of a blur.
         convergeDate = .now
         withAnimation(.smooth(duration: 0.9)) {
             logoRevealed = true
         }
-        guard await pause(450) else { return }
+        guard await pause(500) else { return }
 
-        // 2. Scan: the line sweeps, every breakout gets a target ring and the score
-        //    gauge climbs to a weak "before" reading.
-        withAnimation(.smooth(duration: 0.4)) {
-            mascotMood = .scanning
-            stepsRevealed = true
-            currentStepIndex = 0
-        }
-        withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 1.05).delay(0.1)) {
-            skinScore = Self.startScore
-        }
+        // 2. One scan pass. Tracking marks lock on, the beam sweeps down and each
+        //    spot clears as it passes; confidence and the jaw build up behind it as
+        //    one continuous change.
         AIscendSound.reveal.play()
         AIscendHaptics.softImpact()
-        guard await pause(steps[0].displayMilliseconds) else { return }
-        completeStep(0)
-
-        // 3. Clear: spots swell and burst one by one while the score races up.
-        withAnimation(.smooth(duration: 0.35)) {
-            currentStepIndex = 1
+        withAnimation(.linear(duration: Self.scanDuration)) {
+            scanProgress = 1
         }
-        withAnimation(.smooth(duration: 0.5)) {
-            mascotMood = .happy
-            metricsRevealed = true
-        }
-        withAnimation(.linear(duration: Self.clearDuration)) {
+        withAnimation(.linear(duration: Self.scanDuration * 0.9).delay(Self.scanDuration * 0.1)) {
             acne = 0
         }
-        withAnimation(.easeInOut(duration: Self.clearDuration)) {
-            glowUp = 0.45
+        withAnimation(.easeInOut(duration: 2.3).delay(0.35)) {
+            confidence = 1
         }
-        withAnimation(.timingCurve(0.3, 0, 0.15, 1, duration: 1.6)) {
+        withAnimation(.easeInOut(duration: 1.5).delay(1.0)) {
+            jawline = 1
+            glowUp = 0.6
+        }
+        // The gauge reads a weak "before" score, then races up as the spots pop.
+        withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.6)) {
+            skinScore = Self.startScore
+        }
+        withAnimation(.timingCurve(0.3, 0, 0.15, 1, duration: 1.7).delay(0.6)) {
             skinScore = Self.finalScore
+        }
+        withAnimation(.smooth(duration: 0.5).delay(0.4)) {
+            metricsRevealed = true
+        }
+        withAnimation(.timingCurve(0.3, 0, 0.15, 1, duration: 1.8).delay(0.5)) {
             metricsProgress = 1
         }
         wordmarkRevealed = true
@@ -223,47 +239,38 @@ struct InitialAppLoader: View {
             taglineRevealed = true
         }
         let popHaptics = Task { await playPopHaptics() }
-        guard await pause(steps[1].displayMilliseconds) else {
+        guard await pause(2_700) else {
             popHaptics.cancel()
             return
         }
-        completeStep(1)
 
-        // 4. Score locks in: shockwave off the ring, the face goes full mog.
-        withAnimation(.smooth(duration: 0.35)) {
-            currentStepIndex = 2
-        }
+        // Score locks in: shockwave off the gauge, and the sad face goes full mog.
         withAnimation(.spring(response: 0.42, dampingFraction: 0.72)) {
-            mascotMood = .mogging
             scoreLocked = true
-        }
-        withAnimation(.easeOut(duration: 0.6)) {
             glowUp = 1
         }
         AIscendHaptics.mediumImpact()
-        guard await pause(steps[2].displayMilliseconds) else { return }
+        guard await pause(500) else { return }
+
+        // 3. Hold here until the account work has really finished.
         await waitUntilReady()
         guard !Task.isCancelled else { return }
-        completeStep(2)
+        completeStep(0)
 
-        // 5. Finale: Cendi grins and waves, sparkles burst off the face, a prism ring
-        //    lights up round the gauge and a shine runs across the wordmark.
+        // 4. Cendi waves while the next screen builds underneath. The finale keeps
+        //    moving during the build, so a slow build reads as a beat, not a freeze.
         withAnimation(.spring(response: 0.4, dampingFraction: 0.65)) {
-            mascotMood = .celebrating
             finaleRevealed = true
         }
         celebrationCount += 1
-        AIscendSound.unlock.play()
         AIscendHaptics.success()
-        guard await pause(1_100) else { return }
-
-        // 6. Build the next screen underneath while the loader still covers it. The
-        //    finale keeps moving during the wait, so a slow build reads as a beat,
-        //    not a frozen frame.
+        guard await pause(900) else { return }
         await onHandOff()
         guard !Task.isCancelled else { return }
+        completeStep(1)
+        guard await pause(250) else { return }
 
-        // 7. Exit over a screen that is already built.
+        // 5. Exit over a screen that is already built.
         burstDate = .now
         withAnimation(.easeIn(duration: 0.45)) {
             isFinishing = true
@@ -277,8 +284,9 @@ struct InitialAppLoader: View {
     private func playPopHaptics() async {
         let spotCount = 7
         let window = 0.24
-        let spacing = Self.clearDuration * (1 - window) / Double(spotCount - 1)
-        let burstOffset = Self.clearDuration * window * 0.35
+        let clear = Self.scanDuration * 0.9
+        let spacing = clear * (1 - window) / Double(spotCount - 1)
+        let burstOffset = Self.scanDuration * 0.1 + clear * window * 0.35
         guard await pause(Int(burstOffset * 1000)) else { return }
         for index in 0..<spotCount {
             AIscendHaptics.selection()
@@ -292,12 +300,13 @@ struct InitialAppLoader: View {
     private func completeStep(_ index: Int) {
         withAnimation(.smooth(duration: 0.35)) {
             completedStepCount = index + 1
+            currentStepIndex = min(index + 1, steps.count - 1)
         }
         AIscendHaptics.selection()
     }
 
-    /// Holds on the last step until the app reports ready. It never fades out early:
-    /// finishing before sign-in resolved used to leave only the empty purple backdrop.
+    /// Holds until the app reports ready. It never fades out early: finishing before
+    /// sign-in resolved used to leave only the empty purple backdrop.
     @MainActor
     private func waitUntilReady() async {
         let slowAfter = Date.now.addingTimeInterval(5)
@@ -306,6 +315,9 @@ struct InitialAppLoader: View {
                 withAnimation(.easeOut(duration: 0.3)) { isSlow = true }
             }
             try? await Task.sleep(for: .milliseconds(100))
+        }
+        if isSlow {
+            withAnimation(.easeOut(duration: 0.3)) { isSlow = false }
         }
     }
 
@@ -333,42 +345,16 @@ struct AIscendLaunchLoadingView: View {
     }
 }
 
+/// A real launch state. Labels name work that is actually happening.
 private struct InitialAppLoaderStep: Identifiable, Hashable {
     let id: String
     let message: String
-    let displayMilliseconds: Int
 
     static let defaultSteps: [InitialAppLoaderStep] = [
-        InitialAppLoaderStep(
-            id: "scan",
-            message: "Scanning your skin",
-            displayMilliseconds: 1_250
-        ),
-        InitialAppLoaderStep(
-            id: "clear",
-            message: "Clearing breakouts",
-            displayMilliseconds: 1_650
-        ),
-        InitialAppLoaderStep(
-            id: "score",
-            message: "Skin score unlocked",
-            displayMilliseconds: 600
-        )
+        InitialAppLoaderStep(id: "account", message: "Loading your account"),
+        InitialAppLoaderStep(id: "screen", message: "Opening AIscend")
     ]
 }
-
-/// Rose for a rough score, amber in the middle, mint once the skin is clear.
-private func launchScoreColor(_ score: Double) -> Color {
-    let rose = Color(red: 0.98, green: 0.36, blue: 0.46)
-    let amber = AIscendTheme.Colors.accentAmber
-    let mint = AIscendTheme.Colors.accentMint
-    let t = min(max(score / 100, 0), 1)
-    if t < 0.55 {
-        return rose.mix(with: amber, by: t / 0.55)
-    }
-    return amber.mix(with: mint, by: min((t - 0.55) / 0.3, 1))
-}
-
 
 // MARK: - Background
 
@@ -555,9 +541,11 @@ private struct LaunchParticleField: View {
 // MARK: - Emblem
 
 private struct LaunchScanEmblem: View {
-    let mascotMood: AIscendMascot.Mood
+    let confidence: CGFloat
     let acne: CGFloat
+    let jawline: CGFloat
     let glowUp: CGFloat
+    let scanProgress: CGFloat
     let skinScore: Double
     let scoreLocked: Bool
     let finaleRevealed: Bool
@@ -596,16 +584,26 @@ private struct LaunchScanEmblem: View {
                 .offset(x: emblemSize * 0.47, y: -emblemSize * 0.12)
                 .accessibilityHidden(true)
 
-            // The AIscend face is the centrepiece: broken out, scanned, cleared, mogging.
+            // One face the whole way: unsure and broken out, scanned, then clearer
+            // and confident. A mascot story, not a picture of anyone's results.
             AIscendMascot(
-                mood: mascotMood,
+                // Sad → confident while the scan runs, then the mog once the score locks.
+                mood: scoreLocked ? .mogging : .growing,
                 size: emblemSize,
                 showsHalo: true,
                 acne: acne,
                 glowUp: glowUp,
-                frameRate: 60
+                frameRate: 60,
+                confidence: confidence,
+                jawline: jawline
             )
-            .scaleEffect(isFinishing ? 1.18 : (isRevealed ? 1 + 0.05 * glowUp : 0.7))
+            .overlay {
+                if isAnimated {
+                    LaunchFaceTrackingOverlay(progress: scanProgress, size: emblemSize)
+                        .allowsHitTesting(false)
+                }
+            }
+            .scaleEffect(isFinishing ? 1.18 : (isRevealed ? 1 + 0.04 * glowUp : 0.7))
             .blur(radius: isRevealed && !isFinishing ? 0 : 14)
             .opacity(isRevealed && !isFinishing ? 1 : 0)
 
@@ -620,8 +618,8 @@ private struct LaunchScanEmblem: View {
                 .fill(
                     RadialGradient(
                         colors: [
-                            launchScoreColor(skinScore).opacity(0.18 + 0.12 * Double(glowUp)),
-                            AIscendTheme.Colors.accentPrimary.opacity(0.12),
+                            AIscendTheme.Colors.accentGlow.opacity(0.12 + 0.1 * Double(glowUp)),
+                            AIscendTheme.Colors.accentPrimary.opacity(0.1),
                             .clear
                         ],
                         center: .center,
@@ -635,8 +633,7 @@ private struct LaunchScanEmblem: View {
         }
         .onAppear {
             guard isAnimated else { return }
-            // Render-server driven spin: perfectly smooth and costs nothing per frame,
-            // unlike the 30fps TimelineView it replaces.
+            // Render-server driven spin: perfectly smooth and costs nothing per frame.
             withAnimation(.linear(duration: 2.6).repeatForever(autoreverses: false)) {
                 cometSpinning = true
             }
@@ -682,28 +679,10 @@ private struct LaunchScanEmblem: View {
             )
             .frame(width: ringSize + 18, height: ringSize + 18)
             .rotationEffect(.degrees(cometSpinning ? -360 : 0))
-            .shadow(color: AIscendTheme.Colors.accentCyan.opacity(0.5), radius: 6)
+            .shadow(color: AIscendTheme.Colors.accentCyan.opacity(0.4), radius: 5)
             .scaleEffect(finaleRevealed ? 1 : 0.9)
-            .opacity(finaleRevealed ? 0.9 : 0)
+            .opacity(finaleRevealed ? 0.8 : 0)
             .allowsHitTesting(false)
-    }
-
-    /// Faint orbiting arc just outside the gauge.
-    private var comet: some View {
-        Circle()
-            .trim(from: 0, to: 0.2)
-            .stroke(
-                AngularGradient(
-                    colors: [.clear, AIscendTheme.Colors.accentGlow.opacity(0.9)],
-                    center: .center,
-                    startAngle: .degrees(0),
-                    endAngle: .degrees(72)
-                ),
-                style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
-            )
-            .frame(width: ringSize + 44, height: ringSize + 44)
-            .rotationEffect(.degrees(cometSpinning ? 360 : 0))
-            .opacity(isAnimated ? 0.8 : 0)
     }
 
     /// A ring of light that blasts outward the moment the score locks in.
@@ -731,6 +710,24 @@ private struct LaunchScanEmblem: View {
                 }
             }
             .allowsHitTesting(false)
+    }
+
+    /// Faint orbiting arc just outside the face.
+    private var comet: some View {
+        Circle()
+            .trim(from: 0, to: 0.2)
+            .stroke(
+                AngularGradient(
+                    colors: [.clear, AIscendTheme.Colors.accentGlow.opacity(0.9)],
+                    center: .center,
+                    startAngle: .degrees(0),
+                    endAngle: .degrees(72)
+                ),
+                style: StrokeStyle(lineWidth: 1.5, lineCap: .round)
+            )
+            .frame(width: ringSize + 44, height: ringSize + 44)
+            .rotationEffect(.degrees(cometSpinning ? 360 : 0))
+            .opacity(isAnimated ? 0.6 : 0)
     }
 }
 
@@ -933,6 +930,114 @@ private struct LaunchSkinMetricsRow: View, Animatable {
                 }
             }
         }
+        .accessibilityHidden(true)
+    }
+}
+
+
+/// Rose for a rough score, amber in the middle, mint once the skin is clear.
+private func launchScoreColor(_ score: Double) -> Color {
+    let rose = Color(red: 0.98, green: 0.36, blue: 0.46)
+    let amber = AIscendTheme.Colors.accentAmber
+    let mint = AIscendTheme.Colors.accentMint
+    let t = min(max(score / 100, 0), 1)
+    if t < 0.55 {
+        return rose.mix(with: amber, by: t / 0.55)
+    }
+    return amber.mix(with: mint, by: min((t - 0.55) / 0.3, 1))
+}
+
+/// The scan pass drawn over Cendi: corner brackets lock onto the face, one soft
+/// beam sweeps down, and tracking points (with a sparse mesh between them) light up
+/// just after the beam crosses them. Everything fades out when the pass ends.
+/// Positions are Cendi's own features, in the mascot's layout units.
+private struct LaunchFaceTrackingOverlay: View, Animatable {
+    var progress: CGFloat
+    let size: CGFloat
+
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    /// (x, y) as fractions of the mascot's side, from its centre.
+    private static let points: [CGPoint] = [
+        CGPoint(x: -0.16, y: -0.2), CGPoint(x: 0.16, y: -0.2),     // brows
+        CGPoint(x: -0.27, y: -0.07), CGPoint(x: 0.27, y: -0.07),   // temples
+        CGPoint(x: -0.16, y: 0.05), CGPoint(x: 0.16, y: 0.05),     // under the eyes
+        CGPoint(x: 0, y: 0.04),                                    // nose bridge
+        CGPoint(x: -0.12, y: 0.14), CGPoint(x: 0.12, y: 0.14),     // mouth corners
+        CGPoint(x: -0.3, y: 0.18), CGPoint(x: 0.3, y: 0.18),       // jaw
+        CGPoint(x: 0, y: 0.38)                                     // chin
+    ]
+    private static let edges: [(Int, Int)] = [
+        (0, 1), (0, 2), (1, 3), (2, 4), (3, 5), (4, 6), (5, 6),
+        (4, 7), (5, 8), (7, 8), (2, 9), (3, 10), (9, 7), (10, 8),
+        (9, 11), (10, 11), (7, 11), (8, 11)
+    ]
+
+    var body: some View {
+        Canvas { context, canvasSize in
+            let p = min(max(progress, 0), 1)
+            // Fade in over the first 8%, out over the last 12%.
+            let presence = Double(min(p / 0.08, 1) * min((1 - p) / 0.12, 1))
+            guard presence > 0.001 else { return }
+            let center = CGPoint(x: canvasSize.width / 2, y: canvasSize.height / 2)
+            let radius = size * 0.44
+            let mint = AIscendTheme.Colors.accentMint
+
+            // Corner brackets: the face is "found".
+            let box = CGRect(x: center.x - radius * 1.08, y: center.y - radius * 1.08, width: radius * 2.16, height: radius * 2.16)
+            let arm = radius * 0.28
+            var brackets = Path()
+            for (corner, dx, dy) in [(CGPoint(x: box.minX, y: box.minY), 1.0, 1.0), (CGPoint(x: box.maxX, y: box.minY), -1.0, 1.0),
+                                     (CGPoint(x: box.minX, y: box.maxY), 1.0, -1.0), (CGPoint(x: box.maxX, y: box.maxY), -1.0, -1.0)] {
+                brackets.move(to: CGPoint(x: corner.x + CGFloat(dx) * arm, y: corner.y))
+                brackets.addLine(to: corner)
+                brackets.addLine(to: CGPoint(x: corner.x, y: corner.y + CGFloat(dy) * arm))
+            }
+            context.stroke(brackets, with: .color(Color.white.opacity(0.55 * presence)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+
+            // The beam: a thin bright line with a soft trailing wash above it.
+            let beamY = center.y - radius + radius * 2 * p
+            let half = sqrt(max(radius * radius - (beamY - center.y) * (beamY - center.y), 0))
+            let wash = CGRect(x: center.x - half, y: beamY - radius * 0.35, width: half * 2, height: radius * 0.35)
+            context.fill(Path(wash), with: .linearGradient(
+                Gradient(colors: [.clear, mint.opacity(0.16 * presence)]),
+                startPoint: CGPoint(x: wash.midX, y: wash.minY),
+                endPoint: CGPoint(x: wash.midX, y: wash.maxY)
+            ))
+            var line = Path()
+            line.move(to: CGPoint(x: center.x - half, y: beamY))
+            line.addLine(to: CGPoint(x: center.x + half, y: beamY))
+            context.stroke(line, with: .color(mint.opacity(0.85 * presence)), lineWidth: 1.4)
+
+            // Tracking points and mesh, lit once the beam has passed them.
+            func lit(_ point: CGPoint) -> Double {
+                let y = center.y + point.y * size
+                return Double(min(max((beamY - y) / (radius * 0.25), 0), 1))
+            }
+            func position(_ point: CGPoint) -> CGPoint {
+                CGPoint(x: center.x + point.x * size, y: center.y + point.y * size)
+            }
+            for (a, b) in Self.edges {
+                let amount = min(lit(Self.points[a]), lit(Self.points[b]))
+                guard amount > 0 else { continue }
+                var edge = Path()
+                edge.move(to: position(Self.points[a]))
+                edge.addLine(to: position(Self.points[b]))
+                context.stroke(edge, with: .color(mint.opacity(0.22 * amount * presence)), lineWidth: 0.8)
+            }
+            for point in Self.points {
+                let amount = lit(point)
+                guard amount > 0 else { continue }
+                let at = position(point)
+                let r: CGFloat = 1.8
+                context.fill(Path(ellipseIn: CGRect(x: at.x - r, y: at.y - r, width: r * 2, height: r * 2)),
+                             with: .color(Color.white.opacity(0.9 * amount * presence)))
+            }
+        }
+        .frame(width: size * 1.3, height: size * 1.3)
         .accessibilityHidden(true)
     }
 }

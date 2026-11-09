@@ -8,147 +8,108 @@
 import SwiftUI
 import UIKit
 
-/// The coach's avatar: a gradient orb that breathes while a reply is coming.
-struct AIscendCoachAvatar: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    let size: CGFloat
-    let isThinking: Bool
+/// Cendi's still face beside each reply. One Canvas draw, no timeline, so a long
+/// thread doesn't run dozens of idle animations; the live Cendi sits in the header.
+struct AIscendChatCendiAvatar: View {
+    var size: CGFloat = 28
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isThinking || reduceMotion)) { timeline in
-            let pulse = isThinking && !reduceMotion
-                ? (sin(timeline.date.timeIntervalSinceReferenceDate * 4) + 1) / 2
-                : 0
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [AIscendTheme.Colors.accentGlow, AIscendTheme.Colors.accentPrimary, AIscendTheme.Colors.accentDeep],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.35 + 0.4 * pulse), radius: 6 + 8 * pulse)
-                Image(systemName: "sparkles")
-                    .font(.system(size: size * 0.42, weight: .bold))
-                    .foregroundStyle(.white)
-                    .scaleEffect(1 + 0.08 * pulse)
-            }
-            .frame(width: size, height: size)
-        }
-        .accessibilityHidden(true)
+        AIscendMascot(mood: .happy, size: size, animated: false)
+            .accessibilityHidden(true)
     }
 }
 
-struct AIscendChatMessageBubble: View {
+/// Equatable on the message alone so a streaming reply only re-renders its own bubble.
+struct AIscendChatMessageBubble: View, Equatable {
     let message: AIscendChatMessage
     let onCopy: () -> Void
 
     @State private var copied = false
+    @State private var copyResetTask: Task<Void, Never>?
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.message == rhs.message
+    }
 
     private var isAssistant: Bool {
         message.sender == .bot
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.xSmall) {
-            if !isAssistant {
-                Spacer(minLength: 48)
-            } else {
-                AIscendCoachAvatar(size: 30, isThinking: false)
-            }
+        if isAssistant {
+            assistantRow
+        } else {
+            userRow
+        }
+    }
 
-            VStack(alignment: isAssistant ? .leading : .trailing, spacing: AIscendTheme.Spacing.xSmall) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    if isAssistant {
-                        AIscendChatMarkdownText(
-                            text: AIscendChatAnswerCleaner.clean(message.text),
-                            color: AIscendTheme.Colors.textPrimary
-                        )
-                    } else {
-                        Text(message.text)
-                            .font(.system(size: 16))
-                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                            .lineSpacing(4)
-                            .textSelection(.enabled)
-                    }
+    private var userRow: some View {
+        Text(message.text)
+            .font(.system(size: 16))
+            .foregroundStyle(.white)
+            .lineSpacing(3)
+            .textSelection(.enabled)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(
+                UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20, bottomTrailingRadius: 6, topTrailingRadius: 20, style: .continuous)
+                    .fill(AIscendChatPalette.userBubble)
+            )
+            .frame(maxWidth: 300, alignment: .trailing)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 40)
+    }
+
+    private var assistantRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            AIscendChatCendiAvatar()
+                .padding(.top, 2)
+
+            VStack(alignment: .leading, spacing: 6) {
+                AIscendChatMarkdownText(text: message.text)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(
+                        UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 20, bottomTrailingRadius: 20, topTrailingRadius: 20, style: .continuous)
+                            .fill(AIscendChatPalette.assistantBubble)
+                    )
+                    .overlay(
+                        UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 20, bottomTrailingRadius: 20, topTrailingRadius: 20, style: .continuous)
+                            .stroke(AIscendTheme.Colors.accentGlow.opacity(0.14), lineWidth: 1)
+                    )
+
+                if !message.text.isEmpty {
+                    copyButton
                 }
-                .padding(.horizontal, AIscendTheme.Spacing.medium)
-                .padding(.vertical, AIscendTheme.Spacing.medium)
-                .frame(maxWidth: 320, alignment: .leading)
-                .background(bubbleBackground)
-                .overlay(bubbleBorder)
-                .shadow(color: bubbleShadow, radius: 18, x: 0, y: 12)
-
-                if isAssistant {
-                    Button {
-                        UIPasteboard.general.string = AIscendChatAnswerCleaner.clean(message.text)
-                        copied = true
-                        onCopy()
-                        AIscendHaptics.selection()
-                        Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 1_100_000_000)
-                            copied = false
-                        }
-                    } label: {
-                        Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(AIscendTheme.Colors.textMuted)
-                            .contentTransition(.opacity)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.leading, 6)
-                    .accessibilityLabel("Copy reply")
-                }
-            }
-
-            if isAssistant {
-                Spacer(minLength: 24)
             }
         }
-        .frame(maxWidth: .infinity, alignment: isAssistant ? .leading : .trailing)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.trailing, 12)
+        .onDisappear { copyResetTask?.cancel() }
     }
 
-    @ViewBuilder
-    private var bubbleBackground: some View {
-        RoundedRectangle(cornerRadius: 26, style: .continuous)
-            .fill(isAssistant ? AIscendChatPalette.assistantBubble : AIscendChatPalette.userBubble)
-            .overlay(
-                RoundedRectangle(cornerRadius: 26, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(isAssistant ? 0.05 : 0.12),
-                                .clear
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .center
-                        )
-                    )
-            )
-    }
-
-    @ViewBuilder
-    private var bubbleBorder: some View {
-        RoundedRectangle(cornerRadius: 26, style: .continuous)
-            .stroke(
-                isAssistant
-                ? AIscendChatPalette.surfaceBorder
-                : LinearGradient(
-                    colors: [
-                        Color.white.opacity(0.16),
-                        AIscendTheme.Colors.accentGlow.opacity(0.28)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                lineWidth: 1
-            )
-    }
-
-    private var bubbleShadow: Color {
-        isAssistant
-        ? Color.black.opacity(0.22)
-        : AIscendTheme.Colors.accentPrimary.opacity(0.22)
+    private var copyButton: some View {
+        Button {
+            UIPasteboard.general.string = AIscendChatAnswerCleaner.clean(message.text)
+            copied = true
+            onCopy()
+            AIscendHaptics.selection()
+            copyResetTask?.cancel()
+            copyResetTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.1))
+                guard !Task.isCancelled else { return }
+                copied = false
+            }
+        } label: {
+            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                .contentTransition(.opacity)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 6)
+        .accessibilityLabel("Copy reply")
     }
 }

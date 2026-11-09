@@ -15,6 +15,7 @@ struct PreferencesView: View {
     @ObservedObject var notificationManager: NotificationManager
 
     @AppStorage(AIscendSound.enabledDefaultsKey) private var appSoundsEnabled = true
+    @AppStorage(CendiChatter.enabledKey) private var cendiChatterEnabled = true
     @AppStorage("aiscend.preferences.usesMetric") private var usesMetric = Locale.current.measurementSystem == .metric
     @State private var showingNotifications = false
     @State private var initialLifestyle: RoutineLifestyleProfile?
@@ -378,6 +379,14 @@ struct PreferencesView: View {
                 )
             )
             .accessibilityIdentifier("preferences-app-sounds")
+
+            SettingsToggleRow(
+                title: "Cendi’s tips and reactions",
+                subtitle: "Pop-ups, the daily question and speech bubbles. Off keeps Cendi quiet; everything else works the same.",
+                symbol: "bubble.left.and.text.bubble.right.fill",
+                isOn: $cendiChatterEnabled
+            )
+            .accessibilityIdentifier("preferences-cendi-chatter")
 
             Button {
                 showingNotifications = true

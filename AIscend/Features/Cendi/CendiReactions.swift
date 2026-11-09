@@ -34,12 +34,14 @@ enum CendiReaction: String, CaseIterable, Equatable {
     case greeting
     case welcomeBack
     case wave
+    /// Two slow nods with a warm smile: "you've got this", for a next step or a fresh start.
+    case encourage
 
     /// Higher wins. Equal or lower reactions are dropped while one is playing.
     var priority: Int {
         switch self {
         case .tap: 1
-        case .greeting, .welcomeBack, .wave: 2
+        case .greeting, .welcomeBack, .wave, .encourage: 2
         case .smallSuccess: 3
         case .routineComplete: 4
         }
@@ -61,6 +63,7 @@ enum CendiReaction: String, CaseIterable, Equatable {
         case .greeting: CendiPose.greeting
         case .welcomeBack: CendiPose.welcomeBack
         case .wave: CendiPose.wave
+        case .encourage: CendiPose.encourage
         }
     }
 
@@ -94,6 +97,10 @@ enum CendiReaction: String, CaseIterable, Equatable {
             return base
         case .wave:
             return .celebrating
+        case .encourage:
+            if time < 0.12 { return base }
+            if time < 0.95 { return .proud }
+            return base
         }
     }
 
@@ -101,7 +108,7 @@ enum CendiReaction: String, CaseIterable, Equatable {
     var keyFace: AIscendMascot.Mood {
         switch self {
         case .tap, .routineComplete, .wave: .celebrating
-        case .smallSuccess, .greeting, .welcomeBack: .proud
+        case .smallSuccess, .greeting, .welcomeBack, .encourage: .proud
         }
     }
 
@@ -110,7 +117,7 @@ enum CendiReaction: String, CaseIterable, Equatable {
         switch self {
         case .tap: 0.5
         case .smallSuccess: 0.8
-        case .greeting, .welcomeBack: 1.0
+        case .greeting, .welcomeBack, .encourage: 1.0
         case .routineComplete, .wave: 1.4
         }
     }
@@ -396,6 +403,35 @@ extension CendiPose {
             LinearKeyframe(0, duration: 0.2)
             CubicKeyframe(-0.015, duration: 0.2)
             CubicKeyframe(0, duration: 0.8)
+        }
+    }
+
+    /// Encourage, ~1.1s: eyes find you, then two slow nods.
+    static let encourage = KeyframeTimeline(initialValue: CendiPose()) {
+        KeyframeTrack(\.gazeWeight) {
+            CubicKeyframe(1, duration: 0.12)
+            LinearKeyframe(1, duration: 0.78)
+            CubicKeyframe(0, duration: 0.2)
+        }
+        KeyframeTrack(\.hop) {
+            LinearKeyframe(0, duration: 0.12)
+            CubicKeyframe(0.02, duration: 0.16)
+            CubicKeyframe(-0.015, duration: 0.16)
+            CubicKeyframe(0.02, duration: 0.16)
+            CubicKeyframe(0, duration: 0.5)
+        }
+        KeyframeTrack(\.squash) {
+            LinearKeyframe(1, duration: 0.12)
+            CubicKeyframe(0.95, duration: 0.16)
+            CubicKeyframe(1.02, duration: 0.16)
+            CubicKeyframe(0.96, duration: 0.16)
+            CubicKeyframe(1, duration: 0.5)
+        }
+        KeyframeTrack(\.tilt) {
+            LinearKeyframe(0, duration: 0.12)
+            CubicKeyframe(3, duration: 0.32)
+            LinearKeyframe(3, duration: 0.3)
+            CubicKeyframe(0, duration: 0.36)
         }
     }
 

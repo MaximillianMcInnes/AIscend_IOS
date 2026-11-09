@@ -6,7 +6,6 @@
 //
 
 import SwiftUI
-import UIKit
 
 struct AIscendChatScreenContainer: View {
     let session: AuthSessionStore
@@ -62,133 +61,112 @@ private struct AIscendChatScreen: View {
     let onPremiumUpsell: () -> Void
     @FocusState private var composerFocused: Bool
     @StateObject private var paywallRouter = PaywallRouter.shared
+    @State private var cendiEvent: CendiEvent?
 
     /// Raise this if your custom tab bar is taller.
     private let tabBarClearance: CGFloat = 86
-    private let composerFadeHeight: CGFloat = 36
+    private let composerFadeHeight: CGFloat = 28
 
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                AIscendBackdrop()
-                ambientDecor
-
-                VStack(spacing: 0) {
-                    topBar
-
-                    if let errorMessage = viewModel.errorMessage {
-                        errorBanner(message: errorMessage)
-                            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                            .padding(.top, AIscendTheme.Spacing.small)
-                    }
-
-                    messageScroller
-                }
-
-                if let transientNotice = viewModel.transientNotice {
-                    VStack {
-                        AIscendChatTransientToast(text: transientNotice)
-                            .padding(.top, geometry.safeAreaInsets.top + 8)
-
-                        Spacer()
-                    }
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .zIndex(3)
-                }
-
-                if viewModel.isHistoryPresented {
-                    historyOverlay
-                        .zIndex(4)
-                }
-
-                if viewModel.isBootstrapping {
-                    AIscendChatBootOverlay()
-                        .transition(.opacity)
-                        .zIndex(5)
-                }
-            }
-            .onChange(of: viewModel.isPremiumUpsellPresented) { _, isPresented in
-                guard isPresented else {
-                    return
-                }
-
-                viewModel.dismissPremiumUpsell()
-                onPremiumUpsell()
-            }
-            .fullScreenCover(item: $paywallRouter.activePaywall) { route in
-                PaywallView(presentation: route.presentation) {
-                    paywallRouter.activePaywall = nil
-                }
-            }
-            .sheet(isPresented: $viewModel.isAIDataConsentPresented) {
-                AIscendChatDataConsentView(
-                    onAllow: { Task { await viewModel.allowAIDataSharing() } },
-                    onDecline: { viewModel.declineAIDataSharing() }
-                )
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                composer
-                    .padding(.horizontal, AIscendTheme.Spacing.medium)
-                    .padding(.top, AIscendTheme.Spacing.small)
-                    .padding(.bottom, composerFocused ? AIscendTheme.Spacing.small : tabBarClearance + AIscendTheme.Spacing.medium)
-                    .background(alignment: .top) {
-                        // Solid backing from just above the composer down past the tab bar, so
-                        // messages don't show through around it; only the top edge fades.
-                        VStack(spacing: 0) {
-                            LinearGradient(
-                                colors: [
-                                    AIscendTheme.Colors.appBackground.opacity(0),
-                                    AIscendTheme.Colors.appBackground.opacity(0.94)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                            .frame(height: composerFadeHeight)
-
-                            AIscendTheme.Colors.appBackground.opacity(0.97)
-                        }
-                        .padding(.top, -composerFadeHeight)
-                        .ignoresSafeArea(edges: .bottom)
-                        .allowsHitTesting(false)
-                    }
-                    .animation(.easeOut(duration: 0.22), value: composerFocused)
-            }
-            .onChange(of: viewModel.isHistoryPresented) { _, isPresented in
-                if isPresented {
-                    dismissComposer()
-                }
-            }
-            .onChange(of: viewModel.composerFocusRequestToken) { _, _ in
-                composerFocused = true
-            }
-        }
+    /// While a reply types itself out the scroll follows every chunk; animating each of
+    /// those stacked dozens of overlapping scroll animations.
+    private var isRevealingReply: Bool {
+        viewModel.isSending && !viewModel.isAwaitingReply
     }
 
-    private var ambientDecor: some View {
+    var body: some View {
         ZStack {
-            RadialGradient(
-                colors: [
-                    AIscendTheme.Colors.accentGlow.opacity(0.16),
-                    .clear
-                ],
-                center: .topTrailing,
-                startRadius: 0,
-                endRadius: 320
-            )
-            .offset(x: 110, y: -120)
+            AIscendBackdrop()
 
-            RadialGradient(
-                colors: [
-                    AIscendTheme.Colors.accentCyan.opacity(0.06),
-                    .clear
-                ],
-                center: .topLeading,
-                startRadius: 0,
-                endRadius: 210
-            )
-            .offset(x: -120, y: -160)
+            VStack(spacing: 0) {
+                topBar
+
+                if let errorMessage = viewModel.errorMessage {
+                    errorBanner(message: errorMessage)
+                        .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                        .padding(.bottom, AIscendTheme.Spacing.small)
+                }
+
+                messageScroller
+            }
+
+            if let transientNotice = viewModel.transientNotice {
+                VStack {
+                    AIscendChatTransientToast(text: transientNotice)
+                        .padding(.top, 8)
+                    Spacer()
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .zIndex(3)
+            }
+
+            if viewModel.isHistoryPresented {
+                historyOverlay
+                    .zIndex(4)
+            }
+
+            if viewModel.isBootstrapping {
+                AIscendChatBootOverlay()
+                    .transition(.opacity)
+                    .zIndex(5)
+            }
         }
-        .ignoresSafeArea()
+        .onChange(of: viewModel.isPremiumUpsellPresented) { _, isPresented in
+            guard isPresented else {
+                return
+            }
+
+            viewModel.dismissPremiumUpsell()
+            onPremiumUpsell()
+        }
+        .onChange(of: viewModel.isAwaitingReply) { wasWaiting, isWaiting in
+            // A reply landed: Cendi gives a little hop. Failures stay quiet.
+            if wasWaiting, !isWaiting, viewModel.errorMessage == nil {
+                cendiEvent = CendiEvent(.smallSuccess)
+            }
+        }
+        .fullScreenCover(item: $paywallRouter.activePaywall) { route in
+            PaywallView(presentation: route.presentation) {
+                paywallRouter.activePaywall = nil
+            }
+        }
+        .sheet(isPresented: $viewModel.isAIDataConsentPresented) {
+            AIscendChatDataConsentView(
+                onAllow: { Task { await viewModel.allowAIDataSharing() } },
+                onDecline: { viewModel.declineAIDataSharing() }
+            )
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            composer
+                .padding(.horizontal, AIscendTheme.Spacing.medium)
+                .padding(.top, AIscendTheme.Spacing.xSmall)
+                .padding(.bottom, composerFocused ? AIscendTheme.Spacing.small : tabBarClearance + AIscendTheme.Spacing.small)
+                .background(alignment: .top) {
+                    // Solid backing down past the tab bar so messages don't show through;
+                    // only the top edge fades.
+                    VStack(spacing: 0) {
+                        LinearGradient(
+                            colors: [AIscendTheme.Colors.appBackground.opacity(0), AIscendTheme.Colors.appBackground],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: composerFadeHeight)
+
+                        AIscendTheme.Colors.appBackground
+                    }
+                    .padding(.top, -composerFadeHeight)
+                    .ignoresSafeArea(edges: .bottom)
+                    .allowsHitTesting(false)
+                }
+                .animation(.easeOut(duration: 0.22), value: composerFocused)
+        }
+        .onChange(of: viewModel.isHistoryPresented) { _, isPresented in
+            if isPresented {
+                dismissComposer()
+            }
+        }
+        .onChange(of: viewModel.composerFocusRequestToken) { _, _ in
+            composerFocused = true
+        }
     }
 
     private var topBar: some View {
@@ -197,51 +175,48 @@ private struct AIscendChatScreen: View {
                 dismissComposer()
                 viewModel.presentHistory()
             }
+            .accessibilityLabel("Chat history")
 
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                AIscendCoachAvatar(size: 40, isThinking: viewModel.isAwaitingReply)
+            HStack(spacing: 10) {
+                CendiView(
+                    mood: .happy,
+                    size: 42,
+                    state: viewModel.isAwaitingReply ? .thinking : .idle,
+                    event: cendiEvent
+                )
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("AIscend Coach")
-                        .font(.system(size: 16, weight: .heavy, design: .rounded))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Cendi")
+                        .font(.system(size: 18, weight: .heavy, design: .rounded))
                         .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    Text(statusLine)
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .foregroundStyle(viewModel.isAwaitingReply ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted)
                         .lineLimit(1)
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(viewModel.isAwaitingReply ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.success)
-                            .frame(width: 6, height: 6)
-                        Text(viewModel.isAwaitingReply ? "Searching the web…" : viewModel.currentTitle)
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                            .lineLimit(1)
-                            .contentTransition(.opacity)
-                    }
+                        .contentTransition(.opacity)
                 }
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity)
             .animation(.easeInOut(duration: 0.2), value: viewModel.isAwaitingReply)
 
-            chromeButton(symbol: "square.and.pencil", action: {
+            chromeButton(symbol: "square.and.pencil") {
                 dismissComposer()
                 Task {
                     await viewModel.requestNewConversation()
                 }
-            })
+            }
+            .accessibilityLabel("New chat")
         }
-        .padding(.horizontal, AIscendTheme.Spacing.small)
-        .padding(.vertical, AIscendTheme.Spacing.small)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                .fill(AIscendChatPalette.chrome)
-                .overlay(
-                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                        .stroke(AIscendChatPalette.surfaceBorder, lineWidth: 1)
-                )
-        )
-        .shadow(color: Color.black.opacity(0.32), radius: 18, x: 0, y: 12)
         .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-        .padding(.top, AIscendTheme.Spacing.small)
-        .padding(.bottom, AIscendTheme.Spacing.medium)
+        .padding(.top, AIscendTheme.Spacing.xSmall)
+        .padding(.bottom, AIscendTheme.Spacing.small)
+    }
+
+    private var statusLine: String {
+        if viewModel.isAwaitingReply { return "Thinking…" }
+        if viewModel.messages.isEmpty { return "Your glow-up buddy" }
+        return viewModel.currentTitle
     }
 
     private static let followUps = [
@@ -266,7 +241,7 @@ private struct AIscendChatScreen: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
                             .background(Capsule().fill(AIscendTheme.Colors.accentPrimary.opacity(0.18)))
-                            .overlay(Capsule().stroke(AIscendTheme.Colors.accentGlow.opacity(0.35), lineWidth: 1))
+                            .overlay(Capsule().stroke(AIscendTheme.Colors.accentGlow.opacity(0.3), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .disabled(!viewModel.canSend)
@@ -274,13 +249,14 @@ private struct AIscendChatScreen: View {
             }
             .padding(.leading, 38)
         }
-        .transition(.opacity.combined(with: .move(edge: .bottom)))
+        .scrollClipDisabled()
+        .transition(.opacity)
     }
 
     private var messageScroller: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                LazyVStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
                     if viewModel.showQuotaBanner {
                         AIscendChatQuotaBanner(
                             quota: viewModel.quota,
@@ -292,38 +268,26 @@ private struct AIscendChatScreen: View {
                     if !viewModel.isAuthenticated {
                         authRequiredState
                     } else if viewModel.showEmptyState {
-                        AIscendChatEmptyState(
-                            onStart: {
-                                Task {
-                                    await viewModel.requestNewConversation()
-                                    composerFocused = true
-                                }
-                            },
-                            onPromptTap: { prompt in
-                                Task {
-                                    await viewModel.requestNewConversation()
-                                    viewModel.draft = prompt
-                                    composerFocused = true
-                                    await viewModel.sendCurrentDraft()
-                                }
+                        AIscendChatEmptyState { prompt in
+                            Task {
+                                await viewModel.requestNewConversation()
+                                viewModel.draft = prompt
+                                await viewModel.sendCurrentDraft()
                             }
-                        )
+                        }
                     } else {
                         ForEach(viewModel.messages) { message in
                             AIscendChatMessageBubble(
                                 message: message,
                                 onCopy: viewModel.copiedAssistantMessage
                             )
+                            .equatable()
                         }
 
                         if viewModel.isAwaitingReply {
-                            HStack(alignment: .top, spacing: AIscendTheme.Spacing.xSmall) {
-                                AIscendCoachAvatar(size: 30, isThinking: true)
-                                AIscendChatSearchingIndicator(startedAt: viewModel.replyStartedAt ?? .now)
-                                Spacer(minLength: 0)
-                            }
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
-                        } else if viewModel.messages.last?.sender == .bot {
+                            AIscendChatSearchingIndicator(startedAt: viewModel.replyStartedAt ?? .now)
+                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        } else if viewModel.messages.last?.sender == .bot, !viewModel.isSending {
                             followUpChips
                         }
                     }
@@ -333,19 +297,19 @@ private struct AIscendChatScreen: View {
                         .id("bottom-anchor")
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                .padding(.top, AIscendTheme.Spacing.small)
-                .padding(.bottom, AIscendTheme.Spacing.xLarge + composerFadeHeight)
+                .padding(.top, AIscendTheme.Spacing.xSmall)
+                .padding(.bottom, AIscendTheme.Spacing.large + composerFadeHeight)
             }
+            .defaultScrollAnchor(viewModel.showEmptyState ? .top : .bottom)
             .scrollDismissesKeyboard(.interactively)
-            .contentShape(Rectangle())
-            .simultaneousGesture(
-                TapGesture().onEnded {
-                    dismissComposer()
-                }
-            )
+            .aiscendPausesAnimationsWhileScrolling()
             .onChange(of: viewModel.scrollTrigger) { _, _ in
-                withAnimation(.easeOut(duration: 0.28)) {
+                if isRevealingReply {
                     proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                } else {
+                    withAnimation(.easeOut(duration: 0.25)) {
+                        proxy.scrollTo("bottom-anchor", anchor: .bottom)
+                    }
                 }
             }
         }
@@ -367,20 +331,17 @@ private struct AIscendChatScreen: View {
     }
 
     private var authRequiredState: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            AIscendBadge(
-                title: "Secure access",
-                symbol: "lock.fill",
-                style: .accent
-            )
-
-            AIscendSectionHeader(
-                title: "Sign in to continue the conversation",
-                subtitle: "AIscend keeps chat history private to the authenticated account, so the advisor screen stays locked until Firebase restores the session."
-            )
+        VStack(spacing: AIscendTheme.Spacing.medium) {
+            CendiView(mood: .waiting, size: 96, isInteractive: false)
+            Text("Sign in to chat with Cendi")
+                .font(.system(size: 20, weight: .heavy, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            Text("Your chats stay private to your account.")
+                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
         }
-        .padding(AIscendTheme.Spacing.xLarge)
-        .aiscendChatGlassCard(cornerRadius: 30, glowOpacity: 0.08)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.top, AIscendTheme.Spacing.xxLarge)
     }
 
     private func chromeButton(symbol: String, action: @escaping () -> Void) -> some View {
@@ -407,17 +368,20 @@ private struct AIscendChatScreen: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
         }
         .padding(.horizontal, AIscendTheme.Spacing.medium)
-        .padding(.vertical, AIscendTheme.Spacing.medium)
+        .padding(.vertical, AIscendTheme.Spacing.small)
         .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .fill(Color(hex: "261820").opacity(0.94))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(AIscendTheme.Colors.error.opacity(0.36), lineWidth: 1)
         )
     }
@@ -446,7 +410,7 @@ private struct AIscendChatScreen: View {
                 onUpgradeTap: viewModel.presentPremiumUpsell
             )
             .frame(maxWidth: .infinity)
-            .frame(maxHeight: UIScreen.main.bounds.height * 0.84)
+            .containerRelativeFrame(.vertical, alignment: .bottom) { height, _ in height * 0.84 }
             .padding(.horizontal, AIscendTheme.Spacing.small)
             .padding(.bottom, AIscendTheme.Spacing.small)
             .transition(.move(edge: .bottom).combined(with: .opacity))

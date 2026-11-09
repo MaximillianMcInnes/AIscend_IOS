@@ -1,0 +1,446 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Aiscend Sound Room</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700&family=Manrope:wght@400;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one column of listening stations on the app's deep-purple canvas; each station is a bench you operate, not a card you read. */
+:root {
+  color-scheme: dark;
+  --bg: #100822;
+  --bench: #180d31;
+  --bench-hi: #221443;
+  --line: #33245c;
+  --fg: #f1ecff;
+  --muted: #a99fcb;
+  --glaze: #f1e3cf;      /* Ceramic & String */
+  --paper: #d9b98a;      /* Paper & Felt */
+  --glass: #9fd6ee;      /* Glass & Air */
+  --today: #8a80a8;      /* current palette */
+  --live: #c9a2ff;       /* string / playing */
+  --drop: #6f6491;
+  --display: "Unbounded", "Avenir Next", system-ui, sans-serif;
+  --body: "Manrope", "Avenir Next", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+}
+body { background: var(--bg); color: var(--fg); font: 15px/1.55 var(--body); }
+main { max-width: 1040px; margin: 0 auto; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 40px 80px; display: grid; gap: 56px; }
+h1, h2 { font-family: var(--display); font-weight: 700; letter-spacing: -0.01em; text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(30px, 6vw, 48px); line-height: 1.05; }
+h2 { font-size: 20px; }
+p { margin: 0; max-width: 66ch; }
+.muted { color: var(--muted); }
+.eyebrow { font: 600 11px/1 var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--live); }
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+section { display: grid; gap: 18px; }
+.head { display: grid; gap: 8px; }
+
+/* Masthead */
+.mast { display: grid; gap: 18px; }
+.staff { height: 42px; width: 100%; max-width: 100%; display: block; }
+.console { display: flex; flex-wrap: wrap; gap: 12px 22px; align-items: center; padding: 14px 16px; background: var(--bench); border: 1px solid var(--line); border-radius: 14px; }
+.console label { display: flex; gap: 10px; align-items: center; font-weight: 600; }
+input[type=range] { accent-color: var(--live); width: 140px; }
+input[type=checkbox] { accent-color: var(--live); width: 18px; height: 18px; }
+.verdict { border-left: 3px solid var(--glaze); padding: 4px 0 4px 16px; font-size: 17px; max-width: 70ch; }
+
+button { font: 600 14px/1 var(--body); color: var(--fg); background: var(--bench-hi); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; cursor: pointer; min-height: 40px; }
+button:hover { border-color: var(--live); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--live); outline-offset: 2px; }
+button.primary { background: var(--live); color: #1b0f38; border-color: var(--live); }
+select { font: 600 14px var(--body); color: var(--fg); background: var(--bench-hi); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; min-height: 40px; }
+
+/* Compare */
+.scroll { overflow-x: auto; }
+table.compare { border-collapse: separate; border-spacing: 8px; min-width: 640px; width: 100%; margin: -8px; }
+.compare th { text-align: left; font: 600 12px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 0 4px; }
+.compare th .sw { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+.compare td.cue { font-weight: 700; width: 130px; }
+.cell { width: 100%; display: grid; gap: 6px; text-align: left; padding: 12px; background: var(--bench); border-radius: 12px; min-height: 76px; }
+.cell .t { font-weight: 700; }
+.cell .m { font: 12px var(--mono); color: var(--muted); }
+.cell.playing { border-color: var(--live); background: var(--bench-hi); }
+.cell[data-p=cs] { box-shadow: inset 3px 0 0 var(--glaze); }
+.cell[data-p=pf] { box-shadow: inset 3px 0 0 var(--paper); }
+.cell[data-p=ga] { box-shadow: inset 3px 0 0 var(--glass); }
+.cell[data-p=v1] { box-shadow: inset 3px 0 0 var(--today); }
+
+/* Vocabulary */
+.vocab { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+.cuecard { display: grid; gap: 10px; align-content: start; padding: 16px; background: var(--bench); border: 1px solid var(--line); border-radius: 14px; min-width: 0; }
+.cuecard.playing { border-color: var(--live); }
+.cuecard .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.cuecard .name { font: 700 16px var(--mono); }
+.chip { font: 600 11px var(--mono); padding: 4px 7px; border-radius: 6px; background: var(--bench-hi); color: var(--muted); white-space: nowrap; }
+.chip.own { color: #1b0f38; background: var(--glaze); }
+.cuecard .sound { font-weight: 600; }
+.cuecard .trig { color: var(--muted); font-size: 13.5px; }
+.cuecard .stats { display: flex; flex-wrap: wrap; gap: 6px 14px; font: 12px var(--mono); color: var(--muted); }
+.cuecard .row { display: flex; flex-wrap: wrap; gap: 6px; }
+.cuecard .row button { padding: 8px 11px; min-height: 36px; }
+
+/* Stress */
+.bench { display: grid; gap: 16px; padding: 18px; background: var(--bench); border: 1px solid var(--line); border-radius: 16px; }
+.controls { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; }
+.controls label { display: flex; gap: 8px; align-items: center; font-weight: 600; }
+.hits { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; }
+.hit { height: 64px; border-radius: 8px; background: var(--bench-hi); display: grid; place-items: end center; padding-bottom: 6px; font: 11px var(--mono); color: var(--muted); position: relative; overflow: hidden; }
+.hit i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--live); opacity: 0.35; height: 0; transition: height .08s; }
+.hit span { position: relative; }
+.hit.on i { opacity: 0.55; }
+.hit.today i { background: var(--today); }
+
+/* Collisions */
+.gestures { display: grid; gap: 8px; }
+.gesture { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) auto; gap: 12px; align-items: center; padding: 12px 14px; background: var(--bench); border: 1px solid var(--line); border-radius: 12px; }
+.gesture .lbl { font-weight: 700; }
+.gesture .fired { display: flex; flex-wrap: wrap; gap: 6px; }
+.pill { font: 600 12px var(--mono); padding: 5px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.pill.heard { background: var(--glaze); color: #1b0f38; border-color: var(--glaze); }
+.pill.dropped { text-decoration: line-through; color: var(--drop); }
+@media (max-width: 640px) { .gesture { grid-template-columns: 1fr; } }
+
+/* Flow */
+.flowhead { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+ol.flow { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; counter-reset: none; }
+.flow li { display: grid; grid-template-columns: 54px minmax(0, 1fr) minmax(0, 1.3fr); gap: 12px; padding: 9px 12px; border-radius: 10px; align-items: center; }
+.flow li.now { background: var(--bench-hi); box-shadow: inset 3px 0 0 var(--live); }
+.flow li .ts { font: 12px var(--mono); color: var(--muted); }
+.flow li .heard { display: flex; flex-wrap: wrap; gap: 5px; }
+@media (max-width: 560px) { .flow li { grid-template-columns: 44px minmax(0, 1fr); } .flow li .heard { grid-column: 2; } }
+
+.flags { display: grid; gap: 10px; padding: 0; margin: 0; list-style: none; }
+.flags li { padding: 12px 14px; border: 1px dashed var(--line); border-radius: 12px; }
+.flags b { color: var(--glaze); }
+@media (prefers-reduced-motion: reduce) { .hit i { transition: none; } }
+</style>
+
+<main>
+  <header class="mast">
+    <span class="eyebrow">Aiscend sound library · rebuild, first pass</span>
+    <h1>Aiscend Sound Room</h1>
+    <canvas class="staff" id="staff" aria-hidden="true"></canvas>
+    <p class="muted">Every sound here is synthesized from code by <span class="mono">scripts/sound/generate-sounds.mjs</span> and plays exactly as it ships. The tones are struck ceramic, plucked and touched strings, paper, felt and glass. There are no samples and no voice. Use headphones or a phone speaker. The phone-speaker filter below gives you a rough preview.</p>
+    <div class="console">
+      <label for="vol">Volume <input id="vol" type="range" min="0" max="1" step="0.01" value="0.8"></label>
+      <label for="phone"><input id="phone" type="checkbox"> Phone speaker filter</label>
+      <button id="stop" type="button">Stop all</button>
+      <span class="muted mono" id="status">Tap any sound to start audio.</span>
+    </div>
+  </header>
+
+  <section id="compare" aria-labelledby="compare-h">
+    <div class="head">
+      <span class="eyebrow">1 · Three directions</span>
+      <h2 id="compare-h">Same tap, undo and completion in each material</h2>
+      <p class="muted">The three new directions are loudness-matched per row (K-weighted, loudest 200 ms window, checked against ffmpeg's EBU R128 meter to within 0.4 dB), so you hear the character, not the level. Today's palette plays at its real, unmatched level. Tap a cell again for its next variant.</p>
+    </div>
+    <div class="scroll"><table class="compare" id="compareTable"></table></div>
+    <p class="verdict"><b>Pick: Ceramic &amp; String.</b> Its dry cup tick sits at 2–3 kHz, where phone speakers are clearest, and stays short enough for hundreds of taps a day. The muted string gives Aiscend a pitched voice that can grow from a pluck to a single note to a chord.</p>
+  </section>
+
+  <section id="vocab-s" aria-labelledby="vocab-h">
+    <div class="head">
+      <span class="eyebrow">2 · Vocabulary · Ceramic &amp; String in D, "done" is A5</span>
+      <h2 id="vocab-h">Every cue, its trigger, length and level</h2>
+      <p class="muted">Selecting something plucks a string, and putting it down is a cushioned knock. A blocked action ends on a damped B, and the next success within 8 seconds resolves it to A. A small completion is one A, and a milestone opens that A into a chord. Cues marked <span class="chip own">Aiscend</span> are new and built around Aiscend's own interactions.</p>
+    </div>
+    <div class="vocab" id="vocab"></div>
+  </section>
+
+  <section id="stress-s" aria-labelledby="stress-h">
+    <div class="head">
+      <span class="eyebrow">3 · Ten rapid repeats</span>
+      <h2 id="stress-h">How frequent cues hold up</h2>
+      <p class="muted">The same rules as the app. Shuffled variants never repeat back to back, and timer ticks alternate tick and tock. Each repeat within 350 ms is 1 dB softer, down to a 6 dB floor, and the same cue within 60 ms collapses into one. Turn the rules off to hear the difference.</p>
+    </div>
+    <div class="bench">
+      <div class="controls">
+        <label for="stressCue">Cue <select id="stressCue"></select></label>
+        <label for="stressGap">Every <input id="stressGap" type="range" min="50" max="400" step="10" value="110"> <span class="mono" id="stressGapV">110 ms</span></label>
+        <label for="stressVary"><input id="stressVary" type="checkbox" checked> Variants</label>
+        <label for="stressDuck"><input id="stressDuck" type="checkbox" checked> Repeat softening</label>
+      </div>
+      <div class="controls">
+        <button class="primary" id="stressGo" type="button">Fire 10 · new</button>
+        <button id="stressToday" type="button">Fire 10 · today</button>
+      </div>
+      <div class="hits" id="hits" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <section id="collide-s" aria-labelledby="collide-h">
+    <div class="head">
+      <span class="eyebrow">4 · One gesture, one sound</span>
+      <h2 id="collide-h">When several cues fire together</h2>
+      <p class="muted">In the app, haptics already carry a sound, and many screens play a second one on top. Ticking a routine step fired a tap and a success, and finishing the routine fired a success and the unlock chord. The new engine keeps the highest-priority cue in a 120 ms window and fades out anything lower that already started.</p>
+    </div>
+    <label for="arb" class="controls" style="font-weight:600"><input id="arb" type="checkbox" checked> One sound per gesture</label>
+    <div class="gestures" id="gestures"></div>
+  </section>
+
+  <section id="flow-s" aria-labelledby="flow-h">
+    <div class="head">
+      <span class="eyebrow">5 · A real Aiscend morning</span>
+      <h2 id="flow-h">Routine, timer, water, face scan, streak</h2>
+      <p class="muted">Each step plays the cues the app fires at that moment. Today plays everything it fires. New plays what survives the rules above, with the new palette.</p>
+    </div>
+    <div class="flowhead">
+      <button class="primary" id="flowNew" type="button">Play · new</button>
+      <button id="flowToday" type="button">Play · today</button>
+      <span class="muted mono" id="flowStatus">About 30 seconds.</span>
+    </div>
+    <ol class="flow" id="flow"></ol>
+  </section>
+
+  <section aria-labelledby="flags-h">
+    <div class="head">
+      <span class="eyebrow">Still needs ears</span>
+      <h2 id="flags-h">Check these on a phone and on headphones</h2>
+    </div>
+    <ul class="flags">
+      <li><b>Nothing here has been listened to.</b> The levels, spectra and timing were measured, not heard. Treat the pick as a hypothesis until you've played section 1 on an iPhone speaker.</li>
+      <li><b>The undo knock and the milestone's low D5.</b> Most of their energy is above 700 Hz (93% and 63%), but the knock's body is what makes it feel cushioned. Check that it doesn't turn into a thin click on the speaker.</li>
+      <li><b>Pour bubbles.</b> These are the most synthetic-sounding recipe. If they read as "bloop" rather than water, drop the second bubble.</li>
+      <li><b>Typing and tap levels.</b> They sit 5 dB above today's very quiet ones (-41 vs -54, -35 vs -40). Try a full onboarding with music playing, because the session mixes with other audio.</li>
+      <li><b>The 120 ms fade on an interrupted cue.</b> On device, check that a tap cut off by a success doesn't click.</li>
+    </ul>
+  </section>
+</main>
+
+<script src="sounds.js"></script>
+<script>
+const M = window.AISCEND_SOUND_MANIFEST, D = window.AISCEND_SOUND_DATA;
+const PAL = { v1: 'Today', cs: 'Ceramic & String', pf: 'Paper & Felt', ga: 'Glass & Air' };
+const OWN = new Set(['pour', 'capture', 'streak', 'timerTick', 'resolve']);
+const $ = (id) => document.getElementById(id);
+const el = (tag, attrs = {}, ...kids) => { const n = document.createElement(tag); for (const [k, v] of Object.entries(attrs)) k === 'class' ? n.className = v : k.startsWith('on') ? n.addEventListener(k.slice(2), v) : n.setAttribute(k, v); n.append(...kids); return n; };
+
+// ---------- audio graph
+let ctx, master, bus, hp, lp, phone = false;
+const cache = {}, live = new Set();
+async function audio() {
+  if (!ctx) {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    master = ctx.createGain(); master.gain.value = +$('vol').value; master.connect(ctx.destination);
+    bus = ctx.createGain();
+    hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 650; hp.Q.value = 0.9;
+    lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 9000;
+    route();
+    await Promise.all(Object.keys(D).map(load));
+    $('status').textContent = `${Object.keys(D).length} sounds loaded · 48 kHz mono`;
+  }
+  if (ctx.state === 'suspended') await ctx.resume();
+}
+function route() { bus.disconnect(); hp.disconnect(); lp.disconnect(); if (phone) { bus.connect(hp); hp.connect(lp); lp.connect(master); } else bus.connect(master); }
+async function load(key) {
+  if (cache[key]) return cache[key];
+  const bin = atob(D[key]); const u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return (cache[key] = await ctx.decodeAudioData(u.buffer));
+}
+function fire(key, gainDb = 0) {
+  const src = ctx.createBufferSource(); src.buffer = cache[key];
+  const g = ctx.createGain(); g.gain.value = Math.pow(10, gainDb / 20);
+  src.connect(g); g.connect(bus); src.start();
+  const v = { src, g }; live.add(v); src.onended = () => live.delete(v);
+  return v;
+}
+$('vol').addEventListener('input', (e) => master && (master.gain.value = +e.target.value));
+$('phone').addEventListener('change', (e) => { phone = e.target.checked; if (ctx) route(); });
+$('stop').addEventListener('click', stopAll);
+const timers = [];
+function stopAll() { timers.splice(0).forEach(clearTimeout); live.forEach((v) => { try { v.src.stop(); } catch {} }); live.clear(); document.querySelectorAll('.now').forEach((n) => n.classList.remove('now')); }
+
+// ---------- engine: mirrors AIscendSoundEngine in AIscendSound.swift
+const RULES = { window: 0.12, repeatWindow: 0.35, duckDb: 1, duckFloor: 6, resolveWindow: 8 };
+class Engine {
+  constructor(palette, opts = {}) { this.p = palette; this.o = { arbitrate: true, duck: true, vary: true, ...opts }; this.last = {}; this.streak = {}; this.lastVar = {}; this.seq = {}; this.recent = null; this.blockedAt = -1e9; }
+  play(cue, variant) {
+    const now = ctx.currentTime, o = this.o;
+    if (this.p === 'v1') { // today: every cue plays, only exact repeats inside 60 ms collapse
+      if (this.last[cue] !== undefined && now - this.last[cue] < 0.06) return { cue, dropped: 'same cue' };
+      this.last[cue] = now; fire(`v1/${cue}_1`); return { cue };
+    }
+    if (cue === 'success' && now - this.blockedAt < RULES.resolveWindow) { cue = 'resolve'; this.blockedAt = -1e9; }
+    const meta = M.cueMap[cue];
+    if (this.last[cue] !== undefined && now - this.last[cue] < (cue === 'type' ? 0.045 : 0.06)) return { cue, dropped: 'same cue' };
+    if (o.arbitrate && this.recent && this.recent.cue !== cue && now - this.recent.t < RULES.window) {
+      if (meta.priority <= this.recent.priority) return { cue, dropped: this.recent.cue };
+      this.recent.g.gain.setTargetAtTime(0, now, 0.012);
+    }
+    if (cue === 'blocked') this.blockedAt = now;
+    let duck = 0;
+    if (o.duck && this.last[cue] !== undefined && now - this.last[cue] < RULES.repeatWindow) { this.streak[cue] = (this.streak[cue] || 0) + 1; duck = -Math.min(this.streak[cue] * RULES.duckDb, RULES.duckFloor); }
+    else this.streak[cue] = 0;
+    this.last[cue] = now;
+    const n = M.palettes.cs[cue].length;
+    let v = 0;
+    if (variant !== undefined) v = Math.min(variant, n - 1);
+    else if (meta.order === 'sequence') { v = (this.seq[cue] || 0) % n; this.seq[cue] = v + 1; }
+    else if (o.vary && n > 1) { do v = Math.floor(Math.random() * n); while (v === this.lastVar[cue]); }
+    this.lastVar[cue] = v;
+    const { g } = fire(`cs/${cue}_${v + 1}`, duck);
+    this.recent = { cue, priority: meta.priority, t: now, g };
+    return { cue, variant: v + 1, duck };
+  }
+}
+
+// ---------- staff motif (D5 A5 / D add9) drawn once
+(function staff() {
+  const c = $('staff'), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+  c.width = w * dpr; c.height = h * dpr; const g = c.getContext('2d'); g.scale(dpr, dpr);
+  const css = getComputedStyle(document.documentElement);
+  g.strokeStyle = css.getPropertyValue('--line'); g.lineWidth = 1;
+  for (let i = 0; i < 5; i++) { g.beginPath(); g.moveTo(0, 5 + i * 8); g.lineTo(w, 5 + i * 8); g.stroke(); }
+  const notes = [[0.08, 3.5], [0.16, 1.5], [0.32, 1.5], [0.4, 3.5], [0.4, 2.5], [0.4, 1.5], [0.4, 0.5]];
+  notes.forEach(([x, line], i) => { g.fillStyle = i < 3 ? css.getPropertyValue('--live') : css.getPropertyValue('--glaze'); g.beginPath(); g.ellipse(x * w, 5 + line * 8, 5.5, 4, -0.35, 0, Math.PI * 2); g.fill(); });
+})();
+
+// ---------- 1 compare
+const COMPARE = [['tap', 'Tap'], ['undo', 'Undo'], ['success', 'Completion']];
+(function buildCompare() {
+  const t = $('compareTable'), order = ['cs', 'pf', 'ga', 'v1'];
+  t.append(el('tr', {}, el('th', {}, ''), ...order.map((p) => el('th', {}, el('span', { class: 'sw', style: `background:var(--${{ cs: 'glaze', pf: 'paper', ga: 'glass', v1: 'today' }[p]})` }), PAL[p]))));
+  for (const [cue, label] of COMPARE) {
+    const row = el('tr', {}, el('td', { class: 'cue' }, label, el('br'), el('button', { type: 'button', style: 'margin-top:8px;padding:7px 10px;min-height:32px', onclick: () => playAcross(cue) }, 'Play across')));
+    for (const p of order) {
+      const files = M.palettes[p][cue]; let i = 0;
+      const f = files[0];
+      const cell = el('button', { type: 'button', class: 'cell', 'data-p': p, 'data-cue': cue, onclick: async () => { await audio(); flash(cell); fire(files[i % files.length].file); i++; } },
+        el('span', { class: 't' }, p === 'v1' ? 'Today, native level' : `${files.length} variant${files.length > 1 ? 's' : ''}`),
+        el('span', { class: 'm' }, `${f.lufs} LUFS · ${f.ms} ms · ${Math.round(f.phoneBand * 100)}% phone band`));
+      row.append(el('td', {}, cell));
+    }
+    t.append(row);
+  }
+})();
+async function playAcross(cue) {
+  await audio(); stopAll();
+  ['cs', 'pf', 'ga'].forEach((p, k) => timers.push(setTimeout(() => { flash(document.querySelector(`.cell[data-p=${p}][data-cue=${cue}]`)); fire(M.palettes[p][cue][0].file); }, k * (cue === 'success' ? 1500 : 800))));
+}
+function flash(n, ms = 450) { if (!n) return; n.classList.add('playing'); setTimeout(() => n.classList.remove('playing'), ms); }
+
+// ---------- 2 vocabulary
+const preview = { engine: null };
+(function buildVocab() {
+  const box = $('vocab');
+  for (const [cue, meta] of Object.entries(M.cueMap)) {
+    const files = M.palettes.cs[cue];
+    const card = el('article', { class: 'cuecard' });
+    const play = async (v) => { await audio(); preview.engine ??= new Engine('cs'); flash(card, 600); preview.engine.play(cue, v); };
+    card.append(
+      el('div', { class: 'top' }, el('span', { class: 'name' }, cue), OWN.has(cue) ? el('span', { class: 'chip own' }, 'Aiscend') : el('span', { class: 'chip' }, `priority ${meta.priority}`)),
+      el('div', { class: 'sound' }, meta.sound),
+      el('div', { class: 'trig' }, meta.trigger),
+      el('div', { class: 'stats' }, el('span', {}, `${Math.max(...files.map((f) => f.ms))} ms`), el('span', {}, `${files[0].lufs} LUFS (${meta.rel > 0 ? '+' : ''}${meta.rel} dB)`), el('span', {}, `${Math.round(files[0].phoneBand * 100)}% phone band`)),
+      el('div', { class: 'row' },
+        el('button', { type: 'button', class: 'primary', onclick: () => play() }, 'Play'),
+        ...(files.length > 1 ? files.map((_, i) => el('button', { type: 'button', 'aria-label': `${cue} variant ${i + 1}`, onclick: () => play(i) }, cue === 'pour' ? ['D', 'E', 'F#', 'G'][i] : cue === 'timerTick' ? ['tick', 'tock'][i] : String(i + 1))) : []),
+        cue === 'resolve' ? el('button', { type: 'button', onclick: async () => { await audio(); const e = new Engine('cs'); e.play('blocked'); timers.push(setTimeout(() => e.play('success'), 900)); flash(card, 2000); } }, 'Blocked → retry') : '',
+        el('button', { type: 'button', onclick: () => { $('stressCue').value = cue; stress('cs'); $('stress-s').scrollIntoView({ behavior: 'smooth', block: 'center' }); } }, '×10'))
+    );
+    box.append(card);
+  }
+})();
+
+// ---------- 3 stress
+const STRESS = ['tap', 'select', 'undo', 'type', 'timerTick', 'advance', 'success', 'pour', 'blocked'];
+STRESS.forEach((c) => $('stressCue').append(el('option', { value: c }, c)));
+for (const c of Object.keys(M.cueMap)) if (!STRESS.includes(c)) $('stressCue').append(el('option', { value: c }, c));
+$('stressGap').addEventListener('input', (e) => ($('stressGapV').textContent = `${e.target.value} ms`));
+const V1_EQUIV = { tap: 'tap', select: 'select', undo: 'select', type: 'type', timerTick: 'timerTick', advance: 'advance', success: 'success', pour: 'tap', blocked: 'blocked', capture: 'success', streak: 'advance', resolve: 'success', reveal: 'reveal', milestone: 'milestone', unlock: 'unlock', planReady: 'planReady', timerPhase: 'timerPhase', timerDone: 'timerDone' };
+async function stress(p) {
+  await audio(); stopAll();
+  const cue = $('stressCue').value, gap = +$('stressGap').value;
+  const e = new Engine(p, { vary: $('stressVary').checked, duck: $('stressDuck').checked });
+  const hits = $('hits'); hits.replaceChildren(...Array.from({ length: 10 }, () => el('div', { class: `hit${p === 'v1' ? ' today' : ''}` }, el('i'), el('span', {}, '·'))));
+  for (let k = 0; k < 10; k++) timers.push(setTimeout(() => {
+    const r = e.play(p === 'v1' ? V1_EQUIV[cue] : cue, cue === 'pour' ? Math.min(3, Math.floor(k / 2.5)) : undefined);
+    const h = hits.children[k]; h.classList.add('on');
+    const db = r.dropped ? null : (r.duck || 0);
+    h.querySelector('i').style.height = db === null ? '4%' : `${100 + db * 12}%`;
+    h.querySelector('span').textContent = r.dropped ? 'merged' : p === 'v1' ? '0 dB' : `v${r.variant} ${db} dB`;
+  }, k * gap));
+}
+$('stressGo').addEventListener('click', () => stress('cs'));
+$('stressToday').addEventListener('click', () => stress('v1'));
+
+// ---------- 4 collisions
+const GESTURES = [
+  { label: 'Tick a routine step', why: 'lightTap haptic + completion', cues: ['tap', 'success'] },
+  { label: 'Untick a step', why: 'selection haptic + undo', cues: ['select', 'undo'] },
+  { label: 'Finish the whole routine', why: 'success haptic + routine complete', cues: ['success', 'milestone'] },
+  { label: 'Apply a Cendi suggestion', why: 'success haptic + apply', cues: ['success', 'advance'] },
+  { label: 'Streak milestone', why: 'medium haptic + streak', cues: ['advance', 'streak'] },
+  { label: 'Log water, below target', why: 'pour replaces the tap', cues: ['tap', 'pour'] },
+  { label: 'Retry after an error', why: 'warning, then success 1 s later', cues: ['blocked', '+1000', 'capture', 'success'] },
+];
+(function buildGestures() {
+  const box = $('gestures');
+  for (const g of GESTURES) {
+    const fired = el('div', { class: 'fired' }, ...g.cues.filter((c) => !c.startsWith('+')).map((c) => el('span', { class: 'pill' }, c)));
+    box.append(el('div', { class: 'gesture' },
+      el('div', {}, el('div', { class: 'lbl' }, g.label), el('div', { class: 'muted', style: 'font-size:13px' }, g.why)),
+      fired,
+      el('button', { type: 'button', onclick: () => runGesture(g, fired) }, 'Play')));
+  }
+})();
+async function runGesture(g, fired) {
+  await audio();
+  const e = new Engine('cs', { arbitrate: $('arb').checked });
+  const pills = [...fired.children]; pills.forEach((p) => (p.className = 'pill'));
+  let idx = 0, delay = 0; const batches = [[]];
+  for (const c of g.cues) c.startsWith('+') ? (batches.push([]), (delay = +c.slice(1))) : batches[batches.length - 1].push(c);
+  batches.forEach((batch, b) => timers.push(setTimeout(() => batch.forEach((c) => {
+    const r = e.play(c), p = pills[idx++];
+    p.textContent = r.dropped ? c : r.cue; p.className = `pill ${r.dropped ? 'dropped' : 'heard'}`;
+    p.title = r.dropped ? `dropped: ${r.dropped} outranks it` : 'heard';
+  }), b * delay)));
+}
+
+// ---------- 5 flow
+const FLOW = [
+  [0.0, 'Open the Routine tab', ['select'], ['select']],
+  [1.0, 'Open the Morning section', ['tap'], ['tap']],
+  [2.0, 'Tick "Gentle cleanser"', ['tap', 'success'], ['tap', 'success']],
+  [3.3, 'Tick "Vitamin C serum"', ['tap', 'success'], ['tap', 'success']],
+  [4.5, 'Untick it, wrong one', ['select', 'select'], ['select', 'undo']],
+  [5.5, 'Tick it again', ['tap', 'success'], ['tap', 'success']],
+  [6.9, 'Start the 60 s serum timer', ['advance'], ['advance']],
+  [7.9, 'Timer: 3', ['timerTick'], ['timerTick']],
+  [8.9, 'Timer: 2', ['timerTick'], ['timerTick']],
+  [9.9, 'Timer: 1', ['timerTick'], ['timerTick']],
+  [10.9, 'Timer done', ['timerDone'], ['timerDone']],
+  [13.2, 'Log 250 ml water', ['tap'], [['pour', 0]]],
+  [14.0, 'Log 250 ml', ['tap'], [['pour', 1]]],
+  [14.8, 'Log 250 ml', ['tap'], [['pour', 2]]],
+  [15.6, 'Log 250 ml', ['tap'], [['pour', 3]]],
+  [16.6, 'Water target reached', ['success'], ['success']],
+  [18.6, 'Face scan: front photo captured', [], ['capture']],
+  [19.9, 'Side photo: no face found', ['blocked'], ['blocked']],
+  [21.4, 'Retake side photo, both captured', ['success'], ['capture', 'success']],
+  [23.4, 'Your score appears', ['reveal'], ['reveal']],
+  [25.8, 'Tick the last step: routine complete', ['success', 'milestone'], ['success', 'milestone']],
+  [28.6, '7-day streak', ['advance', 'advance'], ['advance', 'streak']],
+];
+(function buildFlow() {
+  $('flow').replaceChildren(...FLOW.map(([t, label]) => el('li', {}, el('span', { class: 'ts' }, `${t.toFixed(1)} s`), el('span', {}, label), el('span', { class: 'heard' }))));
+})();
+async function playFlow(p) {
+  await audio(); stopAll();
+  const e = new Engine(p), rows = [...$('flow').children];
+  rows.forEach((r) => r.querySelector('.heard').replaceChildren());
+  $('flowStatus').textContent = `Playing ${PAL[p]}…`;
+  FLOW.forEach(([t, , today, next], i) => timers.push(setTimeout(() => {
+    rows.forEach((r) => r.classList.remove('now')); rows[i].classList.add('now');
+    const cues = p === 'v1' ? today : next;
+    const out = cues.map((c) => Array.isArray(c) ? e.play(c[0], c[1]) : e.play(c));
+    rows[i].querySelector('.heard').replaceChildren(...(out.length ? out : [{ cue: 'silent', dropped: 'none' }]).map((r) => el('span', { class: `pill ${r.dropped ? 'dropped' : 'heard'}` }, r.cue)));
+    if (i === FLOW.length - 1) timers.push(setTimeout(() => { rows[i].classList.remove('now'); $('flowStatus').textContent = 'Done. Crossed-out cues fired but were not heard.'; }, 1500));
+  }, t * 1000)));
+}
+$('flowNew').addEventListener('click', () => playFlow('cs'));
+$('flowToday').addEventListener('click', () => playFlow('v1'));
+</script>

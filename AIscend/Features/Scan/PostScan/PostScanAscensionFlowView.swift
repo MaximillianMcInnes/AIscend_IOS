@@ -201,14 +201,11 @@ struct PostScanAscensionFlowView: View {
       buildingPage
     case .planReady:
       planPage
-    case .firstAction:
+    // The old time-window and Day 1 pages are gone; saved stages land on their replacements.
+    case .firstAction, .firstActionSetup:
       firstActionPage
-    case .firstActionSetup:
-      firstActionSetupPage
-    case .firstActionComplete:
+    case .firstActionComplete, .dayOne, .completed:
       firstActionCompletePage
-    case .dayOne, .completed:
-      dayOnePage
     }
   }
 
@@ -257,8 +254,9 @@ struct PostScanAscensionFlowView: View {
             symbol: "checkmark.seal.fill"
           )
 
-          Text("\(viewModel.snapshot?.priorities.count ?? 0) priority areas identified")
+          Text(revealFootnote)
             .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+            .multilineTextAlignment(.center)
         }
       }
     }
@@ -320,7 +318,7 @@ struct PostScanAscensionFlowView: View {
       pageHeader(
         eyebrow: "WHAT TO IMPROVE",
         title: "Your highest-value priorities",
-        subtitle: "Ranked from your scan by visible opportunity, actionability, and effort."
+        subtitle: "Lowest scores first, weighted by how quickly a daily habit can move them."
       )
 
       let priorities = viewModel.snapshot?.priorities ?? []
@@ -343,7 +341,7 @@ struct PostScanAscensionFlowView: View {
       pageHeader(
         eyebrow: isPremium ? "CHOOSE YOUR GOAL" : "QUESTION 1 OF 2",
         title: "What matters most right now?",
-        subtitle: "One choice is enough. AIscend will introduce the rest progressively."
+        subtitle: "Pick the one you care about most right now."
       )
 
       ForEach(AscensionGoalKind.allCases) { goal in
@@ -364,16 +362,16 @@ struct PostScanAscensionFlowView: View {
       }
       .accessibilityLabel("Cendi is building your plan")
 
-      Text("Building your first plan")
+      Text("Picking your first habits")
         .aiscendTextStyle(.sectionTitle)
-      Text("Ranking the scan, matching your goal, and keeping Day 1 manageable.")
+      Text("Two small things, chosen from your lowest scan areas.")
         .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
         .multilineTextAlignment(.center)
 
       VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-        buildLine("Baseline connected", complete: true)
-        buildLine("Priorities ranked", complete: true)
-        buildLine("Creating three core actions", complete: false)
+        buildLine("Baseline saved", complete: true)
+        buildLine("Weakest areas found", complete: true)
+        buildLine("Matching a habit to each", complete: false)
       }
       .padding(AIscendTheme.Spacing.large)
       .aiscendPanel(.standard)
@@ -384,9 +382,9 @@ struct PostScanAscensionFlowView: View {
   private var planPage: some View {
     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
       pageHeader(
-        eyebrow: "TODAY",
-        title: "Your first plan is ready",
-        subtitle: "Three core actions. No overloaded checklist."
+        eyebrow: "YOUR PLAN",
+        title: "One done. Two to go.",
+        subtitle: "Your scan already counts. Each habit below targets one of your weakest areas, and the first one takes a couple of minutes right now."
       )
 
       DashboardGlassCard(tone: .hero) {
@@ -401,141 +399,98 @@ struct PostScanAscensionFlowView: View {
         }
       }
 
-      Text("Applying adds these to your routine. Anything you already do stays in place.")
+      Text("These go into your Routine tab. Anything you already do stays in place.")
         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
     }
     .accessibilityIdentifier("post-scan-plan-ready")
   }
 
+  /// The first win: one real habit from the scan, done before leaving the flow.
   private var firstActionPage: some View {
-    VStack(spacing: AIscendTheme.Spacing.large) {
-      Spacer(minLength: AIscendTheme.Spacing.xLarge)
-      AIscendBadge(title: "FIRST ASCENSION ACTION", symbol: "bolt.fill", style: .accent)
-      DashboardGlassCard(tone: .hero) {
-        VStack(spacing: AIscendTheme.Spacing.medium) {
-          AIscendIconOrb(symbol: "sun.max.fill", accent: .dawn, size: 68)
-          Text(viewModel.firstPendingTask?.title ?? "Set your morning routine")
-            .aiscendTextStyle(.sectionTitle)
-            .multilineTextAlignment(.center)
-          Text(
-            viewModel.firstPendingTask?.shortDescription ?? "Choose a repeatable morning window."
-          )
-          .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-          .multilineTextAlignment(.center)
-          AIscendBadge(title: "~30 seconds", symbol: "clock.fill", style: .neutral)
-        }
-        .frame(maxWidth: .infinity)
+    let task = viewModel.firstPendingTask
+    return VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+      HStack(alignment: .center, spacing: 4) {
+        CendiView(mood: .happy, size: 92)
+          .frame(width: 100, height: 104)
+        CendiBubble(
+          text: "Let’s get your first win before you leave. \(task.map { "\($0.estimatedDuration) min" } ?? "Two minutes"), right now.",
+          fontSize: 15
+        )
       }
-    }
-    .accessibilityIdentifier("post-scan-first-action")
-  }
-
-  private var firstActionSetupPage: some View {
-    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-      pageHeader(
-        eyebrow: "SET YOUR ROUTINE",
-        title: "When should morning feel automatic?",
-        subtitle: "Pick one broad window. You can refine it later."
-      )
-
-      VStack(spacing: AIscendTheme.Spacing.small) {
-        ForEach([AscensionPreferredTimeWindow.earlyMorning, .morning, .lateMorning]) { window in
-          Button {
-            Task { await viewModel.chooseTimeWindow(window) }
-          } label: {
-            HStack(spacing: AIscendTheme.Spacing.medium) {
-              Image(systemName: "sunrise.fill")
-                .foregroundStyle(AIscendTheme.Colors.accentAmber)
-              VStack(alignment: .leading, spacing: 3) {
-                Text(window.title).aiscendTextStyle(.cardTitle)
-                Text(window.detail).aiscendTextStyle(
-                  .caption, color: AIscendTheme.Colors.textSecondary)
-              }
-              Spacer()
-              Image(systemName: selectedTimeWindow == window ? "checkmark.circle.fill" : "circle")
-                .foregroundStyle(
-                  selectedTimeWindow == window
-                    ? AIscendTheme.Colors.success : AIscendTheme.Colors.textMuted)
-            }
-            .padding(AIscendTheme.Spacing.medium)
-            .background(
-              RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium).fill(
-                AIscendTheme.Colors.surfaceGlass)
-            )
-            .overlay(
-              RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium).stroke(
-                selectedTimeWindow == window
-                  ? AIscendTheme.Colors.accentGlow.opacity(0.7) : AIscendTheme.Colors.borderSubtle,
-                lineWidth: 1))
-          }
-          .buttonStyle(.plain)
-        }
-      }
-    }
-    .accessibilityIdentifier("post-scan-first-action-setup")
-  }
-
-  private var firstActionCompletePage: some View {
-    VStack(spacing: AIscendTheme.Spacing.large) {
-      Spacer(minLength: 70)
-      ZStack {
-        Circle().fill(AIscendTheme.Colors.success.opacity(0.16)).frame(width: 124, height: 124)
-        Circle().stroke(AIscendTheme.Colors.success.opacity(0.44), lineWidth: 1).frame(
-          width: 104, height: 104)
-        Image(systemName: "checkmark")
-          .font(.system(size: 42, weight: .bold))
-          .foregroundStyle(AIscendTheme.Colors.success)
-      }
-      Text("FIRST ACTION COMPLETE")
-        .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.success)
-      Text("Your Ascension has started")
-        .aiscendTextStyle(.screenTitle)
-        .multilineTextAlignment(.center)
-      Text(
-        "Day 1 is active. Tomorrow, AIscend will introduce your scan priorities without overwhelming the routine."
-      )
-      .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-      .multilineTextAlignment(.center)
-    }
-    .accessibilityIdentifier("post-scan-first-action-complete")
-  }
-
-  private var dayOnePage: some View {
-    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-      pageHeader(
-        eyebrow: "DAY 1",
-        title: "Your Ascension Plan is active",
-        subtitle: "Here’s today. Your Day 7 check-in measures the change."
-      )
 
       DashboardGlassCard(tone: .hero) {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
           HStack {
-            Text("Today's progress").aiscendTextStyle(.cardTitle)
-            Spacer()
-            Text(
-              "\(viewModel.snapshot?.completedTaskCount ?? 0) / \(viewModel.snapshot?.tasks.count ?? 0)"
-            )
-            .aiscendTextStyle(.metricCompact, color: AIscendTheme.Colors.success)
-            .monospacedDigit()
+            AIscendBadge(title: "FIRST WIN", symbol: "bolt.fill", style: .accent)
+            Spacer(minLength: 0)
+            if let task, task.estimatedDuration > 0 {
+              AIscendBadge(title: "\(task.estimatedDuration) min", symbol: "clock.fill", style: .neutral)
+            }
           }
-          SwiftUI.ProgressView(value: todayProgress)
-            .tint(AIscendTheme.Colors.success)
+          Text(task?.title ?? "Two-minute grooming pass")
+            .aiscendTextStyle(.sectionTitle)
+            .fixedSize(horizontal: false, vertical: true)
+          Label {
+            Text(task?.shortDescription ?? "")
+              .aiscendTextStyle(.body)
+              .fixedSize(horizontal: false, vertical: true)
+          } icon: {
+            Image(systemName: "hand.point.right.fill").foregroundStyle(AIscendTheme.Colors.accentGlow)
+          }
+          if let reason = task?.reason {
+            Text(reason)
+              .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+              .fixedSize(horizontal: false, vertical: true)
+          }
         }
       }
 
-      if let next = viewModel.snapshot?.pendingTasks.first {
-        DashboardGlassCard(tone: .standard) {
-          VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            Text("NEXT TASK").aiscendTextStyle(.eyebrow)
-            Text(next.title).aiscendTextStyle(.sectionTitle)
-            Text(next.shortDescription).aiscendTextStyle(
-              .body, color: AIscendTheme.Colors.textSecondary)
-          }
-        }
-      }
+      Text("Tap the button once you’ve done it. Can’t right now? It’ll be first in your routine.")
+        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
     }
-    .accessibilityIdentifier("post-scan-day-one")
+    .accessibilityIdentifier("post-scan-first-action")
+  }
+
+  private var firstActionCompletePage: some View {
+    let done = viewModel.snapshot?.tasks.last { $0.isCompleted && $0.category != .baseline }
+    let next = viewModel.snapshot?.pendingTasks.first
+    return VStack(spacing: AIscendTheme.Spacing.large) {
+      Spacer(minLength: 40)
+      CendiView(mood: .celebrating, size: 132, event: CendiEvent(.routineComplete, id: "post-scan-first-win"))
+        .frame(height: 150)
+      Text("FIRST WIN")
+        .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.success)
+      Text(done.map { "\($0.title): done" } ?? "Day 1 started")
+        .aiscendTextStyle(.screenTitle)
+        .multilineTextAlignment(.center)
+      Text("The scan shows where you are. This is the part that changes it.")
+        .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
+        .multilineTextAlignment(.center)
+
+      VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+        if let next {
+          winNextRow(symbol: "sun.max.fill", title: "Next: \(next.title)", detail: "Waiting in your Routine tab.")
+        }
+        winNextRow(symbol: "repeat", title: "Tomorrow: same again", detail: "Small and daily beats big and rare.")
+        winNextRow(symbol: "camera.viewfinder", title: "Day 7: re-scan", detail: "Same light, same angle, so you can see what moved.")
+      }
+      .padding(AIscendTheme.Spacing.medium)
+      .aiscendPanel(.standard)
+    }
+    .accessibilityIdentifier("post-scan-first-action-complete")
+  }
+
+  private func winNextRow(symbol: String, title: String, detail: String) -> some View {
+    HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+      Image(systemName: symbol)
+        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+        .frame(width: 24)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title).aiscendTextStyle(.cardTitle)
+        Text(detail).aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+      }
+      Spacer(minLength: 0)
+    }
   }
 
   @ViewBuilder
@@ -554,6 +509,16 @@ struct PostScanAscensionFlowView: View {
         .buttonStyle(AIscendButtonStyle(variant: .primary))
         .disabled(viewModel.isSaving)
         .accessibilityIdentifier(primaryAccessibilityIdentifier)
+
+        if viewModel.stage == .firstAction || viewModel.stage == .firstActionSetup {
+          Button("I’ll do it later") { Task { await finishIntoRoutine() } }
+            .font(.system(size: 14, weight: .semibold, design: .rounded))
+            .foregroundStyle(AIscendTheme.Colors.textSecondary)
+            .frame(minHeight: 40)
+            .buttonStyle(.plain)
+            .disabled(viewModel.isSaving)
+            .accessibilityIdentifier("post-scan-first-action-later")
+        }
       }
       .padding(.horizontal, AIscendTheme.Spacing.screenInset)
       .padding(.top, AIscendTheme.Spacing.small)
@@ -576,19 +541,16 @@ struct PostScanAscensionFlowView: View {
     case .reveal: "Build My Plan"
     case .priorities: "Choose My Goal"
     case .goalSelection: "Build My Plan"
-    case .planReady: "Apply my routine"
-    case .firstAction: "Start"
-    case .firstActionSetup: "Set Routine"
-    case .firstActionComplete: "Continue"
-    case .dayOne, .completed: "Start Next Task"
+    case .planReady: "Add to my routine"
+    case .firstAction, .firstActionSetup: "I did it"
+    case .firstActionComplete, .dayOne, .completed: "Continue"
     case .buildingPlan: "Building Plan"
     }
   }
 
   private var primarySymbol: String {
     switch viewModel.stage {
-    case .firstActionSetup: "checkmark"
-    case .dayOne, .completed: "play.fill"
+    case .firstAction, .firstActionSetup: "checkmark"
     default: "sparkles"
     }
   }
@@ -599,10 +561,8 @@ struct PostScanAscensionFlowView: View {
     case .priorities: "post-scan-choose-goal"
     case .goalSelection: "post-scan-generate-plan"
     case .planReady: "post-scan-start-first-action"
-    case .firstAction: "post-scan-first-action-start"
-    case .firstActionSetup: "post-scan-first-action-complete"
-    case .firstActionComplete: "post-scan-show-day-one"
-    case .dayOne, .completed: "post-scan-enter-routine"
+    case .firstAction, .firstActionSetup: "post-scan-first-action-complete"
+    case .firstActionComplete, .dayOne, .completed: "post-scan-enter-routine"
     case .buildingPlan: "post-scan-building"
     }
   }
@@ -627,17 +587,26 @@ struct PostScanAscensionFlowView: View {
       case .planReady:
         await viewModel.approvePlan()
         await viewModel.showFirstAction()
-      case .firstAction: await viewModel.startFirstAction()
-      case .firstActionSetup: await viewModel.completeFirstAction()
-      case .firstActionComplete: await viewModel.showDayOne()
-      case .dayOne, .completed:
-        if await viewModel.completeOnboarding() == .routine {
-          AIscendHaptics.success()
-          showsSkinLabsPush = true
-        }
+      case .firstAction, .firstActionSetup: await viewModel.completeFirstAction()
+      case .firstActionComplete, .dayOne, .completed: await finishIntoRoutine()
       case .buildingPlan: break
       }
     }
+  }
+
+  /// Everyone ends on the Skin Labs hand-off, then the routine.
+  private func finishIntoRoutine() async {
+    if await viewModel.completeOnboarding() == .routine {
+      AIscendHaptics.success()
+      showsSkinLabsPush = true
+    }
+  }
+
+  private var revealFootnote: String {
+    guard let top = viewModel.snapshot?.priorities.first else {
+      return "Your baseline is saved. Next: your first habit."
+    }
+    return "\(top.title) is where you have the most room. That’s where your plan starts."
   }
 
   // MARK: - Free upsell steps
@@ -827,15 +796,6 @@ struct PostScanAscensionFlowView: View {
     .overlay(alignment: .top) {
       Rectangle().fill(AIscendTheme.Colors.divider).frame(height: 1)
     }
-  }
-
-  private var selectedTimeWindow: AscensionPreferredTimeWindow {
-    viewModel.firstPendingTask?.preferredTimeWindow ?? .morning
-  }
-
-  private var todayProgress: Double {
-    let total = max(viewModel.snapshot?.tasks.count ?? 0, 1)
-    return Double(viewModel.snapshot?.completedTaskCount ?? 0) / Double(total)
   }
 
   private func scoreText(_ score: Double) -> String {

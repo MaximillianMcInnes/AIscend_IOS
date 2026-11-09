@@ -488,6 +488,8 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
     @Published private(set) var authorizationState: AuthorizationState = .unknown
     @Published private(set) var preferences: AIScendNotificationPreferences
     @Published private(set) var effectivenessEvents: [NotificationEffectivenessEvent]
+    /// Pause, quiet hours and celebration level. Applies to every reminder system.
+    @Published private(set) var cendiSettings: CendiReminderSettings
     /// Latest real streak state. Kept separately from the per-call context because
     /// several callers reschedule with `.empty`, which would reset streak-aware copy.
     private var streakStatus: StreakSnapshot?
@@ -514,6 +516,7 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         }
 
         self.effectivenessEvents = Self.loadEffectivenessEvents(defaults: defaults, decoder: decoder)
+        self.cendiSettings = CendiReminderSettingsStore.load(defaults: defaults)
 
         super.init()
         UNUserNotificationCenter.current().delegate = self
@@ -525,6 +528,16 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             + AIScendReminderKind.allCases.map(\.legacyIdentifier)
             + (1...7).map { "aiscend.voice.training.\($0)" }
             + RetentionNotificationPlanner.allIdentifiers
+            + SleepReminderScheduler.allIdentifiers
+            + CareReminderScheduler.identifiers
+            + WakeUpScheduler.notificationIdentifiers
+    }
+
+    /// Everything `rescheduleSmartNotifications` rebuilds. The sleep coach's reminders are
+    /// left alone: they're user-set and only re-applied by the coach (or after a pause).
+    static var smartRebuildIdentifiers: [String] {
+        let sleepCoach = Set(SleepReminderScheduler.allIdentifiers)
+        return allAIScendNotificationIdentifiers.filter { !sleepCoach.contains($0) }
     }
 
     func updateStreakStatus(_ snapshot: StreakSnapshot) {
@@ -774,10 +787,12 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
 
         let identifier = "aiscend.intelligent.\(input.opportunity.id)"
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [identifier])
-        do {
-            try await UNUserNotificationCenter.current().add(
-                UNNotificationRequest(identifier: identifier, content: content, trigger: trigger)
-            )
+        let scheduled = await addReminder(
+            UNNotificationRequest(identifier: identifier, content: content, trigger: trigger),
+            kind: .nudge,
+            throwing: true
+        )
+        if scheduled {
             AnalyticsManager.logRaw(
                 "notification_scheduled",
                 parameters: [
@@ -788,13 +803,13 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
                     "experiment_variant": decision.experimentVariant
                 ]
             )
-        } catch {
+        } else {
             AnalyticsManager.logRaw(
                 "notification_ignored",
                 parameters: [
                     "opportunity_id": input.opportunity.id,
                     "category": input.opportunity.category.rawValue,
-                    "reason": "scheduling_failed"
+                    "reason": "cendi_limits_or_failed"
                 ]
             )
         }
@@ -803,6 +818,8 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
 
     func cancelAllAIscendNotifications() {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: Self.allAIScendNotificationIdentifiers)
+        // Supplement reminder ids are per supplement, so they're cleared by prefix.
+        Task { await SupplementReminderScheduler.cancelAll() }
         trackNotificationEvent("notification_cancelled")
     }
 
@@ -848,12 +865,13 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         ]
         let identifier = "aiscend.growth.later.\(opportunityID)"
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [identifier])
-        try await UNUserNotificationCenter.current().add(
+        await addReminder(
             UNNotificationRequest(
                 identifier: identifier,
                 content: content,
                 trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(delay, 60), repeats: false)
-            )
+            ),
+            kind: .nudge
         )
     }
 
@@ -881,7 +899,7 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             return
         }
 
-        cancelAllAIscendNotifications()
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: Self.smartRebuildIdentifiers)
 
         let candidates = smartCandidates(for: context)
             .filter { preferences.isEnabled($0.category) }
@@ -914,8 +932,7 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
     // MARK: - Retention plan
 
     private func scheduleRetentionPlan(context: AIScendNotificationContext) async {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: RetentionNotificationPlanner.allIdentifiers)
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: RetentionNotificationPlanner.allIdentifiers)
 
         let today = DailyCheckInStore.ymd(for: .now)
         let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: .now).map(DailyCheckInStore.ymd(for:))
@@ -932,7 +949,8 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             reminderMinute: preferences.preferredReminderMinute,
             includeDailyNudges: preferences.isEnabled(.routineReminder) || preferences.isEnabled(.streakRisk),
             includeEveningStreakCheck: preferences.isEnabled(.streakRisk) && preferences.maxNotificationsPerDay >= 2,
-            includeComebacks: preferences.isEnabled(.comebackReminder)
+            includeComebacks: preferences.isEnabled(.comebackReminder),
+            finishedToday: context.hasCompletedTodayRoutine
         )
 
         for item in plan {
@@ -954,16 +972,14 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             ]
 
             let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: item.fireDate)
+            content.threadIdentifier = "aiscend.cendi"
             let request = UNNotificationRequest(
                 identifier: item.identifier,
                 content: content,
                 trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
             )
-            do {
-                try await center.add(request)
+            if await addReminder(request, kind: .nudge) {
                 trackNotificationEvent("notification_scheduled", category: category, context: context, scheduledHour: components.hour)
-            } catch {
-                assertionFailure("Failed to schedule AIscend retention notification: \(error.localizedDescription)")
             }
         }
     }
@@ -1236,6 +1252,8 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             )
         }
 
+        // Today only: water can be logged from the widget without opening the app, so a
+        // repeating nudge could fire after the glass is already logged.
         if !context.hasLoggedWaterToday {
             candidates.append(
                 AIScendSmartNotificationCandidate(
@@ -1243,7 +1261,7 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
                     priority: 62,
                     hour: 13,
                     minute: 15,
-                    repeats: true,
+                    repeats: false,
                     delayDays: 0,
                     context: context
                 )
@@ -1327,6 +1345,8 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             "scheduled_hour": hour
         ]
 
+        content.threadIdentifier = "aiscend.cendi"
+
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [category.identifier])
 
         let trigger: UNNotificationTrigger
@@ -1357,119 +1377,144 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         }
 
         let request = UNNotificationRequest(identifier: category.identifier, content: content, trigger: trigger)
-        do {
-            try await UNUserNotificationCenter.current().add(request)
-            recordEffectiveness(category: category, outcome: .scheduled)
-            trackNotificationEvent("notification_scheduled", category: category, context: context, scheduledHour: hour)
-            trackNotificationEvent(sentAnalyticsName(for: category), category: category, context: context, scheduledHour: hour)
-        } catch {
-            assertionFailure("Failed to schedule AIscend notification: \(error.localizedDescription)")
+        guard await addReminder(request, kind: .nudge) else { return }
+        recordEffectiveness(category: category, outcome: .scheduled)
+        trackNotificationEvent("notification_scheduled", category: category, context: context, scheduledHour: hour)
+        trackNotificationEvent(sentAnalyticsName(for: category), category: category, context: context, scheduledHour: hour)
+    }
+
+    // MARK: - Cendi limits
+
+    /// Adds a reminder only if pause, quiet hours, spacing and the daily limit allow it.
+    /// User-scheduled reminders win over nearby nudges, which are removed instead.
+    @discardableResult
+    func addReminder(
+        _ request: UNNotificationRequest,
+        kind: CendiReminderKind,
+        throwing: Bool = false,
+        now: Date = .now
+    ) async -> Bool {
+        let center = UNUserNotificationCenter.current()
+        let repeats = (request.trigger as? UNCalendarNotificationTrigger)?.repeats == true
+            || (request.trigger as? UNTimeIntervalNotificationTrigger)?.repeats == true
+        let fireDate = CendiReminderGate.nextFireDate(of: request.trigger)
+        let minutes = fireDate.map { RoutineReminderClock.minutes(from: $0) } ?? 0
+
+        guard CendiReminderGate.allows(
+            kind: kind,
+            fireDate: repeats ? nil : fireDate,
+            minutesOfDay: minutes,
+            settings: cendiSettings,
+            now: now
+        ) else {
+            logSuppressed(request, reason: cendiSettings.isPaused(at: now) ? "paused" : "quiet_hours")
+            return false
         }
+
+        var pending = await CendiReminderGate.pendingFireDates(center: center)
+        pending.removeValue(forKey: request.identifier)
+        if let fireDate {
+            switch kind {
+            case .nudge:
+                if CendiReminderGate.isCrowded(fireDate: fireDate, pending: pending, dailyLimit: preferences.maxNotificationsPerDay) {
+                    logSuppressed(request, reason: "crowded")
+                    return false
+                }
+            case .scheduled:
+                let crowding = pending
+                    .filter { CendiReminderGate.isNudge($0.key) && abs($0.value.timeIntervalSince(fireDate)) < CendiReminderGate.spacing }
+                    .map(\.key)
+                center.removePendingNotificationRequests(withIdentifiers: crowding)
+            }
+        }
+
+        do {
+            try await center.add(request)
+            return true
+        } catch {
+            if !throwing {
+                assertionFailure("Failed to schedule AIscend notification: \(error.localizedDescription)")
+            }
+            return false
+        }
+    }
+
+    private func logSuppressed(_ request: UNNotificationRequest, reason: String) {
+        AnalyticsManager.log(.notificationSuppressed, parameters: [
+            "notification_type": request.content.categoryIdentifier.isEmpty ? request.identifier : request.content.categoryIdentifier,
+            "reason": reason
+        ])
+    }
+
+    func pauseReminders(until date: Date) async {
+        cendiSettings.pausedUntil = date
+        persistCendiSettings()
+        cancelAllAIscendNotifications()
+        await clearRoutineReminders()
+        // Dated reminders after the pause (tomorrow's plan, comebacks) are re-added
+        // so reminders come back on their own even if the app isn't opened.
+        await rescheduleSmartNotifications()
+        NotificationCenter.default.post(name: .aiscendReminderSettingsChanged, object: nil)
+    }
+
+    func resumeReminders() async {
+        cendiSettings.pausedUntil = nil
+        persistCendiSettings()
+        await rescheduleSmartNotifications()
+        NotificationCenter.default.post(name: .aiscendReminderSettingsChanged, object: nil)
+    }
+
+    func updateCendiSettings(_ change: (inout CendiReminderSettings) -> Void) async {
+        change(&cendiSettings)
+        persistCendiSettings()
+        await rescheduleSmartNotifications()
+        NotificationCenter.default.post(name: .aiscendReminderSettingsChanged, object: nil)
+    }
+
+    private func persistCendiSettings() {
+        CendiReminderSettingsStore.save(cendiSettings, defaults: defaults)
     }
 
     private func notificationCopy(
         for category: AIScendNotificationCategory,
-        context: AIScendNotificationContext
+        context: AIScendNotificationContext,
+        on date: Date = .now
     ) -> AIScendNotificationCopy {
-        let tone = preferences.notificationTone
-
+        let copy: CendiReminderCopy
         switch category {
         case .routineReminder:
-            if context.currentStreak >= 5 {
-                return AIScendNotificationCopy(
-                    title: "Your glow-up streak is alive.",
-                    body: "2 minutes keeps the chain going."
-                )
-            }
-
-            if context.routineCompletionRate < 0.45 {
-                return AIScendNotificationCopy(
-                    title: "Small step today.",
-                    body: "Open one routine step and keep momentum."
-                )
-            }
-
-            switch tone {
-            case .calm:
-                return AIScendNotificationCopy(title: "Your routine is waiting.", body: "Small step today. Big difference later.")
-            case .motivational:
-                return AIScendNotificationCopy(title: "Your routine is ready.", body: "Two focused minutes keeps progress moving.")
-            case .playful:
-                return AIScendNotificationCopy(title: "Your routine misses you.", body: "One small step before bed?")
-            case .strict:
-                return AIScendNotificationCopy(title: "Routine check.", body: "Finish the essentials before the day closes.")
-            }
-
+            // The same Today plan the Routine tab and widgets show, when it's from today.
+            let today = AIscendWidgetStore.readSnapshot().todayPlan
+            copy = CendiReminderVoice.routine(
+                nextStep: today?.nextTitle,
+                remaining: today.map { $0.totalCount - $0.doneCount },
+                streak: context.currentStreak,
+                on: date
+            )
         case .streakRisk:
-            if context.currentStreak > 0 {
-                return AIScendNotificationCopy(
-                    title: "Your \(context.currentStreak)-day streak is live.",
-                    body: "Don’t let today break the chain."
-                )
-            }
-
-            return AIScendNotificationCopy(
-                title: tone == .playful ? "AIscend checked." : "Streak check.",
-                body: tone == .playful ? "Your future face card depends on this." : "One step keeps today on track."
-            )
-
+            copy = context.currentStreak > 0
+                ? CendiReminderVoice.streakEvening(streak: context.currentStreak, on: date)
+                : CendiReminderVoice.routine(nextStep: nil, remaining: nil, streak: 0, on: date)
         case .hydrationNudge:
-            switch tone {
-            case .playful:
-                return AIScendNotificationCopy(title: "Hydration check.", body: "Log water before your routine score judges.")
-            case .strict:
-                return AIScendNotificationCopy(title: "Hydration check.", body: "Log your water before the afternoon slips.")
-            default:
-                return AIScendNotificationCopy(title: "Hydration check.", body: "Your skin will thank you.")
-            }
-
+            copy = CendiReminderVoice.hydration(on: date)
         case .dailyPhoto:
-            return AIScendNotificationCopy(
-                title: "Progress photo time.",
-                body: "Keep your transformation timeline clean."
-            )
-
+            copy = CendiReminderVoice.dailyPhoto(on: date)
         case .scanProgress:
-            let days = max(context.daysSinceLastScan ?? 14, 14)
-            return AIScendNotificationCopy(
-                title: "\(days) days since your last scan.",
-                body: "Ready to see what changed?"
-            )
-
+            copy = CendiReminderVoice.scanProgress(daysSinceScan: max(context.daysSinceLastScan ?? 14, 14), on: date)
         case .protocolTracking:
-            let openCount = max(context.openProtocolActionCount, 1)
-            let title = context.followedStackTitles.first.map { "\($0) check-in." } ?? "Protocol tracker check-in."
-            if let primaryAction = context.primaryProtocolActionTitle {
-                return AIScendNotificationCopy(
-                    title: title,
-                    body: "\(primaryAction) is still open."
-                )
-            }
-
-            return AIScendNotificationCopy(
-                title: title,
-                body: "\(openCount) \(openCount == 1 ? "tracking action" : "tracking actions") still open today."
+            copy = CendiReminderVoice.protocolCheck(
+                stackTitle: context.followedStackTitles.first,
+                action: context.primaryProtocolActionTitle,
+                openCount: max(context.openProtocolActionCount, 1),
+                on: date
             )
-
         case .sleepAccountability:
-            guard let accountability = storedSleepAccountability else {
-                return AIScendNotificationCopy(title: "Wind-down time.", body: "Screens down. 8h 30m of sleep is the cheapest glow-up there is.")
-            }
-            return AIScendNotificationCopy(title: accountability.pushTitle, body: accountability.pushBody)
-
+            copy = storedSleepAccountability.map { CendiReminderCopy(title: $0.pushTitle, body: $0.pushBody) }
+                ?? CendiReminderCopy(title: "Wind-down time 🌙", body: "Screens down soon. Sleep is the easiest glow-up step there is.")
         case .comebackReminder:
-            if tone == .playful {
-                return AIScendNotificationCopy(
-                    title: "AIscend saved your spot.",
-                    body: "No stress. Restart with one small step."
-                )
-            }
-
-            return AIScendNotificationCopy(
-                title: "Start again gently.",
-                body: "Your progress isn’t gone. Rebuild today."
-            )
+            copy = CendiReminderVoice.comeback(daysAway: 5, kickstartActive: false)
         }
+        return AIScendNotificationCopy(title: copy.title, body: copy.body)
     }
 
     private func sentAnalyticsName(for category: AIScendNotificationCategory) -> String {
@@ -1620,4 +1665,6 @@ extension Notification.Name {
     static let aiscendDailyPhotoTaken = Notification.Name("aiscendDailyPhotoTaken")
     static let aiscendScanCompleted = Notification.Name("aiscendScanCompleted")
     static let aiscendDeepLinkRequested = Notification.Name("aiscendDeepLinkRequested")
+    /// Pause, quiet hours or celebration changed; reminder owners outside NotificationManager re-apply.
+    static let aiscendReminderSettingsChanged = Notification.Name("aiscendReminderSettingsChanged")
 }

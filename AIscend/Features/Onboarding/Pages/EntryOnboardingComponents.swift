@@ -19,6 +19,12 @@ enum EntryOnboardingStyle {
     static let panelStrong = Color(hex: "1D1436")
     static let panelStroke = Color.white.opacity(0.06)
     static let mutedText = Color.white.opacity(0.58)
+    /// Onboarding canvas: a very dark purple (darkened on request 2026-11-05) so the
+    /// cards and Cendi's glow carry the colour. Fades and panels use the bottom stop.
+    static let canvasTop = Color(hex: "140A2C")
+    static let canvasMid = Color(hex: "0C0619")
+    static let canvasBottom = Color(hex: "07030F")
+    static let canvas = LinearGradient(colors: [canvasTop, canvasMid, canvasBottom], startPoint: .top, endPoint: .bottom)
     /// Selected answer fill and outline.
     static let selectedFill = purple.opacity(0.18)
     static let selectedStroke = purple.opacity(0.62)
@@ -163,7 +169,7 @@ enum EntryOnboardingHaptics {
         #if os(iOS) && !targetEnvironment(simulator)
         UINotificationFeedbackGenerator().notificationOccurred(.warning)
         #endif
-        AIscendSound.warning.play()
+        AIscendSound.blocked.play()
     }
 }
 
@@ -255,15 +261,16 @@ struct EntryOnboardingTactileButtonStyle: ButtonStyle {
 }
 
 struct EntryOnboardingBackdrop: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isBreathing = false
 
     var body: some View {
         ZStack {
-            AIscendBackdrop()
+            EntryOnboardingStyle.canvas
 
             RadialGradient(
                 colors: [
-                    EntryOnboardingStyle.purple.opacity(0.14),
+                    EntryOnboardingStyle.purple.opacity(0.08),
                     .clear
                 ],
                 center: .bottom,
@@ -297,6 +304,8 @@ struct EntryOnboardingBackdrop: View {
             )
             .offset(x: -150, y: 220)
 
+            EntryOnboardingLivingField()
+
             LinearGradient(
                 colors: [
                     Color.white.opacity(0.015),
@@ -309,8 +318,76 @@ struct EntryOnboardingBackdrop: View {
         }
         .ignoresSafeArea()
         .onAppear {
+            guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 4.2).repeatForever(autoreverses: true)) {
                 isBreathing = true
+            }
+        }
+    }
+}
+
+/// Slow drifting aurora glows and a faint twinkling dust field, so the dark canvas
+/// feels alive without competing with the content. Static under Reduce Motion.
+struct EntryOnboardingLivingField: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if reduceMotion {
+                Self.field(t: 0)
+            } else {
+                TimelineView(.animation(minimumInterval: 1.0 / 20)) { timeline in
+                    Self.field(t: timeline.date.timeIntervalSinceReferenceDate)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private static let glows: [(color: Color, x: Double, y: Double, radius: Double, alpha: Double, speed: Double)] = [
+        (EntryOnboardingStyle.purple, 0.18, 0.22, 0.62, 0.08, 0.07),
+        (EntryOnboardingStyle.purpleDeep, 0.86, 0.58, 0.70, 0.10, 0.05),
+        (EntryOnboardingStyle.cyan, 0.92, 0.08, 0.42, 0.05, 0.09),
+        (EntryOnboardingStyle.mint, 0.08, 0.92, 0.46, 0.03, 0.08)
+    ]
+
+    private static func field(t: TimeInterval) -> some View {
+        Canvas { context, size in
+            let span = max(size.width, size.height)
+            for (index, glow) in glows.enumerated() {
+                let i = Double(index)
+                let center = CGPoint(
+                    x: size.width * (glow.x + 0.09 * sin(t * glow.speed + i * 1.7)),
+                    y: size.height * (glow.y + 0.06 * cos(t * glow.speed * 0.8 + i * 2.3))
+                )
+                let radius = span * glow.radius
+                context.fill(
+                    Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)),
+                    with: .radialGradient(
+                        Gradient(colors: [glow.color.opacity(glow.alpha), .clear]),
+                        center: center,
+                        startRadius: 0,
+                        endRadius: radius
+                    )
+                )
+            }
+
+            // Deterministic dust: fixed positions, slow upward drift, soft twinkle.
+            for index in 0..<42 {
+                let seed = Double(index)
+                let baseX = (sin(seed * 12.9898) * 43758.5453).truncatingRemainder(dividingBy: 1)
+                let baseY = (sin(seed * 78.233) * 12345.6789).truncatingRemainder(dividingBy: 1)
+                let x = abs(baseX) * size.width
+                let y = (abs(baseY) * size.height - t * (4 + seed.truncatingRemainder(dividingBy: 5)))
+                    .truncatingRemainder(dividingBy: size.height + 20)
+                let wrappedY = y < -10 ? y + size.height + 20 : y
+                let twinkle = 0.12 + 0.30 * (0.5 + 0.5 * sin(t * (0.6 + seed.truncatingRemainder(dividingBy: 3) * 0.3) + seed))
+                let dot = index.isMultiple(of: 7) ? 2.2 : 1.3
+                context.fill(
+                    Path(ellipseIn: CGRect(x: x, y: wrappedY, width: dot, height: dot)),
+                    with: .color(.white.opacity(twinkle))
+                )
             }
         }
     }

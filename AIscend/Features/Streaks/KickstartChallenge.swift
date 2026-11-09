@@ -70,6 +70,7 @@ enum RetentionNotificationPlanner {
         includeDailyNudges: Bool,
         includeEveningStreakCheck: Bool,
         includeComebacks: Bool,
+        finishedToday: Bool = false,
         now: Date = .now,
         calendar: Calendar = .current
     ) -> [RetentionNotification] {
@@ -103,12 +104,17 @@ enum RetentionNotificationPlanner {
             for offset in 1...dailyNudgeDays {
                 guard let date = fireDate(offset: offset, hour: reminderHour, minute: reminderMinute) else { continue }
                 let projected = projection(offset: offset)
-                let copy = dailyNudgeCopy(
+                let kickstartDay = kickstartActive && projected.streak > 0 ? projected.streak + 1
+                    : (kickstartActive && currentStreak == 0 ? 1 : nil)
+                let copy = CendiReminderVoice.dailyNudge(
                     streak: projected.streak,
                     freezesUsed: projected.freezesUsed,
                     freezesLeft: projected.freezesLeft,
                     hadStreak: currentStreak > 0,
-                    kickstartActive: kickstartActive
+                    kickstartDay: kickstartDay,
+                    kickstartGoal: KickstartChallenge.goalDays,
+                    finishedYesterday: offset == 1 && finishedToday,
+                    on: date
                 )
                 plan.append(RetentionNotification(
                     identifier: identifier(.dailyNudge, offset: offset),
@@ -124,15 +130,13 @@ enum RetentionNotificationPlanner {
             let projected = projection(offset: 1)
             let eveningHour = max(min(reminderHour + 2, 22), 21)
             if projected.streak > 0, let date = fireDate(offset: 1, hour: eveningHour, minute: 10) {
-                let body = projected.freezesLeft > 0
-                    ? "One action before midnight saves a streak freeze."
-                    : "No freezes left. One action before midnight keeps it alive."
+                let copy = CendiReminderVoice.streakEvening(streak: projected.streak, on: date)
                 plan.append(RetentionNotification(
                     identifier: identifier(.streakEvening, offset: 1),
                     kind: .streakEvening,
                     fireDate: date,
-                    title: "Your \(projected.streak)-day streak is on the line",
-                    body: body
+                    title: copy.title,
+                    body: copy.body
                 ))
             }
         }
@@ -140,7 +144,7 @@ enum RetentionNotificationPlanner {
         if includeComebacks {
             for offset in comebackDays {
                 guard let date = fireDate(offset: offset, hour: 12, minute: 30) else { continue }
-                let copy = comebackCopy(offset: offset, kickstartActive: kickstartActive)
+                let copy = CendiReminderVoice.comeback(daysAway: offset, kickstartActive: kickstartActive)
                 plan.append(RetentionNotification(
                     identifier: identifier(.comeback, offset: offset),
                     kind: .comeback,
@@ -156,65 +160,5 @@ enum RetentionNotificationPlanner {
 
     private static func identifier(_ kind: RetentionNotification.Kind, offset: Int) -> String {
         "\(identifierPrefix)\(kind.rawValue).\(offset)"
-    }
-
-    private static func dailyNudgeCopy(
-        streak: Int,
-        freezesUsed: Int,
-        freezesLeft: Int,
-        hadStreak: Bool,
-        kickstartActive: Bool
-    ) -> (title: String, body: String) {
-        let goal = KickstartChallenge.goalDays
-
-        if streak > 0, freezesUsed > 0 {
-            let remaining = freezesLeft > 0
-                ? "\(freezesLeft) \(freezesLeft == 1 ? "freeze" : "freezes") left."
-                : "No freezes left."
-            return ("A freeze saved your \(streak)-day streak", "\(remaining) Check in today to keep it going.")
-        }
-
-        if streak > 0, kickstartActive {
-            let day = streak + 1
-            if day >= goal {
-                return ("Day \(goal) of \(goal)", "Finish the kickstart today and earn a streak freeze.")
-            }
-            return ("Day \(day) of \(goal)", "Two minutes keeps your kickstart alive. \(goal - day) to go after today.")
-        }
-
-        if streak > 0 {
-            return ("\(streak)-day streak", "One action today keeps the chain going.")
-        }
-
-        if hadStreak {
-            return (
-                "Your streak reset",
-                kickstartActive
-                    ? "Restart the \(goal)-day kickstart today. Day 1 takes two minutes."
-                    : "Start a new run today. Day 1 takes two minutes."
-            )
-        }
-
-        return (
-            kickstartActive ? "Day 1 of \(goal)" : "Your routine is ready",
-            kickstartActive
-                ? "Two minutes today starts your \(goal)-day kickstart."
-                : "One small step today starts a new streak."
-        )
-    }
-
-    private static func comebackCopy(offset: Int, kickstartActive: Bool) -> (title: String, body: String) {
-        switch offset {
-        case ..<7:
-            return kickstartActive
-                ? ("Your kickstart is waiting", "Your plan and progress are saved. Start day 1 with one step.")
-                : ("Your progress is still here", "Your plan is saved. Pick it back up with one step.")
-        case 7:
-            return ("One week away", "A quick routine check-in starts a new streak today.")
-        case 14:
-            return ("Two weeks since your last visit", "Run a new scan and see what changed.")
-        default:
-            return ("It's been a month", "A month is enough time to see real change. Take a fresh scan.")
-        }
     }
 }

@@ -64,6 +64,18 @@ struct AscensionPlanTests {
       })
   }
 
+  @Test func firstPendingTaskIsARealHabitForTheTopPriority() throws {
+    let snapshot = AscensionScanAdapter.makeSnapshot(from: .previewPremium, userID: "user-a")
+    let top = try #require(snapshot.priorities.first)
+
+    let tasks = AscensionPlanGenerator.tasks(for: snapshot)
+    let first = try #require(tasks.first { !$0.isCompleted })
+
+    #expect(first.title == AscensionPlanGenerator.habit(for: top.category).title)
+    #expect(first.estimatedDuration > 0)
+    #expect(first.reason.contains("\(Int(top.currentScore.rounded()))"))
+  }
+
   @Test func taskPersistenceRoundTripsPlanSnapshot() async throws {
     let repository = InMemoryAscensionPlanRepository()
     var snapshot = AscensionScanAdapter.makeSnapshot(from: .previewPremium, userID: "user-a")

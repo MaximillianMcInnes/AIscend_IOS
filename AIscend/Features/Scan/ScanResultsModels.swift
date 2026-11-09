@@ -467,10 +467,6 @@ struct PersistedScanRecord: Codable, Hashable, Sendable {
         potentialScoreValue ?? 0
     }
 
-    var percentile: Int {
-        max(4, 32 - Int(max(overallScore - 56, 0) * 0.62))
-    }
-
     var tierTitle: String {
         switch overallScore {
         case ..<62:
@@ -498,7 +494,8 @@ struct PersistedScanRecord: Codable, Hashable, Sendable {
     }
 
     var placementNarrative: String {
-        "AIscend places this scan above roughly \(100 - percentile)% of comparable reads in the current band."
+        // No population data exists, so never word this as a ranking against other people.
+        "Your overall read sits in the \(tierTitle) tier. Tiers are bands of your own score, not a ranking against other people."
     }
 
     var isDisplayable: Bool {

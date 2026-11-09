@@ -766,7 +766,6 @@ private extension ScanResultsFlowView {
         notificationManager: NotificationManager(),
         isUserPremium: true
     )
-    .previewDevice("iPhone SE (3rd generation)")
 }
 
 #Preview("Partial backend response") {

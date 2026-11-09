@@ -43,6 +43,11 @@ struct AIscendWidgetSnapshot: Codable, Equatable {
     var week: WidgetWeekSnapshot?
     /// Oldest → newest, one entry per day (today last): whether the routine was completed.
     var consistency: [Bool]?
+    /// The unified Today plan as the Routine tab shows it (lifestyle + skin care + glow plan).
+    var today: WidgetTodayPlanSnapshot?
+    var bedtime: WidgetBedtimeSnapshot?
+    /// Widget privacy option: hide step names and bedtimes on the Home and Lock Screen.
+    var hidesPersonalDetails: Bool?
 
     var updatedAt: Date
 
@@ -85,6 +90,12 @@ struct AIscendWidgetSnapshot: Codable, Equatable {
 
     var hasPremium: Bool {
         isPremium == true
+    }
+
+    /// Today's plan, or nil when the stored one is from an earlier day.
+    var todayPlan: WidgetTodayPlanSnapshot? {
+        guard let today, today.dateKey == AIscendWidgetDateKey.today() else { return nil }
+        return today
     }
 
     /// Health values are only meaningful for the day they were read.
@@ -157,6 +168,52 @@ struct WidgetHealthSnapshot: Codable, Equatable {
     var stepProgress: Double {
         guard stepGoal > 0 else { return 0 }
         return min(max(Double(steps) / Double(stepGoal), 0), 1)
+    }
+}
+
+struct WidgetTodayPlanSnapshot: Codable, Equatable {
+    var dateKey: String
+    var doneCount: Int
+    var totalCount: Int
+    var nextTitle: String?
+    /// "routine" / "skin_care" / "glow_plan".
+    var nextKind: String?
+    var nextIsEvening: Bool?
+    /// `AIscendMascot.Outfit` raw value for the next step (spa band, sweatband…).
+    var nextOutfit: String?
+
+    var progress: Double {
+        guard totalCount > 0 else { return 0 }
+        return min(max(Double(doneCount) / Double(totalCount), 0), 1)
+    }
+
+    var isComplete: Bool { totalCount > 0 && doneCount >= totalCount }
+    /// Nothing left open (done or skipped).
+    var isClosed: Bool { totalCount > 0 && nextTitle == nil }
+}
+
+struct WidgetBedtimeSnapshot: Codable, Equatable {
+    /// Planned bedtime on the evening of each weekday, Sunday first, in minutes after midnight.
+    var bedMinutesByWeekday: [Int]
+    /// How long before bed wind-down starts.
+    var windDownMinutes: Int
+
+    /// The next bedtime still ahead of `now`, with its wind-down start.
+    func upcoming(after now: Date, calendar: Calendar = .current) -> (windDown: Date, bed: Date)? {
+        guard bedMinutesByWeekday.count == 7 else { return nil }
+        let today = calendar.startOfDay(for: now)
+        for offset in -1...1 {
+            guard let evening = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
+            let minutes = bedMinutesByWeekday[calendar.component(.weekday, from: evening) - 1]
+            // A bedtime after midnight belongs to the next calendar day.
+            let dayOffset = minutes < 12 * 60 ? 1 : 0
+            guard let bedDay = calendar.date(byAdding: .day, value: dayOffset, to: evening),
+                  let bed = calendar.date(byAdding: .minute, value: minutes, to: bedDay),
+                  bed > now
+            else { continue }
+            return (bed.addingTimeInterval(-Double(windDownMinutes) * 60), bed)
+        }
+        return nil
     }
 }
 

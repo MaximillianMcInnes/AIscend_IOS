@@ -38,6 +38,9 @@ struct WidgetSnapshotDecodingTests {
         #expect(snapshot.scan == nil)
         #expect(snapshot.health == nil)
         #expect(snapshot.consistency == nil)
+        #expect(snapshot.today == nil)
+        #expect(snapshot.bedtime == nil)
+        #expect(snapshot.hidesPersonalDetails == nil)
     }
 
     @Test func roundTripsEveryField() throws {
@@ -48,6 +51,8 @@ struct WidgetSnapshotDecodingTests {
         #expect(decoded.health == original.health)
         #expect(decoded.week?.days == original.week?.days)
         #expect(decoded.consistency == original.consistency)
+        #expect(decoded.today == original.today)
+        #expect(decoded.bedtime == original.bedtime)
         #expect(decoded.hasPremium)
     }
 

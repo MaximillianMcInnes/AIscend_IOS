@@ -13,7 +13,9 @@ struct AIscendWidgetsBundle: WidgetBundle {
         RoutineProgressWidget()
         HydrationWidget()
         StreakCheckInWidget()
+        CendiWidget()
         // Premium
+        CendiDayWidget()
         ScanProgressWidget()
         ScanTrendWidget()
         StepsStreakWidget()

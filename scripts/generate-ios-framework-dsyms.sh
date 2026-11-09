@@ -37,5 +37,7 @@ for FRAMEWORK_PATH in "${FRAMEWORKS_DIR}"/*.framework; do
     continue
   fi
 
-  /usr/bin/xcrun dsymutil "${FRAMEWORK_BINARY}" -o "${DSYM_DESTINATION}/${FRAMEWORK_NAME}.framework.dSYM"
+  # Prebuilt SDK binaries ship stripped; the UUID-only dSYM still satisfies upload checks, so drop that warning.
+  /usr/bin/xcrun dsymutil "${FRAMEWORK_BINARY}" -o "${DSYM_DESTINATION}/${FRAMEWORK_NAME}.framework.dSYM" 2>&1 \
+    | grep -v "no debug symbols in executable" || true
 done

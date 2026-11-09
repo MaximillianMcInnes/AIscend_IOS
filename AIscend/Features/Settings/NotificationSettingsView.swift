@@ -12,6 +12,34 @@ struct NotificationSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var notificationManager: NotificationManager
     @State private var preferredTime: Date
+    @AppStorage(CendiChatter.enabledKey) private var chatterEnabled = true
+
+    /// Pause lengths offered as chips. `nil` days means until turned back on.
+    private enum PauseLength: Hashable, CaseIterable {
+        case day, threeDays, week, untilResumed
+
+        var title: String {
+            switch self {
+            case .day: "1 day"
+            case .threeDays: "3 days"
+            case .week: "1 week"
+            case .untilResumed: "Until I resume"
+            }
+        }
+
+        func endDate(from now: Date, calendar: Calendar = .current) -> Date {
+            let days: Int
+            switch self {
+            case .day: days = 1
+            case .threeDays: days = 3
+            case .week: days = 7
+            case .untilResumed: return .distantFuture
+            }
+            // Resume at the start of a day, not mid-evening.
+            let start = calendar.startOfDay(for: now)
+            return calendar.date(byAdding: .day, value: days, to: start) ?? now.addingTimeInterval(Double(days) * 86_400)
+        }
+    }
 
     init(notificationManager: NotificationManager) {
         self._notificationManager = ObservedObject(wrappedValue: notificationManager)
@@ -34,7 +62,7 @@ struct NotificationSettingsView: View {
                     SettingsSheetHeader(
                         eyebrow: "Notifications",
                         title: "Your reminders",
-                        subtitle: "Pick exactly which nudges you get and when. AIscend caps how many arrive each day.",
+                        subtitle: "Cendi checks in about the plan you chose. Pick which nudges you get and when, or pause them any time.",
                         onDone: { dismiss() }
                     )
 
@@ -54,6 +82,8 @@ struct NotificationSettingsView: View {
                         )
                         .accessibilityIdentifier("notifications-master")
                     }
+
+                    pauseSection
 
                     SettingsSection(
                         title: "Reminders",
@@ -76,7 +106,7 @@ struct NotificationSettingsView: View {
                         }
                     }
 
-                    SettingsSection(title: "Timing & style") {
+                    SettingsSection(title: "Timing") {
                         SettingsValueRow(
                             title: "Reminder time",
                             subtitle: "Routine nudges aim for this time.",
@@ -107,6 +137,7 @@ struct NotificationSettingsView: View {
                         VStack(alignment: .leading, spacing: 0) {
                             SettingsValueRow(
                                 title: "Max per day",
+                                subtitle: "Cendi’s check-ins across every tracker, never two within 45 minutes.",
                                 symbol: "gauge.with.dots.needle.33percent",
                                 tint: RoutineAccent.sky.tint
                             ) { EmptyView() }
@@ -120,26 +151,15 @@ struct NotificationSettingsView: View {
                             )
                             .padding(.top, -6)
                         }
-
-                        VStack(alignment: .leading, spacing: 0) {
-                            SettingsValueRow(
-                                title: "Tone",
-                                symbol: "text.bubble.fill",
-                                tint: RoutineAccent.mint.tint
-                            ) { EmptyView() }
-                            SettingsChipRow(
-                                options: AIScendNotificationTone.allCases,
-                                label: \.title,
-                                isSelected: { notificationManager.preferences.notificationTone == $0 },
-                                onTap: { tone in
-                                    Task { await notificationManager.setNotificationTone(tone) }
-                                }
-                            )
-                            .padding(.top, -6)
-                        }
                     }
                     .disabled(!isMasterOn)
                     .opacity(isMasterOn ? 1 : 0.45)
+
+                    quietHoursSection
+                        .disabled(!isMasterOn)
+                        .opacity(isMasterOn ? 1 : 0.45)
+
+                    cendiSection
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
                 .padding(.top, AIscendTheme.Spacing.large)
@@ -153,6 +173,147 @@ struct NotificationSettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             // Coming back from iOS Settings.
             Task { await notificationManager.refreshAuthorizationStatus() }
+        }
+    }
+
+    // MARK: Pause
+
+    private var pausedUntil: Date? {
+        let settings = notificationManager.cendiSettings
+        return settings.isPaused(at: .now) ? settings.pausedUntil : nil
+    }
+
+    private var pauseSection: some View {
+        SettingsSection(
+            title: "Pause check-ins",
+            footer: pausedUntil == nil
+                ? "Taking a break? Nothing is lost: your streak history, plan and progress stay saved."
+                : "Nothing is lost while paused. Your history and plan stay exactly where they are."
+        ) {
+            if let pausedUntil {
+                SettingsValueRow(
+                    title: pausedUntil == .distantFuture
+                        ? "Paused until you resume"
+                        : "Paused until \(pausedUntil.formatted(.dateTime.weekday(.wide).hour().minute()))",
+                    subtitle: "No reminders arrive until then.",
+                    symbol: "pause.circle.fill",
+                    tint: RoutineAccent.sky.tint
+                ) {
+                    Button("Resume") {
+                        Task { await notificationManager.resumeReminders() }
+                    }
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .tint(AIscendTheme.Colors.accentGlow)
+                    .accessibilityIdentifier("notifications-resume")
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    SettingsValueRow(
+                        title: "Pause all reminders",
+                        subtitle: "Cendi goes quiet, then picks up where you left off.",
+                        symbol: "pause.circle.fill",
+                        tint: RoutineAccent.sky.tint
+                    ) { EmptyView() }
+                    SettingsChipRow(
+                        options: PauseLength.allCases,
+                        label: \.title,
+                        isSelected: { _ in false },
+                        onTap: { length in
+                            Task { await notificationManager.pauseReminders(until: length.endDate(from: .now)) }
+                        }
+                    )
+                    .padding(.top, -6)
+                }
+                .accessibilityIdentifier("notifications-pause")
+            }
+        }
+    }
+
+    // MARK: Quiet hours
+
+    private var quietHoursSection: some View {
+        let settings = notificationManager.cendiSettings
+        return SettingsSection(
+            title: "Quiet hours",
+            footer: "Quiet hours and the daily limit cover Cendi’s check-ins. Reminders you set for an exact time (skin care, water, sleep) still arrive then. Pausing stops everything."
+        ) {
+            SettingsToggleRow(
+                title: "Quiet hours",
+                subtitle: "No check-ins overnight.",
+                symbol: "moon.fill",
+                tint: RoutineAccent.sky.tint,
+                isOn: binding(
+                    get: { settings.quietHoursEnabled },
+                    set: { value in await notificationManager.updateCendiSettings { $0.quietHoursEnabled = value } }
+                )
+            )
+            .accessibilityIdentifier("notifications-quiet-hours")
+
+            if settings.quietHoursEnabled {
+                SettingsValueRow(title: "From", symbol: "moon.zzz.fill", tint: RoutineAccent.sky.tint) {
+                    quietPicker(minutes: settings.quietStartMinutes) { value in
+                        await notificationManager.updateCendiSettings { $0.quietStartMinutes = value }
+                    }
+                }
+                SettingsValueRow(title: "Until", symbol: "sunrise.fill", tint: RoutineAccent.dawn.tint) {
+                    quietPicker(minutes: settings.quietEndMinutes) { value in
+                        await notificationManager.updateCendiSettings { $0.quietEndMinutes = value }
+                    }
+                }
+            }
+        }
+    }
+
+    private func quietPicker(minutes: Int, set: @escaping (Int) async -> Void) -> some View {
+        DatePicker(
+            "Time",
+            selection: Binding(
+                get: { Self.reminderDate(hour: minutes / 60, minute: minutes % 60) },
+                set: { date in
+                    let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+                    Task { await set((parts.hour ?? 0) * 60 + (parts.minute ?? 0)) }
+                }
+            ),
+            displayedComponents: .hourAndMinute
+        )
+        .labelsHidden()
+        .tint(AIscendTheme.Colors.accentGlow)
+    }
+
+    // MARK: Cendi
+
+    private var cendiSection: some View {
+        SettingsSection(
+            title: "Cendi",
+            footer: "Reminders are written in Cendi’s voice but come from the AIscend app. They only mention things you’ve logged or planned."
+        ) {
+            SettingsToggleRow(
+                title: "Cendi’s tips and reactions",
+                subtitle: "Bubbles, the daily question and milestone toasts in the app.",
+                symbol: "bubble.left.and.text.bubble.right.fill",
+                tint: AIscendTheme.Colors.accentGlow,
+                isOn: $chatterEnabled
+            )
+            .accessibilityIdentifier("notifications-cendi-chatter")
+
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsValueRow(
+                    title: "Celebrations",
+                    subtitle: notificationManager.cendiSettings.celebration.detail,
+                    symbol: "party.popper.fill",
+                    tint: RoutineAccent.mint.tint
+                ) { EmptyView() }
+                SettingsChipRow(
+                    options: CendiCelebrationLevel.allCases,
+                    label: \.title,
+                    isSelected: { notificationManager.cendiSettings.celebration == $0 },
+                    onTap: { level in
+                        Task { await notificationManager.updateCendiSettings { $0.celebration = level } }
+                    }
+                )
+                .padding(.top, -6)
+            }
+            .accessibilityIdentifier("notifications-celebrations")
         }
     }
 
@@ -222,7 +383,7 @@ struct NotificationSettingsView: View {
         case .routineReminder:
             "Default 8:30 PM, tuned toward your preferred routine time."
         case .streakRisk:
-            "Evening-only protection when today’s routine is still open."
+            "One evening check-in when today’s plan is still open and a streak is running."
         case .hydrationNudge:
             "Early afternoon only when water has not been logged."
         case .dailyPhoto:
@@ -230,11 +391,11 @@ struct NotificationSettingsView: View {
         case .scanProgress:
             "Results-ready alerts, plus a comparison scan after 14 days."
         case .comebackReminder:
-            "Encouraging restart copy after a short inactive stretch."
+            "A friendly hello after a few days away, with one easy way back in."
         case .protocolTracking:
             "A protocol checklist nudge when stack or dose actions are open."
         case .sleepAccountability:
-            "Roasts you an hour before bed if you're planning under 8h 30m of sleep."
+            "A wind-down heads-up an hour before bed if you’ve planned under 8h 30m."
         }
     }
 

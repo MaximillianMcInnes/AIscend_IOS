@@ -67,13 +67,58 @@ enum TodayStepKind: String, Sendable {
     case routine
     case glowPlan = "glow_plan"
     case skinCare = "skin_care"
+    /// Opt-in care and movement sessions (oral care, neck mobility, wake-up).
+    case care
 
-    /// Skin care first, then glow-up habits, then the day's schedule anchors.
+    /// Wake-up and care first, then skin care, glow-up habits and the day's schedule anchors.
     var sortRank: Int {
         switch self {
+        case .care: -1
         case .skinCare: 0
         case .glowPlan: 1
         case .routine: 2
+        }
+    }
+
+    /// Runs in its own full-screen session instead of the guided step page.
+    var opensOwnSession: Bool { self == .skinCare || self == .care }
+}
+
+/// What kind of activity a step is, for the Today page's sections.
+enum TodayPlanSection: String, CaseIterable, Identifiable, Sendable {
+    case movement
+    case skinCare
+    case oralCare
+    case habits
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .movement: "Movement"
+        case .skinCare: "Skin care"
+        case .oralCare: "Oral care"
+        case .habits: "Daily habits"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .movement: "figure.walk"
+        case .skinCare: "drop.fill"
+        case .oralCare: "mouth.fill"
+        case .habits: "checklist"
+        }
+    }
+
+    /// Lifestyle routine ids that are movement rather than schedule or food.
+    static let movementRoutineIDs: Set<String> = ["movement-breaks", "active-recovery", "posture-reset", "workout-window"]
+
+    static func forGlowPlan(category: String) -> TodayPlanSection {
+        switch category {
+        case GlowPlanCategory.movement.rawValue, GlowPlanCategory.posture.rawValue: .movement
+        case GlowPlanCategory.smile.rawValue: .oralCare
+        default: .habits
         }
     }
 }
@@ -155,6 +200,7 @@ struct TodayStep: Identifiable, Equatable, Sendable {
     var productKind: TodayProductKind?
     /// A fixed time in the day (a meal, the work block) rather than a step to work through.
     var isScheduleAnchor = false
+    var section: TodayPlanSection = .habits
 
     var isOpen: Bool { status == .open }
 
@@ -236,6 +282,16 @@ struct TodayPlanSummary: Equatable, Sendable {
 
     func items(in period: TodayPlanPeriod) -> [TodayStep] {
         items.filter { $0.period == period }
+    }
+
+    /// Sections with at least one step, in a fixed order so the page never reshuffles.
+    var sections: [TodayPlanSection] {
+        TodayPlanSection.allCases.filter { section in items.contains { $0.section == section } }
+    }
+
+    /// A section's steps in day order (morning to evening).
+    func items(in section: TodayPlanSection) -> [TodayStep] {
+        items.filter { $0.section == section }
     }
 
     func item(id: String) -> TodayStep? {

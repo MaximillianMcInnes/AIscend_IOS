@@ -199,8 +199,10 @@ struct AscensionTodayRoutineView: View {
     /// step lands (and only once a day), so it never competes with a small one.
     private func reactToCompletion() {
         guard let outcome = completionOutcome, outcome.didCreateCompletion else { return }
+        let level = CendiReminderSettingsStore.celebration
+        guard level != .minimal else { return }
         let finishedRoutine = outcome.previousProgress < 1 && outcome.currentProgress >= 1
-        let reaction: CendiReaction = finishedRoutine && CendiCompanionStore.shared.claimRoutineCelebration()
+        let reaction: CendiReaction = level == .full && finishedRoutine && CendiCompanionStore.shared.claimRoutineCelebration()
             ? .routineComplete
             : .smallSuccess
         cendiEvent = CendiEvent(reaction, id: outcome.id)
@@ -829,12 +831,28 @@ private struct RoutineCompleteState: View {
 struct RoutineCendiRow: View {
     let line: CendiLine
     let event: CendiEvent?
+    var outfit: AIscendMascot.Outfit = .none
+
+    /// Dresses Cendi for what's next: spa band before skin care, sweatband before
+    /// movement, night cap late in the evening.
+    static func outfit(for next: TodayStep?, now: Date = .now) -> AIscendMascot.Outfit {
+        if let next {
+            if next.kind == .skinCare { return .skincare }
+            if next.section == .movement { return .training }
+            let text = "\(next.analyticsCategory) \(next.title)".lowercased()
+            if ["workout", "training", "movement", "exercise", "gym", "walk", "run", "stretch"].contains(where: text.contains) {
+                return .training
+            }
+        }
+        let hour = Calendar.current.component(.hour, from: now)
+        return hour >= 21 || hour < 4 ? .sleep : .none
+    }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: AIscendTheme.Spacing.small) {
-            CendiView(mood: line.mood, size: 46, event: event)
+            CendiView(mood: line.mood, size: 46, outfit: outfit, event: event)
                 .padding(.top, 4)
 
             Text(line.text)

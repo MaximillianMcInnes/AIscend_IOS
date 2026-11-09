@@ -7,7 +7,6 @@ import SwiftUI
 
 private enum EntrySlideshowVisual {
     case screenshot(String)
-    case welcomeHero
     case ascentPath
     case toolkit
 
@@ -15,9 +14,7 @@ private enum EntrySlideshowVisual {
         switch self {
         case .screenshot(let name):
             name
-        case .welcomeHero, .ascentPath:
-            ""
-        case .toolkit:
+        case .ascentPath, .toolkit:
             ""
         }
     }
@@ -41,34 +38,20 @@ struct EntrySlideshowOnboardingView: View {
     @State private var openingContentVisible = false
     @State private var visualIsRevealed = false
     @State private var auroraDrifts = false
+    /// The unskippable Cendi intro after "Get started" (streamlined journey only).
+    @State private var showsCendiIntro = false
 
-    /// The streamlined journey keeps only the welcome and the face-scan promise;
-    /// the post-sign-in tour covers the rest. Ids must match their index.
-    private var pages: [EntrySlideshowPage] {
-        EntryOnboardingVariant.current == .streamlined ? Self.streamlinedPages : Self.classicPages
+    /// Both journeys show every slide; the streamlined one then plays Cendi's intro.
+    private var pages: [EntrySlideshowPage] { Self.classicPages }
+
+    private var showsCendi: Bool {
+        EntryOnboardingVariant.current == .streamlined
     }
-
-    private static let streamlinedPages: [EntrySlideshowPage] = [
-        EntrySlideshowPage(
-            id: 0,
-            visual: .welcomeHero,
-            badge: "Dashboard",
-            title: "Welcome to AIscend",
-            subtitle: "Scan your face, get your plan, and watch yourself level up."
-        ),
-        EntrySlideshowPage(
-            id: 1,
-            visual: .screenshot("AISCEND_IMAGE_2"),
-            badge: "Face scan",
-            title: "Upload your face",
-            subtitle: "Take or upload a scan, then see clear results you can act on."
-        )
-    ]
 
     private static let classicPages: [EntrySlideshowPage] = [
         EntrySlideshowPage(
             id: 0,
-            visual: .welcomeHero,
+            visual: .screenshot("AISCEND_IMAGE_1"),
             badge: "Dashboard",
             title: "Welcome to AIscend",
             subtitle: "Scan your face, get your plan, and watch yourself level up."
@@ -111,6 +94,19 @@ struct EntrySlideshowOnboardingView: View {
     ]
 
     var body: some View {
+        Group {
+            if showsCendiIntro {
+                CendiWelcomeView(onFinish: finishIntro)
+                    .aiscendScreen("welcome_cendi")
+                    .transition(.opacity)
+            } else {
+                slideshow
+            }
+        }
+        .onAppear { AnalyticsManager.trackOnboardingStarted() }
+    }
+
+    private var slideshow: some View {
         GeometryReader { geometry in
             let metrics = EntrySlideshowMetrics(size: geometry.size, safeAreaInsets: geometry.safeAreaInsets)
 
@@ -140,7 +136,20 @@ struct EntrySlideshowOnboardingView: View {
                     Spacer(minLength: metrics.bottomHeight - metrics.panelOverlap)
                 }
 
+                // Badge shares the pill's row so it never covers the render's own heading.
+                HStack {
+                    if case .screenshot = currentPage.visual {
+                        slideBadge(page: currentPage, metrics: metrics)
+                    }
+                    Spacer(minLength: 8)
+                    brandPill(metrics: metrics)
+                }
+                    .padding(.horizontal, metrics.sideInset)
+                    .padding(.top, 8)
+                    .opacity(openingContentVisible ? 1 : 0)
+
                 bottomPanel(metrics: metrics)
+                    .zIndex(1)
                     .frame(height: metrics.bottomHeight)
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .opacity(openingContentVisible ? 1 : 0)
@@ -155,7 +164,6 @@ struct EntrySlideshowOnboardingView: View {
                 selection = pages.count - 1
             }
             startOpeningMotion()
-            AnalyticsManager.trackOnboardingStarted()
             logSlideViewed()
         }
         .aiscendScreen("welcome")
@@ -188,7 +196,7 @@ struct EntrySlideshowOnboardingView: View {
     /// so "Let’s start" hands off without the old bright-purple-to-black jump.
     private var purpleBackground: some View {
         ZStack {
-            AIscendBackdrop()
+            EntryOnboardingStyle.canvas
 
             RadialGradient(
                 colors: [
@@ -203,6 +211,39 @@ struct EntrySlideshowOnboardingView: View {
             .scaleEffect(auroraDrifts ? 1.06 : 0.96)
         }
         .ignoresSafeArea()
+    }
+
+    /// The original welcome page's "✨ AIscend" pill, restored.
+    private func brandPill(metrics: EntrySlideshowMetrics) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "sparkles")
+                .font(.system(size: metrics.languageFontSize * 0.72, weight: .bold))
+            Text("AIscend")
+                .font(.system(size: metrics.languageFontSize, weight: .bold, design: .rounded))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, metrics.languageHorizontalPadding)
+        .frame(height: metrics.languageHeight)
+        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.09)))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// The original slide badge ("Dashboard", "Face scan"…) on each phone render.
+    private func slideBadge(page: EntrySlideshowPage, metrics: EntrySlideshowMetrics) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(EntryOnboardingStyle.purple)
+                .frame(width: metrics.badgeDotSize, height: metrics.badgeDotSize)
+            Text(page.badge)
+                .font(.system(size: metrics.calloutFontSize, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .padding(.horizontal, metrics.calloutHorizontalPadding)
+        .frame(height: metrics.calloutHeight)
+        .background(Capsule(style: .continuous).fill(Color.black.opacity(0.58)))
+        .accessibilityHidden(true)
     }
 
     private func phoneStage(page: EntrySlideshowPage, metrics: EntrySlideshowMetrics) -> some View {
@@ -227,9 +268,6 @@ struct EntrySlideshowOnboardingView: View {
             EntryOpenImage(name: imageName)
                 .shadow(color: Color.black.opacity(0.32), radius: 26, x: 0, y: 18)
                 .shadow(color: Color(red: 0.60, green: 0.27, blue: 0.96).opacity(0.30), radius: 34, x: 0, y: 0)
-
-        case .welcomeHero:
-            EntryWelcomeHeroVisual(isActive: selection == page.id)
 
         case .ascentPath:
             EntryAscentPathVisual(
@@ -426,7 +464,7 @@ struct EntrySlideshowOnboardingView: View {
                 pageDots(metrics: metrics)
 
                 Button(action: handlePrimaryAction) {
-                    Text(isLastPage ? "Let’s start" : "Next")
+                    Text(isLastPage ? (showsCendi ? "Get started" : "Let’s start") : "Next")
                         .font(.system(size: metrics.buttonFontSize, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                         .frame(maxWidth: .infinity)
@@ -471,7 +509,7 @@ struct EntrySlideshowOnboardingView: View {
                     topTrailingRadius: metrics.panelCornerRadius,
                     style: .continuous
                 )
-                .fill(AIscendTheme.Colors.appBackground)
+                .fill(EntryOnboardingStyle.canvasBottom)
                 .overlay(
                     UnevenRoundedRectangle(
                         topLeadingRadius: metrics.panelCornerRadius,
@@ -489,7 +527,7 @@ struct EntrySlideshowOnboardingView: View {
                         lineWidth: 1
                     )
                 )
-                .shadow(color: AIscendTheme.Colors.canvasBottom.opacity(0.6), radius: 30, y: -8)
+                .shadow(color: Color.black.opacity(0.35), radius: 30, y: -8)
             )
         }
     }
@@ -509,7 +547,11 @@ struct EntrySlideshowOnboardingView: View {
 
     private func handlePrimaryAction() {
         guard !isLastPage else {
-            finishIntro()
+            if showsCendi {
+                withAnimation(.smooth(duration: 0.5)) { showsCendiIntro = true }
+            } else {
+                finishIntro()
+            }
             return
         }
 
@@ -564,162 +606,6 @@ struct EntrySlideshowOnboardingView: View {
         }
 
         visualIsRevealed = true
-    }
-}
-
-/// First welcome slide: Cendi in a glowing orbit of what AIscend does, with two
-/// floating example cards. Illustrative only, never the user's data.
-private struct EntryWelcomeHeroVisual: View {
-    let isActive: Bool
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var reveal = false
-
-    private let orbit: [(symbol: String, label: String, tint: Color)] = [
-        ("faceid", "Face scan", Color(hex: "B596FF")),
-        ("drop.fill", "Skin Labs", Color(hex: "75B9FF")),
-        ("checklist", "Routine", Color(hex: "73E0D0")),
-        ("sparkles", "AI coach", Color(hex: "E858FF")),
-        ("chart.line.uptrend.xyaxis", "Progress", Color(hex: "F0B56B"))
-    ]
-
-    var body: some View {
-        GeometryReader { geo in
-            let side = min(geo.size.width * 0.94, geo.size.height * 0.72)
-            let radius = side * 0.36
-
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || !isActive)) { timeline in
-                let t = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
-                let spin = t * 0.16
-
-                ZStack {
-                    // Halo + orbit track
-                    Circle()
-                        .fill(
-                            RadialGradient(
-                                colors: [AIscendTheme.Colors.accentPrimary.opacity(0.55), AIscendTheme.Colors.accentDeep.opacity(0.18), .clear],
-                                center: .center,
-                                startRadius: 4,
-                                endRadius: side * 0.42
-                            )
-                        )
-                        .frame(width: side * 0.9, height: side * 0.9)
-                        .scaleEffect(1 + 0.03 * sin(t * 1.4))
-
-                    Circle()
-                        .stroke(
-                            AngularGradient(
-                                colors: [Color.white.opacity(0.28), AIscendTheme.Colors.accentGlow.opacity(0.06), Color.white.opacity(0.28)],
-                                center: .center
-                            ),
-                            style: StrokeStyle(lineWidth: 1.2, dash: [3, 6])
-                        )
-                        .frame(width: radius * 2, height: radius * 2)
-                        .rotationEffect(.radians(-spin * 0.6))
-
-                    AIscendMascot(mood: .happy, size: side * 0.36, glowUp: 0.6, frameRate: 30)
-                        .offset(y: 4 * sin(t * 1.1))
-                        .scaleEffect(reveal ? 1 : 0.6)
-                        .opacity(reveal ? 1 : 0)
-
-                    ForEach(Array(orbit.enumerated()), id: \.offset) { index, item in
-                        let angle = spin + Double(index) / Double(orbit.count) * 2 * .pi - .pi / 2
-                        orbitChip(item)
-                            .offset(x: cos(angle) * radius, y: sin(angle) * radius * 0.92)
-                            .scaleEffect(reveal ? 1 : 0.4)
-                            .opacity(reveal ? 1 : 0)
-                            .animation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.75).delay(0.15 + Double(index) * 0.07), value: reveal)
-                    }
-
-                    scoreCard
-                        .offset(x: -side * 0.24, y: side * 0.60 + 3 * sin(t * 0.9))
-                        .opacity(reveal ? 1 : 0)
-                        .offset(y: reveal ? 0 : 20)
-
-                    streakCard
-                        .offset(x: side * 0.24, y: -side * 0.60 + 3 * cos(t * 0.8))
-                        .opacity(reveal ? 1 : 0)
-                        .offset(y: reveal ? 0 : -20)
-                }
-                .frame(width: geo.size.width, height: geo.size.height)
-            }
-        }
-        .accessibilityHidden(true)
-        .onAppear { updateReveal() }
-        .onChange(of: isActive) { _, _ in updateReveal() }
-    }
-
-    private func orbitChip(_ item: (symbol: String, label: String, tint: Color)) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: item.symbol)
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(item.tint)
-            Text(item.label)
-                .font(.system(size: 12, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-                .fixedSize()
-        }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 8)
-        .background(Capsule().fill(Color(hex: "1C1238").opacity(0.92)))
-        .overlay(Capsule().stroke(item.tint.opacity(0.45), lineWidth: 1))
-        .shadow(color: item.tint.opacity(0.35), radius: 10)
-    }
-
-    private var scoreCard: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                Circle().stroke(Color.white.opacity(0.18), lineWidth: 4)
-                Circle()
-                    .trim(from: 0, to: 0.84)
-                    .stroke(AIscendTheme.Colors.accentGlow, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-            .frame(width: 30, height: 30)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("84.6")
-                    .font(.system(size: 17, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("↗ +3.2 this month")
-                    .font(.system(size: 10, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.success)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(hex: "1C1238").opacity(0.95)))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
-        .shadow(color: .black.opacity(0.35), radius: 14, y: 8)
-    }
-
-    private var streakCard: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "flame.fill")
-                .font(.system(size: 15, weight: .bold))
-                .foregroundStyle(AIscendTheme.Colors.accentAmber)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("12-day streak")
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("Routine done today")
-                    .font(.system(size: 10, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.6))
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(hex: "1C1238").opacity(0.95)))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
-        .shadow(color: .black.opacity(0.35), radius: 14, y: 8)
-    }
-
-    private func updateReveal() {
-        guard isActive else { return }
-        if reduceMotion {
-            reveal = true
-        } else {
-            withAnimation(.spring(response: 0.7, dampingFraction: 0.78).delay(0.1)) { reveal = true }
-        }
     }
 }
 
@@ -1172,6 +1058,13 @@ private struct EntrySlideshowMetrics {
     var phoneIconSize: CGFloat { phoneWidth * 0.09 }
 
     var panelCornerRadius: CGFloat { size.width < 390 ? 42 : 52 }
+    var languageHeight: CGFloat { isCompactHeight ? 44 : 50 }
+    var languageFontSize: CGFloat { isCompactHeight ? 16 : 18 }
+    var languageHorizontalPadding: CGFloat { isCompactHeight ? 16 : 20 }
+    var calloutFontSize: CGFloat { isCompactHeight ? 13 : 14 }
+    var calloutHeight: CGFloat { isCompactHeight ? 32 : 36 }
+    var calloutHorizontalPadding: CGFloat { isCompactHeight ? 11 : 13 }
+    var badgeDotSize: CGFloat { isCompactHeight ? 7 : 8 }
     var panelTopPadding: CGFloat { isCompactHeight ? 54 : 66 }
     var panelBottomPadding: CGFloat { max(safeAreaInsets.bottom + 16, 28) }
     var panelSectionSpacing: CGFloat { isCompactHeight ? 18 : 22 }

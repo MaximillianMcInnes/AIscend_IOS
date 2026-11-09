@@ -82,6 +82,16 @@ extension AIscendWidgetSnapshot {
         )
         snapshot.week = WidgetWeekSnapshot(weekStart: monday, days: weekDays)
         snapshot.consistency = consistency
+        snapshot.today = WidgetTodayPlanSnapshot(
+            dateKey: today,
+            doneCount: 4,
+            totalCount: 7,
+            nextTitle: "Evening skin care",
+            nextKind: "skin_care",
+            nextIsEvening: true,
+            nextOutfit: "skincare"
+        )
+        snapshot.bedtime = WidgetBedtimeSnapshot(bedMinutesByWeekday: Array(repeating: 23 * 60, count: 7), windDownMinutes: 45)
         snapshot.updatedAt = now
         return snapshot
     }

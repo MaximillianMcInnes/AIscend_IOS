@@ -157,6 +157,8 @@ enum EntryOnboardingPage: Int, CaseIterable, Identifiable {
     case aboutYou = 1010
     case focusGoals = 1011
     case yourDay = 1012
+    /// 3D face scan + landmark map, last step of "Your face" (face-tracking devices only).
+    case faceMesh = 1013
 
     var id: Int { rawValue }
 
@@ -191,6 +193,8 @@ struct EntryOnboardingFlowView: View {
     @State private var milestoneTask: Task<Void, Never>?
     /// Moment pages lock Next until their typed copy and reveals have finished.
     @State private var momentAnimationFinished = false
+    /// What the footer companion is acting out. One Cendi stays in the footer across pages.
+    @State private var companionCue: CendiCue?
     /// Bumped to make the current moment page finish its typing and reveals at once.
     @State private var momentSkipRequest = 0
     /// Answer chip flying from a tapped row into the plan card.
@@ -242,15 +246,17 @@ struct EntryOnboardingFlowView: View {
         .faceScan
     ]
 
-    /// Same questions and order as `classicPages`, with the short question pages
-    /// merged: About you, Goals and Your day each replace several screens.
+    /// Same questions and order as `classicPages`; only Your day stays merged.
+    /// Gender/name/age and the goal pages are back to one question per page.
     static let streamlinedPages: [EntryOnboardingPage] = [
-        // Chapter 1: About you
-        .meetCendi,
-        .aboutYou,
+        // Chapter 1: About you. Cendi already introduced himself in the welcome intro.
+        .gender,
+        .name,
+        .age,
         .heightWeight,
         // Chapter 2: Your goals
-        .focusGoals,
+        .outcomeGoals,
+        .goals,
         .outcomePlan,
         .celebrities,
         .haloEffect,
@@ -261,6 +267,7 @@ struct EntryOnboardingFlowView: View {
         .yourScore,
         .yourPotential,
         .potentialProjection,
+        .faceMesh,
         // Chapter 4: Your plan
         .starterAction,
         .starterProgress,
@@ -278,7 +285,7 @@ struct EntryOnboardingFlowView: View {
     static func pages(for variant: EntryOnboardingVariant) -> [EntryOnboardingPage] {
         switch variant {
         case .classic: classicPages
-        case .streamlined: streamlinedPages
+        case .streamlined: streamlinedPages.filter { $0 != .faceMesh || FaceMeshScan.isSupported }
         }
     }
 
@@ -371,17 +378,13 @@ struct EntryOnboardingFlowView: View {
     ) -> EntryOnboardingPage? {
         let page = retiredPageReplacement(for: savedPage)
         switch (variant, page) {
-        case (.streamlined, .gender), (.streamlined, .name), (.streamlined, .age):
-            return .aboutYou
-        case (.streamlined, .outcomeGoals), (.streamlined, .goals):
-            return .focusGoals
+        case (.streamlined, .aboutYou), (.classic, .aboutYou), (.streamlined, .meetCendi):
+            return .gender
+        case (.streamlined, .focusGoals), (.classic, .focusGoals):
+            return .outcomeGoals
         case (.streamlined, .routineWakeTime), (.streamlined, .routineBedTime),
              (.streamlined, .routineWorkStart), (.streamlined, .routineWorkEnd):
             return .yourDay
-        case (.classic, .aboutYou):
-            return .gender
-        case (.classic, .focusGoals):
-            return .outcomeGoals
         case (.classic, .yourDay):
             return .routineWakeTime
         default:
@@ -599,6 +602,16 @@ struct EntryOnboardingFlowView: View {
             }
             AnalyticsManager.trackOnboardingStarted()
             logOnboardingStep(.onboardingStepViewed, page: currentPage)
+            companionCue = CendiCue(companionAct(for: currentPage))
+        }
+        .onChange(of: canAdvance) { wasReady, isReady in
+            // The step just became complete: a nod for progress. Never a reaction to
+            // which answer it was, and not on moment pages, which unlock themselves.
+            guard !wasReady, isReady, !currentPage.showsMomentGlow, currentPage != .routineBuild else { return }
+            companionCue = CendiCue(.acknowledge)
+        }
+        .onChange(of: routineBuildIsComplete) { _, done in
+            if done, currentPage == .routineBuild { companionCue = CendiCue(.acknowledge, then: .happiness) }
         }
         .aiscendScreen("onboarding")
         .onDisappear {
@@ -608,6 +621,7 @@ struct EntryOnboardingFlowView: View {
             isPageTransitioning = false
         }
         .onChange(of: pageIndex) { _, _ in
+            companionCue = CendiCue(companionAct(for: currentPage))
             momentAnimationFinished = false
             saveProgress()
             logOnboardingStep(.onboardingStepViewed, page: currentPage)
@@ -626,6 +640,26 @@ struct EntryOnboardingFlowView: View {
         }
     }
 
+    /// Each step's opening beat for the footer companion. Question pages rotate
+    /// between three takes so the same gesture never plays twice in a row.
+    private func companionAct(for page: EntryOnboardingPage) -> CendiAct {
+        let question = CGPoint(x: 0.45, y: -0.85)
+        switch page {
+        case .routineBuild:
+            return .settle(.thoughtfulness)
+        case .yourScore, .yourPotential, .potentialProjection, .valueReveal, .journeyStartsNow:
+            // Results: warm and attentive, never pleased or let down by the number.
+            return .acknowledge
+        default:
+            if page.showsMomentGlow { return .thinkThenHappy }
+            switch pageIndex % 3 {
+            case 0: return .introduce(toward: question)
+            case 1: return .lookToward(question)
+            default: return .settle(.curiosity)
+            }
+        }
+    }
+
     private var pageTransition: AnyTransition {
         guard !reduceMotion else { return .opacity }
         return .entryOnboardingBlurRise(forward: pageDirection == .forward)
@@ -635,6 +669,7 @@ struct EntryOnboardingFlowView: View {
         currentPage != .gender
             && currentPage != .faceScan
             && currentPage != .symmetry
+            && currentPage != .faceMesh
             && currentPage != .starterProgress
     }
 
@@ -705,7 +740,7 @@ struct EntryOnboardingFlowView: View {
 
     /// The streamlined journey's four named chapters.
     private static let streamlinedStageMarkers: [EntryOnboardingPage] = [
-        .meetCendi, .focusGoals, .firstSteps, .starterAction
+        .gender, .outcomeGoals, .firstSteps, .starterAction
     ]
 
     private var stageMarkers: [EntryOnboardingPage] {
@@ -893,6 +928,8 @@ struct EntryOnboardingFlowView: View {
             EntryYourPotentialOnboardingPage(result: draft.symmetryResult)
         case .potentialProjection:
             EntryPotentialProjectionOnboardingPage(result: draft.symmetryResult)
+        case .faceMesh:
+            EntryFaceMeshOnboardingPage(onContinue: { moveForward() })
         case .journeyStartsNow:
             EntryJourneyStartsNowOnboardingPage()
         case .firstSteps:
@@ -1159,7 +1196,8 @@ struct EntryOnboardingFlowView: View {
     /// nothing to show, so jump straight past them.
     private func skipSymmetryBaseline() {
         guard currentPage == .symmetry, !isPageTransitioning,
-              let target = pages.firstIndex(of: .starterAction) else { return }
+              // The 3D scan runs on-device, so it still works when the baseline can't.
+              let target = pages.firstIndex(of: .faceMesh) ?? pages.firstIndex(of: .starterAction) else { return }
         logOnboardingStep(.onboardingStepCompleted, page: currentPage)
         beginPageTransition(duration: 0.34) {
             pageDirection = .forward
@@ -1206,6 +1244,7 @@ struct EntryOnboardingFlowView: View {
                         skipMomentAnimation()
                     } else {
                         EntryOnboardingHaptics.warning()
+                        companionCue = CendiCue(.reassure)
                     }
                     return
                 }
@@ -1216,9 +1255,11 @@ struct EntryOnboardingFlowView: View {
             } label: {
                 VStack(spacing: 10) {
                     HStack(spacing: 7) {
-                        // Cendi's face beside the hint, so the guidance reads as Cendi talking.
+                        // Cendi beside the hint, so the guidance reads as Cendi talking. The
+                        // row keeps its height: Cendi's drawing overflows into the gap above.
                         if !currentPage.featuresCendi {
-                            AIscendMascot(mood: canAdvance ? .happy : .thinking, size: 24, showsHalo: false)
+                            CendiCharacter(size: 40, cue: companionCue)
+                                .frame(width: 40, height: 26)
                                 .accessibilityHidden(true)
                         }
 
@@ -1402,6 +1443,7 @@ struct EntryOnboardingFlowView: View {
             AnalyticsManager.trackOnboardingCompleted(totalSteps: pages.count)
             // Cendi's intro reuses this answer instead of asking again.
             CendiCompanionStore.rememberOnboardingFocus(draft.outcomeGoals.primary)
+            CendiCompanionStore.rememberOnboardingGoals(draft.outcomeGoals.ordered)
             withAnimation(.smooth(duration: 0.32)) {
                 applyDraft()
                 model.completeEntryOnboarding()
@@ -1455,7 +1497,8 @@ struct EntryOnboardingFlowView: View {
                 symbol: "scope",
                 tint: EntryOnboardingStyle.cyan
             )
-        case (_, .potentialProjection):
+        // "Your face" ends with the 3D scan where the device has it.
+        case (_, .potentialProjection) where !pages.contains(.faceMesh), (_, .faceMesh):
             return EntryOnboardingMilestone(
                 id: "first-action",
                 eyebrow: "NEXT ACTION",
@@ -1686,8 +1729,8 @@ private struct EntryOnboardingMilestoneTransition: View {
                         .rotationEffect(.degrees(-90))
                         .shadow(color: milestone.tint.opacity(0.48), radius: 18)
 
-                    CendiView(mood: .celebrating, size: 96, showsHalo: false, wavesOnAppear: true)
-                        .scaleEffect(revealsContent && !reduceMotion ? 1.06 : 1)
+                    // A chapter done: a nod for progress, not another wave.
+                    CendiCharacter(size: 96, cue: CendiCue(.acknowledge, then: .happiness, id: milestone.id), showsHalo: false)
 
                     Image(systemName: milestone.symbol)
                         .font(.system(size: 14, weight: .black))

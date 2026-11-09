@@ -137,26 +137,10 @@ final class PostScanAscensionViewModel: ObservableObject {
     await persist()
   }
 
-  func startFirstAction() async {
-    transition(to: .firstActionSetup)
-    trackOnce(
-      "first_task_started",
-      extra: ["task_category": firstPendingTask?.category.rawValue ?? "unknown"])
-    await persist()
-  }
-
-  func chooseTimeWindow(_ window: AscensionPreferredTimeWindow) async {
-    guard var snapshot,
-      let index = snapshot.tasks.firstIndex(where: { !$0.isCompleted })
-    else { return }
-    snapshot.tasks[index].preferredTimeWindow = window
-    snapshot.updatedAt = now()
-    self.snapshot = snapshot
-    AIscendHaptics.selection()
-    await persist()
-  }
-
   func completeFirstAction() async {
+    guard let pending = firstPendingTask else { return }
+    // Start and finish are one tap now; both events stay for the existing funnel.
+    trackOnce("first_task_started", extra: ["task_category": pending.category.rawValue])
     guard var snapshot,
       let index = snapshot.tasks.firstIndex(where: { !$0.isCompleted })
     else { return }
@@ -169,11 +153,6 @@ final class PostScanAscensionViewModel: ObservableObject {
     trackOnce(
       "first_task_completed", extra: ["task_category": snapshot.tasks[index].category.rawValue])
     AIscendHaptics.success()
-    await persist()
-  }
-
-  func showDayOne() async {
-    transition(to: .dayOne)
     await persist()
   }
 

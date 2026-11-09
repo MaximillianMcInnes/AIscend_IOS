@@ -246,21 +246,97 @@ enum AscensionScanAdapter {
 }
 
 enum AscensionPlanGenerator {
+  /// A real habit for one scan area: something the user can do today, not a settings step.
+  struct Habit: Equatable {
+    let title: String
+    let how: String
+    let why: String
+    let minutes: Int
+    let category: AscensionTaskCategory
+    let window: AscensionPreferredTimeWindow
+  }
+
+  static func habit(for category: AscensionPriorityCategory) -> Habit {
+    switch category {
+    case .skin:
+      Habit(
+        title: "Cleanse, moisturise, SPF 30+",
+        how: "Lukewarm rinse, a pea of moisturiser, then two finger-lengths of SPF over face and neck.",
+        why: "Daily sunscreen and a gentle routine are the first steps dermatologists recommend for visible skin quality.",
+        minutes: 3, category: .skincare, window: .morning)
+    case .eyePresentation:
+      Habit(
+        title: "Cold rinse around the eyes",
+        how: "Splash cold water or hold a cold spoon under each eye for 30 seconds.",
+        why: "Cold briefly reduces morning puffiness. Sleep does the long-term work, so your plan tracks that too.",
+        minutes: 1, category: .recovery, window: .morning)
+    case .lowerThird:
+      Habit(
+        title: "10 chin tucks",
+        how: "Sit tall, glide your chin straight back, hold 3 seconds, release. Ten times.",
+        why: "Forward head posture softens how the jaw and neck line read in photos. Chin tucks train the opposite position.",
+        minutes: 2, category: .fitness, window: .morning)
+    case .sideProfile:
+      Habit(
+        title: "Wall posture check",
+        how: "Heels, back and head against a wall for 60 seconds. Notice where your head wants to sit.",
+        why: "Side profile shots pick up head and neck position more than anything else you can change day to day.",
+        minutes: 1, category: .fitness, window: .morning)
+    case .facialHarmony:
+      Habit(
+        title: "2-minute grooming pass",
+        how: "Brush brows up, clear stray hairs between them, and tidy your hairline or beard line.",
+        why: "Clean brow and hair lines frame the face. They're the fastest visible change you control.",
+        minutes: 2, category: .grooming, window: .morning)
+    case .healthPresentation, .overallAppearance:
+      Habit(
+        title: "Water + 10 minutes of daylight",
+        how: "A full glass of water when you wake, then get outside or by a bright window for 10 minutes.",
+        why: "Hydration and morning light support sleep, and sleep shows in your skin and eyes.",
+        minutes: 10, category: .health, window: .morning)
+    }
+  }
+
+  /// Baseline (already done, so day 1 starts with a tick) plus one real habit for each of the
+  /// two biggest scan priorities. Only one priority: the second slot is the day-7 re-scan.
   static func tasks(for snapshot: AscensionPlanSnapshot, now: Date = .now) -> [AscensionRoutineTask]
   {
     let goal = snapshot.selectedGoal ?? snapshot.recommendedGoal
-    let topPriority = snapshot.priorities.first
-    let firstActionCategory: AscensionTaskCategory =
-      topPriority?.category == .skin ? .skincare : .grooming
     let goalID = goal.rawValue
+    let priorities: [ImprovementPriority?] = snapshot.priorities.isEmpty
+      ? [ImprovementPriority?.none] : snapshot.priorities.prefix(2).map(Optional.some)
 
-    return [
+    func habitTask(_ priority: ImprovementPriority?, rank: Int) -> AscensionRoutineTask {
+      let habit = Self.habit(for: priority?.category ?? .overallAppearance)
+      let scoreLine = priority.map {
+        "Your \($0.title.lowercased()) scored \(Int($0.currentScore.rounded())). "
+      } ?? ""
+      return AscensionRoutineTask(
+        id: "\(snapshot.id)-habit-\(rank)",
+        userID: snapshot.userID,
+        category: habit.category,
+        title: habit.title,
+        shortDescription: habit.how,
+        reason: scoreLine + habit.why,
+        estimatedDuration: habit.minutes,
+        frequency: .daily,
+        preferredTimeWindow: habit.window,
+        priority: rank == 1 ? .high : .medium,
+        completionState: .pending,
+        createdAt: now,
+        completedAt: nil,
+        source: "post_scan",
+        goalID: goalID
+      )
+    }
+
+    var tasks = [
       AscensionRoutineTask(
         id: "\(snapshot.id)-baseline",
         userID: snapshot.userID,
         category: .baseline,
-        title: "Complete baseline scan",
-        shortDescription: "Your starting point is recorded.",
+        title: "Baseline scan",
+        shortDescription: "Done. Every future scan is measured against this one.",
         reason: "A consistent baseline makes future progress measurable.",
         estimatedDuration: 0,
         frequency: .once,
@@ -271,44 +347,31 @@ enum AscensionPlanGenerator {
         completedAt: now,
         source: "post_scan",
         goalID: goalID
-      ),
-      AscensionRoutineTask(
-        id: "\(snapshot.id)-morning-routine",
-        userID: snapshot.userID,
-        category: firstActionCategory,
-        title: "Set your morning routine",
-        shortDescription: topPriority.map { "Start with one action for \($0.title.lowercased())." }
-          ?? "Start with one repeatable morning action.",
-        reason:
-          "The first plan action should be small enough to complete today and repeat tomorrow.",
-        estimatedDuration: 1,
-        frequency: .daily,
-        preferredTimeWindow: .morning,
-        priority: .high,
-        completionState: .pending,
-        createdAt: now,
-        completedAt: nil,
-        source: "post_scan",
-        goalID: goalID
-      ),
-      AscensionRoutineTask(
-        id: "\(snapshot.id)-weekly-progress",
-        userID: snapshot.userID,
-        category: .progress,
-        title: "Set weekly progress check",
-        shortDescription: "Review consistency and prepare a matched rescan on Day 7.",
-        reason: "A fixed review point answers when AIscend will measure progress again.",
-        estimatedDuration: 3,
-        frequency: .weekly,
-        preferredTimeWindow: .evening,
-        priority: .medium,
-        completionState: .pending,
-        createdAt: now,
-        completedAt: nil,
-        source: "post_scan",
-        goalID: goalID
-      ),
+      )
     ]
+    tasks += priorities.enumerated().map { habitTask($1, rank: $0 + 1) }
+
+    if tasks.count < 3 {
+      tasks.append(
+        AscensionRoutineTask(
+          id: "\(snapshot.id)-weekly-progress",
+          userID: snapshot.userID,
+          category: .progress,
+          title: "Day 7 re-scan",
+          shortDescription: "Same light, same angle. AIscend compares it with today's baseline.",
+          reason: "A fixed review point answers when AIscend will measure progress again.",
+          estimatedDuration: 3,
+          frequency: .weekly,
+          preferredTimeWindow: .evening,
+          priority: .medium,
+          completionState: .pending,
+          createdAt: now,
+          completedAt: nil,
+          source: "post_scan",
+          goalID: goalID
+        ))
+    }
+    return tasks
   }
 }
 

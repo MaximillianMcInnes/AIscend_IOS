@@ -20,7 +20,7 @@ final class ScanLiveActivityController {
     /// iOS can suspend the app ~30s after it is backgrounded, after which the
     /// activity can't advance on its own. Past this, the Lock Screen asks the
     /// person to open AIscend instead of showing a frozen stage as live.
-    private static let staleInterval: TimeInterval = 90
+    nonisolated private static let staleInterval: TimeInterval = 90
     private static let finishedDismissDelay: TimeInterval = 15 * 60
 
     private var activity: Activity<ScanLiveActivityAttributes>?

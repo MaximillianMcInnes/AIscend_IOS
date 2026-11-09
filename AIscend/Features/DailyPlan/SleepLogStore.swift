@@ -6,6 +6,8 @@
 //  time zone it was logged in, so nights that cross midnight, DST changes and
 //  travel all resolve correctly. Manual entries are estimates of time in bed;
 //  Apple Health sleep is shown separately as measured sleep, never mixed in.
+//  Quality and notes are optional; a night without them is just unrated.
+//  Everything here lives in UserDefaults on this device only.
 //
 
 import Combine
@@ -23,6 +25,9 @@ struct SleepLogEntry: Codable, Hashable, Identifiable, Sendable {
     var source: SleepLogSource
     let createdAt: Date
     var editedAt: Date?
+    /// 1 (rough) ... 5 (great), how the night felt. Nil when not rated.
+    var quality: Int?
+    var note: String?
 
     var timeZone: TimeZone { TimeZone(identifier: timeZoneIdentifier) ?? .current }
 
@@ -43,6 +48,51 @@ struct SleepLogEntry: Codable, Hashable, Identifiable, Sendable {
     var wakeMinutesOfDay: Int {
         let components = calendar.dateComponents([.hour, .minute], from: wakeTime)
         return (components.hour ?? 0) * 60 + (components.minute ?? 0)
+    }
+
+    /// Bedtime as minutes after the wake day's midnight; evenings are negative
+    /// (23:00 is -60), so spreads across midnight compare correctly.
+    var bedMinutesRelativeToWakeDay: Int {
+        let midnight = calendar.startOfDay(for: wakeTime)
+        return Int(bedtime.timeIntervalSince(midnight) / 60)
+    }
+
+    /// Weekday of the wake morning (1 = Sunday), in the zone it was logged in.
+    var wakeWeekday: Int { calendar.component(.weekday, from: wakeTime) }
+}
+
+/// What the sleep coach knows about the user's schedule. Wake times are the anchor;
+/// bedtimes are suggested from them and the sleep goal, never prescribed.
+struct SleepCoachPreferences: Codable, Equatable, Sendable {
+    /// Usual wake time on work or school days, minutes after midnight.
+    var wakeMinutes: Int
+    /// A different wake time on free days, or nil when it's the same every day.
+    var freeDayWakeMinutes: Int?
+    /// Calendar weekdays (1 = Sunday) that use the free-day wake time.
+    var freeWeekdays: Set<Int> = [1, 7]
+    var windDownMinutes: Int = 45
+    var windDownReminderEnabled = false
+    var bedtimeReminderEnabled = false
+
+    static let windDownChoices = [30, 45, 60]
+
+    func wakeMinutes(onWeekday weekday: Int) -> Int {
+        if let freeDayWakeMinutes, freeWeekdays.contains(weekday) { return freeDayWakeMinutes }
+        return wakeMinutes
+    }
+
+    /// Suggested bedtime on the evening of `weekday`, aimed at the next morning's wake time.
+    func bedMinutes(eveningOf weekday: Int, goalMinutes: Int) -> Int {
+        let nextMorning = weekday % 7 + 1
+        return Self.normalized(wakeMinutes(onWeekday: nextMorning) - goalMinutes)
+    }
+
+    func windDownMinutes(eveningOf weekday: Int, goalMinutes: Int) -> Int {
+        Self.normalized(bedMinutes(eveningOf: weekday, goalMinutes: goalMinutes) - windDownMinutes)
+    }
+
+    static func normalized(_ minutes: Int) -> Int {
+        ((minutes % 1440) + 1440) % 1440
     }
 }
 
@@ -66,6 +116,7 @@ final class SleepLogStore: ObservableObject {
         var schemaVersion = 1
         var entries: [SleepLogEntry] = []
         var goalMinutes: Int?
+        var coach: SleepCoachPreferences?
 
         init() {}
 
@@ -74,6 +125,7 @@ final class SleepLogStore: ObservableObject {
             schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
             entries = (try? container.decodeIfPresent([SleepLogEntry].self, forKey: .entries)) ?? []
             goalMinutes = try container.decodeIfPresent(Int.self, forKey: .goalMinutes)
+            coach = try? container.decodeIfPresent(SleepCoachPreferences.self, forKey: .coach)
         }
     }
 
@@ -85,14 +137,36 @@ final class SleepLogStore: ObservableObject {
     @Published private(set) var entries: [SleepLogEntry] = []
     @Published private(set) var goalMinutes: Int = SleepLogStore.defaultGoalMinutes
     @Published private(set) var hasCustomGoal = false
+    /// Nil until the user saves their sleep schedule in the coach.
+    @Published private(set) var coach: SleepCoachPreferences?
 
     private let defaults: UserDefaults
     private var namespace: String
+    /// Several screens hold their own store (the tracking card and the sleep coach),
+    /// so each save tells the others to reload.
+    static let didChange = Notification.Name("aiscend.sleepLog.didChange")
+    private let instanceID = UUID().uuidString
+    private var changeObserver: AnyCancellable?
 
     init(defaults: UserDefaults = .standard, userID: String? = nil) {
         self.defaults = defaults
         self.namespace = HydrationDayKey.namespace(for: userID)
         restore()
+        changeObserver = NotificationCenter.default.publisher(for: Self.didChange)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self,
+                          note.object as? String != self.instanceID,
+                          note.userInfo?["namespace"] as? String == self.namespace
+                    else { return }
+                    self.restore()
+                }
+            }
+    }
+
+    private func announceChange() {
+        NotificationCenter.default.post(name: Self.didChange, object: instanceID, userInfo: ["namespace": namespace])
     }
 
     func applyAuthenticatedUserID(_ userID: String?) {
@@ -115,6 +189,11 @@ final class SleepLogStore: ObservableObject {
     func setGoal(minutes: Int) {
         goalMinutes = Self.clampGoal(minutes)
         hasCustomGoal = true
+        persist()
+    }
+
+    func saveCoach(_ preferences: SleepCoachPreferences) {
+        coach = preferences
         persist()
     }
 
@@ -146,7 +225,14 @@ final class SleepLogStore: ObservableObject {
 
     /// Logs or replaces the night ending on the wake day. Returns the saved entry.
     @discardableResult
-    func logNight(bedtime: Date, wakeTime: Date, timeZone: TimeZone = .current, now: Date = .now) throws -> SleepLogEntry {
+    func logNight(
+        bedtime: Date,
+        wakeTime: Date,
+        quality: Int? = nil,
+        note: String? = nil,
+        timeZone: TimeZone = .current,
+        now: Date = .now
+    ) throws -> SleepLogEntry {
         try Self.validate(bedtime: bedtime, wakeTime: wakeTime, now: now)
         var entry = SleepLogEntry(
             id: UUID().uuidString,
@@ -155,7 +241,9 @@ final class SleepLogStore: ObservableObject {
             timeZoneIdentifier: timeZone.identifier,
             source: .manualEstimate,
             createdAt: now,
-            editedAt: nil
+            editedAt: nil,
+            quality: Self.clampQuality(quality),
+            note: Self.cleanNote(note)
         )
         if let index = entries.firstIndex(where: { $0.wakeDayKey == entry.wakeDayKey }) {
             entry = SleepLogEntry(
@@ -165,7 +253,9 @@ final class SleepLogStore: ObservableObject {
                 timeZoneIdentifier: timeZone.identifier,
                 source: .manualEstimate,
                 createdAt: entries[index].createdAt,
-                editedAt: now
+                editedAt: now,
+                quality: Self.clampQuality(quality),
+                note: Self.cleanNote(note)
             )
             entries[index] = entry
         } else {
@@ -177,12 +267,21 @@ final class SleepLogStore: ObservableObject {
         return entry
     }
 
-    func update(_ entry: SleepLogEntry, bedtime: Date, wakeTime: Date, now: Date = .now) throws {
+    func update(
+        _ entry: SleepLogEntry,
+        bedtime: Date,
+        wakeTime: Date,
+        quality: Int?,
+        note: String?,
+        now: Date = .now
+    ) throws {
         try Self.validate(bedtime: bedtime, wakeTime: wakeTime, now: now)
         guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
         var updated = entries[index]
         updated.bedtime = bedtime
         updated.wakeTime = wakeTime
+        updated.quality = Self.clampQuality(quality)
+        updated.note = Self.cleanNote(note)
         updated.editedAt = now
         // Editing into a morning that already has an entry replaces that one.
         entries.removeAll { $0.id != updated.id && $0.wakeDayKey == updated.wakeDayKey }
@@ -196,6 +295,32 @@ final class SleepLogStore: ObservableObject {
     func delete(_ entry: SleepLogEntry) {
         entries.removeAll { $0.id == entry.id }
         persist()
+    }
+
+    /// Removes every night, the goal and the coach schedule for this account on this device.
+    func deleteAll() {
+        entries = []
+        goalMinutes = Self.defaultGoalMinutes
+        hasCustomGoal = false
+        coach = nil
+        defaults.removeObject(forKey: storageKey)
+        announceChange()
+    }
+
+    /// Clears a signed-out or deleted account's sleep data without loading it.
+    nonisolated static func clearStoredData(userID: String?, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: "aiscend.dailyPlan.sleepLog.v1.\(HydrationDayKey.namespace(for: userID))")
+    }
+
+    static let maxNoteLength = 280
+
+    private static func clampQuality(_ quality: Int?) -> Int? {
+        quality.map { min(max($0, 1), 5) }
+    }
+
+    private static func cleanNote(_ note: String?) -> String? {
+        let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? nil : String(trimmed.prefix(maxNoteLength))
     }
 
     private static func validate(bedtime: Date, wakeTime: Date, now: Date) throws {
@@ -247,16 +372,19 @@ final class SleepLogStore: ObservableObject {
         entries = persisted.entries.sorted { $0.wakeTime > $1.wakeTime }
         goalMinutes = Self.clampGoal(persisted.goalMinutes ?? Self.defaultGoalMinutes)
         hasCustomGoal = persisted.goalMinutes != nil
+        coach = persisted.coach
     }
 
     private func persist() {
         var persisted = Persisted()
         persisted.entries = entries
         persisted.goalMinutes = hasCustomGoal ? goalMinutes : nil
+        persisted.coach = coach
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         if let data = try? encoder.encode(persisted) {
             defaults.set(data, forKey: storageKey)
         }
+        announceChange()
     }
 }

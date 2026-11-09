@@ -61,6 +61,7 @@ struct ActivationPaywallFlowView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("activation-paywall")
         .onAppear {
             ActivationUpsellAnalytics.shown(placement)

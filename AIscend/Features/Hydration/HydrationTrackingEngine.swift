@@ -577,14 +577,15 @@ final class HydrationTrackingViewModel: ObservableObject {
 
     // MARK: - Logging
 
+    @discardableResult
     func addWater(
         amountMl: Int,
         sourceName: String? = nil,
         date: Date = .now
-    ) {
+    ) -> DrinkLogEntry? {
         let safeAmount = max(0, amountMl)
         guard safeAmount > 0 else {
-            return
+            return nil
         }
 
         let water = DrinkItem(
@@ -595,7 +596,7 @@ final class HydrationTrackingViewModel: ObservableObject {
             hydrationProfile: DrinkHydrationProfile(effectivenessMultiplier: 1),
             notes: "Plain water. Values are approximate."
         )
-        _ = logDrink(water, amountMl: safeAmount, loggedAt: date)
+        return logDrink(water, amountMl: safeAmount, loggedAt: date)
     }
 
     @discardableResult

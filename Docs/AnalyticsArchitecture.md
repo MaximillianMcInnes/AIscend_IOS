@@ -399,3 +399,28 @@ Recommended first dashboards:
 - Paywall funnel: `paywall_viewed`, `plan_selected`, `checkout_started`, `checkout_completed`, `initial_purchase`, `purchase_failed`.
 - Retention: `session_started`, `weekly_active`, `d1_retention_seen`, `d7_retention_seen`, `d30_retention_seen`.
 - Feature usage: `ai_coach_message_sent`, `routine_generated`, `core_action_completed`, `progress_comparison_viewed`.
+
+## PostHog
+
+PostHog (EU cloud) receives every `AnalyticsManager` event alongside Firebase. Setup lives in
+`AIscend/Core/Services/PostHogBootstrapper.swift`. The token and host come from `POSTHOG_PROJECT_TOKEN` /
+`POSTHOG_HOST` in `Config/*.xcconfig`.
+
+- **Gate:** `PostHogBootstrapper.shouldCollect` is on in every build. Debug events carry
+  `app_environment = dev`. Launch with `--disable-posthog` to silence a local run. Firebase keeps its own
+  debug gate (`--enable-firebase-analytics`).
+- **Identity:** events before sign-in use PostHog's anonymous ID. `identifyUser(firebaseUID:)` merges
+  them into the Firebase UID person, and sign-out calls `reset()`. Person profiles are created for
+  anonymous users too (`personProfiles = .always`), so onboarding cohorts work.
+- **Screens:** SwiftUI screens are named with `.aiscendScreen("name")`. UIKit screen autocapture is off.
+- **Session replay:** screenshot mode, because wireframe mode can't render SwiftUI. Every image, text input and
+  sandboxed view is masked. Live camera previews also use `.aiscendReplayMask()` (or
+  the `ph-no-capture` accessibility identifier for UIKit pickers). Network telemetry is off.
+- **Revenue:** `purchase_completed`, `subscription_renewed` and `refund_issued` carry a numeric
+  `revenue` plus `currency`. Renewals and refunds come from StoreKit `Transaction.updates` and are
+  deduplicated per transaction.
+- **Sanitiser:** keys and values are checked word-by-word, so `screen_name` and `onboarding_page` pass
+  while `email`, `face_image_url` and medical terms are blocked or redacted. Values under
+  `trustedCategoricalKeys` (enum-derived, e.g. `onboarding_step`) skip free-text redaction.
+
+Dashboard, funnel and cohort definitions: `Docs/PostHogDashboards.md`.

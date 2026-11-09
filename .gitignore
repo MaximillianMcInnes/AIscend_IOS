@@ -18,3 +18,6 @@ AIscend.xcodeproj/xcuserdata/
 *.py[cod]
 .pytest_cache/
 AIscend.xcodeproj/project.xcworkspace/xcuserdata/
+
+.derivedData/
+.test-notes/

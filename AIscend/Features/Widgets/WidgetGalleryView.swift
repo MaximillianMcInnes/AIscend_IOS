@@ -25,10 +25,19 @@ struct WidgetGalleryView: View {
     }
 
     /// Sample data, always unlocked so free users can see what they'd get.
-    private let sample = AIscendWidgetSnapshot.preview(isPremium: true)
+    private var sample: AIscendWidgetSnapshot {
+        var snapshot = AIscendWidgetSnapshot.preview(isPremium: true)
+        snapshot.hidesPersonalDetails = hidesPersonalDetails
+        return snapshot
+    }
+
+    @State private var hidesPersonalDetails = WidgetBridge.shared.hidesPersonalDetails
 
     private var items: [GalleryItem] {
         [
+            GalleryItem(id: "cendi-day", title: "Cendi’s Day", subtitle: "Next step, progress, water and bedtime in one summary", family: .systemMedium, isPremium: true) {
+                AnyView(CendiDayWidgetView(snapshot: $0, family: $1))
+            },
             GalleryItem(id: "scan", title: "Scan Progress", subtitle: "% of potential, deltas and your next rescan", family: .systemMedium, isPremium: true) {
                 AnyView(ScanProgressWidgetView(snapshot: $0, family: $1))
             },
@@ -46,6 +55,18 @@ struct WidgetGalleryView: View {
             },
             GalleryItem(id: "health", title: "Health Stat", subtitle: "Steps, sleep, energy or weight", family: .systemSmall, isPremium: true) {
                 AnyView(HealthStatWidgetView(snapshot: $0, family: $1, metric: .sleep))
+            },
+            GalleryItem(id: "cendi-next", title: "Cendi · Next step", subtitle: "Opens straight into your next step", family: .systemMedium, isPremium: false) {
+                AnyView(CendiWidgetView(content: .make(mode: .nextStep, snapshot: $0), family: $1))
+            },
+            GalleryItem(id: "cendi-water", title: "Cendi · Water", subtitle: "Log a glass without opening the app", family: .systemSmall, isPremium: false) {
+                AnyView(CendiWidgetView(content: .make(mode: .water, snapshot: $0), family: $1))
+            },
+            GalleryItem(id: "cendi-bedtime", title: "Cendi · Bedtime", subtitle: "Tonight’s wind-down and bedtime", family: .systemSmall, isPremium: false) {
+                AnyView(CendiWidgetView(content: .make(mode: .bedtime, snapshot: $0), family: $1))
+            },
+            GalleryItem(id: "cendi-daily", title: "Cendi · Today", subtitle: "How much of today’s plan is done", family: .systemSmall, isPremium: false) {
+                AnyView(CendiWidgetView(content: .make(mode: .daily, snapshot: $0), family: $1))
             },
             GalleryItem(id: "routine", title: "Routine Progress", subtitle: "Today's completion ring", family: .systemSmall, isPremium: false) {
                 AnyView(RoutineProgressWidgetView(snapshot: $0, family: $1))
@@ -68,8 +89,9 @@ struct WidgetGalleryView: View {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                     header
                     howToAdd
-                    section(title: "Premium", items: items.filter(\.isPremium))
                     section(title: "Free", items: items.filter { !$0.isPremium })
+                    section(title: "Premium", items: items.filter(\.isPremium))
+                    privacyOption
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.medium)
                 .padding(.top, AIscendTheme.Spacing.medium)
@@ -124,6 +146,36 @@ struct WidgetGalleryView: View {
             step(1, "Touch and hold an empty spot on your Home Screen until the apps jiggle.")
             step(2, "Tap Edit in the top corner, then Add Widget.")
             step(3, "Search for AIscend, choose a widget and size, then tap Add Widget.")
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .aiscendPanel()
+    }
+
+    /// Widgets sit on the Home and Lock Screen where others can see them.
+    private var privacyOption: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+            Toggle(isOn: Binding(
+                get: { hidesPersonalDetails },
+                set: { value in
+                    hidesPersonalDetails = value
+                    WidgetBridge.shared.setHidesPersonalDetails(value)
+                }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Hide details on widgets")
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    Text("Shows “Your next step” and “Evening plan” instead of step names and bedtimes. iOS can also hide them on the Lock Screen while your iPhone is locked.")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .tint(AIscendTheme.Colors.accentGlow)
+            .accessibilityIdentifier("widgets-hide-details")
+
+            Text("Widgets refresh about every 30 minutes and whenever you use the app. If today’s plan hasn’t loaded yet, Cendi says so instead of guessing.")
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(AIscendTheme.Spacing.medium)
         .aiscendPanel()

@@ -24,20 +24,12 @@ struct AIscendChatHistoryPanel: View {
                 .padding(.top, AIscendTheme.Spacing.small)
                 .padding(.bottom, AIscendTheme.Spacing.medium)
 
-            HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    AIscendBadge(
-                        title: "History",
-                        symbol: "clock.arrow.circlepath",
-                        style: .accent
-                    )
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+                AIscendChatCendiAvatar(size: 34)
 
-                    Text("Your recent conversations")
-                        .aiscendTextStyle(.sectionTitle)
-
-                    Text("Return to any advisor thread without leaving the mobile flow.")
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                }
+                Text("Your chats with Cendi")
+                    .font(.system(size: 20, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
                 Spacer(minLength: 0)
 
@@ -104,7 +96,7 @@ struct AIscendChatHistoryPanel: View {
                             Text("No conversations yet")
                                 .aiscendTextStyle(.cardTitle)
 
-                            Text("Start a conversation and it will appear here, grouped cleanly so the next session is always close at hand.")
+                            Text("Ask Cendi something and the chat shows up here.")
                                 .aiscendTextStyle(.body)
                         }
                         .padding(AIscendTheme.Spacing.large)
@@ -116,7 +108,7 @@ struct AIscendChatHistoryPanel: View {
                                 Text(section.key.title.uppercased())
                                     .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
 
-                                VStack(spacing: AIscendTheme.Spacing.xSmall) {
+                                LazyVStack(spacing: AIscendTheme.Spacing.xSmall) {
                                     ForEach(section.threads) { thread in
                                         historyRow(for: thread)
                                     }
@@ -130,34 +122,17 @@ struct AIscendChatHistoryPanel: View {
             }
         }
         .background(
-            ZStack {
-                AIscendBlurView(style: .systemChromeMaterialDark)
-                    .clipShape(
-                        RoundedRectangle(cornerRadius: 34, style: .continuous)
-                    )
-
-                RoundedRectangle(cornerRadius: 34, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color(hex: "131820").opacity(0.96),
-                                Color(hex: "0D1016").opacity(0.98)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .opacity(0.92)
-
-                AIscendChatPalette.heroGlow
-                    .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
-            }
+            RoundedRectangle(cornerRadius: 34, style: .continuous)
+                .fill(AIscendTheme.Colors.secondaryBackground)
+                .overlay(
+                    AIscendChatPalette.heroGlow
+                        .clipShape(RoundedRectangle(cornerRadius: 34, style: .continuous))
+                )
         )
         .overlay(
             RoundedRectangle(cornerRadius: 34, style: .continuous)
                 .stroke(AIscendChatPalette.surfaceBorder, lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.48), radius: 32, x: 0, y: 16)
     }
 
     private func historyRow(for thread: AIscendChatThread) -> some View {

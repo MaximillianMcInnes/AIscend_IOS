@@ -1,0 +1,12 @@
+__pycache__
+*.pyc
+.env
+venv
+.venv
+.git
+.DS_Store
+images/*
+app.deployed.py
+# Service-account keys must never be baked into the image.
+*adminsdk*.json
+*service-account*.json

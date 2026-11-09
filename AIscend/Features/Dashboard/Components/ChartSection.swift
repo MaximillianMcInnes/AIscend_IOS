@@ -83,7 +83,7 @@ final class DashboardScanTrendStore: ObservableObject {
     }
 
     func refreshScans(for user: SessionUser?) async {
-        guard let user else {
+        guard user != nil else {
             if case .loading = phase {
                 phase = .empty
             }

@@ -58,13 +58,11 @@ struct EntryFirstStepsOnboardingPage: View {
                         .frame(width: 320, height: 220)
                         .allowsHitTesting(false)
 
-                    CendiView(
-                        mood: typingFinished ? .celebrating : .happy,
+                    // Thinks along with the lines, then a restrained celebration when they land.
+                    CendiCharacter(
                         size: 150,
-                        wavesOnAppear: true
+                        cue: typingFinished ? CendiCue(.celebrate, id: "first-step-done") : CendiCue(.acknowledge, then: .happiness, id: "first-step")
                     )
-                    .scaleEffect(typingFinished && !reduceMotion ? 1.04 : 1)
-                    .animation(.spring(response: 0.45, dampingFraction: 0.6), value: typingFinished)
                 }
                 .frame(height: 170)
 
@@ -297,8 +295,11 @@ struct EntryEverythingNeededOnboardingPage: View {
 
     var body: some View {
         EntryMomentPageLayout(revealStep: revealedRows) {
-            CendiView(mood: typingFinished ? .happy : .thinking, size: 96, wavesOnAppear: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            CendiCharacter(
+                size: 96,
+                cue: typingFinished ? CendiCue(.acknowledge, then: .happiness, id: "plan-ready") : CendiCue(.settle(.thoughtfulness), id: "plan-thinking")
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             EntryMomentTypedScript(lines: lines, skipRequest: skipRequest) {
                 guard revealedRows < rows.count else { return }

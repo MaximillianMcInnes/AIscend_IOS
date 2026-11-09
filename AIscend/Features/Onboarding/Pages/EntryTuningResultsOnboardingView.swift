@@ -167,13 +167,11 @@ struct EntryTuningResultsOnboardingView: View {
                 .rotationEffect(.degrees(-90))
                 .shadow(color: (completed ? EntryOnboardingStyle.mint : EntryOnboardingStyle.purpleSoft).opacity(0.55), radius: 14)
 
-            CendiView(
-                mood: completed ? .celebrating : (stepIndex == 0 ? .scanning : .thinking),
+            CendiCharacter(
                 size: 112,
+                cue: completed ? CendiCue(.celebrate, id: "tuned") : CendiCue(.settle(.thoughtfulness), id: "tuning"),
                 showsHalo: false
             )
-            .scaleEffect(completed && !reduceMotion ? 1.08 : 1)
-            .animation(.spring(response: 0.4, dampingFraction: 0.55), value: completed)
         }
         .frame(height: 240)
         .accessibilityHidden(true)

@@ -26,66 +26,36 @@ struct EntryHeightWeightOnboardingPage: View {
                 unitSwitch
                     .modifier(EntryStaggeredReveal(isVisible: controlsVisible, index: 0))
 
-                measurementCard(
-                    title: "Height",
-                    symbol: "ruler.fill",
-                    value: heightSummary,
-                    index: 1
-                ) {
-                    if draft.usesMetricMeasurements {
-                        EntryMeasurementRuler(
-                            range: centimetersRange,
-                            majorEvery: 10,
-                            value: $draft.heightCentimeters,
-                            accessibilityName: "Height",
-                            label: { "\($0)" },
-                            accessibilityValue: { "\($0) centimeters" }
-                        )
-                    } else {
-                        EntryMeasurementRuler(
-                            range: totalInchesRange,
-                            majorEvery: 12,
-                            value: totalInchesBinding,
-                            accessibilityName: "Height",
-                            label: { "\($0 / 12)′" },
-                            accessibilityValue: { "\($0 / 12) feet \($0 % 12) inches" }
-                        )
+                // The original side-by-side wheel pickers, restored.
+                HStack(alignment: .top, spacing: 12) {
+                    measurementCard(title: "Height", symbol: "ruler.fill", value: heightSummary, index: 1) {
+                        if draft.usesMetricMeasurements {
+                            wheel("Height centimeters", selection: $draft.heightCentimeters, range: centimetersRange, unit: "cm")
+                        } else {
+                            HStack(spacing: 0) {
+                                wheel("Feet", selection: $draft.heightFeet, range: totalInchesRange.lowerBound / 12...totalInchesRange.upperBound / 12, unit: "ft")
+                                wheel("Inches", selection: $draft.heightInches, range: 0...11, unit: "in")
+                            }
+                        }
+                    }
+
+                    measurementCard(title: "Weight", symbol: "scalemass.fill", value: weightSummary, index: 2) {
+                        if draft.usesMetricMeasurements {
+                            wheel("Weight kilograms", selection: $draft.weightKilograms, range: kilogramsRange, unit: "kg")
+                        } else {
+                            wheel("Weight pounds", selection: $draft.weightPounds, range: poundsRange, unit: "lb")
+                        }
                     }
                 }
 
-                measurementCard(
-                    title: "Weight",
-                    symbol: "scalemass.fill",
-                    value: weightSummary,
-                    index: 2
-                ) {
-                    if draft.usesMetricMeasurements {
-                        EntryMeasurementRuler(
-                            range: kilogramsRange,
-                            majorEvery: 10,
-                            value: $draft.weightKilograms,
-                            accessibilityName: "Weight",
-                            label: { "\($0)" },
-                            accessibilityValue: { "\($0) kilograms" }
-                        )
-                    } else {
-                        EntryMeasurementRuler(
-                            range: poundsRange,
-                            majorEvery: 10,
-                            value: $draft.weightPounds,
-                            accessibilityName: "Weight",
-                            label: { "\($0)" },
-                            accessibilityValue: { "\($0) pounds" }
-                        )
-                    }
-                }
-
-                Label("Drag the rulers. Stays private to your plan.", systemImage: "hand.draw.fill")
+                Label("Scroll to set. Stays private to your plan.", systemImage: "hand.draw.fill")
                     .font(.system(size: 13, weight: .bold, design: .rounded))
                     .foregroundStyle(Color.white.opacity(0.48))
                     .modifier(EntryStaggeredReveal(isVisible: controlsVisible, index: 3))
             }
             .padding(.top, 18)
+            .onChange(of: draft.heightFeet) { _, _ in clampValuesToRanges() }
+            .onChange(of: draft.heightInches) { _, _ in clampValuesToRanges() }
             .onAppear {
                 clampValuesToRanges()
                 controlsVisible = false
@@ -96,14 +66,21 @@ struct EntryHeightWeightOnboardingPage: View {
         }
     }
 
-    private var totalInchesBinding: Binding<Int> {
-        Binding(
-            get: { draft.heightFeet * 12 + draft.heightInches },
-            set: { total in
-                draft.heightFeet = total / 12
-                draft.heightInches = total % 12
+    private func wheel(_ title: String, selection: Binding<Int>, range: ClosedRange<Int>, unit: String) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(Array(range), id: \.self) { value in
+                Text("\(value) \(unit)")
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+                    .tag(value)
             }
-        )
+        }
+        .pickerStyle(.wheel)
+        .frame(height: 176)
+        .clipped()
+        .onChange(of: selection.wrappedValue) { _, _ in
+            EntryOnboardingHaptics.selection()
+        }
     }
 
     private var heightSummary: String {
@@ -129,18 +106,18 @@ struct EntryHeightWeightOnboardingPage: View {
         index: Int,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
+        VStack(spacing: 8) {
+            VStack(spacing: 4) {
                 Label(title, systemImage: symbol)
                     .font(.system(size: 13, weight: .heavy, design: .rounded))
                     .textCase(.uppercase)
                     .tracking(1.2)
                     .foregroundStyle(EntryOnboardingStyle.purpleSoft)
 
-                Spacer()
-
                 Text(value)
-                    .font(.system(size: 34, weight: .black, design: .rounded))
+                    .font(.system(size: 26, weight: .black, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .foregroundStyle(.white)
                     .monospacedDigit()
                     .contentTransition(.numericText())
@@ -150,9 +127,10 @@ struct EntryHeightWeightOnboardingPage: View {
 
             content()
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, 8)
         .padding(.top, 16)
-        .padding(.bottom, 12)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(
@@ -236,164 +214,6 @@ struct EntryHeightWeightOnboardingPage: View {
             draft.weightPounds = Int((Double(draft.weightKilograms) * 2.20462).rounded())
         }
         clampValuesToRanges()
-    }
-}
-
-/// A horizontally scrolling tick ruler that snaps to whole values.
-struct EntryMeasurementRuler: View {
-    let range: ClosedRange<Int>
-    let majorEvery: Int
-    @Binding var value: Int
-    let accessibilityName: String
-    let label: (Int) -> String
-    let accessibilityValue: (Int) -> String
-
-    @State private var position: Int?
-    /// SwiftUI ignores the initial `scrollPosition` on first layout and reports the
-    /// leading tick instead, so scroll updates are ignored until we have centred
-    /// the preset value ourselves.
-    @State private var hasCenteredInitialValue = false
-    private let tickSpacing: CGFloat = 11
-
-    init(
-        range: ClosedRange<Int>,
-        majorEvery: Int,
-        value: Binding<Int>,
-        accessibilityName: String,
-        label: @escaping (Int) -> String,
-        accessibilityValue: @escaping (Int) -> String
-    ) {
-        self.range = range
-        self.majorEvery = majorEvery
-        self._value = value
-        self.accessibilityName = accessibilityName
-        self.label = label
-        self.accessibilityValue = accessibilityValue
-        self._position = State(initialValue: value.wrappedValue)
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 0) {
-                        ForEach(Array(range), id: \.self) { tickValue in
-                            tick(for: tickValue)
-                                .frame(width: tickSpacing, height: 70)
-                                .id(tickValue)
-                        }
-                    }
-                    .scrollTargetLayout()
-                }
-                .contentMargins(.horizontal, max(geometry.size.width / 2 - tickSpacing / 2, 0), for: .scrollContent)
-                .scrollTargetBehavior(.viewAligned)
-                .scrollPosition(id: $position, anchor: .center)
-                .onAppear {
-                    centerOnValue(using: proxy)
-                }
-                .onChange(of: geometry.size.width) { _, _ in
-                    if !hasCenteredInitialValue {
-                        centerOnValue(using: proxy)
-                    }
-                }
-            }
-            .overlay(alignment: .bottom) { centerIndicator }
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .black, location: 0.18),
-                        .init(color: .black, location: 0.82),
-                        .init(color: .clear, location: 1)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            )
-        }
-        .frame(height: 70)
-        .onChange(of: position) { _, newPosition in
-            guard hasCenteredInitialValue, let newPosition, newPosition != value else { return }
-            value = newPosition
-            EntryOnboardingHaptics.selection()
-        }
-        .onChange(of: value) { _, newValue in
-            if position != newValue {
-                position = newValue
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityName)
-        .accessibilityValue(accessibilityValue(value))
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment:
-                value = min(value + 1, range.upperBound)
-            case .decrement:
-                value = max(value - 1, range.lowerBound)
-            @unknown default:
-                break
-            }
-        }
-    }
-
-    private func centerOnValue(using proxy: ScrollViewProxy) {
-        let target = min(max(value, range.lowerBound), range.upperBound)
-        proxy.scrollTo(target, anchor: .center)
-        // Repeat after the first layout pass settles the content margins.
-        DispatchQueue.main.async {
-            proxy.scrollTo(target, anchor: .center)
-            position = target
-            hasCenteredInitialValue = true
-        }
-    }
-
-    private func tick(for tickValue: Int) -> some View {
-        let isMajor = tickValue % majorEvery == 0
-        let isMid = !isMajor && majorEvery % 2 == 0 && tickValue % (majorEvery / 2) == 0
-        let isSelected = tickValue == value
-
-        return VStack(spacing: 6) {
-            Spacer(minLength: 0)
-            Capsule(style: .continuous)
-                .fill(isSelected ? EntryOnboardingStyle.purpleSoft : Color.white.opacity(isMajor ? 0.62 : 0.26))
-                .frame(width: isMajor ? 2.5 : 1.5, height: isMajor ? 30 : (isMid ? 22 : 14))
-        }
-        .frame(maxWidth: .infinity)
-        .overlay(alignment: .top) {
-            if tickValue % majorEvery == 0 {
-                Text(label(tickValue))
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.56))
-                    .fixedSize()
-                    .padding(.top, 4)
-            }
-        }
-    }
-
-    private var centerIndicator: some View {
-        VStack(spacing: 0) {
-            Triangle()
-                .fill(EntryOnboardingStyle.purpleSoft)
-                .frame(width: 12, height: 8)
-                .rotationEffect(.degrees(180))
-            Capsule(style: .continuous)
-                .fill(EntryOnboardingStyle.primaryGradient)
-                .frame(width: 4, height: 40)
-                .shadow(color: EntryOnboardingStyle.purpleSoft.opacity(0.8), radius: 8)
-        }
-        .allowsHitTesting(false)
-    }
-
-    private struct Triangle: Shape {
-        func path(in rect: CGRect) -> Path {
-            var path = Path()
-            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-            path.closeSubpath()
-            return path
-        }
     }
 }
 

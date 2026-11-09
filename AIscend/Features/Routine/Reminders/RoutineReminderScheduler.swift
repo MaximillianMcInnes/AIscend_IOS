@@ -169,10 +169,11 @@ extension NotificationManager {
                     let fireDate = RoutineReminderClock.date(minutes: minutes, on: day, calendar: calendar)
                     guard fireDate > now else { continue }
                     let target = HydrationTrackingEngine.formatWater(plan.waterTargetMl, prefersCompact: true)
+                    let copy = CendiReminderVoice.waterSlot(target: target, on: fireDate, slot: index)
                     requests.append(routineRequest(
                         id: "water.\(dayKey).\(index)",
-                        title: "Water check",
-                        body: "Time for a glass. Today's target is \(target) — small sips keep skin and energy steady.",
+                        title: copy.title,
+                        body: copy.body,
                         deepLink: "aiscend://routine/water",
                         fireDate: fireDate,
                         calendar: calendar
@@ -183,10 +184,11 @@ extension NotificationManager {
 
         if plan.preferences.taskRemindersEnabled {
             for task in plan.laterTasks where task.fireDate > now {
+                let copy = CendiReminderVoice.remindLater(taskTitle: task.title)
                 requests.append(routineRequest(
                     id: "task.\(task.id)",
-                    title: "Reminder: \(task.title)",
-                    body: "You asked to be reminded. It only takes a minute.",
+                    title: copy.title,
+                    body: copy.body,
                     deepLink: "aiscend://routine",
                     fireDate: task.fireDate,
                     calendar: calendar
@@ -194,9 +196,9 @@ extension NotificationManager {
             }
         }
 
-        let center = UNUserNotificationCenter.current()
+        // Times the user picked: only a pause holds them back, and nearby nudges give way.
         for request in requests {
-            try? await center.add(request)
+            await addReminder(request, kind: .scheduled, throwing: true, now: now)
         }
     }
 
@@ -220,16 +222,17 @@ extension NotificationManager {
         let fireDate = RoutineReminderClock.date(minutes: minutes, on: day)
         guard fireDate > now, skinCare.stepCount > 0 else { return [] }
 
-        let minutesEstimate = max(2, skinCare.stepCount + 1)
-        var body = "\(skinCare.stepCount) steps · about \(minutesEstimate) min."
-        if let first = skinCare.firstStepTitle {
-            body += " Start with \(first.lowercased())."
-        }
+        let copy = CendiReminderVoice.skinCare(
+            isMorning: period == "am",
+            stepCount: skinCare.stepCount,
+            firstStep: skinCare.firstStepTitle,
+            on: fireDate
+        )
 
         return [routineRequest(
             id: "skincare.\(period).\(dayKey)",
-            title: title,
-            body: body,
+            title: copy.title,
+            body: copy.body,
             deepLink: "aiscend://routine/skincare/\(period)",
             fireDate: fireDate,
             calendar: .current

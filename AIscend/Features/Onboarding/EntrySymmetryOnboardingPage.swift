@@ -21,6 +21,8 @@ struct EntrySymmetryOnboardingPage: View {
     @State private var scanProgress: CGFloat = 0
     @State private var analysisStage = 0
     @State private var stageTask: Task<Void, Never>?
+    @State private var displayedScore: Double = 0
+    @State private var featureBarsVisible = false
 
     private let analysisStages = [
         "Mapping your landmarks",
@@ -71,14 +73,7 @@ struct EntrySymmetryOnboardingPage: View {
                     onBack: nil,
                     onClose: clearPhoto,
                     onPickImage: { picked, data in
-                        image = picked
-                        imageData = data
-                        errorMessage = nil
-                        do {
-                            try persistDraft()
-                        } catch {
-                            errorMessage = "Could not save this photo. Support code: LOCAL_PHOTO_SAVE"
-                        }
+                        usePicked(picked, data)
                     },
                     onContinue: requestConsentOrAnalyze,
                     continueTitle: isWorking ? "Analyzing…" : "See my symmetry",
@@ -104,7 +99,8 @@ struct EntrySymmetryOnboardingPage: View {
             Task { await analyze() }
         }
         .task {
-            guard result == nil, imageData == nil,
+            // Also loads with a saved result, so the results hero can show the photo.
+            guard imageData == nil,
                   let directory = try? ScanCaptureDraftStore.directory(userID: nil),
                   let data = try? Data(contentsOf: directory.appendingPathComponent("symmetry-draft.json")),
                   let draft = try? JSONDecoder().decode(Draft.self, from: data) else { return }
@@ -132,6 +128,17 @@ struct EntrySymmetryOnboardingPage: View {
             )
             .presentationDetents([.height(340), .large])
             .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func usePicked(_ picked: UIImage, _ data: Data) {
+        image = picked
+        imageData = data
+        errorMessage = nil
+        do {
+            try persistDraft()
+        } catch {
+            errorMessage = "Could not save this photo. Support code: LOCAL_PHOTO_SAVE"
         }
     }
 
@@ -235,7 +242,7 @@ struct EntrySymmetryOnboardingPage: View {
     private var analyzingOverlay: some View {
         ZStack {
             // Fully opaque, so the photo page underneath never ghosts through.
-            AIscendBackdrop()
+            EntryOnboardingStyle.canvas.ignoresSafeArea()
             RadialGradient(
                 colors: [AIscendTheme.Colors.accentPrimary.opacity(0.35), .clear],
                 center: UnitPoint(x: 0.5, y: 0.3),
@@ -294,23 +301,43 @@ struct EntrySymmetryOnboardingPage: View {
                 }
                 .padding(.top, 8)
 
-                scoreRing(score: result.score)
+                resultHero(score: result.score)
 
                 if let bestPoint = result.best_point, let weakestPoint = result.weakest_point {
-                    VStack(spacing: 10) {
-                        symmetryPointCard(
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.left.and.right")
+                            Text("LEFT VS RIGHT")
+                                .tracking(1.4)
+                        }
+                        .font(.system(size: 11, weight: .black, design: .rounded))
+                        .foregroundStyle(EntryOnboardingStyle.mutedText)
+
+                        symmetryPointRow(
                             title: "Strongest",
                             point: bestPoint,
                             symbol: "sparkles",
-                            tint: EntryOnboardingStyle.mint
+                            tint: EntryOnboardingStyle.mint,
+                            delay: 0.25
                         )
-                        symmetryPointCard(
+                        symmetryPointRow(
                             title: "Most room to improve",
                             point: weakestPoint,
                             symbol: "scope",
-                            tint: AIscendTheme.Colors.accentAmber
+                            tint: AIscendTheme.Colors.accentAmber,
+                            delay: 0.45
                         )
                     }
+                    .padding(18)
+                    .background(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .fill(LinearGradient(
+                                colors: [EntryOnboardingStyle.panelStrong, EntryOnboardingStyle.purpleDeep.opacity(0.18)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ))
+                    )
+                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(EntryOnboardingStyle.purpleSoft.opacity(0.18), lineWidth: 1))
                 } else {
                     Text("Retake this baseline to add strongest and weakest feature detail.")
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
@@ -361,9 +388,112 @@ struct EntrySymmetryOnboardingPage: View {
         }
         .task(id: result.score) {
             revealedScore = 0
+            displayedScore = 0
+            featureBarsVisible = false
             withAnimation(reduceMotion ? nil : .spring(response: 1.2, dampingFraction: 0.9).delay(0.15)) {
                 revealedScore = result.score
+                featureBarsVisible = true
             }
+            guard !reduceMotion else {
+                displayedScore = result.score
+                return
+            }
+            // Count the number up alongside the ring instead of popping it in.
+            let frames = 36
+            for frame in 1...frames {
+                try? await Task.sleep(for: .milliseconds(30))
+                guard !Task.isCancelled else { return }
+                let eased = 1 - pow(1 - Double(frame) / Double(frames), 3)
+                displayedScore = result.score * eased
+            }
+        }
+    }
+
+    /// A plain-language band for the score. Descriptive only, not a percentile.
+    private func balanceLabel(_ score: Double) -> String {
+        switch score {
+        case 85...: "Highly balanced"
+        case 70..<85: "Well balanced"
+        case 55..<70: "Moderately balanced"
+        default: "Room to balance"
+        }
+    }
+
+    /// The user's own photo with their mapped landmarks, and the score plate over it.
+    /// Falls back to the plain ring when the photo isn't available.
+    @ViewBuilder
+    private func resultHero(score: Double) -> some View {
+        if let image {
+            ZStack(alignment: .bottom) {
+                FaceScanPhotoScanner(image: image, progress: 1, cornerRadius: 28)
+                    .frame(maxWidth: 236)
+                    // Glow drawn as a background so it never widens the layout.
+                    .background {
+                        Circle()
+                            .fill(RadialGradient(colors: [EntryOnboardingStyle.purple.opacity(0.45), .clear], center: .center, startRadius: 10, endRadius: 190))
+                            .frame(width: 380, height: 380)
+                            .allowsHitTesting(false)
+                    }
+                    .padding(.bottom, 54)
+
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .stroke(Color.white.opacity(0.10), lineWidth: 7)
+                        Circle()
+                            .trim(from: 0, to: revealedScore / 100)
+                            .stroke(
+                                AngularGradient(colors: [EntryOnboardingStyle.purpleDeep, EntryOnboardingStyle.purpleSoft, EntryOnboardingStyle.mint], center: .center),
+                                style: StrokeStyle(lineWidth: 7, lineCap: .round)
+                            )
+                            .rotationEffect(.degrees(-90))
+                            .shadow(color: EntryOnboardingStyle.purpleSoft.opacity(0.7), radius: 6)
+                        Image(systemName: "face.smiling")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(EntryOnboardingStyle.mint)
+                    }
+                    .frame(width: 58, height: 58)
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(displayedScore.formatted(.number.precision(.fractionLength(1))))
+                                .font(.system(size: 40, weight: .black, design: .rounded))
+                                .foregroundStyle(.white)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .fixedSize()
+                            Text("/ 100")
+                                .font(.system(size: 14, weight: .bold, design: .rounded))
+                                .foregroundStyle(EntryOnboardingStyle.mutedText)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        Text(balanceLabel(score))
+                            .font(.system(size: 14, weight: .heavy, design: .rounded))
+                            .foregroundStyle(EntryOnboardingStyle.mint)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 14)
+                .frame(maxWidth: 320)
+                .background(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                        .environment(\.colorScheme, .dark)
+                )
+                .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(EntryOnboardingStyle.canvasBottom.opacity(0.55)))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(LinearGradient(colors: [EntryOnboardingStyle.purpleSoft.opacity(0.6), EntryOnboardingStyle.mint.opacity(0.25)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.45), radius: 20, y: 10)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Symmetry baseline \(score.formatted(.number.precision(.fractionLength(1)))) out of 100, \(balanceLabel(score))")
+        } else {
+            scoreRing(score: score)
         }
     }
 
@@ -393,14 +523,15 @@ struct EntrySymmetryOnboardingPage: View {
                 .shadow(color: EntryOnboardingStyle.purple.opacity(0.55), radius: 12)
 
             VStack(spacing: 0) {
-                Text(score.formatted(.number.precision(.fractionLength(1))))
+                Text(displayedScore.formatted(.number.precision(.fractionLength(1))))
                     .font(.system(size: 50, weight: .black, design: .rounded))
                     .foregroundStyle(.white)
                     .monospacedDigit()
-                    .minimumScaleFactor(0.7)
-                Text("out of 100")
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .foregroundStyle(EntryOnboardingStyle.mutedText)
+                    .lineLimit(1)
+                    .fixedSize()
+                Text(balanceLabel(score))
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .foregroundStyle(EntryOnboardingStyle.mint)
             }
         }
         .frame(height: 220)
@@ -408,35 +539,49 @@ struct EntrySymmetryOnboardingPage: View {
         .accessibilityLabel("Symmetry baseline \(score.formatted(.number.precision(.fractionLength(1)))) out of 100")
     }
 
-    private func symmetryPointCard(title: String, point: SymmetryAnalysisPoint, symbol: String, tint: Color) -> some View {
+    private func symmetryPointRow(title: String, point: SymmetryAnalysisPoint, symbol: String, tint: Color, delay: Double) -> some View {
         HStack(spacing: 14) {
             Image(systemName: symbol)
                 .font(.system(size: 16, weight: .bold))
                 .foregroundStyle(tint)
                 .frame(width: 40, height: 40)
                 .background(Circle().fill(tint.opacity(0.14)))
+                .shadow(color: tint.opacity(0.35), radius: 8)
 
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title.uppercased())
-                    .font(.system(size: 11, weight: .black, design: .rounded))
-                    .tracking(0.8)
-                    .foregroundStyle(tint.opacity(0.9))
-                Text(point.name)
-                    .font(.system(size: 16, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title.uppercased())
+                            .font(.system(size: 10, weight: .black, design: .rounded))
+                            .tracking(0.8)
+                            .foregroundStyle(tint.opacity(0.9))
+                        Text(point.name.capitalized)
+                            .font(.system(size: 16, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Text(point.score.formatted(.number.precision(.fractionLength(1))))
+                        .font(.system(size: 22, weight: .black, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(tint)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.08))
+                        Capsule()
+                            .fill(LinearGradient(colors: [tint.opacity(0.55), tint], startPoint: .leading, endPoint: .trailing))
+                            .frame(width: geometry.size.width * (featureBarsVisible ? min(max(point.score / 100, 0.04), 1) : 0.04))
+                            .shadow(color: tint.opacity(0.6), radius: 5)
+                            .animation(reduceMotion ? nil : .spring(response: 0.9, dampingFraction: 0.85).delay(delay), value: featureBarsVisible)
+                    }
+                }
+                .frame(height: 7)
             }
-
-            Spacer(minLength: 8)
-
-            Text(point.score.formatted(.number.precision(.fractionLength(1))))
-                .font(.system(size: 22, weight: .black, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(tint)
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(EntryOnboardingStyle.panel))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(tint.opacity(0.22), lineWidth: 1))
         .accessibilityElement(children: .combine)
     }
 

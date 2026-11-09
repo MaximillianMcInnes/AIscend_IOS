@@ -13,8 +13,13 @@ struct EntryYourScoreOnboardingPage: View {
             title: "Here’s your casual score",
             subtitle: "Your starting point, based on the scan you just took."
         ) {
-            content
-                .padding(.top, 28)
+            EntryResultsReveal(
+                title: "Calculating your casual score",
+                steps: ["Reading your symmetry baseline", "Weighting your strongest feature", "Placing you on the scale"]
+            ) {
+                content
+            }
+            .padding(.top, 20)
         }
     }
 
@@ -56,10 +61,10 @@ struct EntryYourScoreOnboardingPage: View {
         guard let result else { return [] }
         var rows: [MetricBarRow] = []
         if let best = result.best_point {
-            rows.append(MetricBarRow(symbol: "sparkles", title: best.name.capitalized, value: best.score / 100))
+            rows.append(MetricBarRow(symbol: "sparkles", title: "Strongest · \(best.name.capitalized)", value: best.score / 100))
         }
         if let weakest = result.weakest_point {
-            rows.append(MetricBarRow(symbol: "scope", title: weakest.name.capitalized, value: weakest.score / 100))
+            rows.append(MetricBarRow(symbol: "scope", title: "Most room · \(weakest.name.capitalized)", value: weakest.score / 100))
         }
         return rows
     }

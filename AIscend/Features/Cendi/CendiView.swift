@@ -22,11 +22,16 @@ struct CendiView: View {
     var keepsWaving = false
     /// Persistent posture from real state. `.thinking` must end when the work does.
     var state: CendiState = .idle
+    /// What Cendi wears for this area: night cap for sleep, spa band for skin care, sweatband for training.
+    var outfit: AIscendMascot.Outfit = .none
     /// A reaction to a real event. Plays when its id changes, never on first appearance,
     /// so re-renders and reopened screens don't replay it.
     var event: CendiEvent?
     /// Off for decorative uses next to text that already speaks for Cendi.
     var isInteractive = true
+    /// Where Cendi looks while idle (-1...1, e.g. at a water bottle beside it).
+    /// A playing reaction's own gaze still wins.
+    var lookAt: CGPoint?
     /// Runs after the built-in reaction, e.g. to swap Cendi's speech line.
     var onTap: (() -> Void)?
 
@@ -65,7 +70,7 @@ struct CendiView: View {
         .disabled(!isInteractive)
         .frame(width: size, height: size)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Cendi")
+        .accessibilityLabel(outfitLabel)
         .accessibilityHint(isInteractive ? "Double tap to say hi" : "")
         .accessibilityAddTraits(isInteractive ? .isButton : [])
         .accessibilityHidden(!isInteractive)
@@ -141,10 +146,11 @@ struct CendiView: View {
                 size: size,
                 showsHalo: showsHalo,
                 glowUp: pose.sparkle,
-                gaze: CGPoint(x: pose.gazeX, y: pose.gazeY),
-                gazeWeight: pose.gazeWeight,
+                gaze: pose.gazeWeight < 0.05 ? (lookAt ?? CGPoint(x: pose.gazeX, y: pose.gazeY)) : CGPoint(x: pose.gazeX, y: pose.gazeY),
+                gazeWeight: pose.gazeWeight < 0.05 && lookAt != nil ? 0.9 : pose.gazeWeight,
                 eyeOpen: pose.eyeOpen,
-                isPaused: !isOnScreen
+                isPaused: !isOnScreen,
+                outfit: outfit
             )
             .scaleEffect(x: pose.horizontalScale, y: pose.squash, anchor: .bottom)
         }
@@ -153,11 +159,21 @@ struct CendiView: View {
         .offset(x: pose.shift * size, y: pose.hop * size)
     }
 
+    private var outfitLabel: String {
+        switch outfit {
+        case .none: "Cendi"
+        case .sleep: "Cendi in a night cap"
+        case .skincare: "Cendi in a spa headband"
+        case .training: "Cendi in a sweatband"
+        }
+    }
+
     private func handleTap() {
         guard isInteractive else { return }
         // A tap during a bigger reaction is ignored outright, so the line under Cendi
         // doesn't flicker either.
-        guard play(.tap) else { return }
+        // In training gear a tap gets the bouncier hop: same tap, more energy.
+        guard play(outfit == .training ? .smallSuccess : .tap) else { return }
         AIscendHaptics.softImpact()
         onTap?()
     }
