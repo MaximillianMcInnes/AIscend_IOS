@@ -33,9 +33,8 @@ struct SideProfileResultsPage: View {
         ) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                 ResultsAnimatedPageHero(
-                    title: "Profile analysis",
-                    copy: "Harmony measurements are paired with their profile interpretations. Results still depend on capture angle, posture, and lens distance.",
-                    systemImage: "person.crop.square",
+                    title: "Your profile",
+                    copy: "Posture changes your profile more than anything here. Photo angle matters too, so treat this as a guide.",
                     score: result?.scores.sideProfile
                 )
 

@@ -44,9 +44,8 @@ struct JawResultsPage: View {
         ) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                 ResultsAnimatedPageHero(
-                    title: "Lower-face structure",
-                    copy: "Chin shape and length are paired with their measurements, while the jaw outline stays clear and descriptive.",
-                    systemImage: "viewfinder",
+                    title: "Your lower face",
+                    copy: "Your jaw shows body fat and posture more than most features. Tap a trait for what helps.",
                     score: isPaid ? result?.scores.jaw : nil
                 )
 

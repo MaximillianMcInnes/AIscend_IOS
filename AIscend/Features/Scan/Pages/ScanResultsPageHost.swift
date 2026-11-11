@@ -454,7 +454,7 @@ private struct HardPaywallResultsPage: View {
     var body: some View {
         ResultsFullscreenShell(
             title: title,
-            subtitle: "The deeper read is ready when you want it.",
+            subtitle: "Everything's measured. The rest is one tap away.",
             step: step,
             total: total,
             topRight: {
@@ -464,66 +464,29 @@ private struct HardPaywallResultsPage: View {
                 ResultsNextButton(title: "Next: Your plan", systemImage: "arrow.right", action: onContinue)
             },
             content: {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                    PremiumGateView(
-                        headline: "Unlock the deeper scan map",
-                        subheadline: "Open the sections that explain why each score landed where it did, plus the most useful next moves.",
-                        onUnlock: onUpgrade,
-                        onStartTrial: onUpgrade
-                    )
-                    .resultsCardEntrance(index: 0)
+                ResultsAuroraPanel(intensity: .hero, cornerRadius: 30) {
+                    VStack(spacing: AIscendTheme.Spacing.large) {
+                        CendiView(mood: .happy, size: 104, isInteractive: false)
+                            .frame(height: 124)
+                            .accessibilityHidden(true)
 
-                    ResultsPremiumComparisonPanel()
-                        .resultsCardEntrance(index: 1)
+                        CendiBubble(
+                            text: "I've already measured the rest of your face. Unlock it and I'll turn every score into your plan.",
+                            fontSize: 16,
+                            tailEdge: .top,
+                            alignment: .center
+                        )
+
+                        Button(action: onUpgrade) {
+                            AIscendButtonLabel(title: "Unlock my full report", leadingSymbol: "lock.open.fill")
+                        }
+                        .buttonStyle(AIscendButtonStyle(variant: .primary))
+                        .accessibilityIdentifier("premium-push-unlock-button")
+                    }
+                    .frame(maxWidth: .infinity)
                 }
+                .resultsCardEntrance(index: 0)
             }
         )
     }
 }
-
-private struct ResultsPremiumComparisonPanel: View {
-    private let columns = [
-        GridItem(.flexible(), spacing: AIscendTheme.Spacing.small),
-        GridItem(.flexible(), spacing: AIscendTheme.Spacing.small)
-    ]
-
-    var body: some View {
-        ResultsAuroraPanel(intensity: .standard, cornerRadius: 26) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                Text("What changes after unlock")
-                    .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-
-                LazyVGrid(columns: columns, spacing: AIscendTheme.Spacing.small) {
-                    comparisonTile(title: "Preview", detail: "Overall score, harmony read, and a light section sample.", symbol: "eye.fill", isHighlighted: false)
-                    comparisonTile(title: "Premium", detail: "Full placement, feature rows, explanations, and next moves.", symbol: "crown.fill", isHighlighted: true)
-                }
-            }
-        }
-    }
-
-    private func comparisonTile(title: String, detail: String, symbol: String, isHighlighted: Bool) -> some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            Image(systemName: symbol)
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(isHighlighted ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textSecondary)
-
-            Text(title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-
-            Text(detail)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(AIscendTheme.Spacing.medium)
-        .frame(maxWidth: .infinity, minHeight: 138, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(isHighlighted ? AIscendTheme.Colors.accentGlow.opacity(0.12) : Color.white.opacity(0.055))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(isHighlighted ? AIscendTheme.Colors.accentGlow.opacity(0.28) : Color.white.opacity(0.10), lineWidth: 1)
-        )
-    }
-}
-

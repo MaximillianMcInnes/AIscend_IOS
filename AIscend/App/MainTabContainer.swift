@@ -66,7 +66,7 @@ struct MainTabContainer: View {
     @State private var pendingActivationDestination: (() -> Void)?
     @State private var showingScanCapture = false
     @State private var showingSkinAnalysis = false
-    @State private var showingScanResults = false
+    @State private var showingScanResults = Self.debugResultsPreviewPage != nil
     @State private var showingGlowUpTracker = false
     @State private var activeGlowUpRoutine: GlowupRoutinePresentation?
     @State private var showingScheduleQuiz = false
@@ -706,10 +706,12 @@ struct MainTabContainer: View {
         .fullScreenCover(isPresented: $showingScanResults, onDismiss: runPendingPostScanRoutineHandoff) {
             ScanResultsFlowView(
                 session: session,
+                initialResult: Self.debugResultsPreviewPage == nil ? nil : ScanResultsPreviewFixtures.fullResponse,
                 badgeManager: badgeManager,
                 dailyCheckInStore: dailyCheckInStore,
                 notificationManager: notificationManager,
                 isUserPremium: hasPremiumAccess,
+                initialPageIndex: Self.debugResultsPreviewPage,
                 onOpenScan: {
                     select(.scan)
                     showingScanResults = false
@@ -2068,6 +2070,17 @@ struct MainTabContainer: View {
 }
 
 private extension MainTabContainer {
+    /// DEBUG: `--uitest-scan-results-page=N` opens the scan results flow on fixture data at page N.
+    static var debugResultsPreviewPage: Int? {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments
+            .first { $0.hasPrefix("--uitest-scan-results-page=") }
+            .flatMap { Int($0.dropFirst("--uitest-scan-results-page=".count)) }
+        #else
+        nil
+        #endif
+    }
+
     static func resolveInitialSelectedTab(
         arguments: [String] = ProcessInfo.processInfo.arguments
     ) -> MainTabDestination {

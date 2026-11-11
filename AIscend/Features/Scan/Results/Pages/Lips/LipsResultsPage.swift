@@ -33,9 +33,8 @@ struct LipsResultsPage: View {
         ) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                 ResultsAnimatedPageHero(
-                    title: "Lip and mouth analysis",
-                    copy: "Observed traits are shown alongside supported mouth and lip proportions. Image-derived colour can vary with lighting.",
-                    systemImage: "mouth.fill",
+                    title: "Your lips and mouth",
+                    copy: "Lips respond to hydration faster than you'd think. Tap a trait to see what moves.",
                     score: nil
                 )
 

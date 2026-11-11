@@ -33,9 +33,8 @@ struct EyesResultsPage: View {
         ) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                 ResultsAnimatedPageHero(
-                    title: "Eye-area analysis",
-                    copy: "Landmark geometry and descriptive model traits are paired in one read. Technical values remain available inside each disclosure.",
-                    systemImage: "eye.fill",
+                    title: "Your eye area",
+                    copy: "Eyes are the first thing people read. Tap a trait and I'll tell you what helps and what's just bone.",
                     score: result?.scores.eyes
                 )
 
