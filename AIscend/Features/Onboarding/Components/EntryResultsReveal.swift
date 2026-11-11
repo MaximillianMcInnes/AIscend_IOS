@@ -2,10 +2,14 @@
 //  EntryResultsReveal.swift
 //  AIscend
 //
-//  A short "working it out" beat before a results page shows its numbers: a progress
-//  ring and a checklist of the steps behind the result, a ticked "done" beat, then the
-//  result fades in only after the loader has gone. Tap to skip; Reduce Motion skips it.
-//  Purely presentational.
+//  A short "working it out" beat before a results page shows its numbers. Cendi sits
+//  inside the progress ring and does the measuring (reads your face, checks each step
+//  off the list, nods when it's done), then the result fades in once the loader has gone.
+//  Tap to skip; Reduce Motion skips it. Purely presentational.
+//
+//  Smoothness: the ring and the percentage are driven by one SwiftUI animation, not a
+//  per-frame TimelineView that rebuilt the whole loader, and the step spinner's repeating
+//  animation is scoped to the spinner so it can't leak into the page layout.
 //
 
 import SwiftUI
@@ -17,9 +21,13 @@ struct EntryResultsReveal<Content: View>: View {
     @ViewBuilder let content: Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var progress: Double = 0
+    @State private var stepIndex = 0
     @State private var isFinished = false
     @State private var isRevealed = false
-    @State private var start = Date()
+    @State private var cendiCue = CendiCue(.journey(.studyFace), then: .thoughtfulness, id: "results-start")
+
+    private static var ringSize: CGFloat { 158 }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -38,18 +46,38 @@ struct EntryResultsReveal<Content: View>: View {
                     .transition(.opacity.animation(.easeIn(duration: 0.18)))
             }
         }
-        .task {
-            guard !reduceMotion, !isRevealed else { return }
-            start = Date()
-            try? await Task.sleep(for: .seconds(duration))
+        .task { await run() }
+    }
+
+    private func run() async {
+        guard !reduceMotion, !isRevealed else { return }
+        // Eases out and holds at 99 until the "done" beat ticks it over.
+        withAnimation(.timingCurve(0.22, 0.6, 0.36, 1, duration: duration)) { progress = 0.99 }
+
+        let perStep = duration / Double(max(steps.count, 1))
+        for index in steps.indices.dropFirst() {
+            try? await Task.sleep(for: .seconds(perStep))
             guard !Task.isCancelled, !isRevealed else { return }
-            // A short "done" beat with every step ticked, then the hand-off.
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) { isFinished = true }
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { stepIndex = index }
             EntryOnboardingHaptics.selection()
-            try? await Task.sleep(for: .seconds(0.6))
-            guard !Task.isCancelled else { return }
-            reveal()
+            // Glances down at the list it just ticked, then back to work.
+            cendiCue = CendiCue(.lookToward(CGPoint(x: index.isMultiple(of: 2) ? -0.25 : 0.25, y: 0.85)), then: .thoughtfulness, id: "results-step-\(index)")
         }
+
+        try? await Task.sleep(for: .seconds(perStep))
+        guard !Task.isCancelled, !isRevealed else { return }
+        // A short "done" beat with every step ticked, then the hand-off. A nod, never a
+        // reaction to how good the number is.
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) {
+            isFinished = true
+            progress = 1
+            stepIndex = steps.count
+        }
+        cendiCue = CendiCue(.acknowledge, then: .attention, id: "results-done")
+        EntryOnboardingHaptics.success()
+        try? await Task.sleep(for: .seconds(0.85))
+        guard !Task.isCancelled else { return }
+        reveal()
     }
 
     private func reveal() {
@@ -61,77 +89,149 @@ struct EntryResultsReveal<Content: View>: View {
     }
 
     private var loader: some View {
-        TimelineView(.animation(paused: isFinished)) { timeline in
-            let raw = isFinished ? 1 : min(max(timeline.date.timeIntervalSince(start) / duration, 0), 1)
-            // Eases out and holds at 99 until the "done" beat ticks it over.
-            let progress = isFinished ? 1 : min(1 - pow(1 - raw, 1.8), 0.99)
-            let stepIndex = isFinished ? steps.count : min(Int(raw * Double(steps.count)), max(steps.count - 1, 0))
-            let accent = isFinished ? EntryOnboardingStyle.mint : EntryOnboardingStyle.purpleSoft
+        let accent = isFinished ? EntryOnboardingStyle.mint : EntryOnboardingStyle.purpleSoft
 
-            VStack(spacing: 26) {
-                ZStack {
-                    Circle()
-                        .fill(RadialGradient(colors: [accent.opacity(0.32), .clear], center: .center, startRadius: 6, endRadius: 110))
-                        .frame(width: 220, height: 220)
+        return VStack(spacing: 18) {
+            ZStack {
+                Circle()
+                    .fill(RadialGradient(colors: [accent.opacity(0.26), .clear], center: .center, startRadius: 10, endRadius: Self.ringSize * 0.7))
+                    .frame(width: Self.ringSize * 1.35, height: Self.ringSize * 1.35)
 
-                    Circle()
-                        .stroke(Color.white.opacity(0.08), lineWidth: 9)
-                        .frame(width: 132, height: 132)
-                    Circle()
-                        .trim(from: 0, to: progress)
-                        .stroke(
-                            isFinished ? AnyShapeStyle(EntryOnboardingStyle.mint) : AnyShapeStyle(EntryOnboardingStyle.primaryGradient),
-                            style: StrokeStyle(lineWidth: 9, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-                        .shadow(color: accent.opacity(0.7), radius: 10)
-                        .frame(width: 132, height: 132)
+                Circle()
+                    .stroke(Color.white.opacity(0.08), lineWidth: 8)
+                    .frame(width: Self.ringSize, height: Self.ringSize)
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(
+                        isFinished ? AnyShapeStyle(EntryOnboardingStyle.mint) : AnyShapeStyle(EntryOnboardingStyle.primaryGradient),
+                        style: StrokeStyle(lineWidth: 8, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: Self.ringSize, height: Self.ringSize)
 
-                    if isFinished {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 38, weight: .black))
-                            .foregroundStyle(EntryOnboardingStyle.mint)
-                            .transition(.scale(scale: 0.4).combined(with: .opacity))
-                    } else {
-                        Text("\(Int(progress * 100))%")
-                            .font(.system(size: 30, weight: .black, design: .rounded))
-                            .foregroundStyle(.white)
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .fixedSize()
+                CendiCharacter(size: Self.ringSize * 0.58, cue: cendiCue, expression: .thoughtfulness, showsHalo: false)
+                    .offset(y: -4)
+                    .accessibilityHidden(true)
+
+                percentPill(accent: accent)
+                    .offset(y: Self.ringSize / 2)
+            }
+            .frame(height: Self.ringSize + 18)
+            .padding(.top, 6)
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text(isFinished ? "Done" : title)
+                    .font(.system(size: 20, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    // Swap instantly; a cross-fade overlaps two different-width titles.
+                    .transaction { $0.animation = nil }
+
+                if !steps.isEmpty {
+                    VStack(alignment: .leading, spacing: 11) {
+                        ForEach(steps.indices, id: \.self) { index in
+                            EntryResultsRevealStepRow(title: steps[index], state: state(of: index))
+                        }
                     }
-                }
-                .frame(height: 200)
-
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(isFinished ? "Done" : title)
-                        .font(.system(size: 21, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        // Swap instantly; a cross-fade overlaps two different-width titles.
-                        .transaction { $0.animation = nil }
-
-                    if !steps.isEmpty {
-                        FaceScanStageList(titles: steps, activeIndex: stepIndex)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(18)
-                            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(EntryOnboardingStyle.panel))
-                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.07), lineWidth: 1))
-                    }
-
-                    Text("Tap to skip")
-                        .font(.system(size: 12, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.32))
-                        .frame(maxWidth: .infinity, alignment: .center)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 16)
+                    .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(EntryOnboardingStyle.panel))
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.07), lineWidth: 1))
                 }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 4)
         }
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityHint("Double-tap to show results now")
         .accessibilityAddTraits(.isButton)
+    }
+
+    private func percentPill(accent: Color) -> some View {
+        HStack(spacing: 5) {
+            if isFinished {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 12, weight: .black))
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+            }
+            Color.clear
+                .frame(width: 44, height: 18)
+                .modifier(EntryRevealPercentText(value: progress))
+        }
+        .foregroundStyle(isFinished ? Color(hex: "100822") : .white)
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+        .background(Capsule(style: .continuous).fill(isFinished ? AnyShapeStyle(EntryOnboardingStyle.mint) : AnyShapeStyle(EntryOnboardingStyle.panelStrong)))
+        .overlay(Capsule(style: .continuous).stroke(accent.opacity(0.55), lineWidth: 1))
+    }
+
+    private func state(of index: Int) -> EntryResultsRevealStepRow.Phase {
+        if index < stepIndex { return .done }
+        return index == stepIndex ? .active : .waiting
+    }
+}
+
+/// Counts the percentage with the ring's own animation, so only this label redraws.
+private struct EntryRevealPercentText: ViewModifier, Animatable {
+    var value: Double
+
+    var animatableData: Double {
+        get { value }
+        set { value = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            Text("\(Int((value * 100).rounded(.down)))%")
+                .font(.system(size: 15, weight: .black, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+        }
+    }
+}
+
+private struct EntryResultsRevealStepRow: View {
+    enum Phase { case waiting, active, done }
+
+    let title: String
+    let state: Phase
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var spin = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Circle().stroke(Color.white.opacity(state == .waiting ? 0.16 : 0), lineWidth: 1.5)
+                if state == .done {
+                    Circle().fill(EntryOnboardingStyle.mint)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .black))
+                        .foregroundStyle(Color(hex: "100822"))
+                        .transition(.scale(scale: 0.3).combined(with: .opacity))
+                } else if state == .active {
+                    Circle().stroke(EntryOnboardingStyle.purpleSoft.opacity(0.3), lineWidth: 2)
+                    Circle()
+                        .trim(from: 0, to: 0.3)
+                        .stroke(EntryOnboardingStyle.purpleSoft, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                        .rotationEffect(.degrees(spin ? 360 : 0))
+                        // Scoped to the arc, so the repeat can't leak into the page's layout.
+                        .animation(reduceMotion ? nil : .linear(duration: 0.85).repeatForever(autoreverses: false), value: spin)
+                        .onAppear { spin = true }
+                        .onDisappear { spin = false }
+                }
+            }
+            .frame(width: 20, height: 20)
+
+            // One weight for every state: changing weight reflows the text mid-animation.
+            Text(title)
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .foregroundStyle(Color.white.opacity(state == .waiting ? 0.4 : 1))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
     }
 }
 

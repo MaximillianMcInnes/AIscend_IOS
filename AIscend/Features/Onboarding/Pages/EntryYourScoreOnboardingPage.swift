@@ -19,7 +19,7 @@ struct EntryYourScoreOnboardingPage: View {
             ) {
                 content
             }
-            .padding(.top, 20)
+            .padding(.top, 2)
         }
     }
 

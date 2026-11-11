@@ -50,6 +50,8 @@ struct MewingTongueAnimationView: View {
                     draw(in: &context, size: size, state: state, time: time)
                 }
                 .aspectRatio(1, contentMode: .fit)
+                // Soft edges instead of a hard crop line through the head.
+                .mask(EllipticalGradient(stops: [.init(color: .black, location: 0.72), .init(color: .clear, location: 1)], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.62))
 
                 if showsCaption {
                     stageTrack(time: time, stageIndex: state.stageIndex)
@@ -222,7 +224,7 @@ struct MewingTongueAnimationView: View {
 
         // Nasal passage and airway.
         let airway = Self.spline(through: points(Self.nasalAirway))
-        context.stroke(airway, with: .color(Color.black.opacity(0.32)), style: StrokeStyle(lineWidth: unit * 0.026, lineCap: .round, lineJoin: .round))
+        context.stroke(airway, with: .color(Color.white.opacity(0.07)), style: StrokeStyle(lineWidth: unit * 0.014, lineCap: .round, lineJoin: .round))
 
         // Jawline sits behind the mouth and lights up during the hold — the
         // look this posture supports.
@@ -261,14 +263,14 @@ struct MewingTongueAnimationView: View {
 
         var tongue = Self.spline(through: surface)
         // The root curves down into the throat rather than ending in a hard edge.
-        tongue.addQuadCurve(to: p(0.498, 0.810), control: p(0.488, 0.750))
-        tongue.addQuadCurve(to: p(0.625, 0.738), control: p(0.545, 0.800))
-        tongue.addQuadCurve(to: p(0.722, 0.640), control: p(0.700, 0.705))
+        tongue.addQuadCurve(to: p(0.508, 0.762), control: p(0.492, 0.730))
+        tongue.addQuadCurve(to: p(0.628, 0.712), control: p(0.552, 0.758))
+        tongue.addQuadCurve(to: p(0.722, 0.640), control: p(0.700, 0.690))
         tongue.closeSubpath()
         context.fill(tongue, with: .linearGradient(
             Gradient(colors: [Color(hex: "FDA4AF"), Color(hex: "FB7185"), Color(hex: "9D174D")]),
             startPoint: p(0.6, 0.53),
-            endPoint: p(0.6, 0.77)
+            endPoint: p(0.6, 0.75)
         ))
         context.stroke(Self.spline(through: surface), with: .color(.white.opacity(0.5)), style: StrokeStyle(lineWidth: unit * 0.004, lineCap: .round))
 
@@ -316,6 +318,11 @@ struct MewingTongueAnimationView: View {
             )
         }
 
+        if showsCaption, size.width > 200 {
+            drawLabel("Roof of mouth", at: p(0.31, 0.50), to: palate[palate.count - 2], in: &context, unit: unit)
+            drawLabel("Tongue", at: p(0.31, 0.66), to: surface[surface.count - 2], in: &context, unit: unit)
+        }
+
         // Nasal breathing: air flows in through the nose and down the airway.
         if state.hold > 0.01 {
             let airPoints = points(Self.nasalAirway)
@@ -330,6 +337,18 @@ struct MewingTongueAnimationView: View {
                 )
             }
         }
+    }
+
+    /// A small caption, left-aligned at `anchor`, with a hairline leader to the part it names.
+    private func drawLabel(_ title: String, at anchor: CGPoint, to target: CGPoint, in context: inout GraphicsContext, unit: CGFloat) {
+        let text = context.resolve(Text(title).font(.system(size: 10, weight: .heavy, design: .rounded)).foregroundStyle(Color.white.opacity(0.75)))
+        let textSize = text.measure(in: CGSize(width: 200, height: 40))
+        var leader = Path()
+        leader.move(to: CGPoint(x: anchor.x + textSize.width + 4, y: anchor.y))
+        leader.addLine(to: target)
+        context.stroke(leader, with: .color(Color.white.opacity(0.35)), style: StrokeStyle(lineWidth: 1, lineCap: .round, dash: [2, 3]))
+        context.fill(Path(ellipseIn: CGRect(x: target.x - 2, y: target.y - 2, width: 4, height: 4)), with: .color(.white.opacity(0.8)))
+        context.draw(text, at: anchor, anchor: .leading)
     }
 
     private static func headPath(_ p: (Double, Double) -> CGPoint) -> Path {

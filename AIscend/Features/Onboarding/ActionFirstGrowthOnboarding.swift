@@ -140,74 +140,69 @@ struct EntryStarterActionPage: View {
 
     /// The one mirror check the user copies; no option list to pick from.
     private let mirrorSteps: [(symbol: String, text: String)] = [
-        ("person.crop.square", "Look in the mirror and sit or stand tall"),
+        ("figure.stand", "Sit or stand tall in front of the mirror"),
         ("mouth", "Close your lips, teeth lightly together"),
         ("arrow.up.to.line", "Press your whole tongue flat to the roof of your mouth"),
-        ("eye", "Check your jaw and chin in the mirror — notice the difference")
+        ("eye", "Check your jaw and chin in the mirror")
     ]
+
+    /// Steps ticked off while copying the demo. All four completes the action.
+    @State private var checked: Set<Int> = []
+
+    private var nextStep: Int? {
+        mirrorSteps.indices.first { !checked.contains($0) }
+    }
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Fix your tongue posture")
-                    .font(.system(size: 34, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("Grab a mirror. This takes 30 seconds and it’s your first real step.")
-                    .font(.body)
-                    .foregroundStyle(Color.white.opacity(0.7))
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Fix your tongue posture")
+                        .font(.system(size: 31, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Grab a mirror. Watch once, then copy it step by step. 30 seconds.")
+                        .font(.system(size: 16, weight: .medium, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.66))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 EntryMewingDemoCard(isComplete: isCompleted)
 
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(Array(mirrorSteps.enumerated()), id: \.offset) { index, step in
-                        HStack(spacing: 14) {
-                            ZStack {
-                                Circle()
-                                    .fill(isCompleted ? EntryOnboardingStyle.mint.opacity(0.22) : EntryOnboardingStyle.purple.opacity(0.2))
-                                Image(systemName: isCompleted ? "checkmark" : step.symbol)
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundStyle(isCompleted ? EntryOnboardingStyle.mint : EntryOnboardingStyle.purpleSoft)
-                            }
-                            .frame(width: 38, height: 38)
-                            .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label(isCompleted ? "Done. Hold it through the day" : "Now copy it", systemImage: isCompleted ? "checkmark.seal.fill" : "hand.tap.fill")
+                            .font(.system(size: 15, weight: .heavy, design: .rounded))
+                            .foregroundStyle(isCompleted ? EntryOnboardingStyle.mint : .white)
+                        Spacer(minLength: 0)
+                        Text("\(checked.count)/\(mirrorSteps.count)")
+                            .font(.system(size: 13, weight: .black, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(Color.white.opacity(0.5))
+                            .contentTransition(.numericText())
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.bottom, 2)
 
-                            Text(step.text)
-                                .font(.system(size: 15, weight: .bold, design: .rounded))
-                                .foregroundStyle(.white)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("Step \(index + 1): \(step.text)")
+                    ForEach(Array(mirrorSteps.enumerated()), id: \.offset) { index, step in
+                        stepRow(index: index, step: step)
                     }
                 }
-                .padding(18)
-                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.08)))
-
-                Button {
-                    guard selectedAction != nil else { return }
-                    if reduceMotion { isCompleted = true }
-                    else { withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { isCompleted = true } }
-                    EntryOnboardingHaptics.success()
-                } label: {
-                    Label(
-                        isCompleted ? "Done — tongue posture fixed" : "I’ve fixed my tongue posture",
-                        systemImage: isCompleted ? "checkmark.seal.fill" : "mouth.fill"
-                    )
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(EntryOnboardingStyle.purple)
-                .disabled(selectedAction == nil || isCompleted)
-                .accessibilityIdentifier("growth-onboarding-complete-action")
+                .padding(14)
+                .background(Color.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(isCompleted ? EntryOnboardingStyle.mint.opacity(0.4) : Color.white.opacity(0.08))
+                )
             }
-            .padding(.horizontal, 24)
-            .padding(.top, 20)
+            .padding(.horizontal, 22)
+            .padding(.top, 14)
+            // Clears the footer's fade, so the last step never sits under it.
+            .padding(.bottom, 56)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .onAppear {
+            if isCompleted { checked = Set(mirrorSteps.indices) }
         }
         .task {
             // The page is now the tongue-posture action only; record that one.
@@ -216,6 +211,69 @@ struct EntryStarterActionPage: View {
                 selectedAction = posture
             }
         }
+    }
+
+    private func stepRow(index: Int, step: (symbol: String, text: String)) -> some View {
+        let isDone = checked.contains(index)
+        let isNext = index == nextStep
+        return Button {
+            toggle(index)
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    Circle()
+                        .fill(isDone ? EntryOnboardingStyle.mint : EntryOnboardingStyle.purple.opacity(isNext ? 0.32 : 0.16))
+                    if isDone {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 13, weight: .black))
+                            .foregroundStyle(Color(hex: "100822"))
+                            .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    } else {
+                        Image(systemName: step.symbol)
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                    }
+                }
+                .frame(width: 36, height: 36)
+
+                Text(step.text)
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white.opacity(isDone ? 0.6 : 1))
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(isNext ? EntryOnboardingStyle.purple.opacity(0.12) : .clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(isNext ? EntryOnboardingStyle.purpleSoft.opacity(0.45) : .clear, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(EntryOnboardingTactileButtonStyle())
+        .disabled(isCompleted)
+        .accessibilityLabel("Step \(index + 1): \(step.text)")
+        .accessibilityValue(isDone ? "Done" : "Not done")
+        .accessibilityHint(isCompleted ? "" : "Marks this step as done")
+        .accessibilityIdentifier(index == mirrorSteps.count - 1 ? "growth-onboarding-complete-action" : "growth-onboarding-step-\(index)")
+    }
+
+    private func toggle(_ index: Int) {
+        guard selectedAction != nil, !isCompleted else { return }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.75)) {
+            if checked.contains(index) { checked.remove(index) } else { checked.insert(index) }
+        }
+        guard checked.count == mirrorSteps.count else {
+            EntryOnboardingHaptics.selection()
+            return
+        }
+        withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.75)) { isCompleted = true }
+        EntryOnboardingHaptics.success()
     }
 }
 
@@ -292,18 +350,13 @@ private struct EntryMewingDemoCard: View {
             }
 
             MewingTongueAnimationView(accent: EntryOnboardingStyle.purpleSoft)
-                .frame(maxWidth: 300)
+                .frame(maxWidth: 280)
                 .frame(maxWidth: .infinity)
-
-            Text("Sit tall, lips closed, teeth lightly together. Rest the whole tongue on the roof of your mouth — gentle pressure, never force.")
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.68))
-                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(Color.white.opacity(0.055))
+                .fill(LinearGradient(colors: [EntryOnboardingStyle.purple.opacity(0.14), Color.white.opacity(0.04)], startPoint: .top, endPoint: .bottom))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 24, style: .continuous)

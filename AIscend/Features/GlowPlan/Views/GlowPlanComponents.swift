@@ -518,7 +518,10 @@ struct GlowPlanFlowRow: Layout {
         var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
         for subview in subviews {
             let size = subview.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
+            // Same wrap rule as sizeThatFits, with a hair of slack: bounds come back
+            // pixel-rounded, and wrapping on that rounding put chips on a line the
+            // measured height never included (they overlapped whatever sat below).
+            if x > bounds.minX, x + size.width > bounds.maxX + 1 {
                 y += rowHeight + spacing
                 x = bounds.minX
                 rowHeight = 0

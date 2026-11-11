@@ -24,7 +24,7 @@ struct EntryYourPotentialOnboardingPage: View {
             ) {
                 content
             }
-            .padding(.top, 8)
+            .padding(.top, 0)
         }
     }
 

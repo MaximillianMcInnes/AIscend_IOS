@@ -86,26 +86,24 @@ struct EntryCendiNotesOnboardingPage: View {
                         .accessibilityHidden(true)
                 }
 
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(Self.starters, id: \.self) { starter in
-                            Button {
-                                EntryOnboardingHaptics.selection()
-                                add(starter)
-                            } label: {
-                                Label(starter.trimmingCharacters(in: .whitespaces), systemImage: "plus")
-                                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.white.opacity(0.85))
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 34)
-                                    .background(Capsule().fill(EntryOnboardingStyle.panelStrong))
-                                    .overlay(Capsule().stroke(EntryOnboardingStyle.purpleSoft.opacity(0.25), lineWidth: 1))
-                            }
-                            .buttonStyle(EntryOnboardingTactileButtonStyle())
+                // Wraps onto as many lines as it needs, so no chip hides off the edge.
+                GlowPlanFlowRow(spacing: 8) {
+                    ForEach(Self.starters, id: \.self) { starter in
+                        Button {
+                            EntryOnboardingHaptics.selection()
+                            add(starter)
+                        } label: {
+                            Label(starter.trimmingCharacters(in: .whitespaces), systemImage: "plus")
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .padding(.horizontal, 12)
+                                .frame(height: 34)
+                                .background(Capsule().fill(EntryOnboardingStyle.panelStrong))
+                                .overlay(Capsule().stroke(EntryOnboardingStyle.purpleSoft.opacity(0.25), lineWidth: 1))
                         }
+                        .buttonStyle(EntryOnboardingTactileButtonStyle())
                     }
                 }
-                .scrollClipDisabled()
 
                 Label("Stays on this phone. Skip it if nothing comes to mind.", systemImage: "lock.fill")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))

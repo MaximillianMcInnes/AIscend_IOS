@@ -195,7 +195,8 @@ struct PostSignInFeatureTourView: View {
                     Spacer(minLength: compactHeight ? 12 : 24)
 
                     CendiCharacter(
-                        size: compactHeight ? 140 : 176,
+                        // Smaller when the beat has an illustration, so both fit.
+                        size: activePage.visual == nil ? (compactHeight ? 140 : 176) : (compactHeight ? 104 : 148),
                         cue: CendiCue(activePage.act, id: "feature-tour-\(pageIndex)"),
                         expression: .happiness,
                         outfit: activePage.outfit,
@@ -217,6 +218,10 @@ struct PostSignInFeatureTourView: View {
                             tailEdge: .top,
                             alignment: .center
                         )
+
+                        if let visual = activePage.visual {
+                            PostSignInFeatureVisualView(visual: visual, height: compactHeight ? 108 : 132)
+                        }
 
                         GlowPlanFlowRow(spacing: 8) {
                             ForEach(activePage.chips, id: \.title) { chip in
@@ -581,6 +586,8 @@ private struct PostSignInFeatureTourPage {
     let act: CendiAct
     var outfit: CendiOutfit = .none
     var chips: [Chip] = []
+    /// One picture of the feature this beat is about.
+    var visual: PostSignInFeatureVisual?
 
     static func pages(
         firstName: String?,
@@ -601,11 +608,13 @@ private struct PostSignInFeatureTourPage {
             ? "I listened to everything you told me. Let me show you how I’ll help."
             : "I listened: \(heard.joined(separator: ", and ")). Here’s how I’ll help with that."
 
+        // Honest about what the full scan is: two photos, read area by area. (The
+        // onboarding 3D map is in-memory only, so it isn't promised here.)
         let scanLine: String
         if let score = memory.symmetryScore {
-            scanLine = "Your symmetry came in at \(score). The full scan goes deeper: jaw, eyes, skin, side profile and harmony."
+            scanLine = "Your symmetry came in at \(score), and that was one photo. The full scan takes a front photo and a side photo, so I can read your profile too."
         } else {
-            scanLine = "One front photo, one from the side. I read your jaw, eyes, skin, side profile and harmony."
+            scanLine = "The full scan takes a front photo and a side photo, so I can read your profile as well as your face."
         }
 
         let planLine = areaList.isEmpty
@@ -628,43 +637,40 @@ private struct PostSignInFeatureTourPage {
             PostSignInFeatureTourPage(
                 title: "Your face report",
                 cendiLine: scanLine,
+                act: .journey(.sideTurn),
+                visual: .frontSide
+            ),
+            PostSignInFeatureTourPage(
+                title: "Scores by area",
+                cendiLine: "Then I score you area by area: jaw, eyes, skin, side profile and harmony. You’ll see what’s already strong and where the most room is.",
                 act: .journey(.studyFace),
-                chips: [
-                    Chip(symbol: "person.crop.square", title: "Front + side"),
-                    Chip(symbol: "chart.bar.xaxis", title: "Scores by area"),
-                    Chip(symbol: "arrow.triangle.2.circlepath", title: "Rescan to compare")
-                ]
+                visual: .areas
             ),
             PostSignInFeatureTourPage(
                 title: "One short plan a day",
                 cendiLine: planLine,
                 act: .journey(.takingNotes),
-                chips: [
-                    Chip(symbol: "checklist", title: "Today’s steps"),
-                    Chip(symbol: "play.circle", title: "Guided sessions"),
-                    Chip(symbol: "flame", title: "Streaks")
-                ]
+                visual: .plan
             ),
             PostSignInFeatureTourPage(
                 title: "Skin Labs",
                 cendiLine: skinLine,
                 act: .strike(.skin),
                 outfit: .skin,
-                chips: [
-                    Chip(symbol: "drop", title: "Skin read"),
-                    Chip(symbol: "timer", title: "Timed routine")
-                ]
+                visual: .skin
+            ),
+            PostSignInFeatureTourPage(
+                title: "Rescan to compare",
+                cendiLine: "Rescan whenever you like. I put your scans side by side, so you see what actually changed instead of guessing.",
+                act: .thinkThenHappy,
+                visual: .compare
             ),
             PostSignInFeatureTourPage(
                 title: "And I’m always here",
                 cendiLine: "Stuck on a step, a product or a habit? Ask me. I also keep your water and sleep in one place.",
                 act: .strike(.chat),
                 outfit: .chat,
-                chips: [
-                    Chip(symbol: "bubble.left.and.bubble.right", title: "Ask Cendi"),
-                    Chip(symbol: "drop.fill", title: "Water"),
-                    Chip(symbol: "moon.zzz", title: "Sleep")
-                ]
+                visual: .chat
             )
         ]
     }
