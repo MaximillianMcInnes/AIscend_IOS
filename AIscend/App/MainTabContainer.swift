@@ -146,6 +146,7 @@ struct MainTabContainer: View {
 
     var body: some View {
         presentations(for: bodyCore)
+            .reviewMomentHost(isPaused: !canShowCendiToast || cendi.pendingToast() != nil || showingCendiIntro)
     }
 
     @ViewBuilder

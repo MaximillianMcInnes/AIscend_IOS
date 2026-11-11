@@ -214,7 +214,8 @@ final class ScanResultsViewModel: ObservableObject {
                 guard let self else { return }
                 self.applySavedResult(autoSave.result)
                 self.autoSaveState = autoSave.state
-                await ScanWidgetPublisher.publishFromCache(repository: repository)
+                let published = await ScanWidgetPublisher.publishFromCache(repository: repository)
+                ReviewMoments.shared.celebrateRescan(delta: published?.overallDelta)
             }
             return
         }

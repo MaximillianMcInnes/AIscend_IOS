@@ -3941,6 +3941,7 @@ extension RoutineCleanSlateView {
         let summary = todayPlanSummary
         if summary.isComplete, todayPlanStore.claimPlanCompleted(on: todayDateKey) {
             TodayPlanAnalytics.planCompleted(summary: summary)
+            ReviewMoments.shared.celebrate(.firstTodayPlan)
         }
         let reachedFull = previousProgress < 1 && summary.progress >= 1
         let level = CendiReminderSettingsStore.celebration

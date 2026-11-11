@@ -55,6 +55,7 @@ enum AIscendHaptics {
     }
 
     static func error() {
+        ReviewMomentsPolicy.standard.noteError()
         notification(.error)
         AIscendSound.blocked.play()
     }
