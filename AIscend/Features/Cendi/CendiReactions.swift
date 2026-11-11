@@ -36,13 +36,27 @@ enum CendiReaction: String, CaseIterable, Equatable {
     case wave
     /// Two slow nods with a warm smile: "you've got this", for a next step or a fresh start.
     case encourage
+    /// A few bouncy chuckles with squeezed eyes: something genuinely funny or delightful.
+    case laugh
+    /// Eyes pop, a startled stretch up and settle: a surprising (good) result.
+    case gasp
+    /// Two quick nods: "got it", "yes".
+    case nod
+    /// A playful side-to-side "nope" with deadpan eyes. Never at the user's own result.
+    case headShake
+    /// Puff up and flex the arm, tremble, then proud: a workout or Health milestone.
+    case flex
+    /// Sag for a beat, then spring back up determined: a missed day or a restart.
+    case bounceBack
+    /// Crouch, a big jump with the arm pumping, sparkles: a streak or record moment.
+    case cheer
 
     /// Higher wins. Equal or lower reactions are dropped while one is playing.
     var priority: Int {
         switch self {
         case .tap: 1
-        case .greeting, .welcomeBack, .wave, .encourage: 2
-        case .smallSuccess: 3
+        case .greeting, .welcomeBack, .wave, .encourage, .laugh, .gasp, .nod, .headShake, .bounceBack: 2
+        case .smallSuccess, .flex, .cheer: 3
         case .routineComplete: 4
         }
     }
@@ -64,6 +78,13 @@ enum CendiReaction: String, CaseIterable, Equatable {
         case .welcomeBack: CendiPose.welcomeBack
         case .wave: CendiPose.wave
         case .encourage: CendiPose.encourage
+        case .laugh: CendiPose.laugh
+        case .gasp: CendiPose.gasp
+        case .nod: CendiPose.nod
+        case .headShake: CendiPose.headShake
+        case .flex: CendiPose.flex
+        case .bounceBack: CendiPose.bounceBack
+        case .cheer: CendiPose.cheer
         }
     }
 
@@ -101,6 +122,33 @@ enum CendiReaction: String, CaseIterable, Equatable {
             if time < 0.12 { return base }
             if time < 0.95 { return .proud }
             return base
+        case .laugh:
+            if time < 0.06 { return .happy }
+            if time < 1.05 { return .laughing }
+            return base
+        case .gasp:
+            if time < 0.75 { return .surprised }
+            return base
+        case .nod:
+            if time < 0.08 { return base }
+            if time < 0.7 { return .proud }
+            return base
+        case .headShake:
+            if time < 0.06 { return base }
+            if time < 0.8 { return .unimpressed }
+            return base
+        case .flex:
+            if time < 0.75 { return .determined }
+            if time < 1.25 { return .proud }
+            return base
+        case .bounceBack:
+            if time < 0.6 { return .sheepish }
+            if time < 1.15 { return .determined }
+            return .proud
+        case .cheer:
+            if time < 0.25 { return .excited }
+            if time < 0.95 { return .celebrating }
+            return base
         }
     }
 
@@ -108,7 +156,12 @@ enum CendiReaction: String, CaseIterable, Equatable {
     var keyFace: AIscendMascot.Mood {
         switch self {
         case .tap, .routineComplete, .wave: .celebrating
-        case .smallSuccess, .greeting, .welcomeBack, .encourage: .proud
+        case .smallSuccess, .greeting, .welcomeBack, .encourage, .nod: .proud
+        case .laugh: .laughing
+        case .gasp: .surprised
+        case .headShake: .unimpressed
+        case .flex, .bounceBack: .determined
+        case .cheer: .excited
         }
     }
 
@@ -117,7 +170,10 @@ enum CendiReaction: String, CaseIterable, Equatable {
         switch self {
         case .tap: 0.5
         case .smallSuccess: 0.8
-        case .greeting, .welcomeBack, .encourage: 1.0
+        case .nod: 0.6
+        case .gasp, .headShake: 0.8
+        case .greeting, .welcomeBack, .encourage, .laugh: 1.0
+        case .flex, .bounceBack, .cheer: 1.2
         case .routineComplete, .wave: 1.4
         }
     }
@@ -495,6 +551,278 @@ extension CendiPose {
             CubicKeyframe(1, duration: 0.18)
             LinearKeyframe(1, duration: 1.0)
             CubicKeyframe(0, duration: 0.3)
+        }
+    }
+
+    /// Laugh, ~1.2s: eyes up, a few chuckle bounces that shrink, a little sway.
+    static let laugh = KeyframeTimeline(initialValue: CendiPose()) {
+        KeyframeTrack(\.gazeY) {
+            CubicKeyframe(-0.35, duration: 0.08)
+            LinearKeyframe(-0.35, duration: 0.9)
+            CubicKeyframe(0, duration: 0.22)
+        }
+        KeyframeTrack(\.gazeWeight) {
+            CubicKeyframe(1, duration: 0.08)
+            LinearKeyframe(1, duration: 0.9)
+            CubicKeyframe(0, duration: 0.22)
+        }
+        KeyframeTrack(\.squash) {
+            CubicKeyframe(0.94, duration: 0.1)
+            CubicKeyframe(1.04, duration: 0.12)
+            CubicKeyframe(0.95, duration: 0.12)
+            CubicKeyframe(1.03, duration: 0.12)
+            CubicKeyframe(0.96, duration: 0.12)
+            CubicKeyframe(1.02, duration: 0.12)
+            CubicKeyframe(1, duration: 0.5)
+        }
+        KeyframeTrack(\.hop) {
+            LinearKeyframe(0, duration: 0.1)
+            CubicKeyframe(-0.03, duration: 0.12)
+            CubicKeyframe(0, duration: 0.12)
+            CubicKeyframe(-0.022, duration: 0.12)
+            CubicKeyframe(0, duration: 0.12)
+            CubicKeyframe(-0.012, duration: 0.12)
+            CubicKeyframe(0, duration: 0.5)
+        }
+        KeyframeTrack(\.tilt) {
+            CubicKeyframe(-4, duration: 0.3)
+            CubicKeyframe(4, duration: 0.35)
+            CubicKeyframe(-2, duration: 0.3)
+            CubicKeyframe(0, duration: 0.25)
+        }
+    }
+
+    /// Gasp, ~0.9s: the eyes pop first, then a quick stretch up and a lean back.
+    static let gasp = KeyframeTimeline(initialValue: CendiPose()) {
+        KeyframeTrack(\.eyeOpen) {
+            CubicKeyframe(1.3, duration: 0.06)
+            LinearKeyframe(1.3, duration: 0.5)
+            CubicKeyframe(1, duration: 0.3)
+        }
+        KeyframeTrack(\.gazeWeight) {
+            CubicKeyframe(1, duration: 0.05)
+            LinearKeyframe(1, duration: 0.55)
+            CubicKeyframe(0, duration: 0.26)
+        }
+        KeyframeTrack(\.squash) {
+            LinearKeyframe(1, duration: 0.05)
+            CubicKeyframe(0.93, duration: 0.06)
+            SpringKeyframe(1.09, duration: 0.14)
+            CubicKeyframe(1, duration: 0.61)
+        }
+        KeyframeTrack(\.hop) {
+            LinearKeyframe(0, duration: 0.11)
+            CubicKeyframe(-0.05, duration: 0.14)
+            CubicKeyframe(0, duration: 0.61)
+        }
+        KeyframeTrack(\.tilt) {
+            LinearKeyframe(0, duration: 0.1)
+            CubicKeyframe(-4, duration: 0.18)
+            LinearKeyframe(-4, duration: 0.3)
+            CubicKeyframe(0, duration: 0.28)
+        }
+    }
+
+    /// Nod, ~0.75s: eyes on you, two quick dips.
+    static let nod = KeyframeTimeline(initialValue: CendiPose()) {
+        KeyframeTrack(\.gazeWeight) {
+            CubicKeyframe(1, duration: 0.08)
+            LinearKeyframe(1, duration: 0.5)
+            CubicKeyframe(0, duration: 0.18)
+        }
+        KeyframeTrack(\.hop) {
+            LinearKeyframe(0, duration: 0.08)
+            CubicKeyframe(0.025, duration: 0.12)
+            CubicKeyframe(-0.01, duration: 0.12)
+            CubicKeyframe(0.022, duration: 0.12)
+            CubicKeyframe(0, duration: 0.32)
+        }
+        KeyframeTrack(\.squash) {
+            LinearKeyframe(1, duration: 0.08)
+            CubicKeyframe(0.95, duration: 0.12)
+            CubicKeyframe(1.02, duration: 0.12)
+            CubicKeyframe(0.96, duration: 0.12)
+            CubicKeyframe(1, duration: 0.32)
+        }
+    }
+
+    /// Head shake, ~0.85s: the eyes go first each way, the body follows and the swings shrink.
+    static let headShake = KeyframeTimeline(initialValue: CendiPose()) {
+        KeyframeTrack(\.gazeX) {
+            CubicKeyframe(-0.6, duration: 0.06)
+            CubicKeyframe(0.6, duration: 0.14)
+            CubicKeyframe(-0.45, duration: 0.14)
+            CubicKeyframe(0.3, duration: 0.14)
+            CubicKeyframe(0, duration: 0.37)
+        }
+        KeyframeTrack(\.gazeWeight) {
+            CubicKeyframe(1, duration: 0.05)
+            LinearKeyframe(1, duration: 0.6)
+            CubicKeyframe(0, duration: 0.2)
+        }
+        KeyframeTrack(\.shift) {
+            LinearKeyframe(0, duration: 0.06)
+            CubicKeyframe(-0.028, duration: 0.12)
+            CubicKeyframe(0.026, duration: 0.14)
+            CubicKeyframe(-0.016, duration: 0.14)
+            CubicKeyframe(0.008, duration: 0.14)
+            CubicKeyframe(0, duration: 0.25)
+        }
+        KeyframeTrack(\.tilt) {
+            LinearKeyframe(0, duration: 0.06)
+            CubicKeyframe(-3, duration: 0.12)
+            CubicKeyframe(3, duration: 0.14)
+            CubicKeyframe(-2, duration: 0.14)
+            CubicKeyframe(1, duration: 0.14)
+            CubicKeyframe(0, duration: 0.25)
+        }
+    }
+
+    /// Flex, ~1.35s: a crouch, the arm pops up and holds while Cendi puffs up and
+    /// trembles with effort, sparkles, then relaxes proudly.
+    static let flex = KeyframeTimeline(initialValue: CendiPose()) {
+        KeyframeTrack(\.squash) {
+            CubicKeyframe(0.9, duration: 0.14)
+            SpringKeyframe(1.08, duration: 0.18)
+            LinearKeyframe(1.07, duration: 0.5)
+            CubicKeyframe(1, duration: 0.53)
+        }
+        KeyframeTrack(\.armAngle) {
+            LinearKeyframe(150, duration: 0.1)
+            SpringKeyframe(62, duration: 0.24, spring: .bouncy(duration: 0.24, extraBounce: 0.1))
+            LinearKeyframe(62, duration: 0.6)
+            CubicKeyframe(150, duration: 0.41)
+        }
+        KeyframeTrack(\.handFlick) {
+            LinearKeyframe(0, duration: 0.2)
+            CubicKeyframe(-30, duration: 0.14)
+            LinearKeyframe(-30, duration: 0.6)
+            CubicKeyframe(0, duration: 0.41)
+        }
+        KeyframeTrack(\.armScale) {
+            LinearKeyframe(0.5, duration: 0.1)
+            SpringKeyframe(0.9, duration: 0.24, spring: .bouncy)
+            LinearKeyframe(0.9, duration: 0.6)
+            CubicKeyframe(0.6, duration: 0.41)
+        }
+        KeyframeTrack(\.armOpacity) {
+            LinearKeyframe(0, duration: 0.1)
+            CubicKeyframe(1, duration: 0.1)
+            LinearKeyframe(1, duration: 0.84)
+            CubicKeyframe(0, duration: 0.31)
+        }
+        KeyframeTrack(\.shift) {
+            LinearKeyframe(0, duration: 0.36)
+            CubicKeyframe(0.006, duration: 0.06)
+            CubicKeyframe(-0.006, duration: 0.06)
+            CubicKeyframe(0.006, duration: 0.06)
+            CubicKeyframe(-0.005, duration: 0.06)
+            CubicKeyframe(0.004, duration: 0.06)
+            CubicKeyframe(-0.003, duration: 0.06)
+            CubicKeyframe(0, duration: 0.63)
+        }
+        KeyframeTrack(\.sparkle) {
+            LinearKeyframe(0, duration: 0.3)
+            CubicKeyframe(0.6, duration: 0.2)
+            LinearKeyframe(0.6, duration: 0.3)
+            CubicKeyframe(0, duration: 0.55)
+        }
+    }
+
+    /// Bounce back, ~1.6s: eyes drop and the body sags, a beat, then the eyes come up
+    /// first and Cendi springs up. Never ends low.
+    static let bounceBack = KeyframeTimeline(initialValue: CendiPose()) {
+        KeyframeTrack(\.gazeY) {
+            CubicKeyframe(0.6, duration: 0.15)
+            LinearKeyframe(0.6, duration: 0.4)
+            CubicKeyframe(-0.45, duration: 0.12)
+            LinearKeyframe(-0.45, duration: 0.6)
+            CubicKeyframe(0, duration: 0.33)
+        }
+        KeyframeTrack(\.gazeWeight) {
+            CubicKeyframe(1, duration: 0.1)
+            LinearKeyframe(1, duration: 1.2)
+            CubicKeyframe(0, duration: 0.3)
+        }
+        KeyframeTrack(\.squash) {
+            CubicKeyframe(0.9, duration: 0.3)
+            LinearKeyframe(0.9, duration: 0.32)
+            SpringKeyframe(1.08, duration: 0.18)
+            CubicKeyframe(0.96, duration: 0.16)
+            CubicKeyframe(1, duration: 0.64)
+        }
+        KeyframeTrack(\.hop) {
+            CubicKeyframe(0.02, duration: 0.3)
+            LinearKeyframe(0.02, duration: 0.32)
+            CubicKeyframe(-0.08, duration: 0.2)
+            CubicKeyframe(0, duration: 0.2)
+            LinearKeyframe(0, duration: 0.58)
+        }
+        KeyframeTrack(\.tilt) {
+            CubicKeyframe(-5, duration: 0.3)
+            LinearKeyframe(-5, duration: 0.32)
+            CubicKeyframe(3, duration: 0.2)
+            CubicKeyframe(0, duration: 0.78)
+        }
+        KeyframeTrack(\.sparkle) {
+            LinearKeyframe(0, duration: 0.7)
+            CubicKeyframe(0.45, duration: 0.2)
+            CubicKeyframe(0, duration: 0.7)
+        }
+    }
+
+    /// Cheer, ~1.25s: crouch, a big jump with the arm pumping, a squashy landing, sparkles.
+    static let cheer = KeyframeTimeline(initialValue: CendiPose()) {
+        KeyframeTrack(\.squash) {
+            CubicKeyframe(0.84, duration: 0.18)
+            SpringKeyframe(1.1, duration: 0.12)
+            CubicKeyframe(1.02, duration: 0.24)
+            CubicKeyframe(0.86, duration: 0.08)
+            SpringKeyframe(1.04, duration: 0.14)
+            CubicKeyframe(1, duration: 0.49)
+        }
+        KeyframeTrack(\.hop) {
+            LinearKeyframe(0, duration: 0.18)
+            CubicKeyframe(-0.2, duration: 0.2)
+            CubicKeyframe(-0.17, duration: 0.08)
+            CubicKeyframe(0, duration: 0.16)
+            LinearKeyframe(0, duration: 0.63)
+        }
+        KeyframeTrack(\.gazeY) {
+            CubicKeyframe(-0.5, duration: 0.1)
+            LinearKeyframe(-0.5, duration: 0.7)
+            CubicKeyframe(0, duration: 0.45)
+        }
+        KeyframeTrack(\.gazeWeight) {
+            CubicKeyframe(1, duration: 0.1)
+            LinearKeyframe(1, duration: 0.85)
+            CubicKeyframe(0, duration: 0.3)
+        }
+        KeyframeTrack(\.armAngle) {
+            LinearKeyframe(150, duration: 0.12)
+            SpringKeyframe(24, duration: 0.24, spring: .bouncy(duration: 0.24, extraBounce: 0.15))
+            CubicKeyframe(44, duration: 0.14)
+            CubicKeyframe(20, duration: 0.14)
+            CubicKeyframe(40, duration: 0.14)
+            CubicKeyframe(150, duration: 0.47)
+        }
+        KeyframeTrack(\.armScale) {
+            LinearKeyframe(0.5, duration: 0.12)
+            SpringKeyframe(1, duration: 0.24, spring: .bouncy)
+            LinearKeyframe(1, duration: 0.42)
+            CubicKeyframe(0.6, duration: 0.47)
+        }
+        KeyframeTrack(\.armOpacity) {
+            LinearKeyframe(0, duration: 0.12)
+            CubicKeyframe(1, duration: 0.1)
+            LinearKeyframe(1, duration: 0.7)
+            CubicKeyframe(0, duration: 0.33)
+        }
+        KeyframeTrack(\.sparkle) {
+            LinearKeyframe(0, duration: 0.2)
+            CubicKeyframe(1, duration: 0.2)
+            LinearKeyframe(1, duration: 0.4)
+            CubicKeyframe(0, duration: 0.45)
         }
     }
 }

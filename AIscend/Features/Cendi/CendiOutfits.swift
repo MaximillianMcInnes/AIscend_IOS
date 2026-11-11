@@ -24,6 +24,8 @@ enum CendiOutfit: String, CaseIterable, Identifiable {
     case peptide
     case style
     case voice
+    /// Fitness coach: sweatband, sport tank and a dumbbell. Pairs with Apple Health moments.
+    case fitness
 
     var id: String { rawValue }
 
@@ -53,6 +55,7 @@ enum CendiOutfit: String, CaseIterable, Identifiable {
         case .peptide: .notebook
         case .style: .swatchCool
         case .voice: .mic
+        case .fitness: .dumbbell
         default: nil
         }
     }
@@ -68,6 +71,7 @@ enum CendiOutfit: String, CaseIterable, Identifiable {
         case .peptide: Color(hex: "221650")
         case .style: Color(hex: "7A4BE0")
         case .voice: Color(hex: "37343F")
+        case .fitness: Color(hex: "FF5A6E")
         }
     }
 
@@ -81,13 +85,14 @@ enum CendiOutfit: String, CaseIterable, Identifiable {
         case .peptide: Color(hex: "9C8CFF")
         case .style: Color(hex: "F2C766")
         case .voice: Color(hex: "8E8A9A")
+        case .fitness: .white
         case .none: .clear
         }
     }
 }
 
 enum CendiProp {
-    case bottle, bowl, pillow, notebook, swatchWarm, swatchCool, mic
+    case bottle, bowl, pillow, notebook, swatchWarm, swatchCool, mic, dumbbell
 
     /// Pillows sit behind the mitten and turn with the arm; the rest stay upright in the hand.
     var turnsWithArm: Bool { self == .pillow }
@@ -292,9 +297,38 @@ extension CendiRigRenderer {
             zip.move(to: CGPoint(x: cx, y: bottom.y + r * 0.08))
             zip.addLine(to: CGPoint(x: cx, y: center.y + r * 1.05))
             layer.stroke(zip, with: .color(trim), style: StrokeStyle(lineWidth: r * 0.025, dash: [r * 0.03, r * 0.02]))
+        case .fitness:
+            // Sport tank: white racer trims from the neck out to the armholes and a gold bolt.
+            for side in [-1.0, 1.0] as [CGFloat] {
+                var trim = Path()
+                let neck = side < 0 ? neckL : neckR
+                trim.move(to: neck)
+                trim.addQuadCurve(to: CGPoint(x: cx + side * r * 0.98, y: center.y + r * 0.78), control: CGPoint(x: cx + side * r * 0.62, y: center.y + r * 0.5))
+                layer.stroke(trim, with: .color(outfit.trim.opacity(0.9)), style: StrokeStyle(lineWidth: r * 0.05, lineCap: .round))
+            }
+            let b = CGPoint(x: cx + r * 0.02, y: center.y + r * 0.66)
+            var bolt = Path()
+            bolt.move(to: CGPoint(x: b.x + r * 0.05, y: b.y))
+            bolt.addLine(to: CGPoint(x: b.x - r * 0.06, y: b.y + r * 0.15))
+            bolt.addLine(to: CGPoint(x: b.x + r * 0.01, y: b.y + r * 0.15))
+            bolt.addLine(to: CGPoint(x: b.x - r * 0.04, y: b.y + r * 0.29))
+            bolt.addLine(to: CGPoint(x: b.x + r * 0.09, y: b.y + r * 0.11))
+            bolt.addLine(to: CGPoint(x: b.x + r * 0.02, y: b.y + r * 0.11))
+            bolt.closeSubpath()
+            layer.fill(bolt, with: .color(Color(hex: "F6D96B")))
         case .nutrition, .none:
             break
         }
+    }
+
+    /// The fitness sweatband: same red and white stripes as the flat mascot's training band.
+    private static func drawSweatband(in context: inout GraphicsContext, center: CGPoint, r: CGFloat, size: CGFloat, project: Projector) {
+        var clipped = context
+        clipped.clip(to: Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)))
+        drawBand(lat: -0.84, width: size * 0.1, color: Color(hex: "E0314B"), in: &clipped, project: project)
+        drawBand(lat: -0.865, width: size * 0.07, color: Color(hex: "FF5A6E"), in: &clipped, project: project)
+        drawBand(lat: -0.89, width: size * 0.012, color: Color.white.opacity(0.95), in: &clipped, project: project)
+        drawBand(lat: -0.79, width: size * 0.012, color: Color.white.opacity(0.95), in: &clipped, project: project)
     }
 
     private static func drawScarf(in context: inout GraphicsContext, cx: CGFloat, center: CGPoint, r: CGFloat) {
@@ -347,8 +381,11 @@ extension CendiRigRenderer {
             drawBand(lat: -0.92, width: size * 0.075, color: Color.white.opacity(0.95), in: &clipped, project: project)
             drawBand(lat: -0.92, width: size * 0.02, color: Color(hex: "CDB6F7"), in: &clipped, project: project)
         }
+        if outfit == .fitness {
+            drawSweatband(in: &head, center: center, r: r, size: size, project: project)
+        }
         if let glasses = outfit.glasses, p.glassesOff < 0.5 {
-            drawGlasses(glasses, in: &head, project: project, size: size)
+            drawGlasses(glasses, in: &head, project: project, size: size, slip: p.glassesSlip)
         }
         switch outfit {
         case .sleep: drawSleepHat(frame, in: &head, center: center, r: r, project: project)
@@ -373,11 +410,13 @@ extension CendiRigRenderer {
         context.stroke(band, with: .color(color), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
     }
 
-    static func drawGlasses(_ style: CendiOutfit.Glasses, in context: inout GraphicsContext, project: Projector, size: CGFloat) {
+    /// `slip` slides the frames down the nose (0 = in place, 1 = slipped low).
+    static func drawGlasses(_ style: CendiOutfit.Glasses, in context: inout GraphicsContext, project: Projector, size: CGFloat, slip: CGFloat = 0) {
         var lenses = Path()
         var inner: [CGPoint] = []
+        let lat = -0.16 + 0.18 * Double(min(max(slip, 0), 1))
         for side in [-1.0, 1.0] {
-            let spot = project(side * 0.37, -0.16)
+            let spot = project(side * 0.37, lat)
             let w = size * 0.25 * spot.fx
             let h = size * 0.25 * spot.fy
             let rect = CGRect(x: spot.point.x - w / 2, y: spot.point.y - h / 2, width: w, height: h)
@@ -390,7 +429,7 @@ extension CendiRigRenderer {
             if cos(side * 1.1 + project.yaw) > 0.1 {
                 var arm = Path()
                 arm.move(to: CGPoint(x: spot.point.x + CGFloat(side) * w / 2, y: spot.point.y - h * 0.1))
-                arm.addLine(to: project(side * 1.12, -0.2).point)
+                arm.addLine(to: project(side * 1.12, -0.2 + (lat + 0.16) * 0.5).point)
                 context.stroke(arm, with: .color(frameInk.opacity(0.85)), style: StrokeStyle(lineWidth: size * 0.016, lineCap: .round))
             }
         }
@@ -524,7 +563,22 @@ struct CendiPropView: View {
         case .swatchWarm: swatch(Color(hex: "D9825B"))
         case .swatchCool: swatch(Color(hex: "3BA7A0"))
         case .mic: mic
+        case .dumbbell: dumbbell
         }
+    }
+
+    /// Held by the bar; `turn` tips it as it curls.
+    private var dumbbell: some View {
+        let plate = RoundedRectangle(cornerRadius: size * 0.015, style: .continuous)
+        return HStack(spacing: 0) {
+            plate.fill(Color(hex: "3B3550")).frame(width: size * 0.04, height: size * 0.13)
+            plate.fill(Color(hex: "FF5A6E")).frame(width: size * 0.03, height: size * 0.1)
+            Capsule().fill(Color(hex: "C9C4D4")).frame(width: size * 0.1, height: size * 0.03)
+            plate.fill(Color(hex: "FF5A6E")).frame(width: size * 0.03, height: size * 0.1)
+            plate.fill(Color(hex: "3B3550")).frame(width: size * 0.04, height: size * 0.13)
+        }
+        .rotationEffect(.degrees(Double(turn) * -18))
+        .offset(y: -size * 0.07)
     }
 
     private var bottle: some View {

@@ -21,7 +21,8 @@ struct CendiPlaygroundView: View {
     @State private var acne: CGFloat = 1
 
     private let faces: [AIscendMascot.Mood] = [
-        .happy, .proud, .curious, .thinking, .sleepy, .surprised, .dizzy, .celebrating, .waiting
+        .happy, .proud, .curious, .thinking, .sleepy, .surprised, .dizzy, .celebrating, .waiting,
+        .laughing, .determined, .sheepish, .unimpressed, .excited
     ]
 
     var body: some View {
@@ -69,6 +70,18 @@ struct CendiPlaygroundView: View {
                 section("Resting face") {
                     ForEach(faces, id: \.self) { face in
                         chip("\(face)", isOn: mood == face) { mood = face }
+                    }
+                }
+
+                // Every face at once, for side-by-side review.
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 6) {
+                    ForEach(faces, id: \.self) { face in
+                        VStack(spacing: 2) {
+                            AIscendMascot(mood: face, size: 64)
+                            Text("\(face)")
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        }
                     }
                 }
 

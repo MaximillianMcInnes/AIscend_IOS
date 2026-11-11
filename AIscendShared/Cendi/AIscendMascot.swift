@@ -40,6 +40,16 @@ struct AIscendMascot: View, Animatable {
         /// (0 unsure, worried brows, slight frown → 1 settled, confident smile) and
         /// `jawline`, so the story morphs one face instead of swapping two.
         case growing
+        /// Eyes squeezed into > < with a big open laugh, chuckling up and down.
+        case laughing
+        /// Lids low and level, brows angled in, a set mouth: "let's do this".
+        case determined
+        /// Smiling eyes looking down and away under worried brows, a crooked smile, a sweat drop.
+        case sheepish
+        /// Deadpan: half lids and a flat mouth. Playful moments only, never at the user's result.
+        case unimpressed
+        /// Big sparkly eyes and an open grin, bouncing.
+        case excited
     }
 
     /// What Cendi wears for an area of the app. Drawn on the face so it follows
@@ -139,6 +149,11 @@ struct AIscendMascot: View, Animatable {
         case .dizzy: "AIscend face, a little dizzy"
         case .sleepy: "AIscend face, sleepy"
         case .growing: confidence < 0.5 ? "AIscend face, unsure" : "AIscend face, confident"
+        case .laughing: "AIscend face, laughing"
+        case .determined: "AIscend face, determined"
+        case .sheepish: "AIscend face, sheepish"
+        case .unimpressed: "AIscend face, unimpressed"
+        case .excited: "AIscend face, excited"
         }
     }
 
@@ -159,7 +174,10 @@ struct AIscendMascot: View, Animatable {
         let bob: CGFloat = switch mood {
         case .celebrating: -CGFloat(abs(sin(time * 5.2))) * side * 0.035
         case .waiting: CGFloat(sin(time * 0.8)) * side * 0.006
-        case .happy, .proud, .curious, .sleepy, .growing: 0
+        // Chuckles come in bursts; excitement bounces.
+        case .laughing: -CGFloat(abs(sin(time * 8.5)) * max(0, sin(time * 2 * .pi / 2.6))) * side * 0.016
+        case .excited: -CGFloat(abs(sin(time * 6.5))) * side * 0.022
+        case .happy, .proud, .curious, .sleepy, .growing, .determined, .sheepish, .unimpressed: 0
         default: CGFloat(sin(time * 1.6)) * side * 0.012
         }
         let faceCenter = CGPoint(x: center.x, y: center.y + bob)
@@ -231,6 +249,29 @@ struct AIscendMascot: View, Animatable {
                 drawLid(in: &context, center: CGPoint(x: lowered.x, y: lowered.y - lidded / 2), width: eyeWidth * 1.3, side: side)
             } else if mood == .celebrating {
                 drawHappyEye(in: &context, center: eyeCenter, width: eyeWidth * 1.5, side: side)
+            } else if mood == .laughing {
+                drawSqueezedEye(in: &context, center: eyeCenter, width: eyeWidth * 1.3, direction: direction, side: side)
+            } else if mood == .excited {
+                let wide = CGPoint(x: eyeCenter.x, y: eyeCenter.y - eyeHeight * 0.03)
+                drawEye(in: &context, center: wide, width: eyeWidth * 1.16, height: eyeHeight * 1.08 * CGFloat(1 - 0.88 * blink), side: side)
+                drawEyeStar(in: &context, center: CGPoint(x: wide.x - eyeWidth * 0.12, y: wide.y - eyeHeight * 0.2), size: eyeWidth * 0.32, time: time)
+            } else if mood == .determined {
+                let lidded = eyeHeight * 0.62 * CGFloat(1 - 0.85 * blink)
+                let lowered = CGPoint(x: eyeCenter.x, y: eyeCenter.y + eyeHeight * 0.16)
+                drawEye(in: &context, center: lowered, width: eyeWidth * 1.06, height: lidded, side: side)
+                drawSlantBrow(in: &context, eyeTop: CGPoint(x: lowered.x, y: lowered.y - lidded / 2), direction: direction, side: side, innerDrop: 0.028)
+            } else if mood == .sheepish {
+                drawSmilingEye(in: &context, center: eyeCenter, width: eyeWidth, height: eyeHeight * 0.82 * CGFloat(1 - 0.85 * blink), side: side, lift: 0.3)
+                drawGrowingBrow(in: &context, eyeTop: CGPoint(x: eyeCenter.x, y: eyeCenter.y - eyeHeight * 0.41), direction: direction, side: side, confidence: 0)
+            } else if mood == .unimpressed {
+                // Half lids with a dead-level lid line.
+                let lidded = eyeHeight * 0.46 * CGFloat(1 - 0.8 * blink)
+                let lowered = CGPoint(x: eyeCenter.x, y: eyeCenter.y + eyeHeight * 0.24)
+                drawEye(in: &context, center: lowered, width: eyeWidth * 1.08, height: lidded, side: side)
+                var lid = Path()
+                lid.move(to: CGPoint(x: lowered.x - eyeWidth * 0.75, y: lowered.y - lidded / 2))
+                lid.addLine(to: CGPoint(x: lowered.x + eyeWidth * 0.75, y: lowered.y - lidded / 2))
+                context.stroke(lid, with: .color(Color.white.opacity(0.85)), style: StrokeStyle(lineWidth: side * 0.022, lineCap: .round))
             } else if mood == .mogging {
                 // Low lids: a squat eye sitting where the bottom of the full eye was.
                 let lidded = eyeHeight * 0.5 * CGFloat(1 - 0.8 * blink)
@@ -249,6 +290,9 @@ struct AIscendMascot: View, Animatable {
             drawAcne(in: &context, center: faceCenter, radius: radius, side: side, time: time)
         }
         drawSmile(in: &context, center: faceCenter, side: side, time: time, look: look)
+        if mood == .sheepish, outfit != .training {
+            drawSweatDrop(in: &context, center: faceCenter, radius: radius, side: side, time: time)
+        }
         if outfit != .none {
             drawOutfit(in: &context, center: faceCenter, radius: radius, side: side, time: time)
         }
@@ -510,6 +554,8 @@ struct AIscendMascot: View, Animatable {
         case .celebrating: 0.62
         case .proud: 0.55
         case .growing: 0.14 + 0.32 * Double(Self.smooth(confidence))
+        case .laughing, .excited: 0.62
+        case .sheepish: 0.75
         default: 0.42
         }
         var cheeks = context
@@ -580,6 +626,22 @@ struct AIscendMascot: View, Animatable {
         case .happy, .scanning:
             width = side * 0.28
             depth = side * CGFloat(0.105 + 0.014 * sin(time * 1.3))
+        case .laughing:
+            width = side * 0.3
+            depth = side * CGFloat(0.15 + 0.03 * abs(sin(time * 8.5)))
+        case .excited:
+            width = side * 0.3
+            depth = side * 0.15
+        case .determined:
+            // A set line, the right corner tucked up a touch.
+            drawMouthLine(in: &context, from: CGPoint(x: -0.1, y: 0.13), to: CGPoint(x: 0.1, y: 0.115), sag: 0.02, center: center, side: side, look: look)
+            return
+        case .sheepish:
+            drawMouthLine(in: &context, from: CGPoint(x: -0.08, y: 0.12), to: CGPoint(x: 0.07, y: 0.135), sag: 0.035, center: center, side: side, look: look)
+            return
+        case .unimpressed:
+            drawMouthLine(in: &context, from: CGPoint(x: -0.09, y: 0.145), to: CGPoint(x: 0.05, y: 0.14), sag: 0, center: center, side: side, look: look)
+            return
         }
 
         let y = center.y + side * 0.12
@@ -587,7 +649,7 @@ struct AIscendMascot: View, Animatable {
         var smile = Path()
         smile.move(to: CGPoint(x: x - width / 2, y: y))
         smile.addQuadCurve(to: CGPoint(x: x + width / 2, y: y), control: CGPoint(x: x, y: y + depth * 2))
-        if mood == .celebrating {
+        if mood == .celebrating || mood == .laughing || mood == .excited {
             // Open grin: fill the mouth so the big moments read from across the room.
             var mouth = smile
             mouth.closeSubpath()
@@ -670,6 +732,54 @@ struct AIscendMascot: View, Animatable {
             layer.clip(to: lid, style: FillStyle(eoFill: true))
             drawEye(in: &layer, center: center, width: width, height: height, side: side)
         }
+    }
+
+    /// A short mouth stroke between two points (in `side` units from the face centre), bowed down by `sag`.
+    private func drawMouthLine(in context: inout GraphicsContext, from a: CGPoint, to b: CGPoint, sag: CGFloat, center: CGPoint, side: CGFloat, look: CGPoint) {
+        let x = center.x + look.x * side * 0.015
+        let start = CGPoint(x: x + a.x * side, y: center.y + a.y * side)
+        let end = CGPoint(x: x + b.x * side, y: center.y + b.y * side)
+        var mouth = Path()
+        mouth.move(to: start)
+        mouth.addQuadCurve(to: end, control: CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 + sag * side))
+        var glow = context
+        glow.addFilter(.blur(radius: side * 0.02))
+        glow.stroke(mouth, with: .color(Color.white.opacity(0.5)), style: StrokeStyle(lineWidth: side * 0.055, lineCap: .round))
+        context.stroke(mouth, with: .color(.white), style: StrokeStyle(lineWidth: side * 0.05, lineCap: .round))
+    }
+
+    /// A laughing eye squeezed shut: a chevron pointing toward the nose, > on the left and < on the right.
+    private func drawSqueezedEye(in context: inout GraphicsContext, center: CGPoint, width: CGFloat, direction: Double, side: CGFloat) {
+        let half = width / 2
+        let inward = -CGFloat(direction)
+        var chevron = Path()
+        chevron.move(to: CGPoint(x: center.x - inward * half, y: center.y - half * 0.75))
+        chevron.addLine(to: CGPoint(x: center.x + inward * half * 0.7, y: center.y))
+        chevron.addLine(to: CGPoint(x: center.x - inward * half, y: center.y + half * 0.75))
+        context.stroke(chevron, with: .color(.white), style: StrokeStyle(lineWidth: side * 0.048, lineCap: .round, lineJoin: .round))
+    }
+
+    /// A twinkling four-point star inside an excited eye.
+    private func drawEyeStar(in context: inout GraphicsContext, center: CGPoint, size: CGFloat, time: Double) {
+        let length = size * CGFloat(0.8 + 0.2 * sin(time * 4))
+        let waist = length * 0.25
+        var star = Path()
+        star.move(to: CGPoint(x: center.x, y: center.y - length))
+        star.addQuadCurve(to: CGPoint(x: center.x + length, y: center.y), control: CGPoint(x: center.x + waist, y: center.y - waist))
+        star.addQuadCurve(to: CGPoint(x: center.x, y: center.y + length), control: CGPoint(x: center.x + waist, y: center.y + waist))
+        star.addQuadCurve(to: CGPoint(x: center.x - length, y: center.y), control: CGPoint(x: center.x - waist, y: center.y + waist))
+        star.addQuadCurve(to: CGPoint(x: center.x, y: center.y - length), control: CGPoint(x: center.x - waist, y: center.y - waist))
+        context.fill(star, with: .color(AIscendTheme.Colors.accentPrimary.opacity(0.75)))
+    }
+
+    /// A straight brow whose inner end drops toward the nose by `innerDrop` × side: focus.
+    private func drawSlantBrow(in context: inout GraphicsContext, eyeTop: CGPoint, direction: Double, side: CGFloat, innerDrop: CGFloat) {
+        let half = side * 0.06
+        let y = eyeTop.y - side * 0.05
+        var brow = Path()
+        brow.move(to: CGPoint(x: eyeTop.x + CGFloat(direction) * half, y: y - side * innerDrop * 0.4))
+        brow.addLine(to: CGPoint(x: eyeTop.x - CGFloat(direction) * half, y: y + side * innerDrop * 0.6))
+        context.stroke(brow, with: .color(.white), style: StrokeStyle(lineWidth: side * 0.032, lineCap: .round))
     }
 
     private func drawSmallO(in context: inout GraphicsContext, center: CGPoint, side: CGFloat, look: CGPoint) {
@@ -940,7 +1050,10 @@ struct AIscendMascot: View, Animatable {
 
     /// Moods that idle with breathing and weight shifts instead of a bob.
     private static func breathes(_ mood: Mood) -> Bool {
-        mood == .happy || mood == .proud || mood == .curious || mood == .sleepy || mood == .growing
+        switch mood {
+        case .happy, .proud, .curious, .sleepy, .growing, .determined, .sheepish, .unimpressed: true
+        default: false
+        }
     }
 
     /// Smoothstep, so expression parameters ease in and out even under linear animations.
@@ -1023,6 +1136,18 @@ struct AIscendMascot: View, Animatable {
         case .waiting:
             // Looking along the path toward where the user will come back.
             return CGPoint(x: 0.75 + 0.05 * sin(time * 0.5), y: 0.25)
+        case .laughing:
+            return CGPoint(x: 0, y: -0.3)
+        case .excited:
+            return CGPoint(x: 0.15 * sin(time * 2), y: -0.15)
+        case .determined:
+            // Locked on you.
+            return .zero
+        case .sheepish:
+            // Can't quite look at you.
+            return CGPoint(x: -0.5 + 0.08 * sin(time * 0.6), y: 0.55)
+        case .unimpressed:
+            return CGPoint(x: 0.35, y: 0.05)
         case .happy:
             // Mostly looking at you; now and then a glance away that holds for a beat.
             return CGPoint(
