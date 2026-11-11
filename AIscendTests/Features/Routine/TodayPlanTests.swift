@@ -46,6 +46,25 @@ struct TodayPlanTests {
         #expect(summary.progress == 0)
     }
 
+    @Test func cendiGainLineCountsTimeAndAreasNotResults() {
+        func summary(_ items: [TodayStep]) -> TodayPlanSummary {
+            TodayPlanSummary.make(items: items, shortVersion: false, now: date(2026, 10, 21, 9), calendar: utcCalendar)
+        }
+        var skin = step("skin", seconds: 60)
+        skin.section = .skinCare
+
+        #expect(summary([]).gainLine == "Nothing planned yet. Let's set up your day.")
+        #expect(summary([step("a", seconds: 300), skin, step("b", status: .done)]).gainLine
+            == "About 6 min for your skin and habits today.")
+        #expect(summary([step("a", status: .done)]).gainLine == "That's today done: 1 step for your habits.")
+        #expect(summary([step("a", status: .skipped)]).gainLine == "A day off. Tomorrow's plan starts fresh.")
+
+        let row = skin.rowModel
+        #expect(row.symbol == TodayPlanSection.skinCare.symbol)
+        #expect(row.durationLabel == "1 min")
+        #expect(row.status == .open)
+    }
+
     @Test func nextItemStartsWithTheCurrentPeriodThenWrapsToEarlierOnes() {
         let items = [
             step("morning-open", period: .morning),

@@ -603,55 +603,93 @@ struct RoutineCleanSlateView: View {
             )
             .transition(.opacity.combined(with: .move(edge: .top)))
         }
-
-        if let sleep = model.profile.lifestyle.sleepAccountability, sleep.needsNudge {
-            SleepNudgeBanner(
-                accountability: sleep,
-                actionTitle: "Fix my schedule",
-                action: { showingScheduleSettings = true }
-            )
-        }
     }
 
     // MARK: Today home
 
+    /// Cendi's hero, the day's steps in up to three parts of the day, and one "More"
+    /// menu for everything else (water, short version, guides, settings, review).
     @ViewBuilder
     private var todayHomeContent: some View {
         let summary = todayPlanSummary
-        let actions = todayPlanActions
 
         if todayRoutineStore.hasSyncProblem || glowPlanStore.hasSyncProblem || todayPlanStore.lastSaveFailed || careStore.lastSaveFailed {
             TodayPlanSyncNotice(onRetry: retryTodayPlanSaving)
         }
 
-        TodayPlanHeroCard(
+        TodayCendiHero(
             summary: summary,
             hasScan: !hasLoadedScanArchive || !longTermScanArchive.isEmpty || glowPlanStore.scanStatus != .none,
             isWeeklyReviewDue: routineMaturitySnapshot.weeklyReview.isDue,
-            cendiLine: todayCendiLine(summary),
             cendiEvent: todayCendiEvent,
-            actions: actions,
-            onToggleShortVersion: toggleShortVersion,
-            onOpenSettings: { showingPlanSettings = true },
+            onStart: { startGuidedRoutine(at: nil) },
+            onSetUp: { showingPlanSettings = true },
             onStartScan: onOpenScan,
             onOpenWeeklyReview: openWeeklyPlanReview
         )
 
         if summary.totalCount > 0 {
-            TodayPlanChecklist(summary: summary, actions: actions)
+            TodayStepsList(summary: summary, actions: todayPlanActions)
         }
 
-        routineScheduleSection
+        todayMoreMenu(summary)
 
-        // Today stays to the plan and water. The glow-up plan, schedule, settings, guides
-        // and activities live under Plan; the week, electrolytes and calories under Insights.
-        RoutineWaterRow(
-            totalMl: hydrationWaterSummary.totalWaterMl,
-            targetMl: hydrationWaterSummary.targetWaterMl,
-            glassMl: waterGlassMl,
-            onAdd: addWaterGlass,
-            onOpen: { openQuickLog(.hydration) }
-        )
+        routineScheduleSection
+    }
+
+    private func todayMoreMenu(_ summary: TodayPlanSummary) -> some View {
+        Menu {
+            Section {
+                Button("Add \(HydrationTrackingEngine.formatWater(waterGlassMl, prefersCompact: true)) of water", systemImage: "drop.fill", action: addWaterGlass)
+                Button(
+                    "Water: \(HydrationTrackingEngine.formatWater(hydrationWaterSummary.totalWaterMl, prefersCompact: true)) of \(HydrationTrackingEngine.formatWater(hydrationWaterSummary.targetWaterMl, prefersCompact: true))",
+                    systemImage: "waterbottle"
+                ) { openQuickLog(.hydration) }
+            }
+            Section {
+                if summary.isShortVersion || summary.items.contains(where: { $0.isOpen && !$0.survivesShortVersion }) {
+                    Button(
+                        summary.isShortVersion ? "Back to the full routine" : "Short on time? Essentials only",
+                        systemImage: "bolt.heart.fill",
+                        action: toggleShortVersion
+                    )
+                }
+                if routineMaturitySnapshot.weeklyReview.isDue {
+                    Button("This week's review", systemImage: "calendar", action: openWeeklyPlanReview)
+                }
+                if model.profile.lifestyle.sleepAccountability?.needsNudge == true {
+                    Button("Fix my sleep schedule", systemImage: "moon.zzz.fill") { showingScheduleSettings = true }
+                }
+            }
+            Section {
+                Button("Guides and sources", systemImage: "book.fill") { showingLearning = true }
+                Button("Activities", systemImage: "figure.walk") { showingActivities = true }
+                Button("Plan settings", systemImage: "slider.horizontal.3") { showingPlanSettings = true }
+            }
+        } label: {
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                Text("More for today")
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                Spacer(minLength: 0)
+                Text("Water, short version, guides")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(.horizontal, AIscendTheme.Spacing.medium)
+            .frame(minHeight: 50)
+            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous).stroke(Color.white.opacity(0.055), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("More for today")
+        .accessibilityHint("Water, the short version, guides, activities and plan settings")
+        .accessibilityIdentifier("today-more-menu")
     }
 
     private var suggestedSkinCarePeriod: SkinCareSessionPeriod? {
@@ -3978,22 +4016,6 @@ extension RoutineCleanSlateView {
         guard level != .minimal else { return }
         let celebrate = level == .full && reachedFull && CendiCompanionStore.shared.claimRoutineCelebration()
         todayCendiEvent = CendiEvent(celebrate ? .routineComplete : .smallSuccess, id: "\(todayDateKey)|\(item.id)")
-    }
-
-    fileprivate func todayCendiLine(_ summary: TodayPlanSummary) -> CendiLine {
-        let period = summary.nextItem?.period ?? summary.currentPeriod
-        let periodItems = summary.items(in: period)
-        return CendiDialogue.routineLine(.init(
-            isRestDay: false,
-            totalSteps: summary.totalCount,
-            remainingSteps: summary.openCount,
-            isEvening: period == .evening,
-            periodTotal: period == .daytime ? 0 : periodItems.count,
-            periodRemaining: periodItems.filter(\.isOpen).count,
-            nextStepTitle: summary.nextItem?.title,
-            isReturning: routineMaturitySnapshot.recoveryState != .active,
-            fullDaysThisWeek: todayRoutineStore.fullyCompletedDays()
-        ))
     }
 
     fileprivate func toggleShortVersion() {
