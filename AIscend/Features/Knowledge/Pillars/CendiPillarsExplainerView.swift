@@ -304,7 +304,8 @@ private struct PillarsExplainerAfterFirstScan: ViewModifier {
                 await AIscendPresentationGate.waitUntilIdle()
                 // No scan yet (first scan dismissed): stay pending until one exists.
                 guard !Task.isCancelled,
-                      let record = await ScanResultsRepository().loadLatestPersistedResult()
+                      let record = await ScanResultsRepository().loadLatestPersistedResult(),
+                      !Task.isCancelled
                 else { return }
                 PillarsExplainerGate.markSeen(for: userID)
                 insights = PillarInsights(scan: record.payload.result)
