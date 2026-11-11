@@ -123,6 +123,7 @@ struct RoutineCleanSlateView: View {
     /// Bumped at midnight and on returning to the app so "today" is re-read.
     @State private var dayRolloverToken = 0
     @ObservedObject private var careStore = CareRoutineStore.shared
+    @StateObject private var knowledgeStore = KnowledgeTaskStore()
     @ObservedObject private var wakeUpStore = WakeUpStore.shared
     @State private var activeCareLaunch: CareSessionLaunch?
     @State private var showingWakeUpSession = false
@@ -527,6 +528,7 @@ struct RoutineCleanSlateView: View {
             todayRoutineStore.applyAuthenticatedUserID(authenticatedUserID)
             todayPlanStore.applyAuthenticatedUserID(authenticatedUserID)
             careStore.applyAuthenticatedUserID(authenticatedUserID)
+            knowledgeStore.applyAuthenticatedUserID(authenticatedUserID)
             routineLongTermStore.applyAuthenticatedUserID(authenticatedUserID)
             refreshLongTermSummary()
             gamificationStore.refreshForCurrentDate(streakSnapshot: dailyCheckInStore.snapshot)
@@ -3459,7 +3461,8 @@ extension RoutineCleanSlateView {
     fileprivate var todayPlanSummary: TodayPlanSummary {
         _ = dayRolloverToken
         return TodayPlanSummary.make(
-            items: todayRoutinePlanItems + todaySkinCarePlanItems + todayGlowPlanItems + todayCarePlanItems,
+            items: todayRoutinePlanItems + todaySkinCarePlanItems + todayGlowPlanItems + todayCarePlanItems
+                + todayKnowledgePlanItems,
             shortVersion: todayPlanStore.isShortVersion(on: todayDateKey)
         )
     }
@@ -3663,6 +3666,23 @@ extension RoutineCleanSlateView {
         }
     }
 
+    /// Catalogue tasks for the weakest pillars and readings. Scan-based picks are Premium,
+    /// like the scan-built skin care routine; goal-based and safety picks are for everyone.
+    private var todayKnowledgePlanItems: [TodayStep] {
+        _ = knowledgeStore.state
+        let dateKey = todayDateKey
+        let input = KnowledgeTodaySteps.input(
+            scan: isPremium ? LatestCompletedScanSelector.latest(in: longTermScanArchive)?.payload.result : nil,
+            analysisGoals: model.analysisGoals,
+            isUnder18: glowPlanStore.preferences.isMinor,
+            // Add FitnessGoalsStore.pickedTaskIDs here once that store lands.
+            excludedTaskIDs: knowledgeStore.oneOffsFinished(before: dateKey),
+            seed: authenticatedUserID ?? "guest"
+        )
+        let picks = KnowledgePlanPicker.picks(for: input, on: .now)
+        return KnowledgeTodaySteps.steps(picks: picks, store: knowledgeStore, dateKey: dateKey)
+    }
+
     // MARK: Care and movement
 
     fileprivate var careActivityCount: Int {
@@ -3838,6 +3858,10 @@ extension RoutineCleanSlateView {
             careStore.complete(item.sourceID, on: todayDateKey)
             saved = careStore.isDone(item.sourceID, on: todayDateKey)
             if saved { TodayPlanAnalytics.step(.taskCompleted, item: item, mode: mode, summary: before) }
+        case .knowledge:
+            knowledgeStore.complete(item.sourceID, on: todayDateKey)
+            saved = knowledgeStore.isDone(item.sourceID, on: todayDateKey)
+            if saved { TodayPlanAnalytics.step(.taskCompleted, item: item, mode: mode, summary: before) }
         }
 
         guard saved else { return false }
@@ -3862,6 +3886,9 @@ extension RoutineCleanSlateView {
             TodayPlanAnalytics.step(.taskSkipped, item: item, mode: mode, summary: summary)
         case .care:
             careStore.skip(item.sourceID, on: todayDateKey)
+            TodayPlanAnalytics.step(.taskSkipped, item: item, mode: mode, summary: summary)
+        case .knowledge:
+            knowledgeStore.skip(item.sourceID, on: todayDateKey)
             TodayPlanAnalytics.step(.taskSkipped, item: item, mode: mode, summary: summary)
         }
         refreshLongTermSummary()
@@ -3891,6 +3918,8 @@ extension RoutineCleanSlateView {
             }
         case .care:
             careStore.reopen(item.sourceID, on: todayDateKey)
+        case .knowledge:
+            knowledgeStore.reopen(item.sourceID, on: todayDateKey)
         }
     }
 
@@ -3905,7 +3934,7 @@ extension RoutineCleanSlateView {
                 glowPlanStore.snooze(occurrence)
                 AIscendHaptics.selection()
             }
-        case .skinCare, .care:
+        case .skinCare, .care, .knowledge:
             break
         }
     }

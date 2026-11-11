@@ -69,13 +69,15 @@ enum TodayStepKind: String, Sendable {
     case skinCare = "skin_care"
     /// Opt-in care and movement sessions (oral care, neck mobility, wake-up).
     case care
+    /// Knowledge catalogue tasks picked for the user's weakest pillars and readings.
+    case knowledge
 
     /// Wake-up and care first, then skin care, glow-up habits and the day's schedule anchors.
     var sortRank: Int {
         switch self {
         case .care: -1
         case .skinCare: 0
-        case .glowPlan: 1
+        case .glowPlan, .knowledge: 1
         case .routine: 2
         }
     }
