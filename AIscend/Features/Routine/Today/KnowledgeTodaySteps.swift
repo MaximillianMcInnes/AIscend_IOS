@@ -55,6 +55,19 @@ enum KnowledgeTodaySteps {
         return (pillars, metrics)
     }
 
+    /// Goals picked in the Fitness Cendi moment: daily ones every day, weekly ones on
+    /// Mondays and Thursdays, one-offs until they are done.
+    static func fitnessPicks(ids: [String], finished: Set<String>, on date: Date, calendar: Calendar = .current) -> [KnowledgePlanPick] {
+        let weekday = calendar.component(.weekday, from: date) // 2 = Monday, 5 = Thursday
+        return ids.compactMap(KnowledgeCatalogue.task).filter { task in
+            switch task.cadence {
+            case .daily: true
+            case .weekly: weekday == 2 || weekday == 5
+            case .oneOff: !finished.contains(task.id)
+            }
+        }.map { KnowledgePlanPick(task: $0, reason: "You picked this with Fitness Cendi.", basis: .goal) }
+    }
+
     /// Onboarding goals that clearly match a catalogue goal. Symmetry and overall have none.
     static func goals(from analysisGoals: [AnalysisGoal]) -> Set<KnowledgeGoal> {
         Set(analysisGoals.flatMap { goal -> [KnowledgeGoal] in

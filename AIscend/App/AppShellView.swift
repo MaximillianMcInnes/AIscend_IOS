@@ -3671,15 +3671,17 @@ extension RoutineCleanSlateView {
     private var todayKnowledgePlanItems: [TodayStep] {
         _ = knowledgeStore.state
         let dateKey = todayDateKey
+        let finished = knowledgeStore.oneOffsFinished(before: dateKey)
+        let fitnessIDs = FitnessGoalsStore.pickedTaskIDs
         let input = KnowledgeTodaySteps.input(
             scan: isPremium ? LatestCompletedScanSelector.latest(in: longTermScanArchive)?.payload.result : nil,
             analysisGoals: model.analysisGoals,
             isUnder18: glowPlanStore.preferences.isMinor,
-            // Add FitnessGoalsStore.pickedTaskIDs here once that store lands.
-            excludedTaskIDs: knowledgeStore.oneOffsFinished(before: dateKey),
+            excludedTaskIDs: finished.union(fitnessIDs),
             seed: authenticatedUserID ?? "guest"
         )
-        let picks = KnowledgePlanPicker.picks(for: input, on: .now)
+        let fitness = KnowledgeTodaySteps.fitnessPicks(ids: fitnessIDs, finished: finished, on: .now)
+        let picks = fitness + KnowledgePlanPicker.picks(for: input, on: .now)
         return KnowledgeTodaySteps.steps(picks: picks, store: knowledgeStore, dateKey: dateKey)
     }
 

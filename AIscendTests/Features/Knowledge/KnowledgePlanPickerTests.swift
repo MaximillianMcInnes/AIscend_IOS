@@ -150,3 +150,16 @@ struct KnowledgePlanPickerTests {
         #expect(KnowledgeTodaySteps.goals(from: [.jawline, .skin, .symmetry, .overallAttractiveness]) == [.sharperJaw, .clearSkin])
     }
 }
+
+struct FitnessPicksTodayTests {
+    private let calendar = Calendar(identifier: .gregorian)
+    private func day(_ d: Int) -> Date { calendar.date(from: DateComponents(year: 2026, month: 11, day: d))! } // 9 Nov 2026 = Monday
+
+    @Test func cadenceDecidesWhichFitnessGoalsShowToday() {
+        let ids = ["body.daily-steps", "body.strength-session", "sleep.bedtime-alarm", "not.a.task"]
+        let monday = KnowledgeTodaySteps.fitnessPicks(ids: ids, finished: [], on: day(9), calendar: calendar).map(\.task.id)
+        #expect(monday == ["body.daily-steps", "body.strength-session", "sleep.bedtime-alarm"])
+        let tuesday = KnowledgeTodaySteps.fitnessPicks(ids: ids, finished: ["sleep.bedtime-alarm"], on: day(10), calendar: calendar).map(\.task.id)
+        #expect(tuesday == ["body.daily-steps"])
+    }
+}
