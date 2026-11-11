@@ -330,15 +330,22 @@ struct CendiCheckInCard: View {
     }
 
     private func questionContent(_ question: CendiCheckInQuestion) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            eyebrow("CENDI ASKS")
+        // Even rows: 4 answers sit 2×2, 3 sit in one row, so no chip is ever left alone.
+        let columnCount = question.answers.count == 4 ? 2 : min(question.answers.count, 3)
 
-            Text(question.prompt)
-                .font(.system(size: 19, weight: .heavy, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .center, spacing: 12) {
+                CendiView(mood: .curious, size: 44, showsHalo: false, isInteractive: false)
+                VStack(alignment: .leading, spacing: 4) {
+                    eyebrow("CENDI ASKS")
+                    Text(question.prompt)
+                        .font(.system(size: 19, weight: .heavy, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 8)], alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: max(columnCount, 1)), spacing: 8) {
                 ForEach(question.answers) { answer in
                     Button {
                         AIscendHaptics.selection()

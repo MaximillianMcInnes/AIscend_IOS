@@ -1300,10 +1300,17 @@ final class AppModel {
             return
         }
 
+        // Onboarding runs signed out; migration skips accounts that already have state, so keep the typed name.
+        let onboardingName = storageNamespace == Self.namespace(for: nil) ? profile.name : ""
         migrateLegacyStateIfNeeded(to: userID)
         storageNamespace = newNamespace
         completedStepIDs.removeAll()
         restorePersistedState()
+        if userID != nil,
+           profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !onboardingName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            profile.name = onboardingName
+        }
     }
 
     func resetEntryOnboarding() {

@@ -324,7 +324,7 @@ struct RoutineCleanSlateView: View {
                 // One header for Today, Plan and Insights, so the switch never moves.
                 LazyVStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                     RoutineHomeHeader(
-                        name: model.profile.displayName,
+                        name: GreetingName.resolve(model.profile.name) ?? "",
                         streakDays: max(
                             todayRoutineStore.streakHistory.currentStreak,
                             dailyCheckInStore.snapshot.currentStreak

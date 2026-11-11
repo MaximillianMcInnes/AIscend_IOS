@@ -326,7 +326,7 @@ enum CendiDialogue {
         }
 
         if context.totalSteps == 0 {
-            return CendiLine(text: "Let’s build today’s plan together, \(context.firstName).", mood: .thinking)
+            return CendiLine(text: "Let’s build today’s plan together\(context.firstName.isEmpty ? "" : ", \(context.firstName)").", mood: .thinking)
         }
 
         if context.remainingSteps == 0 {
@@ -364,7 +364,7 @@ enum CendiDialogue {
         return CendiLine(text: pick([
             "\(remaining) \(stepWord) today. Start with one, I’ll keep score.",
             "\(remaining) \(stepWord) today. Pick the easiest one first.",
-            "Small steps today, \(context.firstName). \(remaining) of them."
+            "Small steps today\(context.firstName.isEmpty ? "" : ", \(context.firstName)"). \(remaining) of them."
         ], seed: seed / 3))
     }
 

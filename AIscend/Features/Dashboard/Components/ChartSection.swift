@@ -22,6 +22,9 @@ struct DashboardScanTrendModel {
     let scanCount: Int
     let latestScore: Double
     let latestScanDate: Date?
+    /// Raw first and latest scan scores; the chart averages by month, so these keep a same-month climb visible.
+    var firstScanScore: Double? = nil
+    var lastScanScore: Double? = nil
 
     var bestScore: Double {
         points.compactMap(\.actual).max() ?? latestScore
@@ -228,7 +231,9 @@ enum DashboardScanTrendBuilder {
             points: points,
             scanCount: sortedScans.count,
             latestScore: lastActualValue,
-            latestScanDate: lastScan.date
+            latestScanDate: lastScan.date,
+            firstScanScore: firstScan.score,
+            lastScanScore: lastScan.score
         )
     }
 
@@ -543,6 +548,8 @@ struct ChartSection: View {
                     Text("Scan trajectory")
                         .font(.system(size: 19, weight: .semibold, design: .rounded))
                         .foregroundStyle(AIscendTheme.Colors.textPrimary)
+
+                    trendSummary
                 }
 
                 Spacer(minLength: AIscendTheme.Spacing.small)
@@ -659,14 +666,14 @@ struct ChartSection: View {
                 if let forecastEndpoint {
                     AxisMarks(position: .leading, values: [forecastEndpoint.score]) { _ in
                         AxisValueLabel {
-                            Text(String(format: "%.1f", forecastEndpoint.score))
+                            Text("\(Int(forecastEndpoint.score.rounded()))")
                                 .font(.system(size: 11, weight: .bold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(Color(hex: "06281A"))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 3)
                                 .background(Capsule().fill(AIscendTheme.Colors.success))
-                                .accessibilityLabel("Projected score \(String(format: "%.1f", forecastEndpoint.score))")
+                                .accessibilityLabel("Projected score \("\(Int(forecastEndpoint.score.rounded()))")")
                         }
                     }
                 }
@@ -741,8 +748,29 @@ struct ChartSection: View {
         .shadow(color: Color.black.opacity(0.34), radius: 24, x: 0, y: 16)
     }
 
+    /// First scan → latest scan in plain words, so the climb shows even when every scan is in one month.
+    @ViewBuilder
+    private var trendSummary: some View {
+        if let model = chartModel, model.scanCount >= 2,
+           let first = model.firstScanScore, let last = model.lastScanScore {
+            let delta = Int(last.rounded()) - Int(first.rounded())
+            HStack(spacing: 4) {
+                Image(systemName: delta > 0 ? "arrow.up.right" : delta < 0 ? "arrow.down.right" : "arrow.right")
+                    .font(.system(size: 11, weight: .heavy))
+                Text("\(Int(first.rounded())) → \(Int(last.rounded()))")
+                    .monospacedDigit()
+                Text(delta > 0 ? "+\(delta) since your first scan" : delta < 0 ? "\(delta) since your first scan" : "steady since your first scan")
+            }
+            .font(.system(size: 13, weight: .semibold, design: .rounded))
+            .foregroundStyle(delta > 0 ? AIscendTheme.Colors.success : AIscendTheme.Colors.textSecondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.top, 2)
+        }
+    }
+
     private var currentScorePill: some View {
-        Text(String(format: "%.1f", displayedHighlight.score))
+        Text("\(Int(displayedHighlight.score.rounded()))")
             .font(.system(size: 13, weight: .semibold, design: .rounded))
             .foregroundStyle(AIscendTheme.Colors.textPrimary)
             .padding(.horizontal, AIscendTheme.Spacing.small)
