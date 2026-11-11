@@ -83,6 +83,20 @@ private final class SymmetryTestURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
+        // URLSession hands protocols the body as a stream, not httpBody.
+        var request = self.request
+        if request.httpBody == nil, let stream = request.httpBodyStream {
+            var body = Data()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            stream.open()
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                guard count > 0 else { break }
+                body.append(buffer, count: count)
+            }
+            stream.close()
+            request.httpBody = body
+        }
         let (status, data) = Self.handler!(request)
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)

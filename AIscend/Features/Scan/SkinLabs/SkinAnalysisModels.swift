@@ -807,8 +807,10 @@ private enum SkinAnalysisResponseParser {
             if modernSeverityScale || decodedScore <= 10 {
                 rawScore = min(max(decodedScore, 0), 10)
             } else if decodedScore <= 100 {
-                // Older Skin Labs payloads stored a positive score out of 100.
-                rawScore = min(max(10 - (decodedScore / 10), 0), 10)
+                // Older Skin Labs payloads stored a positive score out of 100; a
+                // higher-is-better metric (hydration) keeps it as-is instead of flipping.
+                let positive = decodedScore / 10
+                rawScore = min(max(config.scoreDirection == .higherIsBetter ? positive : 10 - positive, 0), 10)
             } else {
                 rawScore = nil
             }

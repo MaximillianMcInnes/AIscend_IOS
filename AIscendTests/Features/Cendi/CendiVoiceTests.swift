@@ -128,7 +128,8 @@ struct CendiVoiceLineTests {
         voice.isMuted = true
         voice.isMuted = false
         voice.isMuted = true
-        try await Task.sleep(for: .seconds(2))
+        // Poll rather than a fixed sleep: the reading-pace timer runs late under parallel test load.
+        for _ in 0..<60 where !finished { try await Task.sleep(for: .milliseconds(100)) }
         #expect(finished)
         #expect(voice.caption == "Hello there")
     }

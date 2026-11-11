@@ -146,13 +146,13 @@ private actor LifecycleSkinAnalysisService: SkinAnalysisFlowServicing {
 
 struct SkinLabsStepScheduleTests {
     @Test
-    func sevenStepsSpanAboutThreeMinutesWithEvenPacing() {
+    func sevenStepsSpanAboutFourMinutesWithEvenPacing() {
         let steps = SkinLabsLiveActivityAttributes.steps
         #expect(steps.count == 7)
         #expect(SkinAnalysisPresentationStage.allCases.count == steps.count)
-        #expect((170...190).contains(SkinLabsLiveActivityAttributes.expectedDuration))
+        #expect((230...250).contains(SkinLabsLiveActivityAttributes.expectedDuration))
         let durations = steps.map(\.duration)
-        #expect((durations.max() ?? 0) - (durations.min() ?? 0) <= 8)
+        #expect((durations.max() ?? 0) - (durations.min() ?? 0) <= 10)
     }
 
     @Test

@@ -110,7 +110,8 @@ enum VoiceResultsPresentation {
         let delta = current - baseline
         let threshold = decimals == 0 ? 0.5 : 0.05
         guard abs(delta) >= threshold else { return "About the same" }
-        return "\(formatted(abs(delta), decimals: decimals)) \(unit) \(delta < 0 ? lowerWord : higherWord)"
+        let value = formatted(abs(delta), decimals: decimals) + (unit == "%" ? unit : " \(unit)")
+        return "\(value) \(delta < 0 ? lowerWord : higherWord)"
     }
 
     private static func mean(_ values: [Double]) -> Double? {

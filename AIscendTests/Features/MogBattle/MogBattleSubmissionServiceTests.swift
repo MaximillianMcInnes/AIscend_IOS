@@ -60,7 +60,7 @@ struct MogBattleSubmissionServiceTests {
     @Test func runStagesStayInExpectedUserFacingOrder() {
         #expect(MogBattleRunStage.allCases == [.preparing, .uploading, .comparing, .revealing])
         #expect(MogBattleRunStage.uploading.title == "Uploading contenders")
-        #expect(MogBattleRunStage.comparing.detail == "AIScend is scoring the matchup.")
+        #expect(MogBattleRunStage.comparing.detail == "AIscend is scoring the matchup.")
         #expect(MogBattleAnalysisTiming.etaLabel(stage: .comparing, elapsed: 0) == "~30s left")
         #expect(MogBattleAnalysisTiming.etaLabel(stage: .revealing, elapsed: 0) == "Almost ready")
     }

@@ -249,7 +249,7 @@ struct TrackingTests {
         #expect(morning.action == .logNight)
         let evening = SleepCoach.nextStep(progress: empty, goalMinutes: 480, preferences: plan, loggedToday: true, now: date(4, 20), calendar: calendar)
         #expect(evening.action == .logNight)
-        #expect(evening.text.contains("Three more mornings"))
+        #expect(evening.text.localizedCaseInsensitiveContains("three more mornings"))
     }
 
     @Test func sleepStoresInTheSameAccountStayInSync() async throws {

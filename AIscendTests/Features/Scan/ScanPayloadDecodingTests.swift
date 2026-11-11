@@ -127,7 +127,7 @@ struct ScanPayloadDecodingTests {
         #expect(response.metrics.first { $0.type == .acne }?.percentageDisplayScore == 88)
         let acneRawScore = try #require(response.metrics.first { $0.type == .acne }?.rawSeverityScore)
         #expect(abs(acneRawScore - 1.2) < 0.0001)
-        #expect(response.metrics.first { $0.type == .dryness }?.percentageDisplayScore == 69)
+        #expect(response.metrics.first { $0.type == .hydration }?.percentageDisplayScore == 69)
     }
 
     @Test func skinLabsMapperReadsSkinAttributesObject() throws {

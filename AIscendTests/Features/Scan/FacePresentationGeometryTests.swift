@@ -9,6 +9,11 @@ import ImageIO
 import Testing
 @testable import AIscend
 
+/// The Vision pipeline tests use a local photo that isn't in the repo; they skip when it's absent.
+private let faceFixtureAvailable = FileManager.default.fileExists(atPath: URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("celebrity_face_dataset/images/Ryan_Reynolds/candidate_1.jpg").path)
+
 struct FacePresentationGeometryTests {
     private let size = CGSize(width: 1_000, height: 2_000)
 
@@ -295,7 +300,7 @@ struct FacePresentationGeometryTests {
         #expect(close(point.x, 320))
     }
 
-    @Test func segmentationFailureFallsBackToCropPresentation() async throws {
+    @Test(.enabled(if: faceFixtureAvailable, "Local celebrity_face_dataset photo not present")) func segmentationFailureFallsBackToCropPresentation() async throws {
         let crop = try await fixturePresentation()
         let resolved = FaceSegmentationFallback.resolved(
             crop: crop,
@@ -305,7 +310,7 @@ struct FacePresentationGeometryTests {
         #expect(resolved.displayImage === crop.displayImage)
     }
 
-    @Test func cacheReusesProcessedPresentation() async throws {
+    @Test(.enabled(if: faceFixtureAvailable, "Local celebrity_face_dataset photo not present")) func cacheReusesProcessedPresentation() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let cache = FacePresentationCache(directory: directory)
         let key = cacheKey(scanID: "reuse")
@@ -318,7 +323,7 @@ struct FacePresentationGeometryTests {
         #expect(reused?.regionPoints == presentation.regionPoints)
     }
 
-    @Test func cacheInvalidationRemovesScanPresentation() async throws {
+    @Test(.enabled(if: faceFixtureAvailable, "Local celebrity_face_dataset photo not present")) func cacheInvalidationRemovesScanPresentation() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let cache = FacePresentationCache(directory: directory)
         let key = cacheKey(scanID: "delete-me")
@@ -330,7 +335,7 @@ struct FacePresentationGeometryTests {
         #expect(invalidated == nil)
     }
 
-    @Test func localFixtureDecodesWithOrientationMetadata() async throws {
+    @Test(.enabled(if: faceFixtureAvailable, "Local celebrity_face_dataset photo not present")) func localFixtureDecodesWithOrientationMetadata() async throws {
         let url = fixtureURL()
         let source = try await FacePresentationSourceLoader.load(url: url, maximumPixelDimension: 900)
         #expect(source.image.width <= 900)
@@ -338,7 +343,7 @@ struct FacePresentationGeometryTests {
         #expect(source.orientation == .up)
     }
 
-    @Test func localFixtureRunsFullVisionCropPipeline() async throws {
+    @Test(.enabled(if: faceFixtureAvailable, "Local celebrity_face_dataset photo not present")) func localFixtureRunsFullVisionCropPipeline() async throws {
         let source = try await FacePresentationSourceLoader.load(url: fixtureURL(), maximumPixelDimension: 1_200)
         var options = FacePresentationOptions.skinLabs
         options.enablesSegmentation = false
