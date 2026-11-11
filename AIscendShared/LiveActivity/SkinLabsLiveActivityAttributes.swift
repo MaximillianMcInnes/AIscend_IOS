@@ -37,15 +37,15 @@ struct SkinLabsLiveActivityAttributes: ActivityAttributes {
         let duration: TimeInterval
     }
 
-    /// Seven presentation steps, roughly evenly paced across the ~4 minute ETA.
+    /// Seven presentation steps, roughly evenly paced across the ~2:30 ETA.
     static let steps: [Step] = [
-        Step(short: "Upload", title: "Photo secured", duration: 29),
-        Step(short: "Map", title: "Mapping facial regions", duration: 35),
-        Step(short: "Texture", title: "Analysing skin texture", duration: 32),
-        Step(short: "Pores", title: "Detecting pores & blemishes", duration: 36),
-        Step(short: "Tone", title: "Measuring tone & redness", duration: 33),
-        Step(short: "Hydration", title: "Estimating hydration & oil", duration: 37),
-        Step(short: "Report", title: "Building your skin report", duration: 38)
+        Step(short: "Upload", title: "Photo secured", duration: 18),
+        Step(short: "Map", title: "Mapping facial regions", duration: 22),
+        Step(short: "Texture", title: "Analysing skin texture", duration: 21),
+        Step(short: "Pores", title: "Detecting pores & blemishes", duration: 22),
+        Step(short: "Tone", title: "Measuring tone & redness", duration: 21),
+        Step(short: "Hydration", title: "Estimating hydration & oil", duration: 22),
+        Step(short: "Report", title: "Building your skin report", duration: 24)
     ]
 
     static var expectedDuration: TimeInterval { steps.reduce(0) { $0 + $1.duration } }

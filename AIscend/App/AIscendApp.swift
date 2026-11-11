@@ -29,6 +29,8 @@ struct AIscendApp: App {
             } else if ProcessInfo.processInfo.arguments.contains("--cendi-rig-prototype") {
                 CendiRigPrototypeView()
                     .preferredColorScheme(.dark)
+            } else if ProcessInfo.processInfo.arguments.contains("--skin-labs-preview") {
+                SkinLabsPreviewHarness()
             } else {
                 appRoot
             }

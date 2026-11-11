@@ -129,7 +129,7 @@ private struct SkinLabsLiveActivityLockScreenView: View {
         case .ready: "Tap to see your skin scores"
         case .failed: "Tap to retry — your photo is saved"
         case .running:
-            "Step \(state.stepNumber) of \(SkinLabsLiveActivityAttributes.steps.count) · About 4 min total"
+            "Step \(state.stepNumber) of \(SkinLabsLiveActivityAttributes.steps.count) · About 2–3 min total"
         }
     }
 }

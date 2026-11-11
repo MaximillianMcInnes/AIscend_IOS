@@ -138,11 +138,6 @@ enum SkinAnalysisPresentationStage: Int, CaseIterable, Hashable, Sendable {
         }
     }
 
-    var progressEstimate: Double {
-        // Leaves headroom at the end: the last step holds until the server answers.
-        0.08 + 0.84 * Double(rawValue) / Double(Self.allCases.count - 1)
-    }
-
     static func scheduled(at date: Date, acceptedAt: Date) -> SkinAnalysisPresentationStage {
         let index = SkinLabsLiveActivityAttributes.stepIndex(at: date, startedAt: acceptedAt)
         return SkinAnalysisPresentationStage(rawValue: index) ?? .finalising
@@ -523,29 +518,13 @@ final class SkinAnalysisFlowViewModel: ObservableObject {
         localRegionAnchors = []
         faceMappingTask = Task { @MainActor [weak self] in
             do {
-                let source = try await Task.detached(priority: .userInitiated) {
-                    try FacePresentationSourceLoader.decode(
-                        data: data,
-                        identifier: "skin-analysis-selection",
-                        maximumPixelDimension: FacePresentationOptions.skinLabs.maximumPixelDimension
-                    )
-                }.value
-                var options = FacePresentationOptions.skinLabs
-                // The crop and landmarks are ready first; segmentation remains optional
-                // and must never block the interactive face map.
-                options.enablesSegmentation = false
-                let presentation = try await VisionFacePresentationProcessor.shared.process(
-                    image: source.image,
-                    orientation: source.orientation,
-                    options: options
-                )
-                try Task.checkCancellation()
+                let mapping = try await SkinLabsLocalFaceMapping.map(data)
                 guard let self else { return }
-                self.localFacePresentation = presentation
-                self.localRegionAnchors = SkinLabsViewModel.anchors(from: presentation)
+                self.localFacePresentation = mapping.presentation
+                self.localRegionAnchors = mapping.anchors
                 SkinAnalysisDiagnostics.landmark(
                     "local_mapping_ready",
-                    "anchors=\(self.localRegionAnchors.count) confidence=\(String(format: "%.3f", presentation.faceConfidence))"
+                    "anchors=\(self.localRegionAnchors.count) confidence=\(String(format: "%.3f", mapping.presentation.faceConfidence))"
                 )
             } catch is CancellationError {
                 return
@@ -944,27 +923,15 @@ struct SkinAnalysisFlowView: View {
     }
 
     private var captureScreen: some View {
-        ScanCapturePageView(
-            title: "Choose a clear skin photo",
-            subtitle: "Face the camera directly in natural, even light. Keep your full face visible and avoid sunglasses, heavy obstructions, beauty filters, and edited photos.",
+        SkinLabsCaptureStep(
+            isPremium: true,
             image: viewModel.selectedImage,
-            symbol: "face.smiling",
-            guide: .front,
-            buttonTitle: viewModel.selectedImage == nil ? "Choose Photo" : "Choose Another",
-            stepTitle: viewModel.selectedImage == nil
+            photoStatus: viewModel.selectedImage == nil
                 ? "Photo needed"
-                : (viewModel.isUsingFaceScanPhoto ? "Using your face scan photo" : "Ready to analyse"),
-            flowTitle: "Skin Analysis",
-            showsSideProfileStep: false,
-            cropsPhotoToPortrait: true,
-            validatesFaceOnImport: true,
-            fitsPhotoInFrame: false,
-            onBack: nil,
-            onClose: onDismiss,
+                : (viewModel.isUsingFaceScanPhoto ? "Using your face scan photo" : "Ready to scan"),
             onPickImage: { image, data in viewModel.select(image: image, data: data) },
             onContinue: captureContinueAction,
-            continueTitle: "Use This Photo",
-            footnote: "Skin Labs takes about 4 minutes. Keep AIscend open for the secure upload; once analysis begins you can leave, and we'll notify you when your report is ready."
+            onClose: onDismiss
         )
     }
 
@@ -1000,8 +967,6 @@ struct SkinAnalysisFlowView: View {
 }
 
 private struct SkinAnalysisProcessingScreen: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     let headline: String
     let detail: String
     let selectedImage: UIImage?
@@ -1015,133 +980,46 @@ private struct SkinAnalysisProcessingScreen: View {
     let onResume: () -> Void
     let onClose: () -> Void
 
+    private static let steps = SkinAnalysisPresentationStage.allCases.map {
+        SkinLabsLoaderStep(title: $0.title, symbol: $0.symbol)
+    }
+
     var body: some View {
-        ZStack {
-            AIscendBackdrop()
-            DashboardAmbientLayer()
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                    HStack {
-                        AIscendBadge(title: "Skin intelligence", symbol: "scope", style: .accent)
-                        Spacer()
-                        Button(action: onClose) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 15, weight: .bold))
-                                .frame(width: 44, height: 44)
-                                .background(Circle().fill(AIscendTheme.Colors.surfaceGlass))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Close skin analysis")
-                    }
+        SkinLabsScanLoaderView(
+            headline: headline,
+            cendiLine: detail,
+            // Anchors are relative to the Vision face crop, so draw on that once it exists.
+            image: facePresentation.map { UIImage(cgImage: $0.displayImage) } ?? selectedImage,
+            anchors: facePresentation == nil ? [] : regionAnchors,
+            steps: Self.steps,
+            currentStep: currentStage?.rawValue,
+            startedAt: expectedCompletion?.addingTimeInterval(-SkinLabsLiveActivityAttributes.expectedDuration),
+            duration: SkinLabsLiveActivityAttributes.expectedDuration,
+            isPaused: isPaused,
+            isRunningLong: showsLongWaitWarning,
+            onClose: onClose
+        ) {
+            SkinAnalysisBackgroundStatusCard(canLeave: canLeaveApp, isPaused: isPaused)
 
-                    SkinAnalysisScannerVisual(
-                        selectedImage: selectedImage,
-                        facePresentation: facePresentation,
-                        regionAnchors: regionAnchors,
-                        currentStage: currentStage,
-                        isPaused: isPaused
+            if showsLongWaitWarning {
+                DashboardGlassCard(tone: .standard) {
+                    Label(
+                        "This is taking longer than usual, but your analysis is still running securely. You can leave AIscend and return later.",
+                        systemImage: "clock.badge.exclamationmark"
                     )
-
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                        HStack(spacing: AIscendTheme.Spacing.small) {
-                            Label(
-                                showsLongWaitWarning ? "TAKING LONGER" : "SECURE ANALYSIS",
-                                systemImage: showsLongWaitWarning ? "clock.badge.exclamationmark" : "lock.shield.fill"
-                            )
-                                .font(.system(size: 11, weight: .black, design: .rounded))
-                                .tracking(1.1)
-                                .foregroundStyle(showsLongWaitWarning ? AIscendTheme.Colors.warning : AIscendTheme.Colors.accentGlow)
-
-                            Spacer()
-
-                            Text(isPaused ? "Ready to reconnect" : "Working securely")
-                                .aiscendTextStyle(.caption, color: isPaused ? AIscendTheme.Colors.warning : AIscendTheme.Colors.success)
-                        }
-
-                        Text(headline).aiscendTextStyle(.screenTitle)
-                        Text(detail)
-                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-
-                        SwiftUI.ProgressView(value: progressEstimate)
-                            .tint(AIscendTheme.Colors.accentGlow)
-                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: progressEstimate)
-                            .accessibilityLabel("Estimated analysis progress")
-                            .accessibilityValue("Stage \(stageNumber) of \(SkinAnalysisPresentationStage.allCases.count)")
-
-                        HStack {
-                            Text("Step \(stageNumber) of \(SkinAnalysisPresentationStage.allCases.count)")
-                            Spacer()
-                            etaLabel
-                        }
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    }
-
-                    SkinAnalysisBackgroundStatusCard(canLeave: canLeaveApp, isPaused: isPaused)
-
-                    if showsLongWaitWarning {
-                        DashboardGlassCard(tone: .standard) {
-                            Label(
-                                "This is taking longer than usual, but your analysis is still running securely. You can leave AIscend and return later.",
-                                systemImage: "clock.badge.exclamationmark"
-                            )
-                            .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.warning)
-                            .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-
-                    DashboardGlassCard(tone: .standard) {
-                        VStack(spacing: 0) {
-                            ForEach(SkinAnalysisPresentationStage.allCases, id: \.rawValue) { stage in
-                                SkinAnalysisStageRow(stage: stage, currentStage: currentStage)
-                                if stage != .finalising { Divider().overlay(AIscendTheme.Colors.borderSubtle) }
-                            }
-                        }
-                    }
-
-                    Label("The stages shown are estimates because timing varies with the image and current service load.", systemImage: "info.circle.fill")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    if isPaused {
-                        Button(action: onResume) {
-                            AIscendButtonLabel(title: "Resume Analysis", leadingSymbol: "play.fill", trailingSymbol: "arrow.right")
-                        }
-                        .buttonStyle(AIscendButtonStyle(variant: .primary))
-                    }
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.warning)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(maxWidth: 560)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                .padding(.top, AIscendTheme.Spacing.large)
-                .padding(.bottom, AIscendTheme.Spacing.xxLarge)
+                .accessibilityElement(children: .combine)
+            }
+
+            if isPaused {
+                Button(action: onResume) {
+                    AIscendButtonLabel(title: "Resume Analysis", leadingSymbol: "play.fill", trailingSymbol: "arrow.right")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .primary))
             }
         }
-    }
-
-    private var progressEstimate: Double {
-        if isPaused { return currentStage?.progressEstimate ?? 0.08 }
-        return currentStage?.progressEstimate ?? 0.04
-    }
-
-    @ViewBuilder
-    private var etaLabel: some View {
-        if let expectedCompletion, expectedCompletion > .now, !showsLongWaitWarning {
-            HStack(spacing: 4) {
-                Text("ETA")
-                Text(timerInterval: Date.now...expectedCompletion, countsDown: true)
-                    .monospacedDigit()
-            }
-            .accessibilityElement(children: .combine)
-        } else if expectedCompletion != nil {
-            Text("Almost done")
-        } else {
-            Text("About 4 min total")
-        }
-    }
-
-    private var stageNumber: Int {
-        (currentStage?.rawValue ?? 0) + 1
     }
 }
 
@@ -1174,168 +1052,6 @@ private struct SkinAnalysisBackgroundStatusCard: View {
                 }
             }
         }
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct SkinAnalysisScannerVisual: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    let selectedImage: UIImage?
-    let facePresentation: ProcessedFacePresentation?
-    let regionAnchors: [SkinFaceRegionAnchor]
-    let currentStage: SkinAnalysisPresentationStage?
-    let isPaused: Bool
-
-    private var presentedImage: UIImage? {
-        facePresentation.map { UIImage(cgImage: $0.displayImage) } ?? selectedImage
-    }
-
-    var body: some View {
-        Group {
-            if reduceMotion {
-                scanner(at: 0)
-            } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
-                    scanner(at: timeline.date.timeIntervalSinceReferenceDate)
-                }
-            }
-        }
-        .aspectRatio(3.0 / 4.0, contentMode: .fit)
-        .frame(maxWidth: 360)
-        .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.34), lineWidth: 1)
-        }
-        .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.20), radius: 24, y: 12)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isPaused ? "Skin analysis ready to reconnect" : "Skin analysis in progress")
-    }
-
-    private func scanner(at time: TimeInterval) -> some View {
-        GeometryReader { geometry in
-            let animationTime = time.truncatingRemainder(dividingBy: 60)
-            let pulse = reduceMotion || isPaused ? 0.5 : (sin(animationTime * 1.7) + 1) / 2
-            let scanPosition = reduceMotion || isPaused ? 0.5 : (sin(animationTime * 0.9) + 1) / 2
-
-            ZStack {
-                if let presentedImage {
-                    Image(uiImage: presentedImage)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .clipped()
-                } else {
-                    AIscendTheme.Colors.surfaceMuted
-                }
-
-                LinearGradient(
-                    colors: [Color.black.opacity(0.22), AIscendTheme.Colors.appBackground.opacity(0.76)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-
-                Circle()
-                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.18), lineWidth: 22)
-                    .frame(width: 176, height: 176)
-                    .scaleEffect(0.96 + pulse * 0.05)
-
-                Circle()
-                    .trim(from: 0.06, to: 0.72)
-                    .stroke(
-                        AngularGradient(
-                            colors: [.clear, AIscendTheme.Colors.accentGlow, .clear],
-                            center: .center
-                        ),
-                        style: StrokeStyle(lineWidth: 3, lineCap: .round)
-                    )
-                    .frame(width: 190, height: 190)
-                    .rotationEffect(.degrees(reduceMotion || isPaused ? -35 : animationTime * 24))
-
-                Image(systemName: isPaused ? "arrow.clockwise.circle.fill" : (currentStage?.symbol ?? "face.dashed"))
-                    .font(.system(size: 48, weight: .medium))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    .contentTransition(.symbolEffect(.replace))
-
-                if let presentedImage {
-                    ForEach(regionAnchors.filter(\.isReliable)) { anchor in
-                        if let point = SkinNormalizedCoordinateMapper.point(
-                            for: anchor,
-                            imageSize: presentedImage.size,
-                            containerSize: geometry.size,
-                            mode: .aspectFill
-                        ) {
-                            Circle()
-                                .fill(AIscendTheme.Colors.accentGlow)
-                                .frame(width: 9, height: 9)
-                                .overlay(Circle().stroke(Color.white.opacity(0.9), lineWidth: 1.5))
-                                .shadow(color: AIscendTheme.Colors.accentGlow, radius: 5)
-                                .position(point)
-                        }
-                    }
-                }
-
-                if !isPaused {
-                    Rectangle()
-                        .fill(
-                            LinearGradient(
-                                colors: [.clear, AIscendTheme.Colors.accentGlow.opacity(0.85), .clear],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(height: 2)
-                        .shadow(color: AIscendTheme.Colors.accentGlow, radius: 8)
-                        .position(
-                            x: geometry.size.width / 2,
-                            y: 26 + ((geometry.size.height - 52) * scanPosition)
-                        )
-                }
-
-                VStack {
-                    Spacer()
-                    HStack {
-                        Label(currentStage?.title ?? "Securing image", systemImage: "waveform.path.ecg")
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.88))
-                        Spacer()
-                        Text(isPaused ? "RECONNECT" : (regionAnchors.isEmpty ? "LIVE" : "MAPPED"))
-                            .font(.system(size: 10, weight: .black, design: .rounded))
-                            .tracking(1.1)
-                            .foregroundStyle(isPaused ? AIscendTheme.Colors.warning : AIscendTheme.Colors.success)
-                    }
-                    .padding(AIscendTheme.Spacing.medium)
-                    .background(.ultraThinMaterial)
-                }
-            }
-        }
-    }
-}
-
-private struct SkinAnalysisStageRow: View {
-    let stage: SkinAnalysisPresentationStage
-    let currentStage: SkinAnalysisPresentationStage?
-
-    private var isComplete: Bool { (currentStage?.rawValue ?? -1) > stage.rawValue }
-    private var isCurrent: Bool { currentStage == stage }
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.small) {
-            Image(systemName: isComplete ? "checkmark.circle.fill" : stage.symbol)
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(isComplete ? AIscendTheme.Colors.success : (isCurrent ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted))
-                .frame(width: 28)
-            Text(stage.title)
-                .aiscendTextStyle(.secondaryBody, color: isCurrent ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textSecondary)
-            Spacer()
-            if isCurrent {
-                Text("Current").aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-            }
-        }
-        .frame(minHeight: 52)
         .accessibilityElement(children: .combine)
     }
 }
