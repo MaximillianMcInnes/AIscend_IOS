@@ -64,7 +64,7 @@ enum CendiOutfit: String, CaseIterable, Identifiable {
         case .nutrition: Color(hex: "93B88A")
         case .skin: Color(hex: "CDB6F7")
         case .sleep: Color(hex: "3B3FA6")
-        case .chat: Color(hex: "7B2D6F")
+        case .chat: Color(hex: "1B1F4A")
         case .peptide: Color(hex: "221650")
         case .style: Color(hex: "7A4BE0")
         case .voice: Color(hex: "37343F")
@@ -77,7 +77,7 @@ enum CendiOutfit: String, CaseIterable, Identifiable {
         case .nutrition: Color(hex: "F4ECD8")
         case .skin: .white
         case .sleep: Color(hex: "B9C1FF")
-        case .chat: Color(hex: "E7B7DD")
+        case .chat: Color(hex: "E9C46A")
         case .peptide: Color(hex: "9C8CFF")
         case .style: Color(hex: "F2C766")
         case .voice: Color(hex: "8E8A9A")
@@ -213,19 +213,59 @@ extension CendiRigRenderer {
             crescent.addEllipse(in: CGRect(x: moon.x - r * 0.04, y: moon.y - r * 0.12, width: r * 0.17, height: r * 0.17))
             layer.fill(crescent, with: .color(Color(hex: "F6D96B")), style: FillStyle(eoFill: true))
         case .chat:
-            // Cardigan buttons and a little speech-bubble pin.
-            for index in 0..<2 {
-                let y = bottom.y + r * (0.08 + 0.14 * CGFloat(index))
-                layer.fill(Path(ellipseIn: CGRect(x: cx - r * 0.035, y: y, width: r * 0.07, height: r * 0.07)), with: .color(trim))
+            // The mentor: midnight blazer with gold-piped lapels over a white shirt, a gold
+            // bow tie, a lilac pocket square and a small gold spark pin (the AI, teaching).
+            var shirt = Path()
+            shirt.move(to: neckL)
+            shirt.addLine(to: neckR)
+            shirt.addLine(to: bottom)
+            shirt.closeSubpath()
+            layer.fill(shirt, with: .color(Color(hex: "F4F1FA")))
+            for side in [-1.0, 1.0] as [CGFloat] {
+                var lapel = Path()
+                let neck = side < 0 ? neckL : neckR
+                lapel.move(to: neck)
+                lapel.addLine(to: bottom)
+                lapel.addLine(to: CGPoint(x: cx + side * r * 0.52, y: center.y + r * 0.6))
+                lapel.closeSubpath()
+                layer.fill(lapel, with: .color(Color(hex: "2A3070")))
+                layer.stroke(lapel, with: .color(trim.opacity(0.9)), lineWidth: r * 0.02)
             }
-            let pin = CGRect(x: cx + r * 0.3, y: center.y + r * 0.62, width: r * 0.26, height: r * 0.17)
-            var bubble = Path(roundedRect: pin, cornerRadius: r * 0.06)
-            bubble.move(to: CGPoint(x: pin.minX + r * 0.06, y: pin.maxY - r * 0.01))
-            bubble.addLine(to: CGPoint(x: pin.minX + r * 0.03, y: pin.maxY + r * 0.06))
-            bubble.addLine(to: CGPoint(x: pin.minX + r * 0.12, y: pin.maxY - r * 0.01))
-            layer.fill(bubble, with: .color(.white))
-            for dot in 0..<3 {
-                layer.fill(Path(ellipseIn: CGRect(x: pin.minX + r * (0.055 + 0.065 * CGFloat(dot)), y: pin.midY - r * 0.018, width: r * 0.036, height: r * 0.036)), with: .color(Color(hex: "7B2D6F")))
+            let knot = CGPoint(x: cx, y: center.y + r * 0.53)
+            for side in [-1.0, 1.0] as [CGFloat] {
+                var wing = Path()
+                wing.move(to: knot)
+                wing.addQuadCurve(to: CGPoint(x: knot.x + side * r * 0.17, y: knot.y - r * 0.08), control: CGPoint(x: knot.x + side * r * 0.08, y: knot.y - r * 0.07))
+                wing.addLine(to: CGPoint(x: knot.x + side * r * 0.17, y: knot.y + r * 0.08))
+                wing.addQuadCurve(to: knot, control: CGPoint(x: knot.x + side * r * 0.08, y: knot.y + r * 0.07))
+                layer.fill(wing, with: .linearGradient(Gradient(colors: [Color(hex: "F6D98A"), Color(hex: "C99A2E")]), startPoint: CGPoint(x: knot.x, y: knot.y - r * 0.08), endPoint: CGPoint(x: knot.x, y: knot.y + r * 0.08)))
+            }
+            layer.fill(Path(roundedRect: CGRect(x: knot.x - r * 0.04, y: knot.y - r * 0.045, width: r * 0.08, height: r * 0.09), cornerRadius: r * 0.02), with: .color(Color(hex: "B8862A")))
+            // Pocket square peeking out of the left breast pocket.
+            let pocket = CGRect(x: cx - r * 0.66, y: center.y + r * 0.78, width: r * 0.24, height: r * 0.035)
+            var square = Path()
+            square.move(to: CGPoint(x: pocket.minX + r * 0.02, y: pocket.minY))
+            square.addLine(to: CGPoint(x: pocket.minX + r * 0.07, y: pocket.minY - r * 0.08))
+            square.addLine(to: CGPoint(x: pocket.midX, y: pocket.minY - r * 0.03))
+            square.addLine(to: CGPoint(x: pocket.maxX - r * 0.06, y: pocket.minY - r * 0.09))
+            square.addLine(to: CGPoint(x: pocket.maxX - r * 0.02, y: pocket.minY))
+            square.closeSubpath()
+            layer.fill(square, with: .color(Color(hex: "CDB6F7")))
+            layer.fill(Path(roundedRect: pocket, cornerRadius: r * 0.01), with: .color(trim.opacity(0.85)))
+            // Four-point spark pin on the right lapel.
+            let spark = CGPoint(x: cx + r * 0.36, y: center.y + r * 0.7)
+            var star = Path()
+            for index in 0..<8 {
+                let angle = Double(index) * .pi / 4 - .pi / 2
+                let reach = r * (index.isMultiple(of: 2) ? 0.085 : 0.025)
+                let point = CGPoint(x: spark.x + reach * CGFloat(cos(angle)), y: spark.y + reach * CGFloat(sin(angle)))
+                if index == 0 { star.move(to: point) } else { star.addLine(to: point) }
+            }
+            star.closeSubpath()
+            layer.fill(star, with: .color(Color(hex: "F6D98A")))
+            for index in 0..<2 {
+                let y = center.y + r * (0.86 + 0.13 * CGFloat(index))
+                layer.fill(Path(ellipseIn: CGRect(x: cx - r * 0.03, y: y, width: r * 0.06, height: r * 0.06)), with: .color(trim))
             }
         case .peptide, .style:
             // Lapels; the style jacket gets contrast stitching along them.
@@ -312,7 +352,7 @@ extension CendiRigRenderer {
         }
         switch outfit {
         case .sleep: drawSleepHat(frame, in: &head, center: center, r: r, project: project)
-        case .chat: drawHeadset(in: &head, center: center, r: r, project: project)
+        case .chat: drawMortarboard(in: &head, center: center, r: r, project: project)
         default: break
         }
         if p.zzz > 0.01 {
@@ -410,22 +450,46 @@ extension CendiRigRenderer {
         context.fill(Path(ellipseIn: CGRect(x: tipEnd.x - pom * 0.55, y: tipEnd.y - pom * 0.7, width: pom * 0.7, height: pom * 0.6)), with: .color(Color.white))
     }
 
-    private static func drawHeadset(in context: inout GraphicsContext, center: CGPoint, r: CGFloat, project: Projector) {
-        let dark = Color(hex: "2A2233")
-        var band = Path()
-        band.addArc(center: center, radius: r * 1.05, startAngle: .degrees(198), endAngle: .degrees(338), clockwise: false)
-        context.stroke(band, with: .color(dark), style: StrokeStyle(lineWidth: r * 0.07, lineCap: .round))
-        // Over the right ear only, with a boom toward the mouth.
-        let ear = CGPoint(x: center.x + r * 0.98, y: center.y - r * 0.04)
-        var boom = Path()
-        boom.move(to: CGPoint(x: ear.x - r * 0.05, y: ear.y + r * 0.16))
-        boom.addQuadCurve(to: project(0.5, 0.33).point, control: CGPoint(x: ear.x - r * 0.1, y: center.y + r * 0.42))
-        context.stroke(boom, with: .color(dark), style: StrokeStyle(lineWidth: r * 0.035, lineCap: .round))
-        let tip = project(0.5, 0.33).point
-        context.fill(Path(ellipseIn: CGRect(x: tip.x - r * 0.05, y: tip.y - r * 0.05, width: r * 0.1, height: r * 0.1)), with: .color(Color(hex: "E7B7DD")))
-        let cup = CGRect(x: ear.x - r * 0.13, y: ear.y - r * 0.2, width: r * 0.26, height: r * 0.4)
-        context.fill(Path(roundedRect: cup, cornerRadius: r * 0.12), with: .color(dark))
-        context.stroke(Path(roundedRect: cup.insetBy(dx: r * 0.04, dy: r * 0.05), cornerRadius: r * 0.09), with: .color(Color(hex: "E7B7DD")), lineWidth: r * 0.03)
+    /// The mentor's cap: a skull cap on the crown, a midnight board with a lilac rim
+    /// light and a gold button, cord and tassel falling to his right.
+    private static func drawMortarboard(in context: inout GraphicsContext, center: CGPoint, r: CGFloat, project: Projector) {
+        let ink = Color(hex: "14173A")
+        let lat = -0.8
+        let left = project(-1.0, lat).point
+        let right = project(1.0, lat).point
+        let crown = project(0, lat).point
+        let top = CGPoint(x: crown.x, y: center.y - r * 1.04)
+
+        var cap = Path()
+        cap.move(to: left)
+        cap.addQuadCurve(to: right, control: CGPoint(x: crown.x, y: top.y - r * 0.1))
+        cap.addQuadCurve(to: left, control: CGPoint(x: crown.x, y: crown.y + r * 0.1))
+        context.fill(cap, with: .color(ink))
+
+        func board(_ dy: CGFloat) -> Path {
+            var path = Path()
+            path.move(to: CGPoint(x: top.x - r * 0.98, y: top.y + dy))
+            path.addLine(to: CGPoint(x: top.x + r * 0.12, y: top.y - r * 0.24 + dy))
+            path.addLine(to: CGPoint(x: top.x + r * 0.98, y: top.y + dy))
+            path.addLine(to: CGPoint(x: top.x - r * 0.12, y: top.y + r * 0.24 + dy))
+            path.closeSubpath()
+            return path
+        }
+        context.fill(board(r * 0.07), with: .color(Color(hex: "0B0D24")))
+        context.fill(board(0), with: .linearGradient(
+            Gradient(colors: [Color(hex: "343B86"), ink]),
+            startPoint: CGPoint(x: top.x - r, y: top.y - r * 0.2), endPoint: CGPoint(x: top.x + r, y: top.y + r * 0.2)
+        ))
+        context.stroke(board(0), with: .color(rim.opacity(0.4)), lineWidth: r * 0.02)
+
+        let gold = Color(hex: "E9C46A")
+        var cord = Path()
+        cord.move(to: top)
+        cord.addQuadCurve(to: CGPoint(x: top.x + r * 0.86, y: top.y + r * 0.06), control: CGPoint(x: top.x + r * 0.5, y: top.y - r * 0.02))
+        cord.addLine(to: CGPoint(x: top.x + r * 0.88, y: top.y + r * 0.44))
+        context.stroke(cord, with: .color(gold), style: StrokeStyle(lineWidth: r * 0.035, lineCap: .round, lineJoin: .round))
+        context.fill(Path(roundedRect: CGRect(x: top.x + r * 0.82, y: top.y + r * 0.4, width: r * 0.12, height: r * 0.2), cornerRadius: r * 0.04), with: .color(gold))
+        context.fill(Path(ellipseIn: CGRect(x: top.x - r * 0.06, y: top.y - r * 0.06, width: r * 0.12, height: r * 0.12)), with: .color(gold))
     }
 
     private static func drawZzz(amount: CGFloat, in context: inout GraphicsContext, center: CGPoint, r: CGFloat, time: Double) {

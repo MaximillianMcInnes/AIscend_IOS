@@ -267,7 +267,7 @@ struct PremiumWelcomeTourView: View {
     private var habitPage: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: AIscendTheme.Spacing.large) {
-                AIscendMascot(mood: .happy, size: 120)
+                CendiView(mood: .happy, size: 140, wavesOnAppear: true)
                     .padding(.top, AIscendTheme.Spacing.large)
 
                 VStack(spacing: AIscendTheme.Spacing.small) {

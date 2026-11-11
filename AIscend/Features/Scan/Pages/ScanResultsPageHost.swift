@@ -331,7 +331,7 @@ private struct LockedSectionTeaserCard: View {
                         .fill(AIscendTheme.Colors.accentGlow.opacity(glow ? 0.30 : 0.16))
                         .frame(width: 54, height: 54)
                         .blur(radius: 8)
-                    AIscendMascot(mood: .curious, size: 40)
+                    CendiView(mood: .curious, size: 40, isInteractive: false)
                 }
                 .frame(width: 54, height: 54)
                 .accessibilityHidden(true)

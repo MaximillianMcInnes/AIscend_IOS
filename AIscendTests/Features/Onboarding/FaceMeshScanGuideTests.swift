@@ -52,6 +52,30 @@ struct FaceMeshScanGuideTests {
         #expect(guide.hint == "Keep your eyes open")
     }
 
+    @Test func ringFollowsHoldAndHeadTurnLive() {
+        var guide = FaceMeshScanGuide()
+        guide.update(pose(), now: 0)
+        guide.update(pose(), now: 0.3)
+        #expect(abs(guide.progress - 0.075) < 0.001)
+        guide.update(pose(), now: 0.7)
+        #expect(guide.step == .turnFirst)
+        #expect(guide.progress == 0.15)
+
+        // Half way to the turn threshold fills half of the turn segment.
+        guide.update(pose(b: FaceMeshScanGuide.turnThreshold / 2), now: 1)
+        #expect(abs(guide.progress - 0.30) < 0.001)
+        guide.update(pose(b: turn), now: 1.2)
+        #expect(guide.step == .turnBack)
+        #expect(guide.firstTurnSign == 1)
+
+        // Back through the middle is half of the turn-back segment.
+        guide.update(pose(), now: 1.5)
+        #expect(abs(guide.progress - 0.625) < 0.001)
+        // Still on the first side counts as nothing yet.
+        guide.update(pose(b: FaceMeshScanGuide.turnThreshold), now: 1.6)
+        #expect(abs(guide.progress - 0.45) < 0.001)
+    }
+
     @Test func timesOutWithoutAFace() {
         var guide = FaceMeshScanGuide()
         guide.update(nil, now: 0)
@@ -85,8 +109,40 @@ struct FaceMeshLandmarksTests {
         #expect(landmarks.jawLeft.y < landmarks.cheekLeft.y)
     }
 
+    @Test func ratiosDescribeTheShapeWithoutRanking() throws {
+        let landmarks = try #require(FaceMeshLandmarks(syntheticCapture()))
+        let ratios = landmarks.ratios
+        #expect(ratios.map(\.id) == ["jaw-cheek", "length-width", "eyes-width"])
+        // The flat synthetic grid is as wide at the jaw as at the cheeks.
+        #expect(ratios[0].value == "100%")
+        #expect(ratios[0].summary == "Nearly as wide as your cheekbones")
+        #expect(ratios.allSatisfy { !$0.meaning.contains("Top") && !$0.meaning.contains("percentile") })
+    }
+
     @Test func emptyMeshHasNoLandmarks() {
         let capture = FaceMeshCapture(vertices: [], triangleIndices: [], leftEye: .zero, rightEye: .zero)
         #expect(FaceMeshLandmarks(capture) == nil)
+    }
+}
+
+struct EntryDayWindowsTests {
+    @Test func windowsAroundAnOfficeDay() {
+        let day = EntryDayWindows(wake: 7 * 60, bed: 23 * 60, workStart: 9 * 60, workEnd: 17 * 60)
+        #expect(day.sleepMinutes == 8 * 60)
+        #expect(day.morningWindow == 120)
+        #expect(day.eveningWindow == 6 * 60)
+        #expect(EntryDayWindows.slices(from: day.bed, to: day.wake).count == 2)
+    }
+
+    @Test func lateBedtimeWrapsPastMidnight() {
+        let day = EntryDayWindows(wake: 8 * 60, bed: 60, workStart: 10 * 60, workEnd: 18 * 60)
+        #expect(day.sleepMinutes == 7 * 60)
+        #expect(day.eveningWindow == 7 * 60)
+        #expect(EntryDayWindows.slices(from: day.bed, to: day.wake) == [60.0 / 1440...480.0 / 1440])
+    }
+
+    @Test func workStartingBeforeWakeHasNoMorningWindow() {
+        let day = EntryDayWindows(wake: 9 * 60, bed: 23 * 60, workStart: 8 * 60, workEnd: 16 * 60)
+        #expect(day.morningWindow == 0)
     }
 }

@@ -11,13 +11,13 @@ import UIKit
 enum AIscendTheme {
     enum Colors {
         /// The one app canvas: a deep, dark purple (never pure black).
-        static let appBackground = Color(hex: "100822")
+        static let appBackground = Color(hex: "0B0618")
         static let secondaryBackground = Color(hex: "140A2A")
         static let tertiaryBackground = Color(hex: "1C1238")
-        static let deepPurpleBlack = Color(hex: "0B0619")
+        static let deepPurpleBlack = Color(hex: "07040F")
         /// Top and bottom stops of the canvas gradient, so every screen shares one backdrop.
-        static let canvasTop = Color(hex: "170D31")
-        static let canvasBottom = Color(hex: "0B0619")
+        static let canvasTop = Color(hex: "120A26")
+        static let canvasBottom = Color(hex: "07040F")
         static let surface = Color(hex: "1A1132").opacity(0.94)
         static let surfaceGlass = Color(hex: "22183D").opacity(0.74)
         static let elevatedSurface = Color(hex: "1D1436").opacity(0.98)
@@ -277,7 +277,7 @@ struct AIscendBackdrop: View {
 
             RadialGradient(
                 colors: [
-                    AIscendTheme.Colors.accentPrimary.opacity(0.20),
+                    AIscendTheme.Colors.accentPrimary.opacity(0.14),
                     AIscendTheme.Colors.accentPrimary.opacity(0.06),
                     .clear
                 ],

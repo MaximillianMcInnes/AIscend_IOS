@@ -200,42 +200,30 @@ struct HydrationTimelineSection: View {
     }
 }
 
+/// Cendi as the hydration coach: today's tip from the drink log, with the NHS
+/// fluid guidance it follows, and "Ask Cendi why" into the AI coach.
 struct HydrationSmartSuggestionCard: View {
     let summary: HydrationDaySummary
     var onAskAI: (() -> Void)?
 
+    /// The NHS page behind the "6 to 8 glasses", "tea and coffee count" and "pale yellow" tips.
+    static let nhsFluids = GlowPlanSource(
+        id: "nhs_water_drinks",
+        title: "NHS: Water, drinks and hydration",
+        url: "https://www.nhs.uk/live-well/eat-well/food-guidelines-and-food-labels/water-drinks-nutrition/"
+    )
+
     var body: some View {
-        DashboardGlassCard(tone: .subtle) {
-            HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(AIscendTheme.Colors.accentGlow.opacity(0.12)))
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    Text("Smart Suggestion")
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-
-                    Text(summary.smartSuggestionText)
-                        .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text("Calculated from today’s approximate drink log totals.")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-
-                    if let onAskAI {
-                        Button(action: onAskAI) {
-                            Label("Ask AI coach", systemImage: "message.fill")
-                                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                        }
-                        .buttonStyle(HydrationChipButtonStyle(isActive: false))
-                        .padding(.top, AIscendTheme.Spacing.xSmall)
-                    }
-                }
-            }
-        }
+        CendiCoachCard(
+            role: "Hydration coach",
+            outfit: .water,
+            tint: Color(hex: "56D7FF"),
+            message: summary.smartSuggestionText,
+            basis: "From today’s drink log. Totals are estimates.",
+            sources: [Self.nhsFluids],
+            onAsk: onAskAI
+        )
+        .accessibilityIdentifier("hydration-coach-card")
     }
 }
 

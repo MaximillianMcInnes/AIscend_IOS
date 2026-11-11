@@ -652,7 +652,7 @@ struct AIscendBrandLoadingView: View {
                     .scaleEffect(breathe ? 1.08 : 0.9)
                     .opacity(breathe ? 1 : 0.55)
 
-                AIscendMascot(mood: .scanning, size: 120)
+                CendiView(mood: .scanning, size: 120, state: .thinking, isInteractive: false)
                     .scaleEffect(breathe ? 1 : 0.96)
             }
 

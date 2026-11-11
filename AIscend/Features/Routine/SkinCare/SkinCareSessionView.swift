@@ -935,7 +935,7 @@ private struct SkinCareStepHeroCard: View {
 
             VStack(spacing: 4) {
                 if timer.isFinishedStep {
-                    AIscendMascot(mood: .celebrating, size: 110, showsHalo: false)
+                    CendiView(mood: .celebrating, size: 110, showsHalo: false, outfit: .skincare)
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
                 } else if !timer.hasStarted {
                     AIscendMascot(mood: .happy, size: 84, showsHalo: false, tint: tint)

@@ -39,12 +39,12 @@ enum EntryOutcomeGoal: String, CaseIterable, Codable, Identifiable, Hashable {
 
     var detail: String {
         switch self {
-        case .confidence: "Build proof through small wins and visible progress."
-        case .appearance: "Prioritize presentation, grooming, skin, and style."
+        case .confidence: "Small wins you can see, stacked daily."
+        case .appearance: "Skin, grooming and style, sorted."
         case .dating: "Stand out in photos and in person."
-        case .socialLife: "Strengthen presence, energy, and consistency."
-        case .career: "Sharper presentation and daily discipline."
-        case .overallLife: "Create routines that make progress easier to repeat."
+        case .socialLife: "Presence, energy, consistency."
+        case .career: "Sharper presentation, daily discipline."
+        case .overallLife: "Routines that are easy to repeat."
         }
     }
 
@@ -132,7 +132,7 @@ struct EntryOutcomeGoalsOnboardingPage: View {
 
     private func goalRow(_ goal: EntryOutcomeGoal) -> some View {
         let isSelected = selection.contains(goal)
-        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
 
         return Button {
             EntryOnboardingHaptics.selection()
@@ -145,35 +145,39 @@ struct EntryOutcomeGoalsOnboardingPage: View {
             }
         } label: {
             HStack(spacing: 14) {
+                // Always in colour, so each goal is recognisable before it's picked.
                 Image(systemName: goal.symbol)
-                    .font(.system(size: 18, weight: .bold))
+                    .font(.system(size: 19, weight: .bold))
                     .foregroundStyle(isSelected ? Color.white : goal.tint)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 46, height: 46)
                     .background(
-                        RoundedRectangle(cornerRadius: 13, style: .continuous)
-                            .fill(isSelected ? AnyShapeStyle(goal.tint.gradient) : AnyShapeStyle(goal.tint.opacity(0.14)))
+                        Circle().fill(
+                            isSelected
+                                ? AnyShapeStyle(LinearGradient(colors: [goal.tint, goal.tint.opacity(0.62)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                : AnyShapeStyle(goal.tint.opacity(0.16))
+                        )
                     )
-                    .shadow(color: goal.tint.opacity(isSelected ? 0.55 : 0), radius: 10)
-                    .scaleEffect(isSelected ? 1.06 : 1)
+                    .overlay(Circle().stroke(goal.tint.opacity(isSelected ? 0 : 0.35), lineWidth: 1))
+                    .shadow(color: goal.tint.opacity(isSelected ? 0.6 : 0), radius: 12)
+                    .scaleEffect(isSelected ? 1.05 : 1)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(goal.title)
                         .font(.system(size: 17, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.85)
                     Text(goal.detail)
-                        .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(isSelected ? 0.72 : 0.5))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(isSelected ? 0.78 : 0.55))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-
-                Spacer(minLength: 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 ZStack {
                     Circle()
-                        .stroke(Color.white.opacity(isSelected ? 0 : 0.22), lineWidth: 1.5)
+                        .stroke(Color.white.opacity(isSelected ? 0 : 0.24), lineWidth: 1.5)
                     if isSelected {
                         Circle().fill(goal.tint)
                         Image(systemName: "checkmark")
@@ -184,17 +188,18 @@ struct EntryOutcomeGoalsOnboardingPage: View {
                 }
                 .frame(width: 24, height: 24)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, minHeight: 74, alignment: .leading)
             .background(
                 shape.fill(
                     isSelected
-                        ? AnyShapeStyle(LinearGradient(colors: [goal.tint.opacity(0.20), goal.tint.opacity(0.05)], startPoint: .leading, endPoint: .trailing))
-                        : AnyShapeStyle(Color.white.opacity(0.05))
+                        ? AnyShapeStyle(LinearGradient(colors: [goal.tint.opacity(0.24), goal.tint.opacity(0.06)], startPoint: .leading, endPoint: .trailing))
+                        : AnyShapeStyle(EntryOnboardingStyle.panelStrong.opacity(0.85))
                 )
             )
-            .overlay(shape.stroke(isSelected ? goal.tint.opacity(0.7) : Color.white.opacity(0.08), lineWidth: isSelected ? 1.5 : 1))
+            .overlay(shape.stroke(isSelected ? goal.tint.opacity(0.75) : Color.white.opacity(0.08), lineWidth: isSelected ? 1.5 : 1))
+            .shadow(color: goal.tint.opacity(isSelected ? 0.22 : 0), radius: 14, y: 4)
             .contentShape(shape)
         }
         .buttonStyle(EntryOnboardingTactileButtonStyle())
@@ -213,155 +218,349 @@ struct EntryOutcomeGoalsOnboardingPage: View {
     }
 }
 
+/// "Here's how you do it": a short mascot story, never the user's data. Cendi gets scanned,
+/// landmarks light up, three fixable issues get flagged and fixed one by one, and his demo
+/// score counts up. The point: fix what's holding you back, don't chase perfect.
 struct EntryOutcomePlanOnboardingPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let selection: Set<EntryOutcomeGoal>
 
-    @State private var revealProgress: CGFloat = 0
-    @State private var revealsRows = false
-
-    private var selectedGoals: [EntryOutcomeGoal] {
-        selection.ordered
+    private enum Beat: Int, Comparable {
+        case intro, scanning, mapped, flagged, fixing, done
+        static func < (lhs: Beat, rhs: Beat) -> Bool { lhs.rawValue < rhs.rawValue }
     }
+
+    private struct Issue: Identifiable {
+        let id: Int
+        let title: String
+        let fixed: String
+        /// Where the pin points on Cendi, as a fraction of the stage.
+        let anchor: UnitPoint
+        let labelOnLeft: Bool
+    }
+
+    private let issues = [
+        Issue(id: 0, title: "Puffy eyes", fixed: "Sleep fixed", anchor: UnitPoint(x: 0.43, y: 0.50), labelOnLeft: true),
+        Issue(id: 1, title: "Dull skin", fixed: "Routine fixed", anchor: UnitPoint(x: 0.63, y: 0.56), labelOnLeft: false),
+        Issue(id: 2, title: "Head posture", fixed: "Posture fixed", anchor: UnitPoint(x: 0.47, y: 0.73), labelOnLeft: true)
+    ]
+
+    /// Cendi's illustrative before/after. Deliberately not near 100: the story is fixing issues.
+    private let demoStart: Double = 64
+    private let demoEnd: Double = 79
+
+    @State private var beat: Beat = .intro
+    @State private var fixedCount = 0
+    @State private var demoScore: Double = 64
+    @State private var beamProgress: CGFloat = 0
+    @State private var cue = CendiCue(.wave, then: .attention, id: "plan-intro")
+    @State private var story: Task<Void, Never>?
+
+    private var selectedGoals: [EntryOutcomeGoal] { selection.ordered }
 
     var body: some View {
         EntryOnboardingPageContainer(
             title: "Here’s how you do it",
-            subtitle: "AIscend turns the outcomes you want into a focused loop you can actually follow.",
+            subtitle: "Watch Cendi go first: scan, fix what’s fixable, scan again.",
             usesTypewriterSubtitle: false
         ) {
-            VStack(spacing: 0) {
-                planStep(
-                    index: 0,
-                    title: "See the signal",
-                    detail: "Use scans and honest baselines to find what you can improve.",
-                    symbol: "viewfinder",
-                    tint: EntryOnboardingStyle.cyan
-                )
-                connector(after: 0)
-                planStep(
-                    index: 1,
-                    title: "Choose the focus",
-                    detail: selectedGoals.prefix(2).map(\.planSignal).joined(separator: " • "),
-                    symbol: "scope",
-                    tint: EntryOnboardingStyle.purpleSoft
-                )
-                connector(after: 1)
-                planStep(
-                    index: 2,
-                    title: "Do the next action",
-                    detail: "Follow one realistic step at the cue you choose—not a generic overhaul.",
-                    symbol: "checkmark.circle.fill",
-                    tint: EntryOnboardingStyle.mint
-                )
-                connector(after: 2)
-                planStep(
-                    index: 3,
-                    title: "Track what changes",
-                    detail: "Keep real progress, adjust what stalls, and build confidence from evidence.",
-                    symbol: "chart.line.uptrend.xyaxis",
-                    tint: Color(hex: "FFC857")
-                )
-            }
-            .padding(18)
-            .background(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .fill(Color.white.opacity(0.055))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                    .stroke(
-                        LinearGradient(
-                            colors: [Color.white.opacity(0.14), EntryOnboardingStyle.purpleSoft.opacity(0.26)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1
-                    )
-            )
+            VStack(spacing: 18) {
+                stage
+                stepStrip
+                principle
 
-            if selectedGoals.count > 2 {
-                Text("Also tuned for \(selectedGoals.dropFirst(2).map(\.shortTitle).joined(separator: ", ")).")
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.62))
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .multilineTextAlignment(.center)
+                if !selectedGoals.isEmpty {
+                    Text("Your plan applies this to \(selectedGoals.prefix(3).map(\.shortTitle).joined(separator: ", ").lowercased()).")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.55))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
-        .onAppear(perform: runReveal)
-        .accessibilityElement(children: .contain)
+        .onAppear(perform: play)
+        .onDisappear {
+            story?.cancel()
+            story = nil
+        }
     }
 
-    private func planStep(index: Int, title: String, detail: String, symbol: String, tint: Color) -> some View {
-        HStack(alignment: .top, spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(tint.opacity(0.14))
-                Circle()
-                    .trim(from: 0, to: revealProgress)
-                    .stroke(tint, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(tint)
-            }
-            .frame(width: 46, height: 46)
+    // MARK: Stage
 
+    private var stage: some View {
+        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+
+        return GeometryReader { geo in
+            let size = geo.size
+            ZStack {
+                // Soft grid, like a scanner bed.
+                Path { path in
+                    let step: CGFloat = 22
+                    var x: CGFloat = 0
+                    while x < size.width { path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: x, y: size.height)); x += step }
+                    var y: CGFloat = 0
+                    while y < size.height { path.move(to: CGPoint(x: 0, y: y)); path.addLine(to: CGPoint(x: size.width, y: y)); y += step }
+                }
+                .stroke(Color.white.opacity(0.035), lineWidth: 1)
+
+                Circle()
+                    .fill(RadialGradient(colors: [EntryOnboardingStyle.purple.opacity(beat == .done ? 0.5 : 0.3), .clear], center: .center, startRadius: 8, endRadius: 150))
+                    .frame(width: 300, height: 300)
+                    .position(x: size.width / 2, y: size.height * 0.52)
+
+                CendiCharacter(size: 168, cue: cue, expression: beat >= .flagged && beat < .done ? .thoughtfulness : .attention, showsHalo: false)
+                    .position(x: size.width / 2, y: size.height * 0.53)
+
+                landmarks(in: size)
+
+                if beat == .scanning {
+                    scanBeam(in: size)
+                }
+
+                ForEach(issues) { issue in
+                    issuePin(issue, in: size)
+                }
+
+                scoreBadge
+                    .position(x: size.width - 62, y: 40)
+
+                Text("DEMO · CENDI, NOT YOU")
+                    .font(.system(size: 9.5, weight: .black, design: .rounded))
+                    .tracking(1.1)
+                    .foregroundStyle(Color.white.opacity(0.4))
+                    .position(x: 84, y: 24)
+            }
+        }
+        .frame(height: 330)
+        .background(shape.fill(LinearGradient(colors: [EntryOnboardingStyle.panelStrong, EntryOnboardingStyle.canvasBottom.opacity(0.9)], startPoint: .top, endPoint: .bottom)))
+        .overlay(shape.stroke(LinearGradient(colors: [EntryOnboardingStyle.purpleSoft.opacity(0.4), Color.white.opacity(0.06)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
+        .clipShape(shape)
+        .contentShape(shape)
+        .onTapGesture { if beat == .done { play() } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Demo: Cendi is scanned, three fixable issues are found and fixed, and his demo score rises from \(Int(demoStart)) to \(Int(demoEnd)).")
+    }
+
+    /// Face landmarks on Cendi, placed by eye on the rig's face (fractions of the stage).
+    private func landmarks(in size: CGSize) -> some View {
+        let points: [CGPoint] = [
+            CGPoint(x: 0.44, y: 0.46), CGPoint(x: 0.58, y: 0.46),
+            CGPoint(x: 0.42, y: 0.38), CGPoint(x: 0.48, y: 0.38), CGPoint(x: 0.53, y: 0.38), CGPoint(x: 0.59, y: 0.38),
+            CGPoint(x: 0.51, y: 0.52), CGPoint(x: 0.44, y: 0.58), CGPoint(x: 0.58, y: 0.58),
+            CGPoint(x: 0.38, y: 0.54), CGPoint(x: 0.64, y: 0.54), CGPoint(x: 0.51, y: 0.70)
+        ]
+        let visible = beat >= .mapped
+        return ZStack {
+            Path { path in
+                path.move(to: CGPoint(x: size.width * 0.51, y: size.height * 0.27))
+                path.addLine(to: CGPoint(x: size.width * 0.51, y: size.height * 0.76))
+            }
+            .trim(from: 0, to: visible ? 1 : 0)
+            .stroke(EntryOnboardingStyle.mint.opacity(beat >= .done ? 0.2 : 0.55), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.6), value: visible)
+
+            ForEach(Array(points.enumerated()), id: \.offset) { index, point in
+                Circle()
+                    .fill(EntryOnboardingStyle.mint)
+                    .frame(width: 5, height: 5)
+                    .shadow(color: EntryOnboardingStyle.mint, radius: 4)
+                    .position(x: size.width * point.x, y: size.height * point.y)
+                    .opacity(visible ? (beat >= .done ? 0.35 : 1) : 0)
+                    .scaleEffect(visible ? 1 : 0.2)
+                    .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.7).delay(Double(index) * 0.05), value: visible)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func scanBeam(in size: CGSize) -> some View {
+        LinearGradient(colors: [.clear, EntryOnboardingStyle.cyan.opacity(0.35), EntryOnboardingStyle.cyan.opacity(0.9)], startPoint: .top, endPoint: .bottom)
+            .frame(height: 70)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Color.white).frame(height: 2).shadow(color: EntryOnboardingStyle.cyan, radius: 8)
+            }
+            .position(x: size.width / 2, y: -35 + (size.height + 70) * beamProgress)
+            .allowsHitTesting(false)
+    }
+
+    private func issuePin(_ issue: Issue, in size: CGSize) -> some View {
+        let shown = beat >= .flagged
+        let isFixed = issue.id < fixedCount
+        let tint = isFixed ? EntryOnboardingStyle.mint : Color(hex: "FFB45E")
+        let anchor = CGPoint(x: size.width * issue.anchor.x, y: size.height * issue.anchor.y)
+        let labelX = issue.labelOnLeft ? 70.0 : size.width - 70
+
+        return ZStack {
+            Path { path in
+                path.move(to: anchor)
+                path.addLine(to: CGPoint(x: labelX + (issue.labelOnLeft ? 44 : -44), y: anchor.y))
+            }
+            .stroke(tint.opacity(0.7), lineWidth: 1)
+
+            Circle()
+                .fill(tint)
+                .frame(width: 9, height: 9)
+                .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                .position(anchor)
+
+            HStack(spacing: 4) {
+                Image(systemName: isFixed ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                    .font(.system(size: 11, weight: .bold))
+                Text(isFixed ? issue.fixed : issue.title)
+                    .font(.system(size: 11, weight: .heavy, design: .rounded))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .foregroundStyle(tint)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Capsule().fill(EntryOnboardingStyle.canvasBottom.opacity(0.85)))
+            .overlay(Capsule().stroke(tint.opacity(0.6), lineWidth: 1))
+            .contentTransition(.opacity)
+            .position(x: labelX, y: anchor.y)
+        }
+        .opacity(shown ? 1 : 0)
+        .scaleEffect(shown ? 1 : 0.85, anchor: issue.labelOnLeft ? .trailing : .leading)
+        .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.75).delay(Double(issue.id) * 0.18), value: shown)
+        .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.7), value: isFixed)
+        .allowsHitTesting(false)
+    }
+
+    private var scoreBadge: some View {
+        VStack(spacing: 0) {
+            Text("CENDI’S SCORE")
+                .font(.system(size: 8.5, weight: .black, design: .rounded))
+                .tracking(0.8)
+                .foregroundStyle(Color.white.opacity(0.5))
+            Text("\(Int(demoScore.rounded()))")
+                .font(.system(size: 30, weight: .black, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(beat == .done ? EntryOnboardingStyle.mint : .white)
+                .contentTransition(.numericText(value: demoScore))
+            if beat == .done {
+                Text("+\(Int(demoEnd - demoStart))")
+                    .font(.system(size: 11, weight: .black, design: .rounded))
+                    .foregroundStyle(EntryOnboardingStyle.mint)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .frame(width: 92)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(EntryOnboardingStyle.canvasBottom.opacity(0.8)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke((beat == .done ? EntryOnboardingStyle.mint : Color.white).opacity(0.25), lineWidth: 1))
+        .opacity(beat >= .mapped ? 1 : 0)
+        .animation(.easeOut(duration: 0.3), value: beat)
+    }
+
+    // MARK: Steps + principle
+
+    private var stepStrip: some View {
+        let steps: [(String, String, Beat)] = [
+            ("viewfinder", "Scan", .scanning),
+            ("scope", "Find the fixable", .flagged),
+            ("checkmark.circle.fill", "Fix one at a time", .fixing),
+            ("arrow.up.right", "Re-scan", .done)
+        ]
+        return HStack(spacing: 6) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                let isActive = beat >= step.2
+                VStack(spacing: 6) {
+                    Image(systemName: step.0)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(isActive ? EntryOnboardingStyle.mint : Color.white.opacity(0.35))
+                        .frame(width: 32, height: 32)
+                        .background(Circle().fill(isActive ? EntryOnboardingStyle.mint.opacity(0.14) : Color.white.opacity(0.05)))
+                    Text(step.1)
+                        .font(.system(size: 11, weight: .heavy, design: .rounded))
+                        .foregroundStyle(isActive ? .white : Color.white.opacity(0.4))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2, reservesSpace: true)
+                        .minimumScaleFactor(0.85)
+                }
+                .frame(maxWidth: .infinity)
+                .animation(.easeOut(duration: 0.3), value: isActive)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Step \(index + 1): \(step.1)")
+            }
+        }
+    }
+
+    private var principle: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "wrench.and.screwdriver.fill")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(EntryOnboardingStyle.purple.opacity(0.18)))
             VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.system(size: 17, weight: .heavy, design: .rounded))
+                Text("Fix issues. Don’t chase perfect.")
+                    .font(.system(size: 16, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
-                Text(detail)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.58))
+                Text("Nobody scores 100. Real progress comes from fixing what’s actually holding you back, one thing at a time.")
+                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(EntryOnboardingStyle.mutedText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
             Spacer(minLength: 0)
         }
-        .opacity(revealsRows ? 1 : 0)
-        .offset(x: revealsRows ? 0 : 16)
-        .animation(
-            reduceMotion ? nil : .spring(response: 0.48, dampingFraction: 0.84).delay(Double(index) * 0.13),
-            value: revealsRows
-        )
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(EntryOnboardingStyle.panel))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
         .accessibilityElement(children: .combine)
     }
 
-    private func connector(after index: Int) -> some View {
-        Rectangle()
-            .fill(
-                LinearGradient(
-                    colors: [EntryOnboardingStyle.purpleSoft.opacity(0.65), EntryOnboardingStyle.cyan.opacity(0.30)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            .frame(width: 2, height: 24 * revealProgress)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, 22)
-            .opacity(revealsRows ? 1 : 0)
-            .animation(
-                reduceMotion ? nil : .easeOut(duration: 0.34).delay(0.24 + Double(index) * 0.13),
-                value: revealProgress
-            )
-            .accessibilityHidden(true)
-    }
+    // MARK: Story
 
-    private func runReveal() {
+    private func play() {
+        story?.cancel()
         if reduceMotion {
-            revealsRows = true
-            revealProgress = 1
+            beat = .done
+            fixedCount = issues.count
+            demoScore = demoEnd
+            cue = CendiCue(.settle(.happiness), id: "plan-still")
             return
         }
 
-        revealsRows = false
-        revealProgress = 0
-        withAnimation(.easeOut(duration: 0.16)) {
-            revealsRows = true
-        }
-        withAnimation(.easeOut(duration: 0.72).delay(0.18)) {
-            revealProgress = 1
+        beat = .intro
+        fixedCount = 0
+        demoScore = demoStart
+        beamProgress = 0
+        story = Task { @MainActor in
+            func wait(_ seconds: Double) async -> Bool {
+                try? await Task.sleep(for: .seconds(seconds))
+                return !Task.isCancelled
+            }
+
+            guard await wait(0.7) else { return }
+            cue = CendiCue(.demonstrateScan, then: .attention, id: UUID().uuidString)
+            beat = .scanning
+            withAnimation(.easeInOut(duration: 1.5)) { beamProgress = 1 }
+            EntryOnboardingHaptics.stage()
+
+            guard await wait(1.6) else { return }
+            withAnimation(.easeOut(duration: 0.3)) { beat = .mapped }
+
+            guard await wait(1.1) else { return }
+            withAnimation(.easeOut(duration: 0.3)) { beat = .flagged }
+            EntryOnboardingHaptics.selection()
+
+            guard await wait(1.5) else { return }
+            beat = .fixing
+            let step = (demoEnd - demoStart) / Double(issues.count)
+            for index in issues.indices {
+                guard await wait(0.85) else { return }
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+                    fixedCount = index + 1
+                    demoScore = (demoStart + step * Double(index + 1)).rounded()
+                }
+                EntryOnboardingHaptics.selection()
+            }
+
+            guard await wait(0.5) else { return }
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) { beat = .done }
+            cue = CendiCue(.celebrate, then: .happiness, id: UUID().uuidString)
+            EntryOnboardingHaptics.success()
         }
     }
 }

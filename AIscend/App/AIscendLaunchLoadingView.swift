@@ -24,7 +24,15 @@ struct InitialAppLoader: View {
     @State private var hasStarted = false
     @State private var convergeDate: Date?
     @State private var burstDate: Date?
+    /// The AIscend logo opens the story on its own, then dissolves as Cendi rises in.
+    @State private var brandShown = false
+    @State private var brandDissolved = false
     @State private var logoRevealed = false
+    @State private var mascotMood: AIscendMascot.Mood = .uneasy
+    @State private var slumped = false
+    @State private var ringRevealed = false
+    @State private var isBouncing = false
+    @State private var confettiDate: Date?
     @State private var wordmarkRevealed = false
     @State private var taglineRevealed = false
     @State private var stepsRevealed = false
@@ -51,9 +59,10 @@ struct InitialAppLoader: View {
 
     private let steps = InitialAppLoaderStep.defaultSteps
 
-    /// One downward pass of the scan. Spots are ordered top to bottom, so a linear
-    /// clear over the same time pops each one as the beam reaches it.
-    private static let scanDuration: Double = 1.7
+    /// One downward pass of the scan beam.
+    private static let scanDuration: Double = 1.6
+    /// How long the spots take to pop off after the scan. Linear so the pop haptics line up.
+    private static let clearDuration: Double = 1.5
     /// Mascot story numbers, not the user's: the "before" reading and the cleared one.
     private static let startScore: Double = 38
     private static let finalScore: Double = 96
@@ -66,6 +75,7 @@ struct InitialAppLoader: View {
                 Spacer(minLength: 0)
 
                 LaunchScanEmblem(
+                    mood: mascotMood,
                     confidence: confidence,
                     acne: acne,
                     jawline: jawline,
@@ -76,13 +86,31 @@ struct InitialAppLoader: View {
                     finaleRevealed: finaleRevealed,
                     celebrationCount: celebrationCount,
                     isRevealed: logoRevealed,
+                    ringRevealed: ringRevealed,
+                    slumped: slumped,
+                    isBouncing: isBouncing,
                     isFinishing: isFinishing,
                     isAnimated: !reduceMotion
                 )
+                .overlay {
+                    // The logo sits where Cendi will appear, then dissolves into him.
+                    AIscendBrandMark(size: 112, showsWordmark: false)
+                        .scaleEffect(brandDissolved ? 1.35 : (brandShown ? 1 : 0.55))
+                        .blur(radius: brandDissolved ? 18 : (brandShown || reduceMotion ? 0 : 10))
+                        .opacity(brandShown && !brandDissolved ? 1 : 0)
+                        .allowsHitTesting(false)
+                }
                 .background {
                     if !reduceMotion {
                         LaunchParticleField(convergeDate: convergeDate, burstDate: burstDate)
                             .frame(width: 800, height: 800)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .overlay {
+                    if !reduceMotion {
+                        LaunchConfetti(startDate: confettiDate)
+                            .frame(width: 900, height: 1_400)
                             .allowsHitTesting(false)
                     }
                 }
@@ -104,7 +132,7 @@ struct InitialAppLoader: View {
                         .opacity(taglineRevealed ? 1 : 0)
                         .offset(y: taglineRevealed || reduceMotion ? 0 : 8)
 
-                    LaunchSkinMetricsRow(progress: metricsProgress)
+                    LaunchSkinMetricsCard(progress: metricsProgress, isLocked: scoreLocked)
                         .padding(.top, AIscendTheme.Spacing.medium)
                         .opacity(metricsRevealed ? 1 : 0)
                         .offset(y: metricsRevealed || reduceMotion ? 0 : 10)
@@ -164,13 +192,20 @@ struct InitialAppLoader: View {
         stepsRevealed = true
 
         if reduceMotion {
-            // No beam, particles, bob or wave: the face settles from unsure to
-            // confident with one gentle cross-change, then waits on the real work.
-            logoRevealed = true
+            // No beam, particles, hops or confetti: logo, then the face settles from
+            // sad to happy with gentle cross-fades, then waits on the real work.
+            brandShown = true
             wordmarkRevealed = true
             taglineRevealed = true
-            guard await pause(350) else { return }
+            guard await pause(700) else { return }
+            withAnimation(.easeInOut(duration: 0.4)) {
+                brandDissolved = true
+                logoRevealed = true
+            }
+            guard await pause(600) else { return }
             withAnimation(.easeInOut(duration: 0.9)) {
+                mascotMood = .celebrating
+                ringRevealed = true
                 confidence = 1
                 acne = 0
                 jawline = 1
@@ -196,75 +231,94 @@ struct InitialAppLoader: View {
             return
         }
 
-        // 1. The unsure, broken-out face eases in out of a blur.
+        // 1. Logo alone: it blooms out of a blur with the wordmark under it.
+        withAnimation(.spring(response: 0.7, dampingFraction: 0.8)) {
+            brandShown = true
+        }
+        wordmarkRevealed = true
+        AIscendHaptics.softImpact()
+        guard await pause(1_100) else { return }
+
+        // 2. The logo dissolves and Cendi rises into its place: broken out and sad.
         convergeDate = .now
-        withAnimation(.smooth(duration: 0.9)) {
+        withAnimation(.easeIn(duration: 0.45)) {
+            brandDissolved = true
+        }
+        withAnimation(.spring(response: 0.8, dampingFraction: 0.78).delay(0.15)) {
             logoRevealed = true
         }
-        guard await pause(500) else { return }
+        withAnimation(.easeOut(duration: 0.5).delay(0.4)) {
+            taglineRevealed = true
+        }
+        guard await pause(900) else { return }
 
-        // 2. One scan pass. Tracking marks lock on, the beam sweeps down and each
-        //    spot clears as it passes; confidence and the jaw build up behind it as
-        //    one continuous change.
+        // 3. A long sad beat: he sinks a little and looks down at himself.
+        withAnimation(.easeInOut(duration: 0.9)) {
+            slumped = true
+        }
+        guard await pause(1_500) else { return }
+
+        // 4. Scan: the gauge appears, brackets lock on and the beam sweeps down
+        //    while the score settles on a weak "before" reading.
         AIscendSound.reveal.play()
         AIscendHaptics.softImpact()
+        withAnimation(.smooth(duration: 0.5)) {
+            slumped = false
+            ringRevealed = true
+            mascotMood = .growing
+            metricsRevealed = true
+        }
         withAnimation(.linear(duration: Self.scanDuration)) {
             scanProgress = 1
         }
-        withAnimation(.linear(duration: Self.scanDuration * 0.9).delay(Self.scanDuration * 0.1)) {
+        withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.9).delay(0.2)) {
+            skinScore = Self.startScore
+        }
+        guard await pause(Int(Self.scanDuration * 1000)) else { return }
+
+        // 5. Improve: spots pop one by one, he gains confidence and the jaw sharpens
+        //    as the score and the three bars race up.
+        withAnimation(.linear(duration: Self.clearDuration)) {
             acne = 0
         }
-        withAnimation(.easeInOut(duration: 2.3).delay(0.35)) {
+        withAnimation(.easeInOut(duration: 1.7)) {
             confidence = 1
         }
-        withAnimation(.easeInOut(duration: 1.5).delay(1.0)) {
+        withAnimation(.easeInOut(duration: 1.4).delay(0.3)) {
             jawline = 1
             glowUp = 0.6
         }
-        // The gauge reads a weak "before" score, then races up as the spots pop.
-        withAnimation(.timingCurve(0.4, 0, 0.2, 1, duration: 0.6)) {
-            skinScore = Self.startScore
-        }
-        withAnimation(.timingCurve(0.3, 0, 0.15, 1, duration: 1.7).delay(0.6)) {
+        withAnimation(.timingCurve(0.3, 0, 0.15, 1, duration: 1.7)) {
             skinScore = Self.finalScore
-        }
-        withAnimation(.smooth(duration: 0.5).delay(0.4)) {
-            metricsRevealed = true
-        }
-        withAnimation(.timingCurve(0.3, 0, 0.15, 1, duration: 1.8).delay(0.5)) {
             metricsProgress = 1
         }
-        wordmarkRevealed = true
-        withAnimation(.easeOut(duration: 0.5).delay(0.3)) {
-            taglineRevealed = true
-        }
         let popHaptics = Task { await playPopHaptics() }
-        guard await pause(2_700) else {
+        guard await pause(1_900) else {
             popHaptics.cancel()
             return
         }
 
-        // Score locks in: shockwave off the gauge, and the sad face goes full mog.
+        // 6. Score locks: shockwave, the happiest face, confetti and a happy bounce
+        //    that keeps going while the account and next screen finish loading.
         withAnimation(.spring(response: 0.42, dampingFraction: 0.72)) {
             scoreLocked = true
             glowUp = 1
+            mascotMood = .celebrating
+            finaleRevealed = true
         }
-        AIscendHaptics.mediumImpact()
-        guard await pause(500) else { return }
+        confettiDate = .now
+        isBouncing = true
+        celebrationCount += 1
+        AIscendSound.unlock.play()
+        AIscendHaptics.success()
+        guard await pause(1_400) else { return }
 
-        // 3. Hold here until the account work has really finished.
+        // 7. Hold here until the account work has really finished.
         await waitUntilReady()
         guard !Task.isCancelled else { return }
         completeStep(0)
 
-        // 4. Cendi waves while the next screen builds underneath. The finale keeps
-        //    moving during the build, so a slow build reads as a beat, not a freeze.
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.65)) {
-            finaleRevealed = true
-        }
-        celebrationCount += 1
-        AIscendHaptics.success()
-        guard await pause(900) else { return }
+        // 8. Build the next screen underneath while the loader still covers it.
         await onHandOff()
         guard !Task.isCancelled else { return }
         completeStep(1)
@@ -284,9 +338,8 @@ struct InitialAppLoader: View {
     private func playPopHaptics() async {
         let spotCount = 7
         let window = 0.24
-        let clear = Self.scanDuration * 0.9
-        let spacing = clear * (1 - window) / Double(spotCount - 1)
-        let burstOffset = Self.scanDuration * 0.1 + clear * window * 0.35
+        let spacing = Self.clearDuration * (1 - window) / Double(spotCount - 1)
+        let burstOffset = Self.clearDuration * window * 0.35
         guard await pause(Int(burstOffset * 1000)) else { return }
         for index in 0..<spotCount {
             AIscendHaptics.selection()
@@ -541,6 +594,7 @@ private struct LaunchParticleField: View {
 // MARK: - Emblem
 
 private struct LaunchScanEmblem: View {
+    let mood: AIscendMascot.Mood
     let confidence: CGFloat
     let acne: CGFloat
     let jawline: CGFloat
@@ -551,6 +605,12 @@ private struct LaunchScanEmblem: View {
     let finaleRevealed: Bool
     let celebrationCount: Int
     let isRevealed: Bool
+    /// The score gauge only appears once the scan starts.
+    let ringRevealed: Bool
+    /// The sad beat: Cendi sinks and shrinks a touch.
+    let slumped: Bool
+    /// Happy hops on a loop for the finale.
+    let isBouncing: Bool
     let isFinishing: Bool
     let isAnimated: Bool
 
@@ -570,47 +630,76 @@ private struct LaunchScanEmblem: View {
                 prismRing
                 lockShockwave
             }
-            .scaleEffect(isFinishing ? 1.3 : (isRevealed ? 1 : 0.88))
-            .opacity(isRevealed && !isFinishing ? 1 : 0)
+            .scaleEffect(isFinishing ? 1.3 : (ringRevealed ? 1 : 0.88))
+            .opacity(ringRevealed && !isFinishing ? 1 : 0)
 
             LaunchSparkleBurst(trigger: celebrationCount, radius: ringSize / 2 + 30)
                 .opacity(isAnimated && !isFinishing ? 1 : 0)
 
-            // Cendi's arm, behind the face so it pops out from the side.
-            CendiArm(size: emblemSize)
-                .rotationEffect(.degrees(waveAngle), anchor: .bottom)
-                .scaleEffect(armOut ? 1 : 0.2, anchor: .bottom)
-                .opacity(armOut && !isFinishing ? 1 : 0)
-                .offset(x: emblemSize * 0.47, y: -emblemSize * 0.12)
-                .accessibilityHidden(true)
+            // Arm and face hop together so the wave follows the bounce.
+            ZStack {
+                // Cendi's arm, behind the face so it pops out from the side.
+                CendiArm(size: emblemSize)
+                    .rotationEffect(.degrees(waveAngle), anchor: .bottom)
+                    .scaleEffect(armOut ? 1 : 0.2, anchor: .bottom)
+                    .opacity(armOut && !isFinishing ? 1 : 0)
+                    .offset(x: emblemSize * 0.47, y: -emblemSize * 0.12)
+                    .accessibilityHidden(true)
 
-            // One face the whole way: unsure and broken out, scanned, then clearer
-            // and confident. A mascot story, not a picture of anyone's results.
-            AIscendMascot(
-                // Sad → confident while the scan runs, then the mog once the score locks.
-                mood: scoreLocked ? .mogging : .growing,
-                size: emblemSize,
-                showsHalo: true,
-                acne: acne,
-                glowUp: glowUp,
-                frameRate: 60,
-                confidence: confidence,
-                jawline: jawline
-            )
-            .overlay {
-                if isAnimated {
-                    LaunchFaceTrackingOverlay(progress: scanProgress, size: emblemSize)
-                        .allowsHitTesting(false)
+                // One face the whole way: sad and broken out, scanned, cleared, then
+                // celebrating. A mascot story, not a picture of anyone's results.
+                AIscendMascot(
+                    mood: mood,
+                    size: emblemSize,
+                    showsHalo: true,
+                    acne: acne,
+                    glowUp: glowUp,
+                    frameRate: 60,
+                    confidence: confidence,
+                    jawline: jawline
+                )
+                .overlay {
+                    if isAnimated {
+                        LaunchFaceTrackingOverlay(progress: scanProgress, size: emblemSize)
+                            .allowsHitTesting(false)
+                    }
                 }
             }
-            .scaleEffect(isFinishing ? 1.18 : (isRevealed ? 1 + 0.04 * glowUp : 0.7))
+            .keyframeAnimator(initialValue: LaunchHop(), repeating: isBouncing && isAnimated) { content, hop in
+                content
+                    .scaleEffect(x: hop.stretchX, y: hop.stretchY, anchor: .bottom)
+                    .offset(y: hop.lift)
+            } keyframes: { _ in
+                KeyframeTrack(\.lift) {
+                    LinearKeyframe(0, duration: 0.12)
+                    CubicKeyframe(-30, duration: 0.3)
+                    CubicKeyframe(0, duration: 0.26)
+                    LinearKeyframe(0, duration: 0.3)
+                }
+                KeyframeTrack(\.stretchY) {
+                    CubicKeyframe(0.9, duration: 0.12)
+                    CubicKeyframe(1.07, duration: 0.18)
+                    CubicKeyframe(1, duration: 0.38)
+                    CubicKeyframe(0.88, duration: 0.08)
+                    SpringKeyframe(1, duration: 0.22)
+                }
+                KeyframeTrack(\.stretchX) {
+                    CubicKeyframe(1.08, duration: 0.12)
+                    CubicKeyframe(0.95, duration: 0.18)
+                    CubicKeyframe(1, duration: 0.38)
+                    CubicKeyframe(1.1, duration: 0.08)
+                    SpringKeyframe(1, duration: 0.22)
+                }
+            }
+            .offset(y: isRevealed ? (slumped ? 8 : 0) : 46)
+            .scaleEffect(isFinishing ? 1.18 : (isRevealed ? (slumped ? 0.95 : 1 + 0.04 * glowUp) : 0.6))
             .blur(radius: isRevealed && !isFinishing ? 0 : 14)
             .opacity(isRevealed && !isFinishing ? 1 : 0)
 
             LaunchScorePill(score: skinScore, isLocked: scoreLocked)
                 .offset(y: ringSize / 2 + 4)
-                .scaleEffect(isRevealed ? 1 : 0.7, anchor: .top)
-                .opacity(isRevealed && !isFinishing ? 1 : 0)
+                .scaleEffect(ringRevealed ? 1 : 0.7, anchor: .top)
+                .opacity(ringRevealed && !isFinishing ? 1 : 0)
         }
         .frame(width: ringSize + 44, height: ringSize + 44)
         .background {
@@ -729,6 +818,13 @@ private struct LaunchScanEmblem: View {
             .rotationEffect(.degrees(cometSpinning ? 360 : 0))
             .opacity(isAnimated ? 0.6 : 0)
     }
+}
+
+/// One happy hop: crouch, jump, land with a squash. Squash stays within 0.88–1.1.
+private struct LaunchHop {
+    var lift: CGFloat = 0
+    var stretchX: CGFloat = 1
+    var stretchY: CGFloat = 1
 }
 
 private struct LaunchShockwave {
@@ -881,56 +977,185 @@ private struct LaunchScorePill: View, Animatable {
 
 // MARK: - Skin metrics
 
-/// Three sub-scores that fill in a staggered wave while the breakouts clear.
-private struct LaunchSkinMetricsRow: View, Animatable {
+/// Three sub-scores in a glass card. Each bar starts at a weak reading, then fills
+/// in a staggered wave with a glowing head while the breakouts clear; once the score
+/// locks, each row shows how far it climbed.
+private struct LaunchSkinMetricsCard: View, Animatable {
     var progress: Double
+    let isLocked: Bool
 
     var animatableData: Double {
         get { progress }
         set { progress = newValue }
     }
 
-    private static let metrics: [(label: String, from: Double, to: Double)] = [
-        ("Clarity", 31, 97),
-        ("Texture", 44, 94),
-        ("Glow", 36, 98)
+    private static let metrics: [(label: String, symbol: String, from: Double, to: Double)] = [
+        ("Clarity", "sparkles", 31, 97),
+        ("Texture", "circle.grid.3x3.fill", 44, 94),
+        ("Glow", "sun.max.fill", 36, 98)
     ]
 
     var body: some View {
-        HStack(spacing: 22) {
+        VStack(spacing: 11) {
             ForEach(Self.metrics.indices, id: \.self) { index in
-                let metric = Self.metrics[index]
-                let local = min(max((progress - Double(index) * 0.12) / 0.76, 0), 1)
-                let value = metric.from + (metric.to - metric.from) * local
-                let color = launchScoreColor(value)
+                row(index)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(maxWidth: 320)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(Color.white.opacity(0.05))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.14), AIscendTheme.Colors.accentGlow.opacity(0.06)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
+        )
+        .accessibilityHidden(true)
+    }
 
-                VStack(spacing: 5) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(metric.label.uppercased())
-                            .font(.system(size: 9, weight: .heavy, design: .rounded))
-                            .tracking(0.8)
-                            .foregroundStyle(AIscendTheme.Colors.textMuted)
-                        Text("\(Int(value.rounded()))")
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(color)
-                    }
+    private func row(_ index: Int) -> some View {
+        let metric = Self.metrics[index]
+        let local = min(max((progress - Double(index) * 0.12) / 0.76, 0), 1)
+        let eased = 1 - pow(1 - local, 3)
+        let value = metric.from + (metric.to - metric.from) * eased
+        let color = launchScoreColor(value)
 
+        return HStack(spacing: 10) {
+            Image(systemName: metric.symbol)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(color)
+                .frame(width: 16)
+
+            Text(metric.label)
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                .frame(width: 58, alignment: .leading)
+
+            GeometryReader { proxy in
+                let width = proxy.size.width * value / 100
+                ZStack(alignment: .leading) {
                     Capsule(style: .continuous)
                         .fill(Color.white.opacity(0.08))
-                        .overlay(alignment: .leading) {
-                            GeometryReader { proxy in
-                                Capsule(style: .continuous)
-                                    .fill(LinearGradient(colors: [color.opacity(0.6), color], startPoint: .leading, endPoint: .trailing))
-                                    .frame(width: proxy.size.width * value / 100)
-                                    .shadow(color: color.opacity(0.6), radius: 4)
-                            }
-                        }
-                        .frame(width: 72, height: 4)
+                    Capsule(style: .continuous)
+                        .fill(LinearGradient(colors: [color.opacity(0.45), color], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: width)
+                        .shadow(color: color.opacity(0.55), radius: 5)
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 9, height: 9)
+                        .shadow(color: color, radius: 5)
+                        .offset(x: max(width - 6, 0))
+                }
+            }
+            .frame(height: 7)
+
+            Text("\(Int(value.rounded()))")
+                .font(.system(size: 15, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Color.white)
+                .frame(width: 26, alignment: .trailing)
+
+            Text("+\(Int(metric.to - metric.from))")
+                .font(.system(size: 10, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(AIscendTheme.Colors.accentMint)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(AIscendTheme.Colors.accentMint.opacity(0.14)))
+                .opacity(isLocked ? 1 : 0)
+                .scaleEffect(isLocked ? 1 : 0.5)
+                .animation(.spring(response: 0.38, dampingFraction: 0.6).delay(Double(index) * 0.08), value: isLocked)
+        }
+    }
+}
+
+// MARK: - Confetti
+
+/// One burst of confetti thrown up from Cendi that tumbles down under gravity.
+private struct LaunchConfetti: View {
+    let startDate: Date?
+
+    private static let lifetime: Double = 2.8
+    private static let pieces = (0..<64).map(LaunchConfettiPiece.init(index:))
+    private static let colors: [Color] = [
+        AIscendTheme.Colors.accentGlow, AIscendTheme.Colors.accentMint, AIscendTheme.Colors.accentAmber,
+        AIscendTheme.Colors.accentCyan, Color(red: 1.0, green: 0.5, blue: 0.78), .white
+    ]
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isRunning)) { timeline in
+            Canvas { context, size in
+                guard let startDate else { return }
+                let t = timeline.date.timeIntervalSince(startDate)
+                guard t >= 0, t < Self.lifetime else { return }
+                let origin = CGPoint(x: size.width / 2, y: size.height / 2)
+                let fade = min(max((Self.lifetime - t) / 0.6, 0), 1)
+
+                for piece in Self.pieces {
+                    let local = t - piece.delay
+                    guard local > 0 else { continue }
+                    // Air drag slows the throw; gravity pulls it back down.
+                    let drag = (1 - exp(-1.6 * local)) / 1.6
+                    let x = origin.x + piece.velocity.dx * drag + sin(local * piece.wobble) * 10
+                    let y = origin.y + piece.velocity.dy * drag + 520 * local * local
+                    let spin = local * piece.spin
+                    var piece2D = context
+                    piece2D.translateBy(x: x, y: y)
+                    piece2D.rotate(by: .radians(spin))
+                    piece2D.scaleBy(x: cos(spin * 1.7), y: 1)
+                    piece2D.opacity = fade
+                    let rect = CGRect(x: -piece.width / 2, y: -piece.height / 2, width: piece.width, height: piece.height)
+                    piece2D.fill(
+                        piece.isRound ? Path(ellipseIn: rect) : Path(roundedRect: rect, cornerRadius: 1.5),
+                        with: .color(Self.colors[piece.colorIndex % Self.colors.count])
+                    )
                 }
             }
         }
         .accessibilityHidden(true)
+    }
+
+    private var isRunning: Bool {
+        guard let startDate else { return false }
+        return Date.now.timeIntervalSince(startDate) < Self.lifetime
+    }
+}
+
+private struct LaunchConfettiPiece {
+    let velocity: CGVector
+    let delay: Double
+    let spin: Double
+    let wobble: Double
+    let width: CGFloat
+    let height: CGFloat
+    let isRound: Bool
+    let colorIndex: Int
+
+    init(index: Int) {
+        func random(_ seed: Double) -> Double {
+            let value = sin(Double(index) * 91.345 + seed * 47.853) * 43758.5453
+            return value - floor(value)
+        }
+        // Mostly upward, fanned about 70° either side.
+        let angle = -Double.pi / 2 + (random(1) - 0.5) * 2.4
+        let speed = 520 + random(2) * 520
+        velocity = CGVector(dx: cos(angle) * speed, dy: sin(angle) * speed)
+        delay = random(3) * 0.12
+        spin = (random(4) - 0.5) * 14
+        wobble = 4 + random(5) * 6
+        width = 5 + random(6) * 4
+        height = 9 + random(7) * 6
+        isRound = index.isMultiple(of: 5)
+        colorIndex = index
     }
 }
 

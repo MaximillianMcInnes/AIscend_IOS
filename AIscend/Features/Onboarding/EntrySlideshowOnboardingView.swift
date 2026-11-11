@@ -136,13 +136,12 @@ struct EntrySlideshowOnboardingView: View {
                     Spacer(minLength: metrics.bottomHeight - metrics.panelOverlap)
                 }
 
-                // Badge shares the pill's row so it never covers the render's own heading.
+                // Slide one is the live hero render, so it carries no badge.
                 HStack {
-                    if case .screenshot = currentPage.visual {
+                    if case .screenshot = currentPage.visual, currentPage.id != 0 {
                         slideBadge(page: currentPage, metrics: metrics)
                     }
                     Spacer(minLength: 8)
-                    brandPill(metrics: metrics)
                 }
                     .padding(.horizontal, metrics.sideInset)
                     .padding(.top, 8)
@@ -200,8 +199,8 @@ struct EntrySlideshowOnboardingView: View {
 
             RadialGradient(
                 colors: [
-                    AIscendTheme.Colors.accentPrimary.opacity(0.42),
-                    AIscendTheme.Colors.accentDeep.opacity(0.22),
+                    AIscendTheme.Colors.accentPrimary.opacity(0.3),
+                    AIscendTheme.Colors.accentDeep.opacity(0.15),
                     .clear
                 ],
                 center: UnitPoint(x: 0.5, y: 0.32),
@@ -211,21 +210,6 @@ struct EntrySlideshowOnboardingView: View {
             .scaleEffect(auroraDrifts ? 1.06 : 0.96)
         }
         .ignoresSafeArea()
-    }
-
-    /// The original welcome page's "✨ AIscend" pill, restored.
-    private func brandPill(metrics: EntrySlideshowMetrics) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "sparkles")
-                .font(.system(size: metrics.languageFontSize * 0.72, weight: .bold))
-            Text("AIscend")
-                .font(.system(size: metrics.languageFontSize, weight: .bold, design: .rounded))
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, metrics.languageHorizontalPadding)
-        .frame(height: metrics.languageHeight)
-        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.09)))
-        .accessibilityElement(children: .combine)
     }
 
     /// The original slide badge ("Dashboard", "Face scan"…) on each phone render.
@@ -265,7 +249,13 @@ struct EntrySlideshowOnboardingView: View {
         case .screenshot(let imageName):
             // The phone renders sit on a black square; EntryOpenImage clips them to the
             // phone's own outline so no box or black corners show around the device.
-            EntryOpenImage(name: imageName)
+            Group {
+                if page.id == 0 {
+                    EntryWelcomeLiveRender(imageName: imageName, isActive: selection == page.id)
+                } else {
+                    EntryOpenImage(name: imageName)
+                }
+            }
                 .shadow(color: Color.black.opacity(0.32), radius: 26, x: 0, y: 18)
                 .shadow(color: Color(red: 0.60, green: 0.27, blue: 0.96).opacity(0.30), radius: 34, x: 0, y: 0)
 
@@ -1058,9 +1048,6 @@ private struct EntrySlideshowMetrics {
     var phoneIconSize: CGFloat { phoneWidth * 0.09 }
 
     var panelCornerRadius: CGFloat { size.width < 390 ? 42 : 52 }
-    var languageHeight: CGFloat { isCompactHeight ? 44 : 50 }
-    var languageFontSize: CGFloat { isCompactHeight ? 16 : 18 }
-    var languageHorizontalPadding: CGFloat { isCompactHeight ? 16 : 20 }
     var calloutFontSize: CGFloat { isCompactHeight ? 13 : 14 }
     var calloutHeight: CGFloat { isCompactHeight ? 32 : 36 }
     var calloutHorizontalPadding: CGFloat { isCompactHeight ? 11 : 13 }
@@ -1080,4 +1067,129 @@ private struct EntrySlideshowMetrics {
     var buttonHeight: CGFloat { isCompactHeight ? 56 : 62 }
     var buttonFontSize: CGFloat { isCompactHeight ? 19 : 21 }
     var accountFontSize: CGFloat { isCompactHeight ? 15 : 17 }
+}
+
+/// Slide one's dashboard render, brought to life: it floats with a slight tilt, a
+/// light sheen sweeps the screen every few seconds, and example cards pop in around
+/// it while Cendi peeks up and waves. Illustrative numbers that match the render,
+/// never the user's data.
+private struct EntryWelcomeLiveRender: View {
+    let imageName: String
+    let isActive: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var cardsIn = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || !isActive)) { timeline in
+                let t = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
+                // The sheen crosses in 1.4 s, then rests off-screen until the next 3.8 s cycle.
+                let sweep = min(t.truncatingRemainder(dividingBy: 3.8) / 1.4, 1)
+
+                ZStack {
+                    EntryOpenImage(name: imageName)
+                        .overlay {
+                            LinearGradient(colors: [.clear, .white.opacity(0.18), .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: w * 0.4, height: h * 1.5)
+                                .rotationEffect(.degrees(16))
+                                .offset(x: w * (-0.7 + 1.4 * sweep))
+                                .frame(width: w, height: h)
+                                .mask(EntryOpenImage(name: imageName))
+                                .opacity(reduceMotion ? 0 : 1)
+                                .allowsHitTesting(false)
+                        }
+                        .rotation3DEffect(.degrees(3 * sin(t * 0.7)), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
+                        .offset(y: 5 * sin(t * 1.1))
+
+                    scoreCard
+                        .offset(x: -w * 0.3, y: h * 0.24 + 4 * sin(t * 0.8))
+                        .scaleEffect(cardsIn ? 1 : 0.5)
+                        .opacity(cardsIn ? 1 : 0)
+                        .animation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.62).delay(0.35), value: cardsIn)
+
+                    planCard
+                        .offset(x: w * 0.3, y: -h * 0.3 + 4 * cos(t * 0.9))
+                        .scaleEffect(cardsIn ? 1 : 0.5)
+                        .opacity(cardsIn ? 1 : 0)
+                        .animation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.62).delay(0.55), value: cardsIn)
+
+                    if isActive {
+                        CendiView(mood: .happy, size: w * 0.2, showsHalo: true, wavesOnAppear: !reduceMotion, isInteractive: false)
+                            .offset(x: w * 0.34, y: h * 0.36)
+                            .scaleEffect(cardsIn ? 1 : 0.4, anchor: .bottom)
+                            .opacity(cardsIn ? 1 : 0)
+                            .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.58).delay(0.75), value: cardsIn)
+                    }
+                }
+                .frame(width: w, height: h)
+            }
+        }
+        .onAppear { cardsIn = isActive }
+        .onChange(of: isActive) { _, active in cardsIn = active }
+    }
+
+    private var scoreCard: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.16), lineWidth: 4)
+                Circle()
+                    .trim(from: 0, to: 0.91)
+                    .stroke(
+                        AngularGradient(colors: [AIscendTheme.Colors.accentGlow, AIscendTheme.Colors.accentMint], center: .center),
+                        style: StrokeStyle(lineWidth: 4, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+            }
+            .frame(width: 30, height: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("91.0")
+                    .font(.system(size: 17, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("↗ +4.2 this month")
+                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.success)
+            }
+        }
+        .modifier(EntryFloatingCardStyle())
+    }
+
+    private var planCard: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentMint)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Plan done")
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                Text("🔥 50-day streak")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.65))
+            }
+        }
+        .modifier(EntryFloatingCardStyle())
+    }
+}
+
+private struct EntryFloatingCardStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(AIscendTheme.Colors.tertiaryBackground.opacity(0.94))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(LinearGradient(colors: [Color.white.opacity(0.22), Color.white.opacity(0.04)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+            )
+            .shadow(color: .black.opacity(0.4), radius: 14, y: 8)
+            .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.25), radius: 18)
+            .accessibilityHidden(true)
+    }
 }

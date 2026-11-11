@@ -232,7 +232,7 @@ struct EntryStarterProgressPage: View {
 
             VStack(spacing: 24) {
                 Spacer()
-                AIscendMascot(mood: .celebrating, size: 150)
+                CendiView(mood: .celebrating, size: 170, event: celebrates ? CendiEvent(.routineComplete, id: "first-step") : nil, isInteractive: false)
                     .scaleEffect(celebrates || reduceMotion ? 1 : 0.76)
                     .accessibilityHidden(true)
                 Text("You’ve taken your first step to a newer you!")

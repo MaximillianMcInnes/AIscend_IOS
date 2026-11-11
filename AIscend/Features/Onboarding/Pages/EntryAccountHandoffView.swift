@@ -27,6 +27,8 @@ struct EntryAccountHandoffView: View {
 
     var body: some View {
         ZStack {
+            // Solid first: nothing from the face-scan page underneath may show through.
+            EntryOnboardingStyle.canvasMid.ignoresSafeArea()
             EntryOnboardingBackdrop()
 
             RadialGradient(

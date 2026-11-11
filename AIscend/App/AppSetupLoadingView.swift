@@ -73,7 +73,7 @@ struct AppSetupLoadingView: View {
                         .scaleEffect(breathe ? 1.08 : 0.9)
                         .opacity(breathe ? 1 : 0.55)
 
-                    AIscendMascot(mood: .happy, size: 112)
+                    CendiView(mood: .happy, size: 112, wavesOnAppear: true, isInteractive: false)
                 }
 
                 VStack(spacing: 6) {

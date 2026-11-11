@@ -20,7 +20,7 @@ struct EntryYourPotentialOnboardingPage: View {
         ) {
             EntryResultsReveal(
                 title: "Projecting your potential",
-                steps: ["Starting from your baseline", "Modelling casual effort", "Modelling a full plan"]
+                steps: ["Starting from your measured score", "Modelling casual effort", "Modelling a structured plan", "Capping projections below 100"]
             ) {
                 content
             }

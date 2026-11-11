@@ -47,97 +47,86 @@ struct EntryCelebrityPreferenceOnboardingPage: View {
                 }
             }
         } label: {
-            ZStack(alignment: .topTrailing) {
+            let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+
+            VStack(spacing: 0) {
                 portrait(for: preference)
+                    .overlay(alignment: .topTrailing) {
+                        selectionBadge(isSelected: isSelected)
+                            .padding(10)
+                    }
+
+                // The name always sits on its own strip, so no photo can hide it.
+                Text(preference.title)
+                    .font(.system(size: 15, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 238)
-                    .overlay(alignment: .bottomLeading) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(preference.title)
-                                .font(.system(size: 20, weight: .heavy, design: .rounded))
-                                .foregroundStyle(.white)
-                                .lineLimit(2)
-                                .minimumScaleFactor(0.72)
-
-                            HStack(spacing: 7) {
-                                Image(systemName: isSelected ? "heart.fill" : "heart")
-                                    .font(.system(size: 13, weight: .bold))
-
-                                Text(isSelected ? "Selected" : "Tap to choose")
-                                    .font(.system(size: 13, weight: .black, design: .rounded))
-                            }
-                            .foregroundStyle(isSelected ? EntryOnboardingStyle.purpleSoft : Color.white.opacity(0.80))
-                        }
-                        .padding(16)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .stroke(
-                                isSelected ? EntryOnboardingStyle.purpleSoft.opacity(0.86) : Color.white.opacity(0.10),
-                                lineWidth: isSelected ? 2 : 1
-                            )
-                    }
-
-                Image(systemName: isSelected ? "heart.fill" : "heart")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(isSelected ? .white : Color.white.opacity(0.72))
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(Color.black.opacity(isSelected ? 0.58 : 0.42)))
-                    .padding(12)
+                    .frame(height: 42)
+                    .background(isSelected ? EntryOnboardingStyle.purple.opacity(0.3) : EntryOnboardingStyle.panelStrong)
             }
+            .clipShape(shape)
+            .overlay(
+                shape.stroke(
+                    isSelected ? EntryOnboardingStyle.purpleSoft : Color.white.opacity(0.10),
+                    lineWidth: isSelected ? 2.5 : 1
+                )
+            )
+            .shadow(color: EntryOnboardingStyle.purple.opacity(isSelected ? 0.45 : 0), radius: 16)
+            .scaleEffect(isSelected ? 0.97 : 1)
+            .contentShape(shape)
         }
         .buttonStyle(EntryOnboardingTactileButtonStyle())
+        .accessibilityLabel(preference.title)
+        .accessibilityValue(isSelected ? "Selected" : "Not selected")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private func portrait(for preference: EntryCelebrityPreference) -> some View {
+    private func selectionBadge(isSelected: Bool) -> some View {
         ZStack {
-            LinearGradient(
-                colors: [
-                    EntryOnboardingStyle.purple.opacity(0.36),
-                    Color.white.opacity(0.07)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            Circle().fill(isSelected ? AnyShapeStyle(EntryOnboardingStyle.primaryGradient) : AnyShapeStyle(Color.black.opacity(0.4)))
+            Circle().stroke(Color.white.opacity(isSelected ? 0 : 0.7), lineWidth: 1.5)
+            if isSelected {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 13, weight: .black))
+                    .foregroundStyle(.white)
+                    .transition(.scale(scale: 0.3).combined(with: .opacity))
+            }
+        }
+        .frame(width: 28, height: 28)
+    }
 
-            AsyncImage(url: preference.portraitURL) { phase in
-                switch phase {
-                case .success(let image):
-                    image
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                case .failure:
-                    fallbackPortrait(for: preference)
-                case .empty:
-                    SwiftUI.ProgressView()
-                        .tint(.white)
-                @unknown default:
-                    fallbackPortrait(for: preference)
+    /// A fixed 4:5 frame sized only by the column; the photo fills it top-anchored so faces stay in.
+    private func portrait(for preference: EntryCelebrityPreference) -> some View {
+        Rectangle()
+            .fill(LinearGradient(colors: [EntryOnboardingStyle.purple.opacity(0.36), Color.white.opacity(0.07)], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .aspectRatio(4.0 / 5.0, contentMode: .fit)
+            .overlay {
+                GeometryReader { geo in
+                    AsyncImage(url: preference.portraitURL) { phase in
+                        switch phase {
+                        case .success(let image):
+                            image
+                                .resizable()
+                                .scaledToFill()
+                                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                        case .empty:
+                            SwiftUI.ProgressView()
+                                .tint(.white)
+                                .frame(width: geo.size.width, height: geo.size.height)
+                        default:
+                            fallbackPortrait(for: preference)
+                        }
+                    }
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .clipped()
                 }
             }
-
-            LinearGradient(
-                colors: [
-                    Color.black.opacity(0.02),
-                    Color.black.opacity(0.18),
-                    Color.black.opacity(0.76)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-
-            LinearGradient(
-                colors: [
-                    EntryOnboardingStyle.purple.opacity(0.12),
-                    .clear
-                ],
-                startPoint: .bottomLeading,
-                endPoint: .topTrailing
-            )
-        }
-        .clipped()
+            .overlay {
+                LinearGradient(colors: [.clear, .clear, Color.black.opacity(0.35)], startPoint: .top, endPoint: .bottom)
+            }
+            .clipped()
     }
 
     private func fallbackPortrait(for preference: EntryCelebrityPreference) -> some View {

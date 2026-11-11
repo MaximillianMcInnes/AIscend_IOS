@@ -2,9 +2,10 @@
 //  EntryResultsReveal.swift
 //  AIscend
 //
-//  A short "working it out" beat before a results page shows its numbers:
-//  counter-rotating rings, a filling core and the real steps being run.
-//  Tap to skip; Reduce Motion skips it entirely. Purely presentational.
+//  A short "working it out" beat before a results page shows its numbers: a progress
+//  ring and a checklist of the steps behind the result, a ticked "done" beat, then the
+//  result fades in only after the loader has gone. Tap to skip; Reduce Motion skips it.
+//  Purely presentational.
 //
 
 import SwiftUI
@@ -12,10 +13,11 @@ import SwiftUI
 struct EntryResultsReveal<Content: View>: View {
     let title: String
     let steps: [String]
-    var duration: Double = 2.6
+    var duration: Double = 3.6
     @ViewBuilder let content: Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isFinished = false
     @State private var isRevealed = false
     @State private var start = Date()
 
@@ -23,21 +25,29 @@ struct EntryResultsReveal<Content: View>: View {
         ZStack(alignment: .top) {
             if isRevealed || reduceMotion {
                 content
+                    // Waits for the loader to be fully gone, so the two never overlap.
                     .transition(.asymmetric(
-                        insertion: .opacity.combined(with: .scale(scale: 0.94, anchor: .top)),
+                        insertion: .opacity.combined(with: .offset(y: 14))
+                            .animation(.spring(response: 0.5, dampingFraction: 0.86).delay(0.24)),
                         removal: .opacity
                     ))
             } else {
                 loader
                     .contentShape(Rectangle())
                     .onTapGesture { reveal() }
-                    .transition(.opacity.combined(with: .scale(scale: 1.06)))
+                    .transition(.opacity.animation(.easeIn(duration: 0.18)))
             }
         }
         .task {
             guard !reduceMotion, !isRevealed else { return }
             start = Date()
             try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled, !isRevealed else { return }
+            // A short "done" beat with every step ticked, then the hand-off.
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.7)) { isFinished = true }
+            EntryOnboardingHaptics.selection()
+            try? await Task.sleep(for: .seconds(0.6))
+            guard !Task.isCancelled else { return }
             reveal()
         }
     }
@@ -45,100 +55,78 @@ struct EntryResultsReveal<Content: View>: View {
     private func reveal() {
         guard !isRevealed else { return }
         EntryOnboardingHaptics.stage()
-        withAnimation(.spring(response: 0.55, dampingFraction: 0.82)) {
+        withAnimation(.easeInOut(duration: 0.3)) {
             isRevealed = true
         }
     }
 
     private var loader: some View {
-        TimelineView(.animation) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            let raw = min(max(timeline.date.timeIntervalSince(start) / duration, 0), 1)
-            // Ease out so the last few percent land slowly, like a real finish.
-            let progress = 1 - pow(1 - raw, 2.2)
-            let stepIndex = min(Int(raw * Double(steps.count)), max(steps.count - 1, 0))
+        TimelineView(.animation(paused: isFinished)) { timeline in
+            let raw = isFinished ? 1 : min(max(timeline.date.timeIntervalSince(start) / duration, 0), 1)
+            // Eases out and holds at 99 until the "done" beat ticks it over.
+            let progress = isFinished ? 1 : min(1 - pow(1 - raw, 1.8), 0.99)
+            let stepIndex = isFinished ? steps.count : min(Int(raw * Double(steps.count)), max(steps.count - 1, 0))
+            let accent = isFinished ? EntryOnboardingStyle.mint : EntryOnboardingStyle.purpleSoft
 
             VStack(spacing: 26) {
                 ZStack {
                     Circle()
-                        .fill(RadialGradient(
-                            colors: [EntryOnboardingStyle.purple.opacity(0.42 + 0.12 * sin(t * 2.4)), .clear],
-                            center: .center,
-                            startRadius: 6,
-                            endRadius: 150
-                        ))
-                        .frame(width: 300, height: 300)
+                        .fill(RadialGradient(colors: [accent.opacity(0.32), .clear], center: .center, startRadius: 6, endRadius: 110))
+                        .frame(width: 220, height: 220)
 
                     Circle()
-                        .stroke(EntryOnboardingStyle.purpleSoft.opacity(0.35), style: StrokeStyle(lineWidth: 1.5, dash: [2, 7]))
-                        .frame(width: 236, height: 236)
-                        .rotationEffect(.degrees(t * 18))
-
-                    Circle()
-                        .trim(from: 0, to: 0.24)
-                        .stroke(
-                            AngularGradient(colors: [.clear, EntryOnboardingStyle.purpleSoft, .white], center: .center),
-                            style: StrokeStyle(lineWidth: 3, lineCap: .round)
-                        )
-                        .frame(width: 206, height: 206)
-                        .rotationEffect(.degrees(-t * 150))
-
-                    Circle()
-                        .trim(from: 0, to: 0.14)
-                        .stroke(EntryOnboardingStyle.mint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .shadow(color: EntryOnboardingStyle.mint.opacity(0.8), radius: 6)
-                        .frame(width: 180, height: 180)
-                        .rotationEffect(.degrees(t * 210))
-
-                    ForEach(0..<3, id: \.self) { index in
-                        Circle()
-                            .fill(index == 1 ? EntryOnboardingStyle.mint : EntryOnboardingStyle.purpleSoft)
-                            .frame(width: 7, height: 7)
-                            .shadow(color: EntryOnboardingStyle.purpleSoft, radius: 6)
-                            .offset(y: -118)
-                            .rotationEffect(.degrees(t * (40 + Double(index) * 22) + Double(index) * 120))
-                    }
-
-                    Circle()
-                        .stroke(Color.white.opacity(0.08), lineWidth: 10)
-                        .frame(width: 140, height: 140)
+                        .stroke(Color.white.opacity(0.08), lineWidth: 9)
+                        .frame(width: 132, height: 132)
                     Circle()
                         .trim(from: 0, to: progress)
-                        .stroke(EntryOnboardingStyle.primaryGradient, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                        .stroke(
+                            isFinished ? AnyShapeStyle(EntryOnboardingStyle.mint) : AnyShapeStyle(EntryOnboardingStyle.primaryGradient),
+                            style: StrokeStyle(lineWidth: 9, lineCap: .round)
+                        )
                         .rotationEffect(.degrees(-90))
-                        .shadow(color: EntryOnboardingStyle.purpleSoft.opacity(0.7), radius: 10)
-                        .frame(width: 140, height: 140)
+                        .shadow(color: accent.opacity(0.7), radius: 10)
+                        .frame(width: 132, height: 132)
 
-                    Text("\(Int(progress * 100))%")
-                        .font(.system(size: 34, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-                .frame(height: 260)
-
-                VStack(spacing: 8) {
-                    Text(title)
-                        .font(.system(size: 22, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                    if !steps.isEmpty {
-                        Text(steps[stepIndex])
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                            .foregroundStyle(EntryOnboardingStyle.purpleSoft)
-                            .id(stepIndex)
-                            .transition(.push(from: .bottom).combined(with: .opacity))
-                            .animation(.smooth(duration: 0.3), value: stepIndex)
+                    if isFinished {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 38, weight: .black))
+                            .foregroundStyle(EntryOnboardingStyle.mint)
+                            .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    } else {
+                        Text("\(Int(progress * 100))%")
+                            .font(.system(size: 30, weight: .black, design: .rounded))
+                            .foregroundStyle(.white)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
                     }
+                }
+                .frame(height: 200)
+
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(isFinished ? "Done" : title)
+                        .font(.system(size: 21, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        // Swap instantly; a cross-fade overlaps two different-width titles.
+                        .transaction { $0.animation = nil }
+
+                    if !steps.isEmpty {
+                        FaceScanStageList(titles: steps, activeIndex: stepIndex)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(18)
+                            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(EntryOnboardingStyle.panel))
+                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.07), lineWidth: 1))
+                    }
+
                     Text("Tap to skip")
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(Color.white.opacity(0.32))
-                        .padding(.top, 6)
+                        .frame(maxWidth: .infinity, alignment: .center)
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.top, 12)
+            .padding(.top, 4)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)

@@ -262,7 +262,7 @@ struct PremiumPlanUpgradeCard: View {
 
     private var upgradedConfirmation: some View {
         HStack(spacing: AIscendTheme.Spacing.medium) {
-            AIscendMascot(mood: .celebrating, size: 52, showsHalo: false)
+            CendiView(mood: .celebrating, size: 52, showsHalo: false, wavesOnAppear: true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("You're on yearly")
                     .font(.headline.weight(.bold))

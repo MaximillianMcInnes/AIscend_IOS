@@ -40,6 +40,11 @@ enum CendiAct: Equatable {
     case handToChest
     /// Puts on a role's outfit while looking at the choice, then its one signature gesture.
     case role(CendiOutfit)
+    /// Lands already in the role's signature pose (prop up, glasses on), squashed and
+    /// sparkling, then plays out the rest. For fast swaps where the outfit changes off-camera.
+    case strike(CendiOutfit)
+    /// Acts authored in CendiJourneyActs.swift (chapter breaks, post-sign-in tour).
+    case journey(CendiJourneyAct)
 
     var performance: CendiPerformance {
         switch self {
@@ -56,6 +61,8 @@ enum CendiAct: Equatable {
         case .celebrate: .celebrate
         case .handToChest: .handToChest
         case .role(let outfit): .role(outfit)
+        case .strike(let outfit): .strike(outfit)
+        case .journey(let act): act.performance
         }
     }
 }
@@ -476,9 +483,11 @@ extension CendiPerformance {
                 CendiTrack(\.squash, k(1.6, 1), k(2.6, 0.985), k(3.6, 1))
             ]
         case .chat:
-            // Leans in and listens, hands relaxed.
-            duration = 2.6
+            // The mentor: leans in to listen, hand to chin, weighing your question.
+            settle = .thoughtfulness
+            duration = 3.0
             tracks = [
+                CendiTrack(\.chinHand, k(0.7, 0), k(1.2, 1, .out), k(2.5, 1), k(2.95, 0)),
                 CendiTrack(\.gazeX, k(0.05, down.x, .out), k(0.5, down.x), k(0.6, 0, .out)),
                 CendiTrack(\.gazeY, k(0.05, down.y, .out), k(0.5, down.y), k(0.6, 0.04, .out)),
                 CendiTrack(\.headPitch, k(0.6, 0), k(1.0, 0.16), k(1.9, 0.12), k(2.1, 0.22), k(2.4, 0.08)),
@@ -536,6 +545,36 @@ extension CendiPerformance {
             ]
         }
         return CendiPerformance(name: "role.\(outfit.rawValue)", duration: duration, settle: settle, tracks: merge(opener + tracks))
+    }
+
+    /// Where each role's signature pose peaks: the moment `strike` starts from.
+    static func strikeAt(_ outfit: CendiOutfit) -> Double {
+        switch outfit {
+        case .water: 1.45
+        case .nutrition: 1.6
+        case .skin: 1.5
+        case .sleep: 2.15
+        case .chat: 1.3
+        case .peptide: 1.6
+        case .style: 1.2
+        case .voice: 1.75
+        case .none: 0
+        }
+    }
+
+    static func strike(_ outfit: CendiOutfit) -> CendiPerformance {
+        let full = role(outfit)
+        let t0 = strikeAt(outfit)
+        var from = full.pose(at: t0, start: CendiExpression.happiness.pose)
+        // Untracked after the cut, so these ease back to rest: a landing squash and a sparkle.
+        from.squash = 0.9
+        from.sparkle = 0.6
+        let tracks = full.tracks.compactMap { track -> CendiTrack? in
+            let keys = track.keys.filter { $0.t > t0 }.map { CendiKey(t: $0.t - t0, v: $0.v, ease: $0.ease) }
+            // A track with no keys left would hold its start value forever; untracked, it blends to the settle pose.
+            return keys.isEmpty ? nil : CendiTrack(track.path, keys: keys)
+        }
+        return CendiPerformance(name: "strike.\(outfit.rawValue)", duration: max(full.duration - t0, 0.6), settle: full.settle, from: from, tracks: tracks)
     }
 
     /// Joins tracks for the same channel (authored in separate passes) into one, in time order.

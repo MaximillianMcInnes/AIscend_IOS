@@ -16,13 +16,10 @@ struct EntryNotificationsOnboardingPage: View {
 
     var body: some View {
         EntryOnboardingPageContainer(
-            title: "Remind you at the right moment?",
-            subtitle: draft.behavioralContext.isComplete
-                ? draft.behavioralContext.notificationPrompt
-                : "Optional reminders can support your chosen routine, and you can change this later.",
-            usesTypewriterSubtitle: false
+            title: "Can I nudge you?",
+            subtitle: nil
         ) {
-            VStack(spacing: 26) {
+            VStack(spacing: 22) {
                 notificationVisual
 
                 VStack(spacing: 14) {
@@ -85,7 +82,7 @@ struct EntryNotificationsOnboardingPage: View {
                     .buttonStyle(EntryOnboardingTactileButtonStyle())
                 }
             }
-            .padding(.top, 28)
+            .padding(.top, 6)
             .task {
                 await refreshNotificationChoice()
             }
@@ -105,40 +102,74 @@ struct EntryNotificationsOnboardingPage: View {
         }
     }
 
+    /// Cendi asks in their own voice, above a preview of the nudge they'd send.
     private var notificationVisual: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 32, style: .continuous)
-                .fill(Color.white.opacity(0.055))
-                .frame(height: 228)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 32, style: .continuous)
-                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                )
-
-            VStack(spacing: 22) {
-                ZStack {
-                    Circle()
-                        .fill(EntryOnboardingStyle.purple.opacity(0.18))
-                        .frame(width: 104, height: 104)
-
-                    Image(systemName: "bell.and.waves.left.and.right.fill")
-                        .font(.system(size: 44, weight: .bold))
-                        .foregroundStyle(EntryOnboardingStyle.purpleSoft)
-                        .symbolEffect(.pulse, options: .repeating, value: draft.notificationChoice == nil)
-                }
-
-                Text(notificationPreview)
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.74))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 30)
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .bottom, spacing: 10) {
+                CendiCharacter(size: 84, cue: cendiCue, expression: .attention, showsHalo: false)
+                    .frame(width: 84, height: 84)
+                    .accessibilityHidden(true)
+                EntryCendiMessageBubble(text: cendiLine)
+                    .id(cendiLine)
             }
+
+            // What a nudge from Cendi looks like on the lock screen.
+            HStack(alignment: .top, spacing: 12) {
+                CendiCharacter(size: 30, expression: .happiness, showsHalo: false)
+                    .frame(width: 38, height: 38)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(EntryOnboardingStyle.purpleDeep))
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("AIscend")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                        Text("now")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.5))
+                    }
+                    Text("Cendi")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                    Text(notificationPreview)
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.1)))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
+            .rotation3DEffect(.degrees(4), axis: (x: 1, y: 0, z: 0))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Example notification from Cendi: \(notificationPreview)")
+        }
+    }
+
+    private var cendiCue: CendiCue {
+        switch draft.notificationChoice {
+        case .allowed: CendiCue(.celebrate, then: .happiness, id: "notifications-on")
+        case .denied, .skipped: CendiCue(.reassure, then: .reassurance, id: "notifications-off")
+        case nil: CendiCue(.introduce(toward: CGPoint(x: 0.6, y: 0.5)), then: .attention, id: "notifications-ask")
+        }
+    }
+
+    private var cendiLine: String {
+        switch draft.notificationChoice {
+        case .allowed: "Deal. I’ll only ping you when it actually helps."
+        case .denied: "No problem. If you change your mind, it’s one switch in Settings."
+        case .skipped: "All good. You can turn me on later from Settings."
+        case nil: draft.behavioralContext.isComplete
+            ? draft.behavioralContext.notificationPrompt
+            : "Want a nudge when your routine window opens? Only when it helps, and you can change it anytime."
         }
     }
 
     private var notificationPreview: String {
         guard draft.behavioralContext.isComplete else {
-            return "Routine cues, reassessments, and weekly progress—only when relevant."
+            return "Your evening window just opened. 3 minutes for your routine?"
         }
         return "\(draft.behavioralContext.opportunityTitle) Ascend is ready — 3 min"
     }

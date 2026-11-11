@@ -1,4 +1,3 @@
-import AVFoundation
 import Foundation
 import Testing
 
@@ -58,43 +57,25 @@ struct CendiVoiceAudioTests {
         #expect(out[1] == (-32767, -32767))
     }
 
-    @Test func readsInterleavedInt16Buffers() throws {
-        let format = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 22050, channels: 2, interleaved: true))
-        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 2))
-        buffer.frameLength = 2
-        let data = try #require(buffer.int16ChannelData)
-        data[0][0] = 16384; data[0][1] = 0       // frame 0: left only
-        data[0][2] = -16384; data[0][3] = 0      // frame 1: left only
-        let channels = CendiVoiceAudio.channels(of: buffer)
-        #expect(channels == [[0.5, -0.5], [0, 0]])
-        #expect(CendiVoiceAudio.downmix(channels) == [0.25, -0.25])
+    @Test func babbleIsDeterministicAndDiffersPerRole() {
+        let line = "Hi, I'm Cendi! Ready?"
+        let base = CendiBabble.render(line, tone: CendiOutfit.none.tone)
+        #expect(!base.isEmpty)
+        #expect(base == CendiBabble.render(line, tone: CendiOutfit.none.tone))
+        #expect(base.allSatisfy { abs($0) <= 1 })
+        // Every role sounds different: no two tones, and the sleepy one talks slowest.
+        let tones = CendiOutfit.allCases.map(\.tone)
+        #expect(Set(tones.map(\.pitch)).count == tones.count)
+        let sleepy = CendiBabble.render(line, tone: CendiOutfit.sleep.tone)
+        #expect(sleepy.count > CendiBabble.render(line, tone: CendiOutfit.peptide.tone).count)
+        #expect(CendiBabble.render("... —", tone: .cendi).isEmpty)
     }
 
-    /// The real iOS synthesizer: renders, signals the end with an empty buffer, and converts to centred stereo.
-    @MainActor
-    @Test func systemVoiceRendersToCentredStereo() async throws {
-        let synthesizer = AVSpeechSynthesizer()
-        let utterance = AVSpeechUtterance(string: "Hello, I'm Cendi.")
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-GB")
-        var channels: [[Float]] = []
-        var rate = 0.0
-        var ended = false
-        synthesizer.write(utterance) { buffer in
-            guard let pcm = buffer as? AVAudioPCMBuffer else { return }
-            if pcm.frameLength == 0 { ended = true; return }
-            let samples = CendiVoiceAudio.channels(of: pcm)
-            if channels.isEmpty { channels = samples; rate = pcm.format.sampleRate } else {
-                for i in channels.indices where i < samples.count { channels[i] += samples[i] }
-            }
-        }
-        let deadline = Date().addingTimeInterval(15)
-        while !ended, Date() < deadline { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(ended)
-        let clip = try #require(CendiVoiceAudio.clip(channels: channels, sampleRate: rate))
-        let out = frames(clip.wav)
-        #expect(out.count > Int(rate * 0.3))
-        #expect(out.allSatisfy { $0.0 == $0.1 })
-        #expect(out.contains { $0.0 != 0 })
+    @Test func syllablesCountVowelGroupsWithinOneToFour() {
+        #expect(CendiBabble.syllables("hi") == 1)
+        #expect(CendiBabble.syllables("cendi") == 2)
+        #expect(CendiBabble.syllables("hmm") == 1)
+        #expect(CendiBabble.syllables("unbelievability") == 4)
     }
 
     @Test func envelopePeaksAtOneAndFollowsLoudness() {

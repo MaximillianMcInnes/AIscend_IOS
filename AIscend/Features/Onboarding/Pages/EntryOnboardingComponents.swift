@@ -19,11 +19,11 @@ enum EntryOnboardingStyle {
     static let panelStrong = Color(hex: "1D1436")
     static let panelStroke = Color.white.opacity(0.06)
     static let mutedText = Color.white.opacity(0.58)
-    /// Onboarding canvas: a very dark purple (darkened on request 2026-11-05) so the
+    /// Onboarding canvas: a very dark purple (darkened on request 2026-11-05 and 2026-11-10) so the
     /// cards and Cendi's glow carry the colour. Fades and panels use the bottom stop.
-    static let canvasTop = Color(hex: "140A2C")
-    static let canvasMid = Color(hex: "0C0619")
-    static let canvasBottom = Color(hex: "07030F")
+    static let canvasTop = Color(hex: "0F0822")
+    static let canvasMid = Color(hex: "090513")
+    static let canvasBottom = Color(hex: "05020A")
     static let canvas = LinearGradient(colors: [canvasTop, canvasMid, canvasBottom], startPoint: .top, endPoint: .bottom)
     /// Selected answer fill and outline.
     static let selectedFill = purple.opacity(0.18)
@@ -400,6 +400,7 @@ struct EntryOnboardingPageContainer<Content: View>: View {
     @ViewBuilder let content: Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var reveal = false
+    private let bottomFade: CGFloat = 28
 
     /// Subtitles blur in with the title by default; the typewriter is opt-in.
     init(
@@ -439,20 +440,18 @@ struct EntryOnboardingPageContainer<Content: View>: View {
             .frame(maxWidth: 560, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.horizontal, 22)
-            .padding(.bottom, 22)
+            // Taller than the fade below, so the last row scrolls fully clear of it.
+            .padding(.bottom, bottomFade + 20)
         }
         .scrollBounceBehavior(.basedOnSize)
-        // Content fades out above the CTA instead of a hard cut.
+        // Content fades out above the CTA instead of a hard cut. A fixed height, not a
+        // share of the page, so long pages never hide their last row inside it.
         .mask(
-            LinearGradient(
-                stops: [
-                    .init(color: .black, location: 0),
-                    .init(color: .black, location: 0.93),
-                    .init(color: .clear, location: 1)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                    .frame(height: bottomFade)
+            }
         )
         .onAppear {
             reveal = true

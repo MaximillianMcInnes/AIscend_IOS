@@ -131,6 +131,14 @@ struct EntryOnboardingPlanHeader: View {
             ForEach(0..<placeholderCount, id: \.self) { index in
                 placeholderSlot(isNext: index == 0)
             }
+
+            // A lone dashed slot reads as broken; say what it is for.
+            if shown.isEmpty, placeholderCount > 0 {
+                Text("Your answers land here")
+                    .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.45))
+                    .transition(.opacity)
+            }
         }
         .fixedSize()
     }

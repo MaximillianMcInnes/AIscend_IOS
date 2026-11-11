@@ -23,11 +23,15 @@ struct EntrySymmetryOnboardingPage: View {
     @State private var stageTask: Task<Void, Never>?
     @State private var displayedScore: Double = 0
     @State private var featureBarsVisible = false
+    /// After the scan returns: Cendi "does the maths" for a beat before results.
+    @State private var isCrunching = false
+    @State private var scanStart = Date()
 
     private let analysisStages = [
+        "Finding your face",
         "Mapping your landmarks",
         "Measuring left vs right",
-        "Finalising your symmetry score"
+        "Scoring your balance"
     ]
 
     private struct Draft: Codable {
@@ -109,13 +113,27 @@ struct EntrySymmetryOnboardingPage: View {
         }
         .overlay {
             if isWorking {
-                analyzingOverlay
+                if isCrunching {
+                    EntrySymmetryCrunchOverlay()
+                        .transition(.opacity)
+                } else {
+                    analyzingOverlay
+                }
             }
         }
         .onDisappear {
             stageTask?.cancel()
             stageTask = nil
         }
+        #if DEBUG
+        // Screenshots of the scan loader / Cendi crunch without a live analysis.
+        .onAppear {
+            guard let arg = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix("--uitest-symmetry-overlay=") }) else { return }
+            isWorking = true
+            isCrunching = arg.hasSuffix("crunch")
+            if !isCrunching { startAnalysisAnimation() }
+        }
+        #endif
         // Permission is asked once, on tap, with the full disclosure, instead of a
         // wall of text and a toggle sitting on the photo page.
         .sheet(isPresented: $showingConsent) {
@@ -244,29 +262,38 @@ struct EntrySymmetryOnboardingPage: View {
             // Fully opaque, so the photo page underneath never ghosts through.
             EntryOnboardingStyle.canvas.ignoresSafeArea()
             RadialGradient(
-                colors: [AIscendTheme.Colors.accentPrimary.opacity(0.35), .clear],
-                center: UnitPoint(x: 0.5, y: 0.3),
+                colors: [AIscendTheme.Colors.accentPrimary.opacity(0.4), .clear],
+                center: UnitPoint(x: 0.5, y: 0.32),
                 startRadius: 10,
-                endRadius: 360
+                endRadius: 380
             )
             .ignoresSafeArea()
 
-            VStack(spacing: 26) {
-                FaceScanPhotoScanner(image: image, progress: scanProgress)
-                    .frame(maxWidth: 270)
-
-                VStack(spacing: 14) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "sparkles")
-                        Text("SYMMETRY SCAN")
-                            .tracking(1.6)
+            VStack(spacing: 22) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(EntryOnboardingStyle.mint)
+                        .frame(width: 7, height: 7)
+                        .shadow(color: EntryOnboardingStyle.mint, radius: 4)
+                    Text("SYMMETRY SCAN")
+                        .tracking(1.6)
+                    Spacer(minLength: 0)
+                    // Tracks the 5 s presentation; holds just short of 100 if the server is slower.
+                    TimelineView(.animation(minimumInterval: 0.05, paused: reduceMotion)) { context in
+                        let fraction = reduceMotion ? 1 : min(context.date.timeIntervalSince(scanStart) / 5, 0.97)
+                        Text("\(Int((fraction * 100).rounded()))%")
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
                     }
-                    .font(.system(size: 11, weight: .black, design: .rounded))
-                    .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                }
+                .font(.system(size: 12, weight: .black, design: .rounded))
+                .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                .frame(maxWidth: 320)
 
-                    FaceScanStageList(titles: analysisStages, activeIndex: analysisStage)
-                        .frame(maxWidth: 280, alignment: .leading)
+                FaceScanPhotoScanner(image: image, progress: scanProgress, cornerRadius: 32)
+                    .frame(maxWidth: 320, maxHeight: 430)
 
+                VStack(alignment: .leading, spacing: 16) {
                     GeometryReader { geometry in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.white.opacity(0.10))
@@ -276,10 +303,13 @@ struct EntrySymmetryOnboardingPage: View {
                                 .shadow(color: EntryOnboardingStyle.purpleSoft.opacity(0.6), radius: 6)
                         }
                     }
-                    .frame(width: 280, height: 6)
+                    .frame(height: 6)
+
+                    FaceScanStageList(titles: analysisStages, activeIndex: analysisStage)
                 }
+                .frame(maxWidth: 320, alignment: .leading)
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, 28)
         }
         .transition(.opacity)
         .accessibilityElement(children: .combine)
@@ -288,7 +318,7 @@ struct EntrySymmetryOnboardingPage: View {
 
     private func resultView(_ result: SymmetryAnalysisResult) -> some View {
         ScrollView(showsIndicators: false) {
-            VStack(spacing: 22) {
+            VStack(spacing: 30) {
                 VStack(spacing: 6) {
                     Text("YOUR SYMMETRY BASELINE")
                         .font(.system(size: 12, weight: .black, design: .rounded))
@@ -304,7 +334,7 @@ struct EntrySymmetryOnboardingPage: View {
                 resultHero(score: result.score)
 
                 if let bestPoint = result.best_point, let weakestPoint = result.weakest_point {
-                    VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 12) {
                         HStack(spacing: 8) {
                             Image(systemName: "arrow.left.and.right")
                             Text("LEFT VS RIGHT")
@@ -313,31 +343,11 @@ struct EntrySymmetryOnboardingPage: View {
                         .font(.system(size: 11, weight: .black, design: .rounded))
                         .foregroundStyle(EntryOnboardingStyle.mutedText)
 
-                        symmetryPointRow(
-                            title: "Strongest",
-                            point: bestPoint,
-                            symbol: "sparkles",
-                            tint: EntryOnboardingStyle.mint,
-                            delay: 0.25
-                        )
-                        symmetryPointRow(
-                            title: "Most room to improve",
-                            point: weakestPoint,
-                            symbol: "scope",
-                            tint: AIscendTheme.Colors.accentAmber,
-                            delay: 0.45
-                        )
+                        HStack(spacing: 12) {
+                            symmetryPointTile(title: "Strongest", point: bestPoint, symbol: "sparkles", tint: EntryOnboardingStyle.mint, delay: 0.25)
+                            symmetryPointTile(title: "Most room", point: weakestPoint, symbol: "scope", tint: AIscendTheme.Colors.accentAmber, delay: 0.45)
+                        }
                     }
-                    .padding(18)
-                    .background(
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .fill(LinearGradient(
-                                colors: [EntryOnboardingStyle.panelStrong, EntryOnboardingStyle.purpleDeep.opacity(0.18)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ))
-                    )
-                    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(EntryOnboardingStyle.purpleSoft.opacity(0.18), lineWidth: 1))
                 } else {
                     Text("Retake this baseline to add strongest and weakest feature detail.")
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
@@ -426,7 +436,7 @@ struct EntrySymmetryOnboardingPage: View {
         if let image {
             ZStack(alignment: .bottom) {
                 FaceScanPhotoScanner(image: image, progress: 1, cornerRadius: 28)
-                    .frame(maxWidth: 236)
+                    .frame(maxWidth: 272)
                     // Glow drawn as a background so it never widens the layout.
                     .background {
                         Circle()
@@ -434,7 +444,7 @@ struct EntrySymmetryOnboardingPage: View {
                             .frame(width: 380, height: 380)
                             .allowsHitTesting(false)
                     }
-                    .padding(.bottom, 54)
+                    .padding(.bottom, 44)
 
                 HStack(spacing: 14) {
                     ZStack {
@@ -539,49 +549,50 @@ struct EntrySymmetryOnboardingPage: View {
         .accessibilityLabel("Symmetry baseline \(score.formatted(.number.precision(.fractionLength(1)))) out of 100")
     }
 
-    private func symmetryPointRow(title: String, point: SymmetryAnalysisPoint, symbol: String, tint: Color, delay: Double) -> some View {
-        HStack(spacing: 14) {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(tint)
-                .frame(width: 40, height: 40)
-                .background(Circle().fill(tint.opacity(0.14)))
-                .shadow(color: tint.opacity(0.35), radius: 8)
-
-            VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(title.uppercased())
-                            .font(.system(size: 10, weight: .black, design: .rounded))
-                            .tracking(0.8)
-                            .foregroundStyle(tint.opacity(0.9))
-                        Text(point.name.capitalized)
-                            .font(.system(size: 16, weight: .heavy, design: .rounded))
-                            .foregroundStyle(.white)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 8)
-                    Text(point.score.formatted(.number.precision(.fractionLength(1))))
-                        .font(.system(size: 22, weight: .black, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(tint)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-
-                GeometryReader { geometry in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.08))
-                        Capsule()
-                            .fill(LinearGradient(colors: [tint.opacity(0.55), tint], startPoint: .leading, endPoint: .trailing))
-                            .frame(width: geometry.size.width * (featureBarsVisible ? min(max(point.score / 100, 0.04), 1) : 0.04))
-                            .shadow(color: tint.opacity(0.6), radius: 5)
-                            .animation(reduceMotion ? nil : .spring(response: 0.9, dampingFraction: 0.85).delay(delay), value: featureBarsVisible)
-                    }
-                }
-                .frame(height: 7)
+    private func symmetryPointTile(title: String, point: SymmetryAnalysisPoint, symbol: String, tint: Color, delay: Double) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .black))
+                Text(title.uppercased())
+                    .font(.system(size: 10.5, weight: .black, design: .rounded))
+                    .tracking(0.8)
+                    .lineLimit(1)
             }
+            .foregroundStyle(tint)
+
+            Text(point.name.capitalized)
+                .font(.system(size: 17, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+
+            Text(point.score.formatted(.number.precision(.fractionLength(1))))
+                .font(.system(size: 30, weight: .black, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(tint)
+                .lineLimit(1)
+                .fixedSize()
+
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.08))
+                    Capsule()
+                        .fill(LinearGradient(colors: [tint.opacity(0.55), tint], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: geometry.size.width * (featureBarsVisible ? min(max(point.score / 100, 0.04), 1) : 0.04))
+                        .shadow(color: tint.opacity(0.6), radius: 5)
+                        .animation(reduceMotion ? nil : .spring(response: 0.9, dampingFraction: 0.85).delay(delay), value: featureBarsVisible)
+                }
+            }
+            .frame(height: 6)
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(LinearGradient(colors: [tint.opacity(0.12), EntryOnboardingStyle.panelStrong.opacity(0.9)], startPoint: .topLeading, endPoint: .bottomTrailing))
+        )
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(tint.opacity(0.28), lineWidth: 1))
         .accessibilityElement(children: .combine)
     }
 
@@ -619,7 +630,10 @@ struct EntrySymmetryOnboardingPage: View {
             async let minimumPresentation: Void = Task.sleep(for: .seconds(5))
             let analyzedResult = try await analysis
             try await minimumPresentation
+            withAnimation(.easeInOut(duration: 0.35)) { isCrunching = true }
+            try? await Task.sleep(for: .seconds(EntrySymmetryCrunchOverlay.duration))
             result = analyzedResult.onboardingBaseline()
+            isCrunching = false
             AIscendHaptics.success()
             AIscendSound.reveal.play()
         } catch {
@@ -641,6 +655,7 @@ struct EntrySymmetryOnboardingPage: View {
     }
 
     private func startAnalysisAnimation() {
+        scanStart = Date()
         if reduceMotion {
             scanProgress = 1
         } else {
@@ -651,15 +666,12 @@ struct EntrySymmetryOnboardingPage: View {
 
         stageTask?.cancel()
         stageTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1.65))
-            guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { analysisStage = 1 }
-            EntryOnboardingHaptics.selection()
-
-            try? await Task.sleep(for: .seconds(1.65))
-            guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { analysisStage = 2 }
-            EntryOnboardingHaptics.selection()
+            for stage in 1..<analysisStages.count {
+                try? await Task.sleep(for: .seconds(1.25))
+                guard !Task.isCancelled else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { analysisStage = stage }
+                EntryOnboardingHaptics.selection()
+            }
         }
     }
 }
@@ -728,5 +740,102 @@ private enum SymmetryFailure: Equatable {
         case .unavailable: "unavailable"
         case .unreadable: "unreadable"
         }
+    }
+}
+
+/// Full-screen beat between the scan and the results: Cendi in his researcher glasses
+/// "doing the maths". Purely presentational and fixed-length; the score is already computed.
+struct EntrySymmetryCrunchOverlay: View {
+    static let duration: Double = 4.2
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var lineIndex = 0
+    @State private var cue: CendiCue? = CendiCue(.journey(.studyFace), then: .thoughtfulness, id: "crunch-study")
+
+    private let lines = [
+        "Normalising for angle",
+        "Correcting lens distortion",
+        "Finding your midline",
+        "Measuring left vs right",
+        "Double-checking the maths"
+    ]
+    private let formulas = [
+        "yaw → 0°  ·  roll → 0°",
+        "k₁r² + k₂r⁴ → undistort",
+        "x̄(brow, nose, chin)",
+        "Δ = |L − R| ÷ face width",
+        "Σ Δ ÷ n  ✓"
+    ]
+    private let glyphs = ["Δ", "√", "Σ", "±", "θ", "x̄", "π", "L|R", "÷", "σ"]
+
+    var body: some View {
+        ZStack {
+            EntryOnboardingStyle.canvas.ignoresSafeArea()
+            RadialGradient(colors: [EntryOnboardingStyle.purple.opacity(0.42), .clear], center: UnitPoint(x: 0.5, y: 0.36), startRadius: 10, endRadius: 360)
+                .ignoresSafeArea()
+
+            floatingMaths
+                .ignoresSafeArea()
+
+            VStack(spacing: 26) {
+                Text("CENDI IS CHECKING THE MATHS")
+                    .font(.system(size: 12, weight: .black, design: .rounded))
+                    .tracking(1.6)
+                    .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+
+                CendiCharacter(size: 200, cue: cue, expression: .thoughtfulness, outfit: .peptide)
+                    .frame(width: 220, height: 220)
+
+                Text(formulas[lineIndex])
+                    .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(EntryOnboardingStyle.mint)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(EntryOnboardingStyle.mint.opacity(0.08)))
+                    .overlay(Capsule().stroke(EntryOnboardingStyle.mint.opacity(0.25), lineWidth: 1))
+                    .id(lineIndex)
+                    .transition(.push(from: .bottom).combined(with: .opacity))
+
+                FaceScanStageList(titles: lines, activeIndex: lineIndex)
+                    .frame(maxWidth: 280, alignment: .leading)
+            }
+            .padding(.horizontal, 28)
+        }
+        .task {
+            let step = Self.duration / Double(lines.count)
+            for index in lines.indices.dropFirst() {
+                try? await Task.sleep(for: .seconds(step))
+                guard !Task.isCancelled else { return }
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.3)) { lineIndex = index }
+                EntryOnboardingHaptics.selection()
+                // Lands the "aha" smile on the last check.
+                if index == lines.count - 2 {
+                    cue = CendiCue(.thinkThenHappy, id: "crunch-done")
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Cendi is checking your symmetry maths: \(lines[lineIndex])")
+    }
+
+    /// Faint maths symbols drifting up behind Cendi.
+    private var floatingMaths: some View {
+        TimelineView(.animation(paused: reduceMotion)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            GeometryReader { geo in
+                ForEach(glyphs.indices, id: \.self) { index in
+                    let speed = 26 + Double(index % 4) * 9
+                    let span = geo.size.height + 80
+                    let y = span - (t * speed + Double(index) * 97).truncatingRemainder(dividingBy: span) - 40
+                    let x = geo.size.width * (0.08 + 0.84 * Double((index * 37) % 10) / 9)
+                    Text(glyphs[index])
+                        .font(.system(size: 18 + CGFloat(index % 3) * 6, weight: .bold, design: .serif))
+                        .foregroundStyle(EntryOnboardingStyle.purpleSoft.opacity(0.18 + 0.08 * Double(index % 3)))
+                        .position(x: x + 10 * sin(t * 0.8 + Double(index)), y: y)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }

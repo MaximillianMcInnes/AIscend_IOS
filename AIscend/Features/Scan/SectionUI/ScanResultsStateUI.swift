@@ -10,7 +10,7 @@ struct ScanResultsLoadingState: View {
         VStack(spacing: AIscendTheme.Spacing.large) {
             Spacer(minLength: 0)
 
-            AIscendMascot(mood: .scanning, size: 130)
+            CendiView(mood: .scanning, size: 150, state: .thinking, isInteractive: false)
 
             VStack(spacing: AIscendTheme.Spacing.xSmall) {
                 Text("Preparing your results")

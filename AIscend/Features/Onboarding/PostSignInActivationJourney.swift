@@ -145,12 +145,16 @@ struct PostSignInFeatureTourView: View {
 
     @State private var pageIndex = 0
     @State private var appeared = false
+    @State private var isTalking = false
+    @State private var showsSideProfileBridge = false
 
+    // UserDefaults reads only; cheap enough to rebuild with the body.
     private var pages: [PostSignInFeatureTourPage] {
         PostSignInFeatureTourPage.pages(
             firstName: cleanFirstName,
             goalTitles: goalTitles,
-            generatedBestVersion: generatedBestVersion
+            outcomeGoals: CendiCompanionStore.onboardingGoals().map(\.shortTitle),
+            memory: CendiJourneyMemory.load()
         )
     }
 
@@ -164,10 +168,19 @@ struct PostSignInFeatureTourView: View {
     }
 
     private var isLastPage: Bool {
-        pageIndex == pages.count - 1
+        pageIndex >= pages.count - 1
     }
 
     var body: some View {
+        if showsSideProfileBridge {
+            CendiSideProfileBridgeView(firstName: cleanFirstName, onContinue: onComplete)
+                .transition(.opacity)
+        } else {
+            tour
+        }
+    }
+
+    private var tour: some View {
         GeometryReader { geometry in
             let compactHeight = geometry.size.height < 760
 
@@ -181,11 +194,12 @@ struct PostSignInFeatureTourView: View {
 
                     Spacer(minLength: compactHeight ? 12 : 24)
 
-                    CendiView(
-                        mood: activePage.mood,
-                        size: compactHeight ? 150 : 190,
-                        wavesOnAppear: true,
-                        outfit: activePage.outfit
+                    CendiCharacter(
+                        size: compactHeight ? 140 : 176,
+                        cue: CendiCue(activePage.act, id: "feature-tour-\(pageIndex)"),
+                        expression: .happiness,
+                        outfit: activePage.outfit,
+                        isTalking: isTalking
                     )
 
                     VStack(spacing: compactHeight ? 12 : 16) {
@@ -203,6 +217,19 @@ struct PostSignInFeatureTourView: View {
                             tailEdge: .top,
                             alignment: .center
                         )
+
+                        GlowPlanFlowRow(spacing: 8) {
+                            ForEach(activePage.chips, id: \.title) { chip in
+                                Label(chip.title, systemImage: chip.symbol)
+                                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 32)
+                                    .background(EntryOnboardingStyle.purple.opacity(0.16), in: Capsule(style: .continuous))
+                                    .overlay(Capsule(style: .continuous).stroke(EntryOnboardingStyle.purple.opacity(0.45), lineWidth: 1))
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
                     }
                     .padding(.top, compactHeight ? 10 : 16)
                     .id("activation-copy-\(pageIndex)")
@@ -217,8 +244,8 @@ struct PostSignInFeatureTourView: View {
 
                     Button(action: advance) {
                         HStack(spacing: 10) {
-                            Text(isLastPage ? "See what Pro unlocks" : "Continue")
-                            Image(systemName: isLastPage ? "crown.fill" : "arrow.right")
+                            Text(isLastPage ? "Let’s go" : "Continue")
+                            Image(systemName: "arrow.right")
                         }
                         .font(.system(size: 18, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white)
@@ -240,6 +267,14 @@ struct PostSignInFeatureTourView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("post-sign-in-feature-tour")
         .onAppear(perform: reveal)
+        // Talk only while the line types (48 characters a second); cancelled on page change.
+        .task(id: pageIndex) {
+            guard !reduceMotion else { return }
+            isTalking = true
+            try? await Task.sleep(for: .seconds(min(Double(activePage.cendiLine.count) / 48, 3)))
+            guard !Task.isCancelled else { return }
+            isTalking = false
+        }
     }
 
     private var activationBackground: some View {
@@ -323,7 +358,13 @@ struct PostSignInFeatureTourView: View {
     private func advance() {
         EntryOnboardingHaptics.advance()
         if isLastPage {
-            onComplete()
+            // Pro members go straight to the scan, so Cendi sets up the side profile here.
+            // Everyone else meets the same bridge after the plan pitch.
+            if PremiumAccessManager.shared.isPremium {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { showsSideProfileBridge = true }
+            } else {
+                onComplete()
+            }
             return
         }
 
@@ -529,42 +570,101 @@ struct PostSignInReviewMomentView: View {
 }
 
 private struct PostSignInFeatureTourPage {
+    struct Chip {
+        let symbol: String
+        let title: String
+    }
+
     let title: String
-    /// What Cendi says, first person and plain.
+    /// What Cendi says, first person and plain. Numbers only from the person's own answers.
     let cendiLine: String
-    let mood: AIscendMascot.Mood
-    var outfit: AIscendMascot.Outfit = .none
+    let act: CendiAct
+    var outfit: CendiOutfit = .none
+    var chips: [Chip] = []
 
     static func pages(
         firstName: String?,
         goalTitles: [String],
-        generatedBestVersion: Bool
+        outcomeGoals: [String],
+        memory: CendiJourneyMemory.Snapshot
     ) -> [PostSignInFeatureTourPage] {
-        let goals = goalTitles
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        let areas = goalTitles
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-            .prefix(2)
-            .joined(separator: " and ")
-        let goalLine = goals.isEmpty
-            ? "I'll be with you every day and keep it simple."
-            : "You told me you want to work on \(goals). I'll keep us focused on that."
+        let areaList = areas.prefix(2).map { $0.lowercased() }.joined(separator: " and ")
+        let wants = outcomeGoals.prefix(2).map { $0.lowercased() }.joined(separator: " and ")
+
+        var heard: [String] = []
+        if !wants.isEmpty { heard.append("you want \(wants)") }
+        if let minutes = memory.dailyMinutes { heard.append("you’ve got \(minutes) minutes a day") }
+        let introLine = heard.isEmpty
+            ? "I listened to everything you told me. Let me show you how I’ll help."
+            : "I listened: \(heard.joined(separator: ", and ")). Here’s how I’ll help with that."
+
+        let scanLine: String
+        if let score = memory.symmetryScore {
+            scanLine = "Your symmetry came in at \(score). The full scan goes deeper: jaw, eyes, skin, side profile and harmony."
+        } else {
+            scanLine = "One front photo, one from the side. I read your jaw, eyes, skin, side profile and harmony."
+        }
+
+        let planLine = areaList.isEmpty
+            ? "Every day I lay out a short plan from your scan. Tap Start and I’ll walk you through each step."
+            : "Every day I lay out a short plan aimed at your \(areaList). Tap Start and I’ll walk you through it."
+
+        let picksSkin = areas.contains { $0.lowercased().contains("skin") }
+        let skinLine = picksSkin
+            ? "You picked skin, so you’ll like this: I read your skin from a photo and time your routine step by step."
+            : "I read your skin from a photo, then time your routine with you, step by step."
 
         return [
             PostSignInFeatureTourPage(
-                title: firstName.map { "Hey \($0), I'm Cendi" } ?? "Hey, I'm Cendi",
-                cendiLine: goalLine,
-                mood: .happy
+                title: firstName.map { "\($0), I’ve got you" } ?? "I’ve got you",
+                cendiLine: introLine,
+                act: .wave,
+                chips: (areas.prefix(3).map { Chip(symbol: "scope", title: $0) })
+                    + (memory.dailyMinutes.map { [Chip(symbol: "clock", title: "\($0) min a day")] } ?? [])
             ),
             PostSignInFeatureTourPage(
-                title: "First, a quick face scan",
-                cendiLine: "It takes about a minute and shows me where you're starting from.",
-                mood: .scanning
+                title: "Your face report",
+                cendiLine: scanLine,
+                act: .journey(.studyFace),
+                chips: [
+                    Chip(symbol: "person.crop.square", title: "Front + side"),
+                    Chip(symbol: "chart.bar.xaxis", title: "Scores by area"),
+                    Chip(symbol: "arrow.triangle.2.circlepath", title: "Rescan to compare")
+                ]
             ),
             PostSignInFeatureTourPage(
-                title: "Then one short plan a day",
-                cendiLine: "Each day I'll show you the next step. Tap Start and follow me. Scan again later to see what changed.",
-                mood: .proud,
-                outfit: .skincare
+                title: "One short plan a day",
+                cendiLine: planLine,
+                act: .journey(.takingNotes),
+                chips: [
+                    Chip(symbol: "checklist", title: "Today’s steps"),
+                    Chip(symbol: "play.circle", title: "Guided sessions"),
+                    Chip(symbol: "flame", title: "Streaks")
+                ]
+            ),
+            PostSignInFeatureTourPage(
+                title: "Skin Labs",
+                cendiLine: skinLine,
+                act: .strike(.skin),
+                outfit: .skin,
+                chips: [
+                    Chip(symbol: "drop", title: "Skin read"),
+                    Chip(symbol: "timer", title: "Timed routine")
+                ]
+            ),
+            PostSignInFeatureTourPage(
+                title: "And I’m always here",
+                cendiLine: "Stuck on a step, a product or a habit? Ask me. I also keep your water and sleep in one place.",
+                act: .strike(.chat),
+                outfit: .chat,
+                chips: [
+                    Chip(symbol: "bubble.left.and.bubble.right", title: "Ask Cendi"),
+                    Chip(symbol: "drop.fill", title: "Water"),
+                    Chip(symbol: "moon.zzz", title: "Sleep")
+                ]
             )
         ]
     }

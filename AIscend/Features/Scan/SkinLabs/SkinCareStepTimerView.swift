@@ -247,7 +247,7 @@ struct SkinCareStepTimerView: View {
 
             VStack(spacing: 6) {
                 if isFinished {
-                    AIscendMascot(mood: .celebrating, size: 110, showsHalo: false)
+                    CendiView(mood: .celebrating, size: 110, showsHalo: false, outfit: .skincare)
                     Text("Step done")
                         .font(.system(size: 22, weight: .black, design: .rounded))
                         .foregroundStyle(AIscendTheme.Colors.textPrimary)

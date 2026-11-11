@@ -282,6 +282,17 @@ struct CendiArm: View {
             endPoint: .bottomTrailing
         )
     }
+
+    /// The mitten's thumb on its own, laid over a held prop so the hand wraps it.
+    static func thumb(size: CGFloat) -> some View {
+        let hand: CGFloat = size * 0.2
+        let line: CGFloat = max(1, size * 0.01)
+        let edge = Capsule(style: .continuous).stroke(Color.white.opacity(0.3), lineWidth: line)
+        let shape: some View = Capsule(style: .continuous).fill(CendiArm(size: size).fill).overlay(edge)
+        return shape
+            .frame(width: hand * 0.62, height: hand * 0.34)
+            .shadow(color: Color.black.opacity(0.25), radius: line, y: line / 2)
+    }
 }
 
 /// Cendi's speech bubble: a glassy purple card with a curved tail toward Cendi.

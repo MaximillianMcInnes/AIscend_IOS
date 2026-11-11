@@ -202,8 +202,8 @@ struct HydrationGoalEngine {
 
         if totalFluidMl == 0 {
             return sodiumMg + potassiumMg + magnesiumMg > 0
-                ? "Electrolytes logged. Add water so they have something to work with."
-                : "No drinks logged yet today."
+                ? "Electrolytes are in, but no water yet. Have a glass so they’ve got something to work with."
+                : "Nothing logged yet. Start with a glass of water: the NHS guide is 6 to 8 glasses of fluid a day."
         }
 
         if balanceStatus == .lowSodiumHighWater {
@@ -211,31 +211,31 @@ struct HydrationGoalEngine {
         }
 
         if sugarG >= 25 {
-            return "Sugary drinks are counted as fluid, with sugar shown separately for context."
+            return "Sugary drinks still count as fluid, but the sugar adds up. Water, milk or sugar-free drinks hydrate just as well."
         }
 
         if caffeineMg >= 120 {
-            return "Caffeinated drinks are counted with their hydration credit shown separately."
+            return "Tea and coffee count toward your fluid, the NHS says so. I’m tracking the caffeine separately."
         }
 
         if sodiumMg + potassiumMg + magnesiumMg > 0,
            balanceStatus == .balanced || balanceStatus == .moderate {
-            return "Hydration credit and electrolyte totals are building from your drink logs."
+            return "Fluid and electrolytes are both building. Good balance, keep it going."
         }
 
         if progress < config.thresholds.behindProgress {
-            return "Hydration credit is behind your daily target."
+            return "You’re behind your target. A glass now and one with your next meal will catch you up."
         }
 
         if waterOnlyMl < hydrationCreditMl / 2 {
-            return "Most hydration credit is coming from non-water drinks today."
+            return "Most of today’s fluid is from other drinks. Make the next one water."
         }
 
         if progress >= config.thresholds.onTrackProgress {
-            return "Hydration credit is on track for today."
+            return "On track for today. Quick check from the NHS: pale yellow pee means you’re drinking enough."
         }
 
-        return "Drink totals are approximate and update as you log more."
+        return "Totals are estimates and get sharper as you log more."
     }
 
     static func dayKey(for date: Date) -> String {

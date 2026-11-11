@@ -523,7 +523,7 @@
 				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = NO;
 				CODE_SIGN_ENTITLEMENTS = AIscendWidgets/AIscendWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = XG4ZNJKHN3;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AIscendWidgets/Info.plist;
@@ -680,7 +680,7 @@
 				CODE_SIGN_ENTITLEMENTS = AIscend/Resources/Configuration/AIscend.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_ASSET_PATHS = "\"AIscend/Resources/Preview Content\"";
 				DEVELOPMENT_TEAM = XG4ZNJKHN3;
 				ENABLE_PREVIEWS = YES;
@@ -738,7 +738,7 @@
 				CODE_SIGN_ENTITLEMENTS = AIscend/Resources/Configuration/AIscend.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_ASSET_PATHS = "\"AIscend/Resources/Preview Content\"";
 				DEVELOPMENT_TEAM = XG4ZNJKHN3;
 				ENABLE_PREVIEWS = YES;
@@ -869,7 +869,7 @@
 				ASSETCATALOG_COMPILER_GENERATE_ASSET_SYMBOLS = NO;
 				CODE_SIGN_ENTITLEMENTS = AIscendWidgets/AIscendWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				DEVELOPMENT_TEAM = XG4ZNJKHN3;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = AIscendWidgets/Info.plist;

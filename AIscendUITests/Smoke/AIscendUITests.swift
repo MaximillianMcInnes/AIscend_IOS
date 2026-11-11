@@ -221,7 +221,7 @@ final class AIscendUITests: XCTestCase {
         ]
         app.launch()
 
-        XCTAssertTrue(app.staticTexts["Select your profile"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["What’s your gender?"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["Welcome to AIScend"].exists)
     }
 

@@ -15,7 +15,7 @@ struct EntryYourScoreOnboardingPage: View {
         ) {
             EntryResultsReveal(
                 title: "Calculating your casual score",
-                steps: ["Reading your symmetry baseline", "Weighting your strongest feature", "Placing you on the scale"]
+                steps: ["Loading your symmetry baseline", "Weighting your strongest feature", "Weighting your most-room feature", "Placing you on the 0–100 scale"]
             ) {
                 content
             }

@@ -24,6 +24,8 @@ struct ActivationPaywallFlowView: View {
     @State private var selectedProductID = StoreProductID.defaultPaywallSelection.rawValue
     @State private var isPurchasing = false
     @State private var didFinish = false
+    /// Set once the pitch ends (bought or closed): Cendi sets up the side profile before the scan opens.
+    @State private var bridgeAfterPurchase: Bool?
 
     private var name: String? {
         let trimmed = firstName?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -31,6 +33,17 @@ struct ActivationPaywallFlowView: View {
     }
 
     var body: some View {
+        if let purchased = bridgeAfterPurchase {
+            CendiSideProfileBridgeView(firstName: name) {
+                purchased ? onPurchased() : onDismiss()
+            }
+            .transition(.opacity)
+        } else {
+            pitch
+        }
+    }
+
+    private var pitch: some View {
         GeometryReader { geometry in
             let compact = geometry.size.height < 760
 
@@ -91,7 +104,7 @@ struct ActivationPaywallFlowView: View {
 
             DelayedCloseButton(delay: 3) {
                 ActivationUpsellAnalytics.dismissed(placement)
-                onDismiss()
+                showBridge(purchased: false)
             }
             .accessibilityIdentifier("activation-paywall-close")
         }
@@ -120,29 +133,38 @@ struct ActivationPaywallFlowView: View {
     @ViewBuilder
     private func stepContent(compact: Bool) -> some View {
         switch step {
-        case 0: PlanReadyStep(name: name, goals: goalTitles, visible: visible, reduceMotion: reduceMotion)
-        case 1: ComparisonStep(visible: visible, reduceMotion: reduceMotion)
-        case 2: OutcomeStep(visible: visible, reduceMotion: reduceMotion, compact: compact)
+        case 0: PlanReadyStep(name: name, goals: goalTitles, memory: memory, outcomeGoals: outcomeGoals, visible: visible, reduceMotion: reduceMotion)
+        case 1:
+            VStack(spacing: 18) {
+                ActivationCendiSays(
+                    line: "Free shows you the score. Pro is where I actually coach you, with your scan in hand.",
+                    act: .journey(.takingNotes),
+                    id: "comparison"
+                )
+                ComparisonStep(visible: visible, reduceMotion: reduceMotion)
+            }
+        case 2:
+            VStack(spacing: 18) {
+                ActivationCendiSays(
+                    line: memory.dailyMinutes.map { "\($0) minutes a day is all I need. I’ll keep the steps small so you keep showing up." }
+                        ?? "I’ll keep the steps small so you keep showing up. That’s what compounds.",
+                    act: .acknowledge,
+                    id: "outcome"
+                )
+                OutcomeStep(visible: visible, reduceMotion: reduceMotion, compact: compact)
+            }
         default: plansStep
         }
     }
 
     private var plansStep: some View {
         VStack(spacing: 18) {
-            ZStack {
-                Circle()
-                    .fill(PremiumOnboardingPalette.gold.opacity(0.18))
-                    .frame(width: 120, height: 120)
-                    .blur(radius: 24)
-                Image(systemName: "crown.fill")
-                    .font(.system(size: 50, weight: .bold))
-                    .foregroundStyle(PremiumOnboardingPalette.accentGradient)
-                    .shadow(color: PremiumOnboardingPalette.gold, radius: 16)
-                    .scaleEffect(visible ? 1 : 0.4)
-                    .rotationEffect(.degrees(visible ? 0 : -25))
-                    .animation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.55), value: visible)
-            }
-            .frame(height: 110)
+            ActivationCendiSays(
+                line: name.map { "\($0), if you want me in your corner every day, this is how." }
+                    ?? "If you want me in your corner every day, this is how.",
+                act: .handToChest,
+                id: "plans"
+            )
 
             VStack(spacing: 8) {
                 Text("Unlock AIscend Pro")
@@ -187,10 +209,21 @@ struct ActivationPaywallFlowView: View {
         }
     }
 
+    private var memory: CendiJourneyMemory.Snapshot { CendiJourneyMemory.load() }
+    private var outcomeGoals: [String] { CendiCompanionStore.onboardingGoals().map(\.shortTitle) }
+
     private func finishPurchased() {
         guard !didFinish else { return }
         didFinish = true
-        onPurchased()
+        showBridge(purchased: true)
+    }
+
+    private func showBridge(purchased: Bool) {
+        guard bridgeAfterPurchase == nil else { return }
+        didFinish = true
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
+            bridgeAfterPurchase = purchased
+        }
     }
 
     private func purchase() {
@@ -204,91 +237,156 @@ struct ActivationPaywallFlowView: View {
     }
 }
 
+// MARK: - Cendi says
+
+/// Cendi beside his line, used at the top of each pitch step.
+private struct ActivationCendiSays: View {
+    let line: String
+    let act: CendiAct
+    let id: String
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 6) {
+            CendiCharacter(size: 70, cue: CendiCue(act, id: "activation-\(id)"), expression: .happiness, showsHalo: false)
+            CendiBubble(text: line, tint: PremiumOnboardingPalette.goldSoft, fontSize: 15, tailEdge: .leading)
+        }
+    }
+}
+
 // MARK: - Step 1: plan ready
 
 private struct PlanReadyStep: View {
     let name: String?
     let goals: [String]
+    let memory: CendiJourneyMemory.Snapshot
+    let outcomeGoals: [String]
     let visible: Bool
     let reduceMotion: Bool
 
     @State private var ring = 0.0
+    @State private var cue = CendiCue(.journey(.takingNotes), id: "plan-ready-notes")
 
-    private var items: [String] {
-        let cleaned = goals.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        let base = cleaned.prefix(3).map { "\($0) protocol" }
-        let extras = ["Full facial breakdown", "Daily routine tuned to your scan", "Weekly progress check-ins"]
-        return Array((base + extras).prefix(5))
+    private var areas: [String] {
+        goals.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    /// Only what the person actually told Cendi or measured in onboarding.
+    private var heard: [(symbol: String, label: String, value: String)] {
+        var rows: [(symbol: String, label: String, value: String)] = []
+        if !outcomeGoals.isEmpty { rows.append(("heart.fill", "You want", outcomeGoals.prefix(2).joined(separator: ", "))) }
+        if !areas.isEmpty { rows.append(("scope", "Focus areas", areas.prefix(3).joined(separator: ", "))) }
+        if let score = memory.symmetryScore {
+            let best = memory.strongest.map { " · best: \($0.lowercased())" } ?? ""
+            rows.append(("face.smiling", "Symmetry", "\(score)\(best)"))
+        }
+        if let minutes = memory.dailyMinutes { rows.append(("clock.fill", "Your time", "\(minutes) min a day")) }
+        return rows
+    }
+
+    private var unlocks: [String] {
+        let plan = areas.isEmpty ? "A daily plan built from your scan" : "A daily plan for your \(areas.prefix(2).joined(separator: " and ").lowercased())"
+        return ["Your full report: jaw, eyes, skin, side profile", plan, "Rescans so we can see what changed"]
     }
 
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 18) {
             ZStack {
                 Circle()
-                    .stroke(Color.white.opacity(0.08), lineWidth: 10)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 9)
                 Circle()
                     .trim(from: 0, to: ring)
-                    .stroke(PremiumOnboardingPalette.accentGradient, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    .stroke(PremiumOnboardingPalette.accentGradient, style: StrokeStyle(lineWidth: 9, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .shadow(color: PremiumOnboardingPalette.gold.opacity(0.7), radius: 10)
-                VStack(spacing: 2) {
-                    ActivationCountingText(
-                        value: ring * 100,
-                        font: .system(size: 34, weight: .heavy, design: .rounded),
-                        color: PremiumOnboardingPalette.textPrimary
-                    )
-                    Text("% READY")
-                        .font(.system(size: 10, weight: .black, design: .rounded))
-                        .tracking(1.2)
-                        .foregroundStyle(PremiumOnboardingPalette.goldSoft)
-                }
+                CendiCharacter(size: 104, cue: cue, expression: .happiness, showsHalo: false)
+                    .offset(y: 3)
             }
-            .frame(width: 128, height: 128)
+            .frame(width: 140, height: 140)
             .overlay(ActivationBurst(trigger: ring >= 1))
 
-            VStack(spacing: 8) {
+            VStack(spacing: 10) {
                 Text(name.map { "Your plan is ready, \($0)" } ?? "Your plan is ready")
                     .font(.system(size: 30, weight: .heavy, design: .rounded))
                     .foregroundStyle(PremiumOnboardingPalette.textPrimary)
                     .multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
-                Text("Built from your answers. Here's what's inside:")
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                    .foregroundStyle(PremiumOnboardingPalette.textSecondary)
+                CendiBubble(
+                    text: heard.isEmpty ? "I built it from your answers. Here’s what Pro adds:" : "I built it from what you told me. Here’s what I’m working with:",
+                    tint: PremiumOnboardingPalette.goldSoft,
+                    fontSize: 15,
+                    tailEdge: .top,
+                    alignment: .center
+                )
             }
             .activationReveal(visible, index: 1, reduceMotion: reduceMotion)
 
-            VStack(spacing: 10) {
-                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+            if !heard.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(heard.enumerated()), id: \.offset) { index, row in
+                        HStack(spacing: 12) {
+                            Image(systemName: row.symbol)
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(PremiumOnboardingPalette.goldSoft)
+                                .frame(width: 22)
+                            Text(row.label)
+                                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                                .foregroundStyle(PremiumOnboardingPalette.textSecondary)
+                            Spacer(minLength: 8)
+                            Text(row.value)
+                                .font(.system(size: 14, weight: .heavy, design: .rounded))
+                                .foregroundStyle(PremiumOnboardingPalette.textPrimary)
+                                .multilineTextAlignment(.trailing)
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 46)
+                        .background(index.isMultiple(of: 2) ? Color.white.opacity(0.03) : .clear)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+                .background(PremiumOnboardingPalette.surface, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(PremiumOnboardingPalette.border))
+                .activationReveal(visible, index: 2, reduceMotion: reduceMotion)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    ActivationProBadge()
+                    Text("WHAT I CAN DO WITH IT")
+                        .font(.system(size: 11, weight: .black, design: .rounded))
+                        .tracking(1.2)
+                        .foregroundStyle(PremiumOnboardingPalette.goldSoft)
+                }
+                ForEach(Array(unlocks.enumerated()), id: \.offset) { index, item in
                     HStack(spacing: 12) {
                         Image(systemName: "checkmark.seal.fill")
-                            .font(.system(size: 18, weight: .bold))
+                            .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(PremiumOnboardingPalette.goldSoft)
                             .scaleEffect(visible ? 1 : 0.1)
                             .animation(
-                                reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.5).delay(0.5 + Double(index) * 0.18),
+                                reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.5).delay(0.6 + Double(index) * 0.18),
                                 value: visible
                             )
                         Text(item)
                             .font(.system(size: 15, weight: .bold, design: .rounded))
                             .foregroundStyle(PremiumOnboardingPalette.textPrimary)
-                        Spacer()
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 50)
-                    .background(PremiumOnboardingPalette.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(PremiumOnboardingPalette.border))
-                    .activationReveal(visible, index: 2 + index, reduceMotion: reduceMotion)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .activationReveal(visible, index: 3, reduceMotion: reduceMotion)
         }
-        .onAppear {
+        .task {
             if reduceMotion {
                 ring = 1
-            } else {
-                withAnimation(.easeInOut(duration: 1.3).delay(0.2)) { ring = 1 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { AIscendHaptics.success() }
+                return
             }
+            withAnimation(.easeInOut(duration: 1.3).delay(0.2)) { ring = 1 }
+            try? await Task.sleep(for: .milliseconds(1_500))
+            guard !Task.isCancelled else { return }
+            AIscendHaptics.success()
+            cue = CendiCue(.journey(.chapterCheer), id: "plan-ready-cheer")
         }
     }
 }

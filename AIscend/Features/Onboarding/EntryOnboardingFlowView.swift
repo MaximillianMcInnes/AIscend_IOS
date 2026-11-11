@@ -159,6 +159,8 @@ enum EntryOnboardingPage: Int, CaseIterable, Identifiable {
     case yourDay = 1012
     /// 3D face scan + landmark map, last step of "Your face" (face-tracking devices only).
     case faceMesh = 1013
+    /// Optional free-text notes for Cendi, right before the plan is built.
+    case cendiNotes = 1014
 
     var id: Int { rawValue }
 
@@ -261,7 +263,8 @@ struct EntryOnboardingFlowView: View {
         .celebrities,
         .haloEffect,
         .dedication,
-        // Chapter 3: Your face
+        // Chapter 3: Your face. Why AIscend reads faces differently, right before the first photo.
+        .analysisAdvantage,
         .firstSteps,
         .symmetry,
         .yourScore,
@@ -272,9 +275,9 @@ struct EntryOnboardingFlowView: View {
         .starterAction,
         .starterProgress,
         .notifications,
-        .analysisAdvantage,
         .compoundUse,
         .yourDay,
+        .cendiNotes,
         .everythingNeeded,
         .routineBuild,
         .referral,
@@ -551,9 +554,15 @@ struct EntryOnboardingFlowView: View {
                     EntryTuningResultsOnboardingView(isFinished: tuningFinished) {
                         guard currentPage == .faceScan, showsTuningResults else { return }
                         // Pause on "your plan is tuned" so sign-in reads as the next step, not a wall.
+                        // Fade the hand-off in over the still-opaque tuning screen, then drop tuning,
+                        // so the face-scan page underneath never shows through mid-crossfade.
                         withAnimation(.smooth(duration: 0.28)) {
                             showsAccountHandoff = true
-                            showsTuningResults = false
+                        }
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) {
+                            var transaction = Transaction()
+                            transaction.disablesAnimations = true
+                            withTransaction(transaction) { showsTuningResults = false }
                         }
                     }
                     .transition(.opacity.combined(with: .scale(scale: 1.02)))
@@ -576,7 +585,9 @@ struct EntryOnboardingFlowView: View {
                 }
 
                 if let milestoneTransition {
-                    EntryOnboardingMilestoneTransition(milestone: milestoneTransition)
+                    EntryOnboardingMilestoneTransition(milestone: milestoneTransition) {
+                        finishMilestone(milestoneTransition)
+                    }
                         .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 1.025)))
                         .zIndex(30)
                 }
@@ -740,7 +751,7 @@ struct EntryOnboardingFlowView: View {
 
     /// The streamlined journey's four named chapters.
     private static let streamlinedStageMarkers: [EntryOnboardingPage] = [
-        .gender, .outcomeGoals, .firstSteps, .starterAction
+        .gender, .outcomeGoals, .analysisAdvantage, .starterAction
     ]
 
     private var stageMarkers: [EntryOnboardingPage] {
@@ -1009,6 +1020,8 @@ struct EntryOnboardingFlowView: View {
             EntryFocusGoalsOnboardingPage(draft: $draft)
         case .yourDay:
             EntryYourDayOnboardingPage(lifestyle: $draft.lifestyle)
+        case .cendiNotes:
+            EntryCendiNotesOnboardingPage()
         case .heightWeight:
             EntryHeightWeightOnboardingPage(draft: $draft)
         case .skinLabsTour:
@@ -1258,8 +1271,8 @@ struct EntryOnboardingFlowView: View {
                         // Cendi beside the hint, so the guidance reads as Cendi talking. The
                         // row keeps its height: Cendi's drawing overflows into the gap above.
                         if !currentPage.featuresCendi {
-                            CendiCharacter(size: 40, cue: companionCue)
-                                .frame(width: 40, height: 26)
+                            CendiCharacter(size: 58, cue: companionCue)
+                                .frame(width: 58, height: 34)
                                 .accessibilityHidden(true)
                         }
 
@@ -1365,6 +1378,8 @@ struct EntryOnboardingFlowView: View {
             }
         case .yourDay:
             "Adjust anything that’s off. I’ll plan around your real day."
+        case .cendiNotes:
+            "Optional. Tap Next to skip."
         case .name:
             "What should I call you?"
         case .skinLabsTour:
@@ -1484,32 +1499,69 @@ struct EntryOnboardingFlowView: View {
                 id: "about-you",
                 eyebrow: "CHAPTER 1 DONE",
                 title: cleanName.isEmpty ? "Nice to meet you" : "Nice to meet you, \(cleanName)",
-                detail: "Next: what you want out of this, so the plan aims at the right things.",
+                detail: "Next: what you want out of this, so your plan aims at the right things.",
                 symbol: "person.fill",
-                tint: EntryOnboardingStyle.mint
+                tint: EntryOnboardingStyle.mint,
+                line: cleanName.isEmpty
+                    ? "Got it all down. From here on, everything I show you is tuned to you."
+                    : "\(cleanName)! Love that. From here on, everything I show you is tuned to you.",
+                learned: aboutYouChips,
+                act: .heardName
             )
         case (.classic, .outcomePlan), (.streamlined, .dedication):
+            let wants = draft.outcomeGoals.ordered.prefix(2).map { $0.shortTitle.lowercased() }
+            let wantsLine = wants.isEmpty ? "Noted." : "Noted: \(wants.joined(separator: " and "))."
+            // Classic asks the daily time later, so only quote it once it's a real answer.
+            let minutes = page == .dedication ? Int(draft.dailyDedicationMinutes.rounded()) : nil
             return EntryOnboardingMilestone(
                 id: "direction",
-                eyebrow: "DIRECTION SET",
+                eyebrow: variant == .streamlined ? "CHAPTER 2 DONE" : "DIRECTION SET",
                 title: "\(namedPrefix)your path is taking shape",
-                detail: "Next, AIscend tunes the experience around the areas you care about most.",
+                detail: variant == .streamlined
+                    ? "Next: your face. I’ll read where you’re starting from."
+                    : "Next: the areas you want me to focus on.",
                 symbol: "scope",
-                tint: EntryOnboardingStyle.cyan
+                tint: EntryOnboardingStyle.cyan,
+                line: minutes.map { "\(wantsLine) \($0) minutes a day is plenty for me to work with." }
+                    ?? "\(wantsLine) I’ll aim everything at that.",
+                learned: draft.goals.prefix(3).map(\.shortTitle) + (minutes.map { ["\($0) min a day"] } ?? []),
+                act: .takingNotes
             )
         // "Your face" ends with the 3D scan where the device has it.
         case (_, .potentialProjection) where !pages.contains(.faceMesh), (_, .faceMesh):
+            let symmetry = draft.symmetryResult
             return EntryOnboardingMilestone(
                 id: "first-action",
-                eyebrow: "NEXT ACTION",
-                title: "\(namedPrefix)your first action is ready",
-                detail: "One small completion turns the analysis into momentum you can feel.",
+                eyebrow: "CHAPTER 3 DONE",
+                title: "\(namedPrefix)I’ve got your face mapped",
+                detail: "Next: one small first action, then your plan.",
                 symbol: "bolt.fill",
-                tint: EntryOnboardingStyle.purpleSoft
+                tint: EntryOnboardingStyle.purpleSoft,
+                line: symmetry?.best_point.map { "Your \($0.name.lowercased()) is your strongest read. Now let’s turn this into momentum." }
+                    ?? "That gives me a real starting point. Now let’s turn it into momentum.",
+                learned: symmetryChips(symmetry),
+                act: .studyFace
             )
         default:
             return nil
         }
+    }
+
+    /// Chapter 1's answers, said back the way the person entered them.
+    private var aboutYouChips: [String] {
+        let height = draft.usesMetricMeasurements
+            ? "\(draft.heightCentimeters) cm"
+            : "\(draft.heightFeet)′\(draft.heightInches)″"
+        let weight = draft.usesMetricMeasurements ? "\(draft.weightKilograms) kg" : "\(draft.weightPounds) lb"
+        return ["Age \(Int(draft.age.rounded()))", height, weight]
+    }
+
+    private func symmetryChips(_ result: SymmetryAnalysisResult?) -> [String] {
+        guard let result else { return [] }
+        var chips = ["Symmetry \(Int(result.score.rounded()))"]
+        if let best = result.best_point { chips.append("Best: \(best.name)") }
+        if let weakest = result.weakest_point, weakest.name != result.best_point?.name { chips.append("Focus: \(weakest.name)") }
+        return chips
     }
 
     private func presentMilestone(_ milestone: EntryOnboardingMilestone, after sourcePage: EntryOnboardingPage) {
@@ -1517,28 +1569,50 @@ struct EntryOnboardingFlowView: View {
         isPageTransitioning = true
         EntryOnboardingHaptics.stage()
 
+        // Kept for the post-sign-in tour, which quotes these back (real answers only).
+        switch milestone.id {
+        case "direction" where sourcePage == .dedication:
+            CendiJourneyMemory.remember(dailyMinutes: Int(draft.dailyDedicationMinutes.rounded()))
+        case "first-action":
+            CendiJourneyMemory.remember(symmetry: draft.symmetryResult)
+        default:
+            break
+        }
+
         withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.86)) {
             milestoneTransition = milestone
         }
 
+        // Cendi's reaction, his line and the ring's landing need ~4s; a tap moves on sooner.
         milestoneTask = Task { @MainActor in
-            let displayNanoseconds: UInt64 = reduceMotion ? 700_000_000 : 1_150_000_000
-            try? await Task.sleep(nanoseconds: displayNanoseconds)
-            guard !Task.isCancelled, currentPage == sourcePage else {
-                milestoneTransition = nil
-                isPageTransitioning = false
-                milestoneTask = nil
-                return
-            }
+            try? await Task.sleep(for: reduceMotion ? .milliseconds(2_400) : .milliseconds(4_200))
+            guard !Task.isCancelled else { return }
+            finishMilestone(milestone, expectedPage: sourcePage)
+        }
+    }
 
-            applyLowFrictionDefaultsIfNeeded()
-            pageDirection = .forward
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.30)) {
-                pageIndex += 1
-                milestoneTransition = nil
-            }
-            EntryOnboardingHaptics.advance()
+    private func finishMilestone(_ milestone: EntryOnboardingMilestone, expectedPage: EntryOnboardingPage? = nil) {
+        guard milestoneTransition?.id == milestone.id else { return }
+        milestoneTask?.cancel()
+        guard expectedPage == nil || currentPage == expectedPage else {
+            milestoneTransition = nil
+            isPageTransitioning = false
+            milestoneTask = nil
+            return
+        }
 
+        applyLowFrictionDefaultsIfNeeded()
+        pageDirection = .forward
+        // Swap the page while the break still covers it, so its insertion never plays under the fading overlay.
+        var swap = Transaction()
+        swap.disablesAnimations = true
+        withTransaction(swap) { pageIndex += 1 }
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.30)) {
+            milestoneTransition = nil
+        }
+        EntryOnboardingHaptics.advance()
+
+        milestoneTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 300_000_000)
             guard !Task.isCancelled else { return }
             isPageTransitioning = false
@@ -1680,7 +1754,7 @@ private extension EntryOnboardingPage {
     /// Pages where Cendi is already the centrepiece, so the footer skips the small face.
     var featuresCendi: Bool {
         switch self {
-        case .meetCendi, .firstSteps, .everythingNeeded, .analysisAdvantage:
+        case .meetCendi, .firstSteps, .everythingNeeded, .analysisAdvantage, .yourDay, .notifications, .cendiNotes:
             true
         default:
             false
@@ -1700,91 +1774,30 @@ private struct EntryOnboardingMilestone: Identifiable {
     let detail: String
     let symbol: String
     let tint: Color
+    /// Cendi's line about what the person just told him.
+    let line: String
+    /// Their real answers, said back as chips.
+    let learned: [String]
+    let act: CendiJourneyAct
 }
 
 private struct EntryOnboardingMilestoneTransition: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let milestone: EntryOnboardingMilestone
-
-    @State private var revealsContent = false
-    @State private var progress: CGFloat = 0.08
+    let onContinue: () -> Void
 
     var body: some View {
-        ZStack {
-            EntryOnboardingBackdrop()
-
-            VStack(spacing: 24) {
-                ZStack {
-                    Circle()
-                        .stroke(Color.white.opacity(0.08), lineWidth: 9)
-                    Circle()
-                        .trim(from: 0, to: progress)
-                        .stroke(
-                            AngularGradient(
-                                colors: [milestone.tint.opacity(0.35), milestone.tint, .white, milestone.tint],
-                                center: .center
-                            ),
-                            style: StrokeStyle(lineWidth: 9, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-                        .shadow(color: milestone.tint.opacity(0.48), radius: 18)
-
-                    // A chapter done: a nod for progress, not another wave.
-                    CendiCharacter(size: 96, cue: CendiCue(.acknowledge, then: .happiness, id: milestone.id), showsHalo: false)
-
-                    Image(systemName: milestone.symbol)
-                        .font(.system(size: 14, weight: .black))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(milestone.tint))
-                        .overlay(Circle().stroke(Color.black.opacity(0.5), lineWidth: 3))
-                        .offset(x: 48, y: 48)
-                        .accessibilityHidden(true)
-                }
-                .frame(width: 132, height: 132)
-                .scaleEffect(revealsContent || reduceMotion ? 1 : 0.82)
-
-                VStack(spacing: 10) {
-                    Text(milestone.eyebrow)
-                        .font(.system(size: 11, weight: .black, design: .rounded))
-                        .tracking(1.8)
-                        .foregroundStyle(milestone.tint)
-
-                    Text(milestone.title)
-                        .font(.system(size: 30, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    Text(milestone.detail)
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.62))
-                        .multilineTextAlignment(.center)
-                        .lineSpacing(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .opacity(revealsContent || reduceMotion ? 1 : 0)
-                .offset(y: revealsContent || reduceMotion ? 0 : 14)
-            }
-            .frame(maxWidth: 420)
-            .padding(.horizontal, 30)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(milestone.title). \(milestone.detail)")
-        .accessibilityIdentifier("entry-milestone-\(milestone.id)")
-        .onAppear {
-            if reduceMotion {
-                revealsContent = true
-                progress = 1
-            } else {
-                withAnimation(.spring(response: 0.46, dampingFraction: 0.78)) {
-                    revealsContent = true
-                }
-                withAnimation(.easeOut(duration: 1.05)) {
-                    progress = 1
-                }
-            }
-        }
+        CendiChapterBreakView(
+            id: milestone.id,
+            eyebrow: milestone.eyebrow,
+            title: milestone.title,
+            line: milestone.line,
+            next: milestone.detail,
+            learned: milestone.learned,
+            symbol: milestone.symbol,
+            tint: milestone.tint,
+            act: milestone.act,
+            onContinue: onContinue
+        )
     }
 }
 

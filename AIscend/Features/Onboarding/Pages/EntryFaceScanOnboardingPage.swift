@@ -42,6 +42,17 @@ struct EntryFaceScanOnboardingPage: View {
     @State private var showingPhotoLibrary = false
     @State private var cameraAlert: EntryHeadScanCameraAlert?
     @State private var isValidatingSubmission = false
+    @State private var uploadStage = 0
+    /// Cendi has finished looking the photo over on the "Tune your plan" step.
+    @State private var cendiInspected = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let uploadStages = [
+        "Finding your face",
+        "Checking angle and lighting",
+        "Matching the head-scan frame",
+        "Reading your baseline"
+    ]
 
     var body: some View {
         Group {
@@ -231,7 +242,7 @@ struct EntryFaceScanOnboardingPage: View {
 
     private var uploadedPhotoProcessingExperience: some View {
         GeometryReader { geometry in
-            let imageHeight = min(geometry.size.height * 0.48, 380)
+            let imageHeight = min(geometry.size.height * 0.56, 440)
             let imageWidth = min(geometry.size.width - 44, imageHeight * 0.75)
 
             ScrollView(showsIndicators: false) {
@@ -254,10 +265,9 @@ struct EntryFaceScanOnboardingPage: View {
                         .frame(width: imageWidth, height: imageHeight)
                         .frame(maxWidth: .infinity, alignment: .center)
 
-                    EntryScanCueRow(
-                        symbol: "sparkles",
-                        title: "Reading face position, lighting, and routine baseline..."
-                    )
+                    FaceScanStageList(titles: uploadStages, activeIndex: uploadStage)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 6)
                 }
                 .padding(.horizontal, 22)
                 .padding(.top, 14)
@@ -343,13 +353,13 @@ struct EntryFaceScanOnboardingPage: View {
         GeometryReader { geometry in
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(reusedCaptureNote == nil ? "Submit your head scan" : "Use your baseline photo")
+                    Text("Tune your plan")
                         .font(.system(size: 32, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white)
                         .fixedSize(horizontal: false, vertical: true)
                         .minimumScaleFactor(0.82)
 
-                    Text(reusedCaptureNote ?? "Review the uploaded frame, then submit it to generate your starter plan.")
+                    Text(reusedCaptureNote ?? "Cendi looks your photo over, then tunes your starter plan around it.")
                         .font(.system(size: 17, weight: .semibold, design: .rounded))
                         .foregroundStyle(EntryOnboardingStyle.mutedText)
                         .lineSpacing(3)
@@ -362,23 +372,38 @@ struct EntryFaceScanOnboardingPage: View {
                     .aspectRatio(3.0 / 4.0, contentMode: .fit)
                     .frame(maxWidth: .infinity, alignment: .center)
 
-                EntryScanCueRow(
-                    symbol: "checkmark.seal.fill",
-                    title: "Photo aligned. Submit when you are ready."
-                )
+                HStack(alignment: .center, spacing: 10) {
+                    CendiCharacter(
+                        size: 64,
+                        cue: CendiCue(.journey(.studyFace), then: .happiness, id: "tune-inspect"),
+                        expression: cendiInspected ? .happiness : .curiosity,
+                        showsHalo: false,
+                        outfit: .peptide
+                    )
+                    .frame(width: 64, height: 64)
+
+                    CendiBubble(
+                        text: cendiInspected
+                            ? "Clear face, even light. I can tune your plan with this."
+                            : "Ooh, let me have a proper look…",
+                        fontSize: 14
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .accessibilityElement(children: .combine)
 
                 VStack(spacing: 12) {
                     Button {
                         submitHeadScan()
                     } label: {
                         EntryOnboardingPrimaryButtonLabel(
-                            title: "Submit head scan",
-                            isActive: !isValidatingSubmission,
+                            title: "Tune my plan",
+                            isActive: cendiInspected && !isValidatingSubmission,
                             progress: 0.96
                         )
                     }
                     .buttonStyle(EntryOnboardingTactileButtonStyle())
-                    .disabled(isValidatingSubmission)
+                    .disabled(!cendiInspected || isValidatingSubmission)
 
                     uploadPhotoButton(
                         title: "Choose another photo",
@@ -394,6 +419,45 @@ struct EntryFaceScanOnboardingPage: View {
             .padding(.bottom, max(geometry.safeAreaInsets.bottom, 14))
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
         }
+        // Cendi looks the photo over first; a new photo restarts the look.
+        .task(id: uploadedPreview.map { ObjectIdentifier($0) }) {
+            guard !reduceMotion else {
+                cendiInspected = true
+                return
+            }
+            cendiInspected = false
+            try? await Task.sleep(for: .seconds(2.8))
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { cendiInspected = true }
+            EntryOnboardingHaptics.success()
+        }
+    }
+
+    /// A magnifier drifting over the photo while Cendi inspects it.
+    private var inspectionLens: some View {
+        TimelineView(.animation(paused: cendiInspected || reduceMotion)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            GeometryReader { geo in
+                ZStack {
+                    Circle()
+                        .fill(Color.white.opacity(0.06))
+                    Circle()
+                        .stroke(EntryOnboardingStyle.mint.opacity(0.9), lineWidth: 2.5)
+                    Image(systemName: "plus.magnifyingglass")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(EntryOnboardingStyle.mint)
+                        .offset(x: 30, y: 30)
+                }
+                .frame(width: 84, height: 84)
+                .shadow(color: EntryOnboardingStyle.mint.opacity(0.5), radius: 10)
+                .position(
+                    x: geo.size.width * (0.5 + 0.2 * sin(t * 1.7)),
+                    y: geo.size.height * (0.42 + 0.12 * sin(t * 2.6))
+                )
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -421,17 +485,23 @@ struct EntryFaceScanOnboardingPage: View {
                     .frame(width: 214, height: 282)
                     .shadow(color: EntryOnboardingStyle.purple.opacity(0.34), radius: 18)
 
+                if !cendiInspected {
+                    inspectionLens
+                        .transition(.opacity)
+                }
+
                 VStack {
                     HStack {
-                        Image(systemName: "checkmark.seal.fill")
+                        Image(systemName: cendiInspected ? "checkmark.seal.fill" : "eyeglasses")
                             .font(.system(size: 20, weight: .bold))
 
-                        Text("Ready")
+                        Text(cendiInspected ? "Checked by Cendi" : "Cendi is looking…")
                             .font(.system(size: 16, weight: .black, design: .rounded))
+                            .contentTransition(.opacity)
 
                         Spacer()
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(cendiInspected ? EntryOnboardingStyle.mint : .white)
                     .padding(14)
                     .background(
                         Capsule(style: .continuous)
@@ -967,11 +1037,20 @@ struct EntryFaceScanOnboardingPage: View {
         }
         startSweep()
 
+        uploadStage = 0
         uploadedProcessingTask = Task {
-            do {
-                try await Task.sleep(nanoseconds: 2_200_000_000)
-            } catch {
-                return
+            // ~5 s, ticking through the stages so the wait reads as real work.
+            for stage in 1...uploadStages.count {
+                do {
+                    try await Task.sleep(for: .seconds(1.25))
+                } catch {
+                    return
+                }
+                guard stage < uploadStages.count else { break }
+                await MainActor.run {
+                    withAnimation(.easeOut(duration: 0.22)) { uploadStage = stage }
+                    EntryOnboardingHaptics.selection()
+                }
             }
 
             await MainActor.run {
@@ -1082,8 +1161,8 @@ private struct EntryFaceScanGuidancePanel: View {
                     .foregroundStyle(.white)
                 Spacer(minLength: 0)
                 // Shows the pose: face front, a slow turn each way, back to centre.
-                CendiCharacter(size: 40, cue: CendiCue(.demonstrateScan, id: "checklist"), showsHalo: false)
-                    .frame(width: 40, height: 24)
+                CendiCharacter(size: 54, cue: CendiCue(.demonstrateScan, id: "checklist"), showsHalo: false)
+                    .frame(width: 54, height: 30)
                     .accessibilityHidden(true)
             }
 

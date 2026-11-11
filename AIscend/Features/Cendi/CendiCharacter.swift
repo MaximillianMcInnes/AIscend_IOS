@@ -19,8 +19,9 @@ struct CendiCharacter: View {
     var expression: CendiExpression = .attention
     var showsHalo = true
     var outfit: CendiOutfit = .none
-    /// While Cendi speaks, the mouth follows the voice's word timing.
-    var voice: CendiVoice?
+    /// While a line types out, the jaw flaps on a syllable rhythm and the head nods with it.
+    /// Typed text has no audio, so this is rhythm, not lip-sync.
+    var isTalking = false
     /// DEBUG contact sheets: draws the cue's act frozen at this many seconds in.
     var frozenAt: Double?
     /// DEBUG review sliders: draws exactly this pose, no acting, idle or blinks.
@@ -86,12 +87,19 @@ struct CendiCharacter: View {
             TimelineView(.animation(minimumInterval: 1 / (size >= 90 ? 60 : 30), paused: isScrolling || !isOnScreen || scenePhase != .active)) { timeline in
                 let time = timeline.date.timeIntervalSinceReferenceDate
                 var frame = currentPlayback.frame(at: time, animated: true)
-                if let voice {
-                    frame.pose.mouthOpen = max(frame.pose.mouthOpen, voice.mouth(at: time))
-                }
+                let talk = isTalking ? Self.talkMouth(at: time) : 0
+                frame.pose.mouthOpen = max(frame.pose.mouthOpen, talk)
+                outfit.animate(&frame.pose, time: time, idle: currentPlayback.idleWeight(at: time), talk: talk)
                 return figure(frame, time: time)
             }
         }
+    }
+
+    /// Jaw opening while talking: ~5 flaps a second, swelling and fading across a phrase.
+    static func talkMouth(at time: Double) -> CGFloat {
+        let syllable = abs(sin(time * 2 * .pi * 2.6))
+        let phrase = 0.6 + 0.4 * sin(time * 2 * .pi * 0.85)
+        return 0.05 + 0.22 * CGFloat(syllable * phrase)
     }
 
     private var currentPlayback: CendiRigPlayback {
@@ -137,17 +145,25 @@ struct CendiCharacter: View {
 
     /// Cendi's existing hand, mirrored for the left side. Pivots at the shoulder.
     private func arm(side: CGFloat, angle: CGFloat, reach: CGFloat, wrist: CGFloat, prop: CendiProp? = nil, turn: CGFloat = 0) -> some View {
-        // A held prop sits behind the mitten so the hand reads as gripping it. Upright props
-        // undo the arm's turn and reach so they stay level and full size in the hand.
+        // A held prop sits in front of the mitten with the thumb wrapped over it, so the hand
+        // reads as gripping it (a pillow is hugged, no thumb). Upright props undo the arm's
+        // turn and reach so they stay level and full size in the hand.
         let upright = prop?.turnsWithArm == true ? 0 : -Double((angle + wrist) * side)
         return CendiArm(size: size)
             .scaleEffect(x: side, y: 1)
-            .background(alignment: .top) {
+            .overlay(alignment: .top) {
                 if let prop {
-                    CendiPropView(prop: prop, size: size, turn: turn)
-                        .rotationEffect(.degrees(upright))
-                        .scaleEffect(1 / max(reach, 0.4))
-                        .frame(width: size * 0.2, height: size * 0.2)
+                    ZStack {
+                        CendiPropView(prop: prop, size: size, turn: turn)
+                            .rotationEffect(.degrees(upright))
+                            .scaleEffect(1 / max(reach, 0.4))
+                        if !prop.turnsWithArm {
+                            CendiArm.thumb(size: size)
+                                .rotationEffect(.degrees(-28 * Double(side)))
+                                .offset(x: -size * 0.035 * side, y: size * 0.03)
+                        }
+                    }
+                    .frame(width: size * 0.2, height: size * 0.2)
                 }
             }
             .rotationEffect(.degrees(Double(wrist * side)), anchor: UnitPoint(x: 0.5, y: 0.62))
