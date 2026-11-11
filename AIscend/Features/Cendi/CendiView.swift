@@ -376,7 +376,12 @@ struct CendiTypewriterText: View {
     var font: Font
     var color: Color
     /// Characters per second.
-    var speed: Double = 48
+    var speed: Double = Self.defaultSpeed
+    /// Plays Cendi's talk blips as the letters appear.
+    var talks = true
+
+    /// Calm reading pace for Cendi's lines; scripted performances time their beats with it.
+    static let defaultSpeed = 30.0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var revealed = 0
@@ -392,13 +397,16 @@ struct CendiTypewriterText: View {
                     return
                 }
                 revealed = 0
-                let total = text.count
-                let step = 2
-                let delay = Duration.milliseconds(Int(1000 * Double(step) / speed))
-                while revealed < total {
+                let characters = Array(text)
+                let delay = Duration.milliseconds(Int(1000 / speed))
+                while revealed < characters.count {
                     try? await Task.sleep(for: delay)
                     guard !Task.isCancelled else { return }
-                    revealed = min(total, revealed + step)
+                    revealed += 1
+                    // A blip every other letter reads as syllables, not a typewriter.
+                    if talks, revealed.isMultiple(of: 2), !characters[revealed - 1].isWhitespace {
+                        AIscendSound.cendiTalk.play()
+                    }
                 }
             }
     }

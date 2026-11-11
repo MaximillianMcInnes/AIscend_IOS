@@ -32,6 +32,9 @@ enum CendiAct: Equatable {
     case thinkThenHappy
     /// Soft tilt, worried brows, open palm low, slow blink: "that's okay".
     case reassure
+    /// Unimpressed by something on screen: eyes drop, brows knit, mouth goes flat,
+    /// a little sigh and a slow head shake. Settles thoughtful.
+    case disappointed
     /// Shows how to hold your face for a scan: face front, turn left, right, centre.
     case demonstrateScan
     /// Restrained celebration: both hands up, a small lift, smiling eyes.
@@ -57,6 +60,7 @@ enum CendiAct: Equatable {
         case .acknowledge: .acknowledge
         case .thinkThenHappy: .thinkThenHappy
         case .reassure: .reassure
+        case .disappointed: .disappointed
         case .demonstrateScan: .demonstrateScan
         case .celebrate: .celebrate
         case .handToChest: .handToChest
@@ -315,6 +319,29 @@ extension CendiPerformance {
             CendiTrack(\.armLAngle, k(0.3, armRest), k(0.75, 108), k(1.6, 112), k(2.1, armRest)),
             CendiTrack(\.armLReach, k(0.3, reachRest), k(0.75, 0.88), k(1.6, 0.86), k(2.1, reachRest)),
             CendiTrack(\.handL, k(0.4, 0), k(0.8, 14), k(1.7, 6), k(2.1, 0))
+        ]
+    )
+
+    static let disappointed = CendiPerformance(
+        name: "disappointed",
+        duration: 2.4,
+        settle: .thoughtfulness,
+        tracks: [
+            // Eyes drop to the result first; the head follows on its own.
+            CendiTrack(\.gazeX, k(0.05, 0), k(0.2, -0.2, .out), k(1.5, -0.15), k(1.75, 0, .out)),
+            CendiTrack(\.gazeY, k(0.05, 0), k(0.2, 0.42, .out), k(1.5, 0.36), k(1.75, 0, .out)),
+            CendiTrack(\.browWorry, k(0.15, 0), k(0.5, 0.75), k(1.9, 0.6), k(2.3, 0.2)),
+            CendiTrack(\.lidL, k(0.3, 0), k(0.65, 0.38), k(1.9, 0.34), k(2.3, 0.1)),
+            CendiTrack(\.lidR, k(0.32, 0), k(0.68, 0.42), k(1.9, 0.36), k(2.3, 0.12)),
+            // The smile goes from one corner, then flattens into a small frown.
+            CendiTrack(\.mouthSkew, k(0.2, 0.08), k(0.55, -0.4), k(1.9, -0.3), k(2.3, 0)),
+            CendiTrack(\.smile, k(0.25, 0.38), k(0.7, -0.25), k(1.9, -0.2), k(2.35, 0.08)),
+            CendiTrack(\.cheek, k(0.3, 0.25), k(0.7, 0)),
+            CendiTrack(\.headPitch, k(0.4, 0), k(0.75, 0.18), k(1.9, 0.14), k(2.3, 0)),
+            // A slow "nah" shake.
+            CendiTrack(\.headYaw, k(0.85, 0), k(1.1, -0.22), k(1.38, 0.2), k(1.62, -0.12), k(1.85, 0)),
+            // The sigh: a small sink at the base, then back up.
+            CendiTrack(\.squash, k(0.55, 1), k(0.85, 0.94), k(1.3, 1.01), k(1.6, 1))
         ]
     )
 

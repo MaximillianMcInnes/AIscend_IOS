@@ -271,7 +271,7 @@ struct PostSignInFeatureTourView: View {
         .task(id: pageIndex) {
             guard !reduceMotion else { return }
             isTalking = true
-            try? await Task.sleep(for: .seconds(min(Double(activePage.cendiLine.count) / 48, 3)))
+            try? await Task.sleep(for: .seconds(min(Double(activePage.cendiLine.count) / CendiTypewriterText.defaultSpeed, 4.8)))
             guard !Task.isCancelled else { return }
             isTalking = false
         }

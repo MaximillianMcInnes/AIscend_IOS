@@ -226,7 +226,7 @@ struct EntryOutcomePlanOnboardingPage: View {
     let selection: Set<EntryOutcomeGoal>
 
     private enum Beat: Int, Comparable {
-        case intro, scanning, mapped, flagged, fixing, done
+        case intro, scanning, mapped, flagged, fixing, rescanning, done
         static func < (lhs: Beat, rhs: Beat) -> Bool { lhs.rawValue < rhs.rawValue }
     }
 
@@ -237,12 +237,14 @@ struct EntryOutcomePlanOnboardingPage: View {
         /// Where the pin points on Cendi, as a fraction of the stage.
         let anchor: UnitPoint
         let labelOnLeft: Bool
+        /// Label height as a fraction of the stage, clear of Cendi's widest part.
+        let labelY: CGFloat
     }
 
     private let issues = [
-        Issue(id: 0, title: "Puffy eyes", fixed: "Sleep fixed", anchor: UnitPoint(x: 0.43, y: 0.50), labelOnLeft: true),
-        Issue(id: 1, title: "Dull skin", fixed: "Routine fixed", anchor: UnitPoint(x: 0.63, y: 0.56), labelOnLeft: false),
-        Issue(id: 2, title: "Head posture", fixed: "Posture fixed", anchor: UnitPoint(x: 0.47, y: 0.73), labelOnLeft: true)
+        Issue(id: 0, title: "Puffy eyes", fixed: "Sleep fixed", anchor: UnitPoint(x: 0.44, y: 0.50), labelOnLeft: true, labelY: 0.30),
+        Issue(id: 1, title: "Dull skin", fixed: "Routine fixed", anchor: UnitPoint(x: 0.61, y: 0.56), labelOnLeft: false, labelY: 0.86),
+        Issue(id: 2, title: "Head posture", fixed: "Posture fixed", anchor: UnitPoint(x: 0.48, y: 0.71), labelOnLeft: true, labelY: 0.86)
     ]
 
     /// Cendi's illustrative before/after. Deliberately not near 100: the story is fixing issues.
@@ -261,10 +263,10 @@ struct EntryOutcomePlanOnboardingPage: View {
     var body: some View {
         EntryOnboardingPageContainer(
             title: "Here’s how you do it",
-            subtitle: "Watch Cendi go first: scan, fix what’s fixable, scan again.",
+            subtitle: "Watch Cendi go first: scan, fix what’s fixable, re-scan.",
             usesTypewriterSubtitle: false
         ) {
-            VStack(spacing: 18) {
+            VStack(spacing: 16) {
                 stage
                 stepStrip
                 principle
@@ -309,13 +311,13 @@ struct EntryOutcomePlanOnboardingPage: View {
                     .frame(width: 300, height: 300)
                     .position(x: size.width / 2, y: size.height * 0.52)
 
-                CendiCharacter(size: 168, cue: cue, expression: beat >= .flagged && beat < .done ? .thoughtfulness : .attention, showsHalo: false)
+                CendiCharacter(size: 140, cue: cue, expression: beat >= .flagged && beat < .rescanning ? .thoughtfulness : .attention, showsHalo: false)
                     .position(x: size.width / 2, y: size.height * 0.53)
 
                 landmarks(in: size)
 
-                if beat == .scanning {
-                    scanBeam(in: size)
+                if beat == .scanning || beat == .rescanning {
+                    scanBeam(in: size, tint: beat == .rescanning ? EntryOnboardingStyle.mint : EntryOnboardingStyle.cyan)
                 }
 
                 ForEach(issues) { issue in
@@ -332,7 +334,7 @@ struct EntryOutcomePlanOnboardingPage: View {
                     .position(x: 84, y: 24)
             }
         }
-        .frame(height: 330)
+        .frame(height: 300)
         .background(shape.fill(LinearGradient(colors: [EntryOnboardingStyle.panelStrong, EntryOnboardingStyle.canvasBottom.opacity(0.9)], startPoint: .top, endPoint: .bottom)))
         .overlay(shape.stroke(LinearGradient(colors: [EntryOnboardingStyle.purpleSoft.opacity(0.4), Color.white.opacity(0.06)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
         .clipShape(shape)
@@ -345,16 +347,16 @@ struct EntryOutcomePlanOnboardingPage: View {
     /// Face landmarks on Cendi, placed by eye on the rig's face (fractions of the stage).
     private func landmarks(in size: CGSize) -> some View {
         let points: [CGPoint] = [
-            CGPoint(x: 0.44, y: 0.46), CGPoint(x: 0.58, y: 0.46),
-            CGPoint(x: 0.42, y: 0.38), CGPoint(x: 0.48, y: 0.38), CGPoint(x: 0.53, y: 0.38), CGPoint(x: 0.59, y: 0.38),
-            CGPoint(x: 0.51, y: 0.52), CGPoint(x: 0.44, y: 0.58), CGPoint(x: 0.58, y: 0.58),
-            CGPoint(x: 0.38, y: 0.54), CGPoint(x: 0.64, y: 0.54), CGPoint(x: 0.51, y: 0.70)
+            CGPoint(x: 0.45, y: 0.47), CGPoint(x: 0.57, y: 0.47),
+            CGPoint(x: 0.43, y: 0.39), CGPoint(x: 0.48, y: 0.39), CGPoint(x: 0.52, y: 0.39), CGPoint(x: 0.57, y: 0.39),
+            CGPoint(x: 0.51, y: 0.52), CGPoint(x: 0.45, y: 0.58), CGPoint(x: 0.57, y: 0.58),
+            CGPoint(x: 0.40, y: 0.54), CGPoint(x: 0.62, y: 0.54), CGPoint(x: 0.51, y: 0.69)
         ]
         let visible = beat >= .mapped
         return ZStack {
             Path { path in
-                path.move(to: CGPoint(x: size.width * 0.51, y: size.height * 0.27))
-                path.addLine(to: CGPoint(x: size.width * 0.51, y: size.height * 0.76))
+                path.move(to: CGPoint(x: size.width * 0.51, y: size.height * 0.29))
+                path.addLine(to: CGPoint(x: size.width * 0.51, y: size.height * 0.74))
             }
             .trim(from: 0, to: visible ? 1 : 0)
             .stroke(EntryOnboardingStyle.mint.opacity(beat >= .done ? 0.2 : 0.55), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
@@ -374,11 +376,11 @@ struct EntryOutcomePlanOnboardingPage: View {
         .allowsHitTesting(false)
     }
 
-    private func scanBeam(in size: CGSize) -> some View {
-        LinearGradient(colors: [.clear, EntryOnboardingStyle.cyan.opacity(0.35), EntryOnboardingStyle.cyan.opacity(0.9)], startPoint: .top, endPoint: .bottom)
+    private func scanBeam(in size: CGSize, tint: Color) -> some View {
+        LinearGradient(colors: [.clear, tint.opacity(0.35), tint.opacity(0.9)], startPoint: .top, endPoint: .bottom)
             .frame(height: 70)
             .overlay(alignment: .bottom) {
-                Rectangle().fill(Color.white).frame(height: 2).shadow(color: EntryOnboardingStyle.cyan, radius: 8)
+                Rectangle().fill(Color.white).frame(height: 2).shadow(color: tint, radius: 8)
             }
             .position(x: size.width / 2, y: -35 + (size.height + 70) * beamProgress)
             .allowsHitTesting(false)
@@ -389,14 +391,18 @@ struct EntryOutcomePlanOnboardingPage: View {
         let isFixed = issue.id < fixedCount
         let tint = isFixed ? EntryOnboardingStyle.mint : Color(hex: "FFB45E")
         let anchor = CGPoint(x: size.width * issue.anchor.x, y: size.height * issue.anchor.y)
-        let labelX = issue.labelOnLeft ? 70.0 : size.width - 70
+        let labelY = size.height * issue.labelY
+        // Ends under the opaque label, so the line meets its inner edge whatever its width.
+        let lineEnd = CGPoint(x: issue.labelOnLeft ? 60 : size.width - 60, y: labelY)
 
         return ZStack {
             Path { path in
                 path.move(to: anchor)
-                path.addLine(to: CGPoint(x: labelX + (issue.labelOnLeft ? 44 : -44), y: anchor.y))
+                path.addLine(to: CGPoint(x: lineEnd.x, y: anchor.y))
+                path.addLine(to: lineEnd)
             }
-            .stroke(tint.opacity(0.7), lineWidth: 1)
+            .trim(from: 0, to: shown ? 1 : 0)
+            .stroke(tint.opacity(0.7), style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
 
             Circle()
                 .fill(tint)
@@ -415,10 +421,13 @@ struct EntryOutcomePlanOnboardingPage: View {
             .foregroundStyle(tint)
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(Capsule().fill(EntryOnboardingStyle.canvasBottom.opacity(0.85)))
+            .background(Capsule().fill(EntryOnboardingStyle.canvasBottom))
+            .background(Capsule().fill(tint.opacity(isFixed ? 0.25 : 0)).blur(radius: 8))
             .overlay(Capsule().stroke(tint.opacity(0.6), lineWidth: 1))
+            .scaleEffect(isFixed && fixedCount == issue.id + 1 && beat == .fixing ? 1.08 : 1)
             .contentTransition(.opacity)
-            .position(x: labelX, y: anchor.y)
+            .frame(width: size.width - 28, alignment: issue.labelOnLeft ? .leading : .trailing)
+            .position(x: size.width / 2, y: labelY)
         }
         .opacity(shown ? 1 : 0)
         .scaleEffect(shown ? 1 : 0.85, anchor: issue.labelOnLeft ? .trailing : .leading)
@@ -460,17 +469,39 @@ struct EntryOutcomePlanOnboardingPage: View {
             ("viewfinder", "Scan", .scanning),
             ("scope", "Find the fixable", .flagged),
             ("checkmark.circle.fill", "Fix one at a time", .fixing),
-            ("arrow.up.right", "Re-scan", .done)
+            ("arrow.up.right", "Re-scan", .rescanning)
         ]
-        return HStack(spacing: 6) {
+        // The step being acted out right now; "Find" also covers the landmark beat.
+        let current = steps.lastIndex { beat >= $0.2 && beat < .done }
+        return HStack(alignment: .top, spacing: 0) {
             ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                 let isActive = beat >= step.2
+                let isCurrent = index == current
                 VStack(spacing: 6) {
                     Image(systemName: step.0)
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(isActive ? EntryOnboardingStyle.mint : Color.white.opacity(0.35))
-                        .frame(width: 32, height: 32)
-                        .background(Circle().fill(isActive ? EntryOnboardingStyle.mint.opacity(0.14) : Color.white.opacity(0.05)))
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(isActive ? EntryOnboardingStyle.mint.opacity(isCurrent ? 0.24 : 0.14) : Color.white.opacity(0.05)))
+                        .overlay(Circle().stroke(EntryOnboardingStyle.mint.opacity(isCurrent ? 0.8 : 0), lineWidth: 1.5))
+                        .shadow(color: EntryOnboardingStyle.mint.opacity(isCurrent ? 0.6 : 0), radius: 10)
+                        .scaleEffect(isCurrent && !reduceMotion ? 1.12 : 1)
+                        .frame(maxWidth: .infinity)
+                        .background {
+                            // Connector to the next step fills once that step starts.
+                            if index < steps.count - 1 {
+                                GeometryReader { geo in
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.08))
+                                        .overlay(alignment: .leading) {
+                                            Capsule().fill(EntryOnboardingStyle.mint.opacity(0.7))
+                                                .frame(width: beat >= steps[index + 1].2 ? geo.size.width - 40 : 0)
+                                        }
+                                        .frame(width: geo.size.width - 40, height: 2)
+                                        .position(x: geo.size.width, y: geo.size.height / 2)
+                                }
+                            }
+                        }
                     Text(step.1)
                         .font(.system(size: 11, weight: .heavy, design: .rounded))
                         .foregroundStyle(isActive ? .white : Color.white.opacity(0.4))
@@ -479,7 +510,7 @@ struct EntryOutcomePlanOnboardingPage: View {
                         .minimumScaleFactor(0.85)
                 }
                 .frame(maxWidth: .infinity)
-                .animation(.easeOut(duration: 0.3), value: isActive)
+                .animation(.spring(response: 0.4, dampingFraction: 0.7), value: beat)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("Step \(index + 1): \(step.1)")
             }
@@ -497,7 +528,7 @@ struct EntryOutcomePlanOnboardingPage: View {
                 Text("Fix issues. Don’t chase perfect.")
                     .font(.system(size: 16, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
-                Text("Nobody scores 100. Real progress comes from fixing what’s actually holding you back, one thing at a time.")
+                Text("Nobody scores 100. Fix what’s holding you back, one thing at a time.")
                     .font(.system(size: 13.5, weight: .medium, design: .rounded))
                     .foregroundStyle(EntryOnboardingStyle.mutedText)
                     .fixedSize(horizontal: false, vertical: true)
@@ -557,7 +588,14 @@ struct EntryOutcomePlanOnboardingPage: View {
                 EntryOnboardingHaptics.selection()
             }
 
-            guard await wait(0.5) else { return }
+            guard await wait(0.6) else { return }
+            cue = CendiCue(.demonstrateScan, then: .attention, id: UUID().uuidString)
+            beamProgress = 0
+            beat = .rescanning
+            withAnimation(.easeInOut(duration: 1.1)) { beamProgress = 1 }
+            EntryOnboardingHaptics.stage()
+
+            guard await wait(1.2) else { return }
             withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) { beat = .done }
             cue = CendiCue(.celebrate, then: .happiness, id: UUID().uuidString)
             EntryOnboardingHaptics.success()

@@ -98,7 +98,7 @@ struct CendiSideProfileBridgeView: View {
             cue = CendiCue(.journey(.sideTurn), id: "side-profile-bridge")
             guard !reduceMotion else { return }
             isTalking = true
-            try? await Task.sleep(for: .seconds(min(Double(line.count) / 48, 2.4)))
+            try? await Task.sleep(for: .seconds(min(Double(line.count) / CendiTypewriterText.defaultSpeed, 3.8)))
             guard !Task.isCancelled else { return }
             isTalking = false
         }

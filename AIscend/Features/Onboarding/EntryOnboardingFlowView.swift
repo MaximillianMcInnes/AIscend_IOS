@@ -199,6 +199,9 @@ struct EntryOnboardingFlowView: View {
     @State private var companionCue: CendiCue?
     /// Bumped to make the current moment page finish its typing and reveals at once.
     @State private var momentSkipRequest = 0
+    /// Skipping unlocks 5 s into a moment page, so nobody taps straight past it.
+    @State private var momentSkipUnlocked = false
+    @State private var momentSkipLockTask: Task<Void, Never>?
     /// Answer chip flying from a tapped row into the plan card.
     @State private var planFlight: EntryOnboardingPlanFlight?
     @State private var nextPlanSlotFrame: CGRect = .zero
@@ -614,6 +617,7 @@ struct EntryOnboardingFlowView: View {
             AnalyticsManager.trackOnboardingStarted()
             logOnboardingStep(.onboardingStepViewed, page: currentPage)
             companionCue = CendiCue(companionAct(for: currentPage))
+            restartMomentSkipLock()
         }
         .onChange(of: canAdvance) { wasReady, isReady in
             // The step just became complete: a nod for progress. Never a reaction to
@@ -630,10 +634,12 @@ struct EntryOnboardingFlowView: View {
             milestoneTask = nil
             milestoneTransition = nil
             isPageTransitioning = false
+            momentSkipLockTask?.cancel()
         }
         .onChange(of: pageIndex) { _, _ in
             companionCue = CendiCue(companionAct(for: currentPage))
             momentAnimationFinished = false
+            restartMomentSkipLock()
             saveProgress()
             logOnboardingStep(.onboardingStepViewed, page: currentPage)
         }
@@ -1047,7 +1053,7 @@ struct EntryOnboardingFlowView: View {
                 autoAdvance(from: .notifications, after: 0.6)
             }
         case .analysisAdvantage:
-            EntryAIAdvantageOnboardingPage {
+            EntryAIAdvantageOnboardingPage(skipRequest: momentSkipRequest) {
                 analysisAdvantageReady = true
             }
         case .results:
@@ -1182,9 +1188,21 @@ struct EntryOnboardingFlowView: View {
         }
     }
 
-    /// Streamlined moment pages can be tapped through instead of waited out.
+    /// Streamlined moment pages can be tapped through instead of waited out, 5 s in.
     private var canSkipMoment: Bool {
-        isStreamlined && currentPage.showsMomentGlow && !momentAnimationFinished
+        guard isStreamlined, momentSkipUnlocked else { return false }
+        if currentPage == .analysisAdvantage { return !analysisAdvantageReady }
+        return currentPage.showsMomentGlow && !momentAnimationFinished
+    }
+
+    private func restartMomentSkipLock() {
+        momentSkipLockTask?.cancel()
+        momentSkipUnlocked = false
+        momentSkipLockTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { momentSkipUnlocked = true }
+        }
     }
 
     private func skipMomentAnimation() {
@@ -1335,6 +1353,8 @@ struct EntryOnboardingFlowView: View {
             momentAnimationFinished ? "Start my face scan" : "Keep reading…"
         case .haloEffect:
             momentAnimationFinished ? "Next" : "Keep reading…"
+        case .analysisAdvantage:
+            analysisAdvantageReady ? "Next" : "Keep watching…"
         case .everythingNeeded:
             momentAnimationFinished ? "Build my plan" : "Keep reading…"
         case .faceScan:
@@ -1413,7 +1433,7 @@ struct EntryOnboardingFlowView: View {
         case .analysisAdvantage:
             analysisAdvantageReady
                 ? "Now you know how I read faces."
-                : "This unlocks after the model walkthrough."
+                : "Cendi’s testing the other apps. Tap to skip after a few seconds."
         case .faceScan:
             "One scan gives AIscend a starting point."
         case .routineBuild:

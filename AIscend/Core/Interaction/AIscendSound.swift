@@ -24,6 +24,8 @@ enum AIscendSound: String, CaseIterable {
     case advance
     /// Typewriter grain for typed copy.
     case type
+    /// Cendi talking: soft voiced blips while a speech bubble types.
+    case cendiTalk
     /// Small completion: one A5 string harmonic.
     case success
     /// Played instead of `success` when it follows a `blocked` cue (B resolves to A).
@@ -90,7 +92,7 @@ enum AIscendSound: String, CaseIterable {
     /// Keep in sync with CUE_MAP in scripts/sound/generate-sounds.mjs.
     fileprivate var priority: Int {
         switch self {
-        case .type, .timerTick: 0
+        case .type, .cendiTalk, .timerTick: 0
         case .tap: 1
         case .select: 2
         case .undo, .advance: 3
@@ -186,7 +188,7 @@ private final class AIscendSoundEngine: @unchecked Sendable {
         }
 
         // A burst of one cue (fast typing, rapid taps) collapses into one.
-        let minimumGap: CFTimeInterval = sound == .type ? 0.045 : 0.06
+        let minimumGap: CFTimeInterval = sound == .type ? 0.045 : sound == .cendiTalk ? 0.07 : 0.06
         if let last = lastPlayed[sound], now - last < minimumGap { return }
 
         if let recent, recent.sound != sound, now - recent.time < Self.interruptWindow {

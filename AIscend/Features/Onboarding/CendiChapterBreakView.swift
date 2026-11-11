@@ -186,7 +186,7 @@ struct CendiChapterBreakView: View {
             canTap = true
 
             // Typewriter speed is 48 characters a second.
-            let talk = Double(line.count) / 48
+            let talk = Double(line.count) / CendiTypewriterText.defaultSpeed
             try? await Task.sleep(for: .seconds(min(talk, 2.2)))
             guard !Task.isCancelled else { return }
             isTalking = false
