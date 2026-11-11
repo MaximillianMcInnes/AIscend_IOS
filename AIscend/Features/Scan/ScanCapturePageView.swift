@@ -92,17 +92,6 @@ struct ScanCapturePageView: View {
 
                             ScanCaptureGuidanceChips(guide: guide)
 
-                            ScanCaptureActionStack(
-                                image: image,
-                                buttonTitle: buttonTitle,
-                                canUseCamera: canUseCamera,
-                                pickerItem: $pickerItem,
-                                onStartCamera: startCameraCapture,
-                                onContinue: onContinue,
-                                continueTitle: continueTitle,
-                                isContinueEnabled: isContinueEnabled
-                            )
-
                             if let footnote, !footnote.isEmpty {
                                 ScanCaptureInlineError(message: footnote)
                             }
@@ -115,7 +104,36 @@ struct ScanCapturePageView: View {
                     .frame(maxWidth: 560)
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                    .padding(.bottom, max(geometry.safeAreaInsets.bottom, AIscendTheme.Spacing.large) + AIscendTheme.Spacing.large)
+                    .padding(.bottom, AIscendTheme.Spacing.large)
+                }
+                // Pinned so the big photo frame never pushes the buttons below the fold.
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    ScanCaptureActionStack(
+                        image: image,
+                        buttonTitle: buttonTitle,
+                        canUseCamera: canUseCamera,
+                        pickerItem: $pickerItem,
+                        onStartCamera: startCameraCapture,
+                        onContinue: onContinue,
+                        continueTitle: continueTitle,
+                        isContinueEnabled: isContinueEnabled
+                    )
+                    .frame(maxWidth: 560)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                    .padding(.top, AIscendTheme.Spacing.large)
+                    .padding(.bottom, AIscendTheme.Spacing.small)
+                    .background(
+                        LinearGradient(
+                            colors: [
+                                AIscendTheme.Colors.deepPurpleBlack.opacity(0),
+                                AIscendTheme.Colors.deepPurpleBlack.opacity(0.96)
+                            ],
+                            startPoint: .top,
+                            endPoint: UnitPoint(x: 0.5, y: 0.35)
+                        )
+                        .ignoresSafeArea()
+                    )
                 }
             }
         }
@@ -242,13 +260,12 @@ struct ScanCapturePageView: View {
         .padding(.top, AIscendTheme.Spacing.xSmall)
     }
 
-    /// Portrait frame sized from the screen: as wide as the card allows, but never so tall
-    /// that "Take Photo" and "Upload" fall below the fold.
+    /// 3:4 portrait frame across the full card width, capped in height so most of it shows
+    /// above the pinned buttons.
     private func heroFrameSize(in container: CGSize) -> CGSize {
         let ratio = ScanPhotoLayout.portraitAspectRatio
-        let cardWidth = min(container.width - AIscendTheme.Spacing.screenInset * 2, 560)
-        let availableWidth = max(cardWidth - AIscendTheme.Spacing.large * 2, 120)
-        let maxHeight = max(container.height * 0.44, 260)
+        let availableWidth = max(min(container.width - AIscendTheme.Spacing.screenInset * 2, 560), 120)
+        let maxHeight = max(container.height * 0.58, 280)
         let width = min(availableWidth, maxHeight * ratio)
         return CGSize(width: width.rounded(.down), height: (width / ratio).rounded(.down))
     }
@@ -775,7 +792,8 @@ private struct ScanFaceGuidedOverlay: View {
     }
 }
 
-private struct ScanFaceGuidedCameraPreview: UIViewRepresentable {
+/// Shared with the daily photo frame.
+struct ScanFaceGuidedCameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
     let isMirrored: Bool
 
