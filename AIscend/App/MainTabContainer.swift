@@ -91,6 +91,7 @@ struct MainTabContainer: View {
     @State private var contextualNotificationPrompt = ""
     @State private var ratioBattleUITestConfiguration = RatioBattleUITestConfiguration.current()
     @State private var showingHealthConnect = false
+    @State private var showingFitnessCendi = false
     @State private var showingWidgetGallery = false
     @State private var showingPreferences = false
     @State private var showingSleepCoach = false
@@ -413,6 +414,7 @@ struct MainTabContainer: View {
         }
         .onChange(of: selectedTab) { oldValue, newValue in
             if oldValue != newValue {
+                if newValue == .routine { maybePresentFitnessCendi() }
                 maybePresentDailyPhotoPrompt(.engagement)
             }
         }
@@ -579,6 +581,9 @@ struct MainTabContainer: View {
             )
             .presentationDetents([.height(520)])
             .presentationDragIndicator(.visible)
+        }
+        .fullScreenCover(isPresented: $showingFitnessCendi) {
+            FitnessCendiIntroView(onFinish: { showingFitnessCendi = false })
         }
         .sheet(isPresented: $showingHealthConnect) {
             HealthConnectView(onDismiss: { showingHealthConnect = false })
@@ -1262,6 +1267,7 @@ struct MainTabContainer: View {
             || showingContextualNotificationChoice
             || isProtocolTrackerPresented
             || showingCendiIntro
+            || showingFitnessCendi
     }
 
     private var hasPremiumAccess: Bool {
@@ -1674,6 +1680,19 @@ struct MainTabContainer: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
             guard !isPresentingBlockingModal, !dailyPhotoStore.hasPhotoToday else { return }
             showingDailyPhotoCapture = true
+        }
+    }
+
+    /// Fitness Cendi, once per account on a tab switch to Routine. A switch made while a cover
+    /// is up (the post-scan hand-off, the Cendi intro) is skipped, so it never shares the scan beat.
+    private func maybePresentFitnessCendi() {
+        guard let userID = session.user?.id, !isPresentingBlockingModal, !isSettingUpAfterLaunch,
+              FitnessGoalsStore.shouldPresent(for: userID) else { return }
+        // Same settle as the daily photo prompt; this lands first, so that prompt then stands down.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            guard selectedTab == .routine, !isPresentingBlockingModal, !showingScheduleQuiz else { return }
+            FitnessGoalsStore.markSeen(for: userID)
+            showingFitnessCendi = true
         }
     }
 
