@@ -151,7 +151,7 @@ struct EntryOnboardingProgressStoreTests {
         let streamlined = EntryOnboardingFlowView.streamlinedPages
 
         // Gender/name/age and the goal pages are back to one question per page; only Your day stays merged.
-        #expect(streamlined.count == 27)
+        #expect(streamlined.count == 28)
         #expect(streamlined.first == .gender)
         #expect(streamlined.last == .faceScan)
         #expect(Set(streamlined).count == streamlined.count)
@@ -166,7 +166,9 @@ struct EntryOnboardingProgressStoreTests {
         #expect(page(.outcomePlan, follows: .goals, in: streamlined))
         // Your day sits where the first routine-time question used to be.
         #expect(page(.yourDay, follows: .compoundUse, in: streamlined))
-        #expect(page(.everythingNeeded, follows: .yourDay, in: streamlined))
+        // Optional notes for Cendi sit between Your day and the plan build.
+        #expect(page(.cendiNotes, follows: .yourDay, in: streamlined))
+        #expect(page(.everythingNeeded, follows: .cendiNotes, in: streamlined))
         #expect(!streamlined.contains(.aboutYou))
         #expect(!streamlined.contains(.focusGoals))
         #expect(!streamlined.contains(.meetCendi))

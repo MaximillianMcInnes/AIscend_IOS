@@ -38,14 +38,16 @@ struct CendiRigTests {
         let full = CendiPerformance.role(outfit)
         let strike = CendiPerformance.strike(outfit)
         let peak = full.pose(at: CendiPerformance.strikeAt(outfit), start: CendiExpression.happiness.pose)
-        let first = strike.pose(at: 0, start: CendiExpression.attention.pose)
+        // Playback starts from `from` when a performance sets one (CendiCharacter does `perf.from ?? current`).
+        let start = strike.from ?? CendiExpression.attention.pose
+        let first = strike.pose(at: 0, start: start)
         // Whatever Cendi was doing, frame one is the role's peak (arms and props already up).
         #expect(first.armRAngle == peak.armRAngle)
         #expect(first.armLAngle == peak.armLAngle)
         #expect(first.squash < 1)
         // Every track still moves, and the whole thing lands on the role's mood.
         #expect(strike.tracks.allSatisfy { !$0.keys.isEmpty && $0.keys[0].t > 0 })
-        #expect(strike.pose(at: strike.settledAt + 0.01, start: CendiExpression.attention.pose) == full.settle.pose)
+        #expect(strike.pose(at: strike.settledAt + 0.01, start: start) == full.settle.pose)
     }
 
     @Test func cueCanOverrideTheMoodItSettlesInto() {
