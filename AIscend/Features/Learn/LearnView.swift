@@ -24,6 +24,7 @@ struct LearnView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var path: [String] = []
     @State private var showingPreferences = false
+    @State private var showingPillars = false
 
     init(model: AppModel, notificationManager: NotificationManager, userID: String?,
          onOpen: @escaping (LearnLink) -> Void, onUpgrade: @escaping (AIScendPremiumFeature, String) -> Void) {
@@ -46,6 +47,7 @@ struct LearnView: View {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                         LearnHeader(title: "Learn", onBack: { dismiss() })
                         cendiRow
+                        pillarsCard
                         if let next = store.nextLesson(focus: focus, isPremium: premium.isPremium) {
                             nextUpCard(next)
                         }
@@ -80,6 +82,9 @@ struct LearnView: View {
         .aiscendScreen("learn")
         .sheet(isPresented: $showingPreferences) {
             PreferencesView(model: model, notificationManager: notificationManager)
+        }
+        .fullScreenCover(isPresented: $showingPillars) {
+            CendiPillarsExplainerView(onDone: { showingPillars = false })
         }
         .onAppear {
             AnalyticsManager.logEvent("learn_opened", parameters: [
@@ -116,6 +121,36 @@ struct LearnView: View {
                 .accessibilityLabel("Cendi: \(cendiLine)")
         }
         .accessibilityIdentifier("learn-cendi")
+    }
+
+    private var pillarsCard: some View {
+        Button { showingPillars = true } label: {
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                Image(systemName: "square.grid.3x3.square")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .frame(width: 26)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Your five pillars")
+                        .aiscendTextStyle(.cardTitle)
+                    Text("What your scan says, and where to start")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .routineHomeCard(padding: AIscendTheme.Spacing.mediumLarge)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("learn-five-pillars")
     }
 
     private func nextUpCard(_ lesson: LearnLesson) -> some View {

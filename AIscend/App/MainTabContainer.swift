@@ -703,6 +703,7 @@ struct MainTabContainer: View {
                 onDismiss: { showingSkinAnalysis = false }
             )
         }
+        .pillarsExplainerAfterFirstScan(userID: session.user?.id, isBlocked: isPresentingBlockingModal)
         .fullScreenCover(isPresented: $showingScanResults, onDismiss: runPendingPostScanRoutineHandoff) {
             ScanResultsFlowView(
                 session: session,
@@ -1772,6 +1773,7 @@ struct MainTabContainer: View {
     }
 
     private func finishFirstScan(then destination: (() -> Void)?) {
+        PillarsExplainerGate.markPending(for: session.user?.id)
         guard !hasPremiumAccess else {
             completePostSignInActivation()
             destination?()
