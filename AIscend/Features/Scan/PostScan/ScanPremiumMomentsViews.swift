@@ -837,47 +837,103 @@ struct ScanStepAffirmationView: View {
 
 // MARK: - Skin Labs push
 
-/// After the routine is built, point everyone at a Skin Labs scan next.
+/// After the routine is built, Cendi introduces Skin Labs over four short beats
+/// (why skin, what it reads, what you get, how long) before the scan starts.
+/// Cosmetic signals only: nothing here may read as a diagnosis.
 struct ScanSkinLabsPushView: View {
     let onScanSkin: (() -> Void)?
     let onContinue: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var beat = 0
+    @State private var cendiEvent: CendiEvent?
+
+    private struct Beat {
+        let eyebrow: String
+        let title: String
+        let line: String
+        let mood: AIscendMascot.Mood
+    }
+
+    private let beats: [Beat] = [
+        Beat(
+            eyebrow: "WHY SKIN",
+            title: "Your fastest visible win",
+            line: "Your face scan read your structure, and that barely moves. Skin is different: it answers to what you do every day, so it’s where change shows first.",
+            mood: .happy
+        ),
+        Beat(
+            eyebrow: "WHAT I LOOK AT",
+            title: "One photo, four skin signals",
+            line: "I map your face into zones and read the surface: texture, pores, tone and hydration. It’s about how your skin looks, not a medical check.",
+            mood: .scanning
+        ),
+        Beat(
+            eyebrow: "WHAT YOU GET",
+            title: "A routine matched to your skin",
+            line: "Then I build your skin routine from what I find, with timers that tell you when to apply, wait and rinse. Every rescan shows what changed.",
+            mood: .proud
+        ),
+        Beat(
+            eyebrow: "HOW LONG",
+            title: "About 4 minutes, hands-free",
+            line: "Take one photo, then put your phone down. I keep working in the background, show progress on your Lock Screen and ping you when it’s ready.",
+            mood: .happy
+        )
+    ]
+
+    private var isLastBeat: Bool { beat == beats.count - 1 }
+
     var body: some View {
-        VStack(spacing: AIscendTheme.Spacing.large) {
-            Spacer(minLength: 20)
+        let current = beats[beat]
+
+        VStack(spacing: AIscendTheme.Spacing.medium) {
+            Spacer(minLength: 8)
 
             ZStack {
                 Circle()
-                    .fill(RadialGradient(colors: [AIscendTheme.Colors.accentCyan.opacity(0.35), .clear], center: .center, startRadius: 4, endRadius: 130))
-                    .frame(width: 260, height: 260)
-                CendiView(mood: .scanning, size: 140)
+                    .fill(RadialGradient(colors: [AIscendTheme.Colors.accentCyan.opacity(0.32), .clear], center: .center, startRadius: 4, endRadius: 100))
+                    .frame(width: 200, height: 200)
+                CendiView(mood: current.mood, size: 112, wavesOnAppear: true, outfit: .skincare, event: cendiEvent)
                 Image(systemName: "drop.fill")
-                    .font(.system(size: 22, weight: .bold))
+                    .font(.system(size: 17, weight: .bold))
                     .foregroundStyle(.white)
-                    .frame(width: 48, height: 48)
+                    .frame(width: 38, height: 38)
                     .background(Circle().fill(AIscendTheme.Colors.accentCyan))
-                    .offset(x: 58, y: 52)
+                    .offset(x: 46, y: 42)
+                    .accessibilityHidden(true)
             }
+            .frame(height: 170)
 
-            VStack(spacing: AIscendTheme.Spacing.small) {
-                Text("NEXT STEP")
-                    .font(.system(size: 12, weight: .black, design: .rounded))
-                    .tracking(1.8)
-                    .foregroundStyle(AIscendTheme.Colors.accentCyan)
-                Text("Now scan your skin")
-                    .font(.system(size: 32, weight: .black, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                Text("Skin is the fastest thing you can change. A Skin Labs scan maps your skin and builds a routine with apply, wait and rinse timers.")
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+            CendiBubble(text: current.line, tint: AIscendTheme.Colors.accentCyan, fontSize: 16, tailEdge: .top, alignment: .center)
+
+            beatCard(beat)
+                .id(beat)
+                .transition(reduceMotion ? .opacity : .asymmetric(
+                    insertion: .opacity.combined(with: .move(edge: .trailing)),
+                    removal: .opacity.combined(with: .move(edge: .leading))
+                ))
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+                ForEach(beats.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(index == beat ? AIscendTheme.Colors.accentCyan : Color.white.opacity(0.18))
+                        .frame(width: index == beat ? 22 : 7, height: 7)
+                }
             }
-
-            Spacer(minLength: 10)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Step \(beat + 1) of \(beats.count)")
 
             VStack(spacing: AIscendTheme.Spacing.xSmall) {
-                if let onScanSkin {
+                if !isLastBeat {
+                    Button(action: advance) {
+                        AIscendButtonLabel(title: "Next", trailingSymbol: "arrow.right")
+                    }
+                    .buttonStyle(AIscendButtonStyle(variant: .primary))
+                    .accessibilityIdentifier("post-scan-skin-labs-next")
+                } else if let onScanSkin {
                     Button(action: onScanSkin) {
                         AIscendButtonLabel(title: "Start my Skin Labs scan", leadingSymbol: "camera.aperture", trailingSymbol: "arrow.right")
                     }
@@ -898,5 +954,174 @@ struct ScanSkinLabsPushView: View {
         .padding(.horizontal, AIscendTheme.Spacing.screenInset)
         .padding(.bottom, AIscendTheme.Spacing.medium)
         .accessibilityIdentifier("post-scan-skin-labs-push")
+    }
+
+    private func advance() {
+        guard !isLastBeat else { return }
+        AIscendHaptics.selection()
+        withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.86)) {
+            beat += 1
+        }
+        cendiEvent = CendiEvent(beat == beats.count - 1 ? .smallSuccess : .encourage)
+    }
+
+    private func beatCard(_ index: Int) -> some View {
+        let beat = beats[index]
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(beat.eyebrow)
+                    .font(.system(size: 11, weight: .black, design: .rounded))
+                    .tracking(1.6)
+                    .foregroundStyle(AIscendTheme.Colors.accentCyan)
+                Text(beat.title)
+                    .font(.system(size: 22, weight: .black, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            beatVisual(index)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(AIscendTheme.Colors.surfaceGlass))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(AIscendTheme.Colors.accentCyan.opacity(0.22), lineWidth: 1))
+    }
+
+    @ViewBuilder
+    private func beatVisual(_ index: Int) -> some View {
+        switch index {
+        case 0:
+            HStack(spacing: 10) {
+                compareTile(symbol: "cube", title: "Structure", detail: "Changes slowly", tint: AIscendTheme.Colors.textMuted, highlighted: false)
+                compareTile(symbol: "arrow.up.right", title: "Skin", detail: "Responds to daily care", tint: AIscendTheme.Colors.accentCyan, highlighted: true)
+            }
+        case 1:
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                signalChip("square.grid.3x3", "Texture")
+                signalChip("circle.dotted", "Pores & blemishes")
+                signalChip("paintpalette", "Tone & redness")
+                signalChip("drop", "Hydration & oil")
+            }
+        case 2:
+            VStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    timerStep("hand.point.up.left", "Apply", "1 min")
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .black)).foregroundStyle(AIscendTheme.Colors.textMuted)
+                    timerStep("hourglass", "Wait", "2 min")
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .black)).foregroundStyle(AIscendTheme.Colors.textMuted)
+                    timerStep("water.waves", "Rinse", "30 s")
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Example routine step: apply, wait, then rinse, each on a timer")
+                Label("Progress tracked with every rescan", systemImage: "chart.line.uptrend.xyaxis")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.accentMint)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        default:
+            liveActivityPreview
+        }
+    }
+
+    private func compareTile(symbol: String, title: String, detail: String, tint: Color, highlighted: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(tint)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(tint.opacity(0.16)))
+            Text(title)
+                .font(.system(size: 15, weight: .heavy, design: .rounded))
+                .foregroundStyle(highlighted ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textSecondary)
+            Text(detail)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(highlighted ? 0.08 : 0.04)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(highlighted ? tint.opacity(0.45) : Color.white.opacity(0.06), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func signalChip(_ symbol: String, _ title: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentCyan)
+                .frame(width: 18)
+            Text(title)
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .frame(minHeight: 40)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
+    }
+
+    private func timerStep(_ symbol: String, _ title: String, _ time: String) -> some View {
+        VStack(spacing: 4) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentCyan)
+            Text(title)
+                .font(.system(size: 13, weight: .heavy, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            Text(time)
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+        }
+        .frame(maxWidth: .infinity, minHeight: 72)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+    }
+
+    /// A stand-in for the real Skin Labs Live Activity, so "Lock Screen" means something.
+    private var liveActivityPreview: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(AIscendTheme.Colors.accentGlow.opacity(0.5)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Skin Labs")
+                        .font(.system(size: 14, weight: .heavy, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    Text("Analysing skin texture")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Text("~4 min")
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(AIscendTheme.Colors.accentCyan)
+            }
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.12))
+                    Capsule()
+                        .fill(LinearGradient(colors: [AIscendTheme.Colors.accentGlow, AIscendTheme.Colors.accentCyan], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: proxy.size.width * 0.38)
+                }
+            }
+            .frame(height: 6)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(hex: "0B0618").opacity(0.85)))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.1), lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Example Lock Screen progress: Skin Labs, analysing skin texture, about 4 minutes")
     }
 }

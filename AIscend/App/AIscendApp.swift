@@ -26,6 +26,9 @@ struct AIscendApp: App {
             if ProcessInfo.processInfo.arguments.contains("--cendi-playground") {
                 CendiPlaygroundView()
                     .preferredColorScheme(.dark)
+            } else if ProcessInfo.processInfo.arguments.contains("--skin-labs-push-preview") || ProcessInfo.processInfo.arguments.contains("--final-upsell-preview") {
+                PostScanClosingScreensPreview()
+                    .preferredColorScheme(.dark)
             } else if ProcessInfo.processInfo.arguments.contains("--cendi-rig-prototype") {
                 CendiRigPrototypeView()
                     .preferredColorScheme(.dark)
