@@ -28,7 +28,7 @@ fi
 ARCHIVE="$WORK/AIscend-$VERSION-$STAMP.xcarchive"
 xcodebuild archive -project AIscend.xcodeproj -scheme AIscend -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$ARCHIVE" -derivedDataPath "$WORK/dd" \
-  "${PKG_ARGS[@]}" -allowProvisioningUpdates > "$WORK/archive.log" 2>&1 \
+  "${PKG_ARGS[@]}" -jobs 3 -allowProvisioningUpdates > "$WORK/archive.log" 2>&1 \
   || { grep -E 'error:' "$WORK/archive.log" | head -20; echo "Archive failed; log: $WORK/archive.log"; exit 1; }
 
 cat > "$WORK/ExportOptions.plist" <<EOF
