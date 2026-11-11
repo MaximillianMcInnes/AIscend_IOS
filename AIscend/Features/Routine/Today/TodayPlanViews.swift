@@ -58,265 +58,144 @@ struct TodayPlanBasisChip: View {
     }
 }
 
+// MARK: - Cendi outfit
+
+extension AIscendMascot.Outfit {
+    /// Dresses Cendi for what's next: spa band before skin care, sweatband before
+    /// movement, night cap late in the evening.
+    static func routine(for next: TodayStep?, now: Date = .now) -> AIscendMascot.Outfit {
+        if let next {
+            if next.kind == .skinCare { return .skincare }
+            if next.section == .movement { return .training }
+            let text = "\(next.analyticsCategory) \(next.title)".lowercased()
+            if ["workout", "training", "movement", "exercise", "gym", "walk", "run", "stretch"].contains(where: text.contains) {
+                return .training
+            }
+        }
+        let hour = Calendar.current.component(.hour, from: now)
+        return hour >= 21 || hour < 4 ? .sleep : .none
+    }
+}
+
 // MARK: - Hero
 
-struct TodayPlanHeroCard: View {
+/// Today's one hero: Cendi inside the day's progress ring, one line on what today is
+/// for, one progress line and one button. The steps themselves are in the list below.
+struct TodayCendiHero: View {
     let summary: TodayPlanSummary
     let hasScan: Bool
     let isWeeklyReviewDue: Bool
-    /// Cendi's line for the plan as it stands, and its reaction to the latest real completion.
-    let cendiLine: CendiLine
+    /// Cendi's reaction to the latest real completion.
     let cendiEvent: CendiEvent?
-    let actions: TodayPlanActions
-    let onToggleShortVersion: () -> Void
-    let onOpenSettings: () -> Void
+    let onStart: () -> Void
+    let onSetUp: () -> Void
     let onStartScan: () -> Void
     let onOpenWeeklyReview: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+                ZStack {
+                    RoutineHomeRing(
+                        progress: summary.progress,
+                        tint: summary.isComplete ? AIscendTheme.Colors.success : AIscendTheme.Colors.accentGlow,
+                        lineWidth: 5
+                    )
+                    CendiView(
+                        mood: mood,
+                        size: 66,
+                        showsHalo: false,
+                        outfit: .routine(for: summary.nextItem),
+                        event: cendiEvent
+                    )
+                }
+                .frame(width: 92, height: 92)
+
+                CendiBubble(text: summary.gainLine)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Cendi: \(summary.gainLine)")
+                    .accessibilityIdentifier("routine-cendi-row")
+            }
+
             if summary.totalCount > 0 {
-                progressHeader
+                Text(progressText)
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityLabel(progressText + ". Skipped steps don't count as done.")
+                    .accessibilityIdentifier("today-plan-progress")
             }
 
-            RoutineCendiRow(line: cendiLine, event: cendiEvent, outfit: RoutineCendiRow.outfit(for: summary.nextItem))
+            primaryAction
 
-            if summary.totalCount == 0 {
-                emptyState
-            } else if summary.isClosed {
-                closedState
-            } else if let next = summary.nextItem {
-                openState(next: next)
-            }
-
-            if !hasScan {
-                noScanNote
+            if !hasScan, summary.totalCount > 0, !summary.isClosed {
+                Button(action: onStartScan) {
+                    Label("General steps for now. Scan to personalise", systemImage: "viewfinder")
+                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        .frame(maxWidth: .infinity, minHeight: 32)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("A face scan lets the plan point to what it actually saw")
             }
         }
         .routineHomeCard(padding: AIscendTheme.Spacing.mediumLarge)
         .accessibilityIdentifier("today-plan-hero")
     }
 
-    // MARK: Progress
-
-    /// "How am I doing today?": done, skipped and left, counted over today's steps only.
-    private var progressHeader: some View {
-        HStack(spacing: AIscendTheme.Spacing.medium) {
-            ZStack {
-                RoutineHomeRing(progress: summary.progress, tint: summary.isComplete ? AIscendTheme.Colors.success : AIscendTheme.Colors.accentGlow, lineWidth: 6)
-                Text("\(Int((summary.progress * 100).rounded()))%")
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-            }
-            .frame(width: 54, height: 54)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("Today: \(summary.doneCount) of \(summary.totalCount) done")
-                    .font(.system(size: 17, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                HStack(spacing: 8) {
-                    if summary.skippedCount > 0 { Text("\(summary.skippedCount) skipped") }
-                    Text(summary.openCount == 0 ? "nothing left" : "\(summary.openCount) left, \(TodayPlanSummary.durationText(seconds: summary.remainingSeconds))")
-                }
-                .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-            }
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Today: \(summary.doneCount) of \(summary.totalCount) done, \(summary.skippedCount) skipped, \(summary.openCount) left. Skipped steps don't count as done.")
-        .accessibilityIdentifier("today-plan-progress")
+    private var mood: AIscendMascot.Mood {
+        if summary.totalCount == 0 { return .thinking }
+        return summary.isComplete ? .proud : .happy
     }
 
-    // MARK: Open
-
-    private func openState(next: TodayStep) -> some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Next up")
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                Text(next.title)
-                    .font(.system(size: 24, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                    Text(nextMetaLine(next))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                    if next.why.basis != .general {
-                        TodayPlanBasisChip(basis: next.why.basis)
-                    }
-                }
-                .font(.system(size: 13, weight: .medium, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                if !next.summary.isEmpty {
-                    Text(next.summary)
-                        .font(.system(size: 13))
-                        .foregroundStyle(AIscendTheme.Colors.textMuted)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            Button {
-                actions.startGuided(nil)
-            } label: {
-                AIscendButtonLabel(
-                    title: next.kind.opensOwnSession ? "Start session" : (summary.hasStarted ? "Continue routine" : "Start routine"),
-                    leadingSymbol: "play.fill"
-                )
-                .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .primary))
-            .accessibilityHint("Walks you through it with instructions. You can also pick any step from the list below.")
-            .accessibilityIdentifier("today-plan-start")
-
-            if !summary.hasStarted {
-                Text(next.kind.opensOwnSession
-                     ? "Opens a guided session with a timer. Just follow along."
-                     : "Cendi walks you through one step at a time. Tap Done after each.")
-                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-                    .frame(maxWidth: .infinity)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            shortVersionRow
+    /// "Short version · 3 of 9 done · about 8 min left".
+    private var progressText: String {
+        var parts = ["\(summary.doneCount) of \(summary.totalCount) done"]
+        if summary.skippedCount > 0 { parts.append("\(summary.skippedCount) skipped") }
+        if summary.openCount > 0 {
+            parts.append(summary.remainingSeconds > 0 ? "\(TodayPlanSummary.durationText(seconds: summary.remainingSeconds)) left" : "\(summary.openCount) left")
         }
-    }
-
-    /// "Next this evening, 2 min, timed": when and how long, in plain words.
-    private func nextMetaLine(_ next: TodayStep) -> String {
-        let when = next.period == .daytime ? "Next today" : "Next this \(next.period.title.lowercased())"
-        var parts = [when, next.durationLabel]
-        if next.timerSeconds != nil { parts.append("timed") }
-        return parts.joined(separator: ", ")
+        if summary.isShortVersion { parts.insert("Short version", at: 0) }
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder
-    private var shortVersionRow: some View {
-        if summary.isShortVersion {
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Short version on for today", systemImage: "bolt.heart.fill")
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                Text(shortVersionDetail)
-                    .font(.system(size: 12))
-                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Back to the full routine", action: onToggleShortVersion)
-                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    .buttonStyle(.plain)
-            }
-            .padding(.top, AIscendTheme.Spacing.small)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(alignment: .top) {
-                Rectangle().fill(AIscendTheme.Colors.divider).frame(height: 1)
-            }
-        } else if summary.items.contains(where: { $0.isOpen && !$0.survivesShortVersion }) {
-            Button(action: onToggleShortVersion) {
-                Label("Short on time? Essentials only", systemImage: "bolt.heart.fill")
-                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                    .frame(maxWidth: .infinity, minHeight: 36)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Keeps the essentials and any treatment that's due. Nothing is marked skipped.")
-            .accessibilityIdentifier("today-plan-short-version")
-        }
-    }
-
-    private var shortVersionDetail: String {
-        let count = summary.setAside.count
-        let steps = count == 1 ? "1 step is" : "\(count) steps are"
-        return count == 0
-            ? "Only essentials are left today."
-            : "\(steps) set aside for a fuller day. Treatments stay on their schedule."
-    }
-
-    // MARK: Closed
-
-    private var closedState: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.xSmall) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(summary.isComplete ? AIscendTheme.Colors.success : AIscendTheme.Colors.textMuted)
-                        .accessibilityHidden(true)
-                    Text(closedHeadline)
-                        .font(.system(size: 22, weight: .bold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(summary.isComplete ? "Today's plan is done. \(closedHeadline)" : "Nothing left for today. \(closedHeadline)")
-                Text("Tomorrow's plan starts fresh. There's nothing to catch up on.")
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if isWeeklyReviewDue {
-                    Button("Open this week's review", action: onOpenWeeklyReview)
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                        .buttonStyle(.plain)
-                }
-        }
-    }
-
-    private var closedHeadline: String {
-        if summary.isComplete {
-            return summary.skippedCount > 0
-                ? "\(summary.doneCount) done, \(summary.skippedCount) skipped"
-                : "All \(summary.doneCount) steps done"
-        }
-        return "You skipped today's steps"
-    }
-
-    // MARK: Empty
-
-    private var emptyState: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            Text("No steps planned for today")
-                .font(.system(size: 20, weight: .bold, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-            Text("Set your wake, work and bed times so your routine can be placed around your day.")
-                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Button(action: onOpenSettings) {
+    private var primaryAction: some View {
+        if summary.totalCount == 0 {
+            Button(action: onSetUp) {
                 AIscendButtonLabel(title: "Set up my plan", leadingSymbol: "slider.horizontal.3")
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(AIscendButtonStyle(variant: .primary))
+        } else if summary.isClosed {
+            if isWeeklyReviewDue {
+                Button(action: onOpenWeeklyReview) {
+                    AIscendButtonLabel(title: "Open this week's review", leadingSymbol: "calendar")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .secondary))
+            }
+        } else {
+            Button(action: onStart) {
+                AIscendButtonLabel(title: startTitle, leadingSymbol: "play.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .primary))
+            .accessibilityHint(summary.nextItem?.kind.opensOwnSession == true
+                ? "Opens a guided session with a timer for \(summary.nextItem?.title ?? "the next step")"
+                : "Cendi walks you through one step at a time")
+            .accessibilityIdentifier("today-plan-start")
         }
     }
 
-    // MARK: No scan
-
-    private var noScanNote: some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-            Image(systemName: "viewfinder")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(AIscendTheme.Colors.textMuted)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("These are general steps for now. A face scan lets the plan point to what it actually saw.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button("Take a face scan", action: onStartScan)
-                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    .buttonStyle(.plain)
-            }
-        }
-        .padding(.top, 2)
+    /// "Start today · 14 min" / "Continue · 8 min".
+    private var startTitle: String {
+        let title = summary.hasStarted ? "Continue" : "Start today"
+        let seconds = summary.remainingSeconds
+        guard seconds > 0 else { return title }
+        return "\(title) · \(Int((Double(seconds) / 60).rounded(.up))) min"
     }
 }
 
@@ -347,345 +226,240 @@ struct TodayPlanSyncNotice: View {
     }
 }
 
-// MARK: - Checklist
+// MARK: - Steps
 
-struct TodayPlanChecklist: View {
+/// Today's steps by part of the day (at most three sections). A part of the day with
+/// nothing left folds to its header. Tap a circle to tick, a row to be guided, and
+/// touch and hold (or VoiceOver actions) to skip, delay or ask for help.
+struct TodayStepsList: View {
     let summary: TodayPlanSummary
     let actions: TodayPlanActions
-    /// Folded by default so Today has one obvious button (Start); remembered once opened.
-    @AppStorage("aiscend.today.checklistExpanded") private var expanded = false
+    @State private var expandedPeriods: Set<TodayPlanPeriod> = []
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            toggleRow
-            if expanded {
-                ForEach(summary.sections) { section in
-                    sectionView(section)
-                }
+            ForEach(summary.periods) { period in
+                periodSection(period)
             }
         }
         .accessibilityIdentifier("today-plan-checklist")
     }
 
-    private var toggleRow: some View {
-        Button {
-            AIscendHaptics.selection()
-            withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
-                expanded.toggle()
-            }
-        } label: {
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                Image(systemName: "checklist")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                Text(expanded ? "Hide the full list" : "See all \(summary.totalCount) steps")
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                Spacer(minLength: 0)
-                Text("tick any step yourself")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-                    .opacity(expanded ? 0 : 1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-                    .rotationEffect(.degrees(expanded ? 180 : 0))
-            }
-            .padding(.horizontal, AIscendTheme.Spacing.medium)
-            .frame(minHeight: 50)
-            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous).stroke(Color.white.opacity(0.055), lineWidth: 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(expanded ? "Hide the full list of today's steps" : "See all \(summary.totalCount) of today's steps")
-        .accessibilityIdentifier("today-plan-checklist-toggle")
-    }
-
-    /// One section per kind of activity, its steps in day order.
-    private func sectionView(_ section: TodayPlanSection) -> some View {
-        let items = summary.items(in: section)
+    private func periodSection(_ period: TodayPlanPeriod) -> some View {
+        let items = summary.items(in: period)
         let done = items.filter { $0.status == .done }.count
-        let remaining = items.filter { $0.isOpen && !$0.isScheduleAnchor }.reduce(0) { $0 + $1.estimatedSeconds }
+        let isClosed = summary.openCount(in: period) == 0
+        let isFolded = isClosed && !expandedPeriods.contains(period)
+        let remaining = summary.remainingSeconds(in: period)
 
         return VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
             HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.xSmall) {
-                Label(section.title, systemImage: section.symbol)
+                Label(period.title, systemImage: period.symbol)
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
                 Text("\(done)/\(items.count)")
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(isClosed ? AIscendTheme.Colors.success : AIscendTheme.Colors.textSecondary)
                 Spacer(minLength: 0)
-                if remaining > 0 {
+                if isClosed {
+                    Button(isFolded ? "Show" : "Hide") {
+                        AIscendHaptics.selection()
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
+                            if isFolded { expandedPeriods.insert(period) } else { expandedPeriods.remove(period) }
+                        }
+                    }
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .frame(minHeight: 32)
+                    .accessibilityLabel(isFolded ? "Show \(period.title.lowercased()) steps" : "Hide \(period.title.lowercased()) steps")
+                } else if remaining > 0 {
                     Text(TodayPlanSummary.durationText(seconds: remaining))
                         .font(.system(size: 12, weight: .medium, design: .rounded))
                         .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isHeader)
 
-            ForEach(groups(in: items), id: \.key) { group in
-                if let skinPeriod = group.skinCarePeriod {
-                    skinCareGroupHeader(title: group.key, period: skinPeriod, items: group.items)
+            if !isFolded {
+                VStack(spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        if index > 0 {
+                            Rectangle()
+                                .fill(AIscendTheme.Colors.divider)
+                                .frame(height: 1)
+                                .padding(.leading, 60)
+                        }
+                        TodayTaskRow(
+                            model: item.rowModel,
+                            isNext: item.id == summary.nextItem?.id,
+                            onCheck: { check(item) },
+                            onOpen: item.isOpen ? { actions.startGuided(item) } : nil
+                        )
+                        .contextMenu { secondaryActions(item) }
+                        .accessibilityActions { secondaryActions(item) }
+                    }
                 }
-                rowGroup(group.items)
+                .background(
+                    Color.white.opacity(0.045),
+                    in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                        .stroke(Color.white.opacity(0.055), lineWidth: 1)
+                )
+                .transition(.opacity)
             }
         }
-        .accessibilityIdentifier("today-plan-section-\(section.rawValue)")
+        .accessibilityIdentifier("today-plan-section-\(period.rawValue)")
     }
 
-    /// One surface per group, rows split by hairlines, so the plan reads as a list
-    /// rather than a stack of separate cards.
-    private func rowGroup(_ items: [TodayStep]) -> some View {
-        VStack(spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                if index > 0 {
-                    Rectangle()
-                        .fill(AIscendTheme.Colors.divider)
-                        .frame(height: 1)
-                        .padding(.leading, 68)
-                }
-                TodayPlanItemRow(item: item, actions: actions)
-            }
-        }
-        .background(
-            Color.white.opacity(0.045),
-            in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
-                .stroke(Color.white.opacity(0.055), lineWidth: 1)
-        )
-    }
-
-    private struct Group {
-        let key: String
-        let items: [TodayStep]
-        let skinCarePeriod: SkinCareSessionPeriod?
-    }
-
-    /// Keeps each skin care session's steps together under one header with its Start button.
-    private func groups(in items: [TodayStep]) -> [Group] {
-        var result: [Group] = []
-        for item in items {
-            let key = item.kind == .skinCare ? (item.groupTitle ?? "skin") : "steps"
-            if let last = result.last, last.key == key {
-                result[result.count - 1] = Group(key: key, items: last.items + [item], skinCarePeriod: last.skinCarePeriod)
+    private func check(_ item: TodayStep) {
+        if item.isOpen {
+            if actions.complete(item, .checklist) {
+                AIscendHaptics.success()
             } else {
-                let skin: SkinCareSessionPeriod? = item.kind == .skinCare
-                    ? (item.period == .evening ? .evening : .morning)
-                    : nil
-                result.append(Group(key: key, items: [item], skinCarePeriod: skin))
+                AIscendHaptics.error()
             }
+        } else {
+            actions.reopen(item)
+            AIscendHaptics.selection()
         }
-        return result
-    }
-
-    private func skinCareGroupHeader(title: String, period: SkinCareSessionPeriod, items: [TodayStep]) -> some View {
-        HStack(spacing: AIscendTheme.Spacing.xSmall) {
-            Text(title)
-                .font(.system(size: 12, weight: .bold, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textMuted)
-            Spacer(minLength: 0)
-            Button {
-                actions.openSkinCareSession(period)
-            } label: {
-                Label("Start session", systemImage: "play.fill")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    .frame(minHeight: 32)
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens the skin care session with a big guide and timer for each step")
-        }
-        .padding(.top, 4)
-    }
-}
-
-struct TodayPlanItemRow: View {
-    let item: TodayStep
-    let actions: TodayPlanActions
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var expanded = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
-                checkControl
-
-                Button {
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86)) {
-                        expanded.toggle()
-                    }
-                } label: {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(item.title)
-                            .font(.system(size: 15, weight: .semibold, design: .rounded))
-                            .foregroundStyle(item.isOpen ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textMuted)
-                            .strikethrough(item.status == .done, color: AIscendTheme.Colors.textMuted)
-                            .multilineTextAlignment(.leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                        metaLine
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(expanded ? "Hides details" : "Shows how to do it and why it's in your plan")
-
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-                    .rotationEffect(.degrees(expanded ? 180 : 0))
-                    .accessibilityHidden(true)
-            }
-            .padding(.vertical, 10)
-            .padding(.horizontal, AIscendTheme.Spacing.small)
-
-            if expanded {
-                TodayPlanItemDetail(item: item, actions: actions)
-                    .padding(.horizontal, AIscendTheme.Spacing.small)
-                    .padding(.bottom, AIscendTheme.Spacing.small)
-                    .transition(.opacity)
-            }
-        }
-        .accessibilityIdentifier("today-plan-item-\(item.id)")
-    }
-
-    private var metaLine: some View {
-        HStack(spacing: 6) {
-            switch item.status {
-            case .done:
-                Text("Done")
-                    .foregroundStyle(AIscendTheme.Colors.success)
-            case .skipped:
-                Text("Skipped today")
-            case .open:
-                openMetaText
-            }
-        }
-        .font(.system(size: 11.5, weight: .medium, design: .rounded))
-        .foregroundStyle(AIscendTheme.Colors.textMuted)
-        .lineLimit(1)
-        .minimumScaleFactor(0.85)
-    }
-
-    /// "Glow-up plan, 4 min, From your scan", with the basis in the accent.
-    private var openMetaText: Text {
-        var plain = [item.durationLabel]
-        if let group = item.groupTitle, item.kind != .skinCare {
-            plain.insert(group, at: 0)
-        }
-        if item.kind != .skinCare, !item.isScheduleAnchor {
-            plain.insert(item.period.title, at: 0)
-        }
-        if item.isOptional { plain.append("optional") }
-        let base = Text(plain.joined(separator: ", "))
-        guard item.why.basis != .general else { return base }
-        return base
-            + Text(", ")
-            + Text(item.why.basis.label).foregroundStyle(AIscendTheme.Colors.accentGlow.opacity(0.85))
     }
 
     @ViewBuilder
-    private var checkControl: some View {
-        switch item.status {
-        case .open:
-            Button {
-                if actions.complete(item, .checklist) {
-                    AIscendHaptics.success()
-                } else {
-                    AIscendHaptics.error()
-                }
-            } label: {
-                Image(systemName: "circle")
-                    .font(.system(size: 24, weight: .regular))
-                    .foregroundStyle(AIscendTheme.Colors.borderStrong)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Mark \(item.title) done")
-        case .done:
-            Button {
-                actions.reopen(item)
+    private func secondaryActions(_ item: TodayStep) -> some View {
+        if item.isOpen {
+            Button("Skip today", systemImage: "forward.end") {
+                actions.skip(item, .checklist)
                 AIscendHaptics.selection()
-            } label: {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(AIscendTheme.Colors.success)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(item.title), done. Double-tap to undo.")
-        case .skipped:
-            Button {
-                actions.reopen(item)
-                AIscendHaptics.selection()
-            } label: {
-                Image(systemName: "arrow.uturn.backward.circle")
-                    .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            if let remindLater = actions.remindLater, !item.kind.opensOwnSession {
+                Button("Later today", systemImage: "clock") { remindLater(item) }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(item.title), skipped today. Double-tap to bring it back.")
         }
+        Button("This isn't working for me", systemImage: "hand.raised") { actions.openFeedback(item) }
+        Button("Help with this step", systemImage: "bubble.left") { actions.askCoach(.helpWithStep(item)) }
     }
 }
 
-/// Instructions, the "why", and controls. Shared by the checklist row; the guided
-/// flow shows the same content one step per screen.
-struct TodayPlanItemDetail: View {
-    let item: TodayStep
-    let actions: TodayPlanActions
+/// One Today step. Draws only from `TodayTaskRowModel`, so any task source can use it.
+struct TodayTaskRow: View {
+    let model: TodayTaskRowModel
+    var isNext = false
+    let onCheck: () -> Void
+    /// Nil when the step is closed; the row is then read-only apart from the circle.
+    var onOpen: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            TodayPlanInstructions(item: item, isMissingProduct: actions.isMissingProduct(item))
-            TodayPlanWhyBlock(item: item, startsExpanded: false, onExplain: explainAction)
-
-            GlowPlanFlowRow(spacing: 8) {
-                if item.isOpen {
-                    Button {
-                        actions.startGuided(item)
-                    } label: {
-                        Label(item.kind.opensOwnSession ? "Start session" : "Guide me", systemImage: "play.fill")
-                    }
-                    .buttonStyle(GlowPlanChipButtonStyle(prominent: true))
-                    Button("Skip today") {
-                        actions.skip(item, .checklist)
-                        AIscendHaptics.selection()
-                    }
-                    .buttonStyle(GlowPlanChipButtonStyle())
-                    if let remindLater = actions.remindLater, !item.kind.opensOwnSession {
-                        Button("Later today") {
-                            remindLater(item)
-                        }
-                        .buttonStyle(GlowPlanChipButtonStyle())
-                    }
-                }
-                Button("This isn't working for me") { actions.openFeedback(item) }
-                    .buttonStyle(GlowPlanChipButtonStyle())
-                Button {
-                    actions.askCoach(.helpWithStep(item))
-                } label: {
-                    Label("Help with this step", systemImage: "bubble.left")
-                }
-                .buttonStyle(GlowPlanChipButtonStyle())
+        HStack(alignment: .center, spacing: AIscendTheme.Spacing.xSmall) {
+            Button(action: onCheck) {
+                checkIcon
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(checkLabel)
+
+            if let onOpen {
+                Button(action: onOpen) { content }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(accessibilitySummary)
+                    .accessibilityHint("Opens it with instructions. More options in actions.")
+            } else {
+                content
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(accessibilitySummary)
+            }
+        }
+        .padding(.vertical, 6)
+        .padding(.leading, AIscendTheme.Spacing.xSmall)
+        .padding(.trailing, AIscendTheme.Spacing.small)
+        .accessibilityIdentifier("today-plan-item-\(model.id)")
+    }
+
+    private var content: some View {
+        HStack(spacing: AIscendTheme.Spacing.small) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(model.title)
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(model.status == .open ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textMuted)
+                    .strikethrough(model.status == .done, color: AIscendTheme.Colors.textMuted)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    Image(systemName: model.symbol)
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(metaText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    if isNext, model.status == .open {
+                        Text("Next")
+                            .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(AIscendTheme.Colors.accentGlow.opacity(0.14), in: Capsule())
+                            .fixedSize()
+                    }
+                }
+                .font(.system(size: 11.5, weight: .medium, design: .rounded))
+                .foregroundStyle(model.status == .done ? AIscendTheme.Colors.success : AIscendTheme.Colors.textMuted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if onOpen != nil {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+            }
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
+    }
+
+    private var metaText: String {
+        switch model.status {
+        case .done: "Done"
+        case .skipped: "Skipped today"
+        case .open: model.isOptional ? "\(model.durationLabel), optional" : model.durationLabel
         }
     }
 
-    private var explainAction: (() -> Void)? {
-        guard item.why.basis == .scan || item.why.basis == .scanAndPreference else { return nil }
-        return { actions.askCoach(.explainFinding(item)) }
+    @ViewBuilder
+    private var checkIcon: some View {
+        switch model.status {
+        case .open:
+            Image(systemName: "circle")
+                .font(.system(size: 24, weight: .regular))
+                .foregroundStyle(AIscendTheme.Colors.borderStrong)
+        case .done:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(AIscendTheme.Colors.success)
+        case .skipped:
+            Image(systemName: "arrow.uturn.backward.circle")
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+        }
+    }
+
+    private var checkLabel: String {
+        switch model.status {
+        case .open: "Mark \(model.title) done"
+        case .done: "\(model.title), done. Double-tap to undo."
+        case .skipped: "\(model.title), skipped today. Double-tap to bring it back."
+        }
+    }
+
+    private var accessibilitySummary: String {
+        "\(model.title), \(metaText)\(isNext && model.status == .open ? ", next up" : "")"
     }
 }
 

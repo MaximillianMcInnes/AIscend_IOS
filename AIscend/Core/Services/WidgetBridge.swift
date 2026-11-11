@@ -105,7 +105,7 @@ final class WidgetBridge {
             nextTitle: next?.title,
             nextKind: next?.kind.rawValue,
             nextIsEvening: next.map { $0.period == .evening },
-            nextOutfit: next.map { RoutineCendiRow.outfit(for: $0, now: noon).rawValue }
+            nextOutfit: next.map { AIscendMascot.Outfit.routine(for: $0, now: noon).rawValue }
         )
         update { $0.today = today }
     }

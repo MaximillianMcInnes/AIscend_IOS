@@ -111,6 +111,16 @@ enum TodayPlanSection: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// The area a section works on, for Cendi's "for your skin and smile" line.
+    var gainName: String {
+        switch self {
+        case .movement: "movement"
+        case .skinCare: "skin"
+        case .oralCare: "smile"
+        case .habits: "habits"
+        }
+    }
+
     /// Lifestyle routine ids that are movement rather than schedule or food.
     static let movementRoutineIDs: Set<String> = ["movement-breaks", "active-recovery", "posture-reset", "workout-window"]
 
@@ -213,6 +223,23 @@ struct TodayStep: Identifiable, Equatable, Sendable {
 
     /// Kept in the short version: essentials, plus any treatment on its schedule.
     var survivesShortVersion: Bool { isTreatment || (isEssential && !isOptional) }
+
+    var rowModel: TodayTaskRowModel {
+        TodayTaskRowModel(id: id, title: title, durationLabel: durationLabel, symbol: section.symbol, status: status, isOptional: isOptional)
+    }
+}
+
+/// Everything a Today row draws. Any task source (lifestyle, glow-up, care, or the
+/// knowledge catalogue later) only has to produce one of these.
+struct TodayTaskRowModel: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    /// "4 min", or the time for a schedule anchor ("7:00 AM").
+    let durationLabel: String
+    /// SF Symbol for the pillar or kind of activity.
+    let symbol: String
+    let status: TodayStepStatus
+    var isOptional = false
 }
 
 // MARK: - Summary
@@ -327,6 +354,34 @@ struct TodayPlanSummary: Equatable, Sendable {
     /// Open steps left in a period, for the guided flow's "what's next" line.
     func openCount(in period: TodayPlanPeriod) -> Int {
         items(in: period).filter(\.isOpen).count
+    }
+
+    /// Cendi's one line on what today is for. Counts time and areas, never promises a result.
+    var gainLine: String {
+        guard totalCount > 0 else { return "Nothing planned yet. Let's set up your day." }
+        if isClosed {
+            return isComplete
+                ? "That's today done: \(doneCount) \(doneCount == 1 ? "step" : "steps") for your \(Self.areaList(items.filter { $0.status == .done }))."
+                : "A day off. Tomorrow's plan starts fresh."
+        }
+        let open = items.filter { $0.isOpen && !$0.isScheduleAnchor }
+        let areas = Self.areaList(open.isEmpty ? items.filter(\.isOpen) : open)
+        let seconds = remainingSeconds
+        guard seconds > 0 else { return "Just your \(areas) left today." }
+        let time = Self.durationText(seconds: seconds)
+        return "\(time.prefix(1).uppercased() + time.dropFirst()) for your \(areas) today."
+    }
+
+    /// "skin, smile and habits", in a fixed order.
+    private static func areaList(_ steps: [TodayStep]) -> String {
+        let names = TodayPlanSection.allCases
+            .filter { section in steps.contains { $0.section == section } }
+            .map(\.gainName)
+        switch names.count {
+        case 0: return "routine"
+        case 1: return names[0]
+        default: return names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+        }
     }
 
     static func durationText(seconds: Int) -> String {
