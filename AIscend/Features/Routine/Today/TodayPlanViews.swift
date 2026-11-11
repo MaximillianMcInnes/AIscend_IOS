@@ -340,7 +340,7 @@ struct TodayStepsList: View {
                 actions.skip(item, .checklist)
                 AIscendHaptics.selection()
             }
-            if let remindLater = actions.remindLater, !item.kind.opensOwnSession {
+            if let remindLater = actions.remindLater, !item.kind.opensOwnSession, item.kind != .knowledge {
                 Button("Later today", systemImage: "clock") { remindLater(item) }
             }
         }
