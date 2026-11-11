@@ -134,8 +134,13 @@ struct FacialScoringPresentationTests {
             "Building facial insights",
             "Preparing your reveal"
         ])
-        #expect(ScanAnalysisTiming.etaLabel(phase: .analysing, elapsed: 0) == "~32s left")
-        #expect(ScanAnalysisTiming.etaLabel(phase: .complete, elapsed: 0) == "Ready")
+        #expect(ScanAnalysisTiming.etaLabel(phase: .preparing, elapsed: 0) == "~1:30 left")
+        #expect(ScanAnalysisTiming.etaLabel(phase: .analysing, elapsed: 61) == "~0:29 left")
+        #expect(ScanAnalysisTiming.etaLabel(phase: .analysing, elapsed: 85) == "Almost done")
+        #expect(ScanAnalysisTiming.etaLabel(phase: .analysing, elapsed: 400) == "Almost done")
+        #expect(ScanAnalysisTiming.etaLabel(phase: .complete, elapsed: 0) == "Done")
+        #expect(ScanAnalysisTiming.progress(phase: .analysing, elapsed: 400) < 1)
+        #expect(ScanAnalysisTiming.progress(phase: .complete, elapsed: 0) == 1)
     }
 
     @Test func analysisErrorPresentationIsSafeAndActionable() {

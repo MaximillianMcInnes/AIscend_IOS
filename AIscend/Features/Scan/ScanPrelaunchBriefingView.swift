@@ -175,48 +175,41 @@ struct ScanPrelaunchBriefingView: View {
     /// Read once, so the heads-up doesn't vanish while this sheet is open.
     @State private var showsAllowPrimer = ScanLiveActivityController.shared.areActivitiesEnabled && !LiveActivityPrimerStore.hasPrimed()
 
-    private let steps: [(title: String, detail: String, symbol: String)] = [
-        ("Photos", "Your front and side shots — done.", "photo.on.rectangle"),
-        ("Upload", "Sent securely for analysis.", "lock.icloud"),
-        ("Measure", "Landmarks, proportions and symmetry.", "ruler"),
-        ("Compare", "Balance and harmony across both photos.", "face.smiling.inverse"),
-        ("Insights", "Strengths and focus areas organised.", "waveform.path.ecg"),
-        ("Reveal", "Your results open automatically.", "sparkles")
+    private let steps: [(title: String, symbol: String)] = [
+        ("Photos", "checkmark"),
+        ("Upload", "lock.icloud.fill"),
+        ("Measure", "ruler.fill"),
+        ("Compare", "face.smiling.inverse"),
+        ("Insights", "waveform.path.ecg"),
+        ("Reveal", "sparkles")
     ]
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 20) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label("Before you start", systemImage: "sparkles")
-                        .font(.system(size: 12, weight: .black, design: .rounded))
-                        .tracking(1.2)
-                        .textCase(.uppercase)
-                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    Text("Here’s exactly what happens")
-                        .font(.system(size: 28, weight: .black, design: .rounded))
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("About a minute, six steps. You can lock your phone or switch apps — AIscend keeps you posted.")
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            VStack(alignment: .leading, spacing: 16) {
+                cendiIntro
+                timeline
 
                 if showsAllowPrimer {
                     LiveActivityAllowPrimer()
                 }
 
-                timeline
+                lockScreenRow
+
+                VStack(spacing: 0) {
+                    notificationRow
+                    Divider().overlay(Color.white.opacity(0.06)).padding(.leading, 52)
+                    widgetsRow
+                }
+                .padding(.horizontal, 14)
+                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.05)))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.08)))
 
                 if !isPremium {
-                    accessCard
+                    freeNote
                 }
 
-                liveActivityCard
-                notificationCard
-                widgetsCard
-
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     Button {
                         AIscendHaptics.softImpact()
                         if showsAllowPrimer { LiveActivityPrimerStore.markPrimed() }
@@ -227,19 +220,26 @@ struct ScanPrelaunchBriefingView: View {
                     .buttonStyle(AIscendButtonStyle(variant: .primary))
                     .accessibilityIdentifier("scan-briefing-start")
 
-                    Toggle(isOn: $optOut) {
-                        Text("Don’t show this again")
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.secondary)
+                    HStack {
+                        Toggle(isOn: $optOut) {
+                            Text("Don’t show this again")
+                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        }
+                        .toggleStyle(.switch)
+                        .tint(AIscendTheme.Colors.accentPrimary)
                     }
-                    .tint(AIscendTheme.Colors.accentPrimary)
 
                     Button("Not now", action: onCancel)
                         .font(.system(size: 15, weight: .bold, design: .rounded))
                         .foregroundStyle(.secondary)
+                        .frame(minHeight: 44)
                 }
+                .padding(.top, 4)
             }
-            .padding(24)
+            .padding(.horizontal, 22)
+            .padding(.top, 28)
+            .padding(.bottom, 20)
         }
         .background(
             LinearGradient(
@@ -271,225 +271,271 @@ struct ScanPrelaunchBriefingView: View {
         }
     }
 
+    /// Cendi says what's about to happen, so the sheet reads as a heads-up, not a manual.
+    private var cendiIntro: some View {
+        HStack(alignment: .center, spacing: 12) {
+            CendiCharacter(
+                size: 76,
+                cue: CendiCue(.wave, then: .reassurance, id: "scan-briefing"),
+                expression: .reassurance,
+                showsHalo: false
+            )
+            .frame(width: 84, height: 84)
+            .accessibilityLabel("Cendi")
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("BEFORE YOU START")
+                    .font(.system(size: 11, weight: .black, design: .rounded))
+                    .tracking(1.4)
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                Text("I’ll take it from here")
+                    .font(.system(size: 24, weight: .black, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("About 1½ minutes. Lock your phone or switch apps — I’ll keep you posted.")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// One row of six stops: the photos are done, the rest runs on its own.
     private var timeline: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                HStack(alignment: .top, spacing: 12) {
-                    VStack(spacing: 0) {
+        VStack(spacing: 10) {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                    VStack(spacing: 6) {
                         ZStack {
                             Circle()
-                                .fill(index == 0 ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.accentPrimary.opacity(0.22))
-                                .frame(width: 30, height: 30)
-                            Image(systemName: index == 0 ? "checkmark" : step.symbol)
+                                .fill(index == 0 ? AnyShapeStyle(AIscendTheme.Colors.accentMint) : AnyShapeStyle(Color(hex: "2B1B55")))
+                                .frame(width: 32, height: 32)
+                            Image(systemName: step.symbol)
                                 .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(index == 0 ? Color.black : AIscendTheme.Colors.accentGlow)
+                                .foregroundStyle(index == 0 ? Color(hex: "100822") : AIscendTheme.Colors.accentGlow)
                         }
-                        if index < steps.count - 1 {
-                            Rectangle()
-                                .fill(AIscendTheme.Colors.accentGlow.opacity(0.3))
-                                .frame(width: 2, height: 18)
+                        .frame(maxWidth: .infinity)
+                        .background(alignment: .center) {
+                            // Connector to the next stop.
+                            if index < steps.count - 1 {
+                                Rectangle()
+                                    .fill(AIscendTheme.Colors.accentGlow.opacity(index == 0 ? 0.6 : 0.25))
+                                    .frame(height: 2)
+                                    .offset(x: 28)
+                                    .padding(.leading, 16)
+                            }
                         }
-                    }
 
-                    VStack(alignment: .leading, spacing: 2) {
                         Text(step.title)
-                            .font(.system(size: 15, weight: .heavy, design: .rounded))
-                        Text(step.detail)
-                            .font(.system(size: 13, weight: .medium, design: .rounded))
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .foregroundStyle(index == 0 ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
-                    .padding(.top, 5)
-
-                    Spacer(minLength: 0)
+                    .opacity(revealed ? 1 : 0)
+                    .scaleEffect(revealed || reduceMotion ? 1 : 0.85)
+                    .animation(
+                        reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8).delay(0.06 * Double(index)),
+                        value: revealed
+                    )
                 }
-                .opacity(revealed ? 1 : 0)
-                .offset(x: revealed || reduceMotion ? 0 : -16)
-                .animation(
-                    reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.85).delay(0.05 * Double(index)),
-                    value: revealed
-                )
             }
-        }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.08)))
-        .accessibilityElement(children: .combine)
-    }
 
-    /// Makes it obvious the scan is free, while selling what Premium adds to it.
-    private var accessCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                accessColumn(
-                    title: "Free",
-                    tint: AIscendTheme.Colors.success,
-                    items: ["Overall score", "Potential", "Eyes + symmetry"]
-                )
-                accessColumn(
-                    title: "Premium",
-                    tint: AIscendTheme.Colors.accentAmber,
-                    items: ["All 11 pages", "Every score", "Full routine"]
-                )
-            }
-            Text("This scan is free — no subscription needed. You can unlock the full report right after it finishes.")
-                .font(.system(size: 13, weight: .medium, design: .rounded))
-                .foregroundStyle(.secondary)
+            Text("Your photos are in. The rest runs on its own and your results open automatically.")
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(AIscendTheme.Colors.accentAmber.opacity(0.35)))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 14)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.08)))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Six steps: photos, done. Then upload, measure, compare, insights and reveal. Your results open automatically.")
+    }
+
+    /// Shows the actual thing people will see on their Lock Screen, not just a description.
+    private var lockScreenRow: some View {
+        HStack(alignment: .center, spacing: 14) {
+            lockScreenMock
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text("Live on your Lock Screen")
+                        .font(.system(size: 15, weight: .heavy, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text(liveActivitiesEnabled
+                     ? "Lock your phone mid-scan and every step shows up there, plus in the Dynamic Island."
+                     : "Live Activities are off for AIscend, so progress won’t show when your phone is locked.")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if liveActivitiesEnabled {
+                    statusChip("On", tint: AIscendTheme.Colors.success)
+                } else {
+                    rowButton("Turn on in Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(AIscendTheme.Colors.accentPrimary.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(AIscendTheme.Colors.accentGlow.opacity(0.22)))
         .accessibilityElement(children: .combine)
     }
 
-    private func accessColumn(title: String, tint: Color, items: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased())
-                .font(.system(size: 11, weight: .black, design: .rounded))
-                .tracking(1.2)
-                .foregroundStyle(tint)
-            ForEach(items, id: \.self) { item in
-                Label(item, systemImage: "checkmark")
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .labelStyle(.titleAndIcon)
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+    /// A tiny Lock Screen: clock on top, the scan's Live Activity banner below.
+    private var lockScreenMock: some View {
+        VStack(spacing: 6) {
+            Text("9:41")
+                .font(.system(size: 20, weight: .bold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.92))
+                .monospacedDigit()
+                .padding(.top, 10)
+
+            Spacer(minLength: 0)
+
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 3) {
+                    Image(systemName: "faceid")
+                        .font(.system(size: 7, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    Text("AIscend")
+                        .font(.system(size: 7, weight: .heavy, design: .rounded))
+                    Spacer(minLength: 0)
+                    Text("1:12")
+                        .font(.system(size: 6, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .padding(.horizontal, 3)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(AIscendTheme.Colors.accentPrimary))
+                }
+                Text("Measuring")
+                    .font(.system(size: 7, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.8))
+                HStack(spacing: 2) {
+                    ForEach(0..<5, id: \.self) { index in
+                        Capsule()
+                            .fill(index <= 1 ? AnyShapeStyle(AIscendTheme.Colors.accentGlow) : AnyShapeStyle(Color.white.opacity(0.18)))
+                            .frame(height: 2)
+                    }
+                }
             }
+            .foregroundStyle(.white)
+            .padding(5)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.black.opacity(0.55)))
+            .padding(.horizontal, 5)
+            .padding(.bottom, 10)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(tint.opacity(0.10)))
+        .frame(width: 76, height: 124)
+        .background(
+            LinearGradient(
+                colors: [Color(hex: "3A2470"), Color(hex: "150B2C")],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.22), lineWidth: 2))
+        .accessibilityHidden(true)
     }
 
-    private var liveActivityCard: some View {
-        briefingCard(
-            symbol: "lock.iphone",
-            title: "Pinned to your Lock Screen",
-            detail: liveActivitiesEnabled
-                ? "Progress stays pinned to your Lock Screen and Dynamic Island until your results are ready. If iOS asks “Allow Live Activities from AIscend?”, tap Allow."
-                : "Live Activities are off for AIscend, so you won’t see live progress on your Lock Screen. Turn them on in Settings.",
-            status: liveActivitiesEnabled ? "On" : nil,
-            actionTitle: liveActivitiesEnabled ? nil : "Settings",
-            action: {
-                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-            }
-        ) {
-            miniLiveActivity
-        }
-    }
-
-    private var notificationCard: some View {
+    private var notificationRow: some View {
         let isEnabled = notificationState == .enabled
-        return briefingCard(
+        return compactRow(
             symbol: "bell.badge.fill",
-            title: "A ping when it’s done",
-            detail: isEnabled
-                ? "You’ll get a notification the moment your results are ready — or straight away if anything goes wrong."
-                : "Turn on notifications so we can tell you when your scan is ready, or if it needs a retry.",
-            status: isEnabled ? "On" : nil,
-            actionTitle: isEnabled ? nil : (notificationState == .denied ? "Settings" : "Turn on"),
-            action: onEnableNotifications
-        ) { EmptyView() }
+            title: "A ping when it’s ready",
+            detail: isEnabled ? "Or straight away if it needs a retry." : "So you can leave and come back.",
+            trailing: {
+                if isEnabled {
+                    statusChip("On", tint: AIscendTheme.Colors.success)
+                } else {
+                    rowButton(notificationState == .denied ? "Settings" : "Turn on", action: onEnableNotifications)
+                }
+            }
+        )
     }
 
-    private var widgetsCard: some View {
-        briefingCard(
+    private var widgetsRow: some View {
+        compactRow(
             symbol: "square.grid.2x2.fill",
-            title: "Put your score on your Home Screen",
-            detail: isPremium
-                ? "Add the Scan Progress and Score Trend widgets: long-press your Home Screen, tap +, search AIscend."
-                : "Premium widgets show your score trend, next rescan and streak at a glance. Long-press your Home Screen, tap +, search AIscend.",
-            status: isPremium ? nil : "Premium",
-            actionTitle: "See widgets",
-            action: { showingWidgets = true }
-        ) { EmptyView() }
+            title: "Score on your Home Screen",
+            detail: isPremium ? "Score trend and next rescan widgets." : "Premium widgets track your score.",
+            trailing: { rowButton("See") { showingWidgets = true } }
+        )
     }
 
-    private func briefingCard<Extra: View>(
+    /// One line, so the free tier is clear without a whole card about it.
+    private var freeNote: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "gift.fill")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.success)
+            Text("This scan is free. Premium unlocks the full report after.")
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func compactRow<Trailing: View>(
         symbol: String,
         title: String,
         detail: String,
-        status: String?,
-        actionTitle: String?,
-        action: @escaping () -> Void,
-        @ViewBuilder extra: () -> Extra
+        @ViewBuilder trailing: () -> Trailing
     ) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    .frame(width: 40, height: 40)
-                    .background(Circle().fill(AIscendTheme.Colors.accentPrimary.opacity(0.2)))
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                .frame(width: 36, height: 36)
+                .background(Circle().fill(AIscendTheme.Colors.accentPrimary.opacity(0.2)))
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(title)
-                            .font(.system(size: 16, weight: .heavy, design: .rounded))
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let status {
-                            Text(status)
-                                .font(.system(size: 11, weight: .black, design: .rounded))
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Capsule().fill(status == "On" ? AIscendTheme.Colors.success : AIscendTheme.Colors.accentGlow))
-                        }
-                    }
-                    Text(detail)
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                Text(detail)
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-
-            extra()
-
-            if let actionTitle {
-                Button(action: action) {
-                    Text(actionTitle)
-                        .font(.system(size: 14, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 40)
-                        .background(Capsule().fill(AIscendTheme.Colors.accentPrimary.opacity(0.35)))
-                        .overlay(Capsule().stroke(AIscendTheme.Colors.accentGlow.opacity(0.4)))
-                }
-                .buttonStyle(.plain)
-            }
+            Spacer(minLength: 8)
+            trailing()
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Color.white.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.08)))
+        .padding(.vertical, 12)
     }
 
-    /// A static replica of the Lock Screen Live Activity, so people recognise it.
-    private var miniLiveActivity: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("AIscend scan", systemImage: "faceid")
-                    .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                Spacer()
-                Text("0:21")
-                    .font(.system(size: 11, weight: .heavy, design: .rounded))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Capsule().fill(AIscendTheme.Colors.accentPrimary))
-            }
-            Text("Reading facial measurements")
-                .font(.system(size: 12, weight: .bold, design: .rounded))
-            HStack(spacing: 4) {
-                ForEach(0..<6, id: \.self) { index in
-                    Capsule()
-                        .fill(index <= 2 ? AnyShapeStyle(AIscendTheme.Colors.accentGlow) : AnyShapeStyle(Color.white.opacity(0.15)))
-                        .frame(height: 4)
-                }
-            }
+    private func statusChip(_ text: String, tint: Color) -> some View {
+        Label(text, systemImage: "checkmark")
+            .font(.system(size: 11, weight: .black, design: .rounded))
+            .foregroundStyle(Color(hex: "100822"))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(tint))
+    }
+
+    private func rowButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 34)
+                .background(Capsule().fill(AIscendTheme.Colors.accentPrimary.opacity(0.4)))
+                .overlay(Capsule().stroke(AIscendTheme.Colors.accentGlow.opacity(0.4)))
+                .contentShape(Capsule())
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(red: 0.07, green: 0.04, blue: 0.14)))
-        .accessibilityHidden(true)
+        .buttonStyle(.plain)
     }
 }
 

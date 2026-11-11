@@ -29,6 +29,9 @@ struct AIscendApp: App {
             } else if ProcessInfo.processInfo.arguments.contains("--cendi-rig-prototype") {
                 CendiRigPrototypeView()
                     .preferredColorScheme(.dark)
+            } else if ScanFlowDebugPreview.isRequested {
+                ScanFlowDebugPreview()
+                    .preferredColorScheme(.dark)
             } else {
                 appRoot
             }
