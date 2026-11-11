@@ -296,7 +296,7 @@ private struct SkinLabsPhotoStep: View {
 
     private var header: some View {
         HStack(spacing: AIscendTheme.Spacing.small) {
-            CendiView(mood: .happy, size: 44, showsHalo: false, outfit: .skincare, isInteractive: false)
+            CendiView(mood: .happy, size: 44, outfit: .skincare, isInteractive: false)
                 .frame(width: 48, height: 48)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Choose a clear skin photo")
@@ -465,7 +465,6 @@ struct SkinLabsScanLoaderView<Extra: View>: View {
                                 CendiView(
                                     mood: isPaused ? .waiting : .scanning,
                                     size: 58,
-                                    showsHalo: false,
                                     state: isPaused ? .idle : .thinking,
                                     outfit: .skincare,
                                     isInteractive: false
