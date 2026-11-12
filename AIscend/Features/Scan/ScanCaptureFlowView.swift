@@ -588,7 +588,13 @@ struct ScanCaptureFlowView: View {
                 }
             )
             scanPhase = .complete
+            let completedAt = Date()
             ScanLiveActivityController.shared.update(for: .complete)
+            // The loader's done beat: every stage ticks, Cendi cheers, then results open.
+            AIscendHaptics.success()
+            if UIApplication.shared.applicationState == .active {
+                AIscendSound.success.play()
+            }
             if isFirstScan {
                 logScanEvent(.firstScanCompleted, isFirstScan: true, startedAt: scanStartedAt)
             }
@@ -610,7 +616,6 @@ struct ScanCaptureFlowView: View {
             scanResult = archivedResult
             automaticRetryCount = 0
 
-            AIscendHaptics.success()
             await PremiumAccessManager.shared.recordFreeScanUsedIfNeeded()
             do {
                 try await styleProfileUpdater.handle(archivedResult, completion: .succeeded)
@@ -624,7 +629,7 @@ struct ScanCaptureFlowView: View {
             guard !Task.isCancelled else { return }
             NotificationCenter.default.post(name: .aiscendScanCompleted, object: archivedResult)
             reportScanFinished(succeeded: true)
-            await presentResultsAfterAnalysis()
+            await presentResultsAfterAnalysis(holdingFrom: completedAt)
         } catch is CancellationError {
             scanPhase = .idle
             scanErrorMessage = "Scan cancelled."
@@ -745,9 +750,11 @@ struct ScanCaptureFlowView: View {
     }
 
     @MainActor
-    private func presentResultsAfterAnalysis() async {
-        if !reduceMotion {
-            try? await Task.sleep(nanoseconds: 160_000_000)
+    private func presentResultsAfterAnalysis(holdingFrom completedAt: Date) async {
+        // Hold the "Done" state long enough to read, even if saving was quick.
+        let hold = 1.4 - Date().timeIntervalSince(completedAt)
+        if hold > 0 {
+            try? await Task.sleep(for: .seconds(hold))
         }
 
         guard !Task.isCancelled else {
@@ -1542,15 +1549,21 @@ private struct ScanAnalysisLoadingView: View {
         case .analysing:
             return min(max(analysisStageIndex, 1), steps.count - 2)
         case .complete:
-            return steps.count - 1
+            // One past the last stage, so the list shows every stage ticked.
+            return steps.count
         case .idle, .error:
             return 0
         }
     }
 
+    private var isDone: Bool { phase == .complete }
+
     private var activeStep: ScanAnalysisStep {
-        steps[activeStepIndex]
+        steps[min(activeStepIndex, steps.count - 1)]
     }
+
+    private var headline: String { isDone ? "Your results are ready" : activeStep.title }
+    private var subline: String { isDone ? "Opening them now" : activeStep.shortDetail }
 
     /// How much of the face the scanner shows as mapped for each stage.
     private func mapping(for index: Int) -> CGFloat {
@@ -1577,6 +1590,16 @@ private struct ScanAnalysisLoadingView: View {
                                     .offset(x: 26, y: 18)
                             }
                         }
+                        .overlay(alignment: .topLeading) {
+                            CendiCharacter(
+                                size: 58,
+                                cue: isDone ? CendiCue(.celebrate, then: .happiness, id: "scan-analysis-done") : nil,
+                                expression: isDone ? .happiness : .thoughtfulness,
+                                showsHalo: false
+                            )
+                            .offset(x: -30, y: -22)
+                            .accessibilityHidden(true)
+                        }
                         .padding(.top, 8)
 
                         VStack(spacing: 8) {
@@ -1588,15 +1611,21 @@ private struct ScanAnalysisLoadingView: View {
                             .font(.system(size: 11, weight: .black, design: .rounded))
                             .foregroundStyle(AIscendTheme.Colors.accentGlow)
 
-                            Text(activeStep.title)
+                            Text(headline)
                                 .font(.system(size: compact ? 26 : 30, weight: .black, design: .rounded))
                                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
                                 .multilineTextAlignment(.center)
-                                .contentTransition(.opacity)
-                                .id(activeStep.id)
-                                .transition(.opacity.combined(with: .offset(y: 6)))
+                                .id(headline)
+                                .transition(
+                                    reduceMotion
+                                        ? .opacity
+                                        : .asymmetric(
+                                            insertion: .opacity.combined(with: .offset(y: 10)),
+                                            removal: .opacity.combined(with: .offset(y: -10))
+                                        )
+                                )
 
-                            Text(activeStep.shortDetail)
+                            Text(subline)
                                 .font(.system(size: 15, weight: .medium, design: .rounded))
                                 .foregroundStyle(AIscendTheme.Colors.textSecondary)
                                 .multilineTextAlignment(.center)
@@ -1605,24 +1634,46 @@ private struct ScanAnalysisLoadingView: View {
                         .animation(.easeInOut(duration: 0.3), value: activeStepIndex)
 
                         VStack(alignment: .leading, spacing: 14) {
-                            HStack {
-                                Text("Stage \(activeStepIndex + 1) of \(steps.count)")
-                                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-                                Spacer()
-                                TimelineView(.periodic(from: analysisStartedAt, by: 1)) { context in
-                                    let eta = ScanAnalysisTiming.etaLabel(
-                                        phase: phase,
-                                        elapsed: context.date.timeIntervalSince(analysisStartedAt)
-                                    )
-                                    Text(eta)
-                                        .font(.system(size: 12, weight: .heavy, design: .rounded))
-                                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                                        .monospacedDigit()
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(AIscendTheme.Colors.accentGlow.opacity(0.14), in: Capsule())
-                                        .accessibilityLabel("Estimated time remaining, \(eta)")
+                            TimelineView(.periodic(from: analysisStartedAt, by: 1)) { context in
+                                let elapsed = context.date.timeIntervalSince(analysisStartedAt)
+                                let eta = ScanAnalysisTiming.etaLabel(phase: phase, elapsed: elapsed)
+                                let tint = isDone ? AIscendTheme.Colors.accentMint : AIscendTheme.Colors.accentGlow
+
+                                VStack(alignment: .leading, spacing: 12) {
+                                    HStack {
+                                        Text(isDone ? "All \(steps.count) stages done" : "Stage \(activeStepIndex + 1) of \(steps.count)")
+                                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                                            .foregroundStyle(AIscendTheme.Colors.textMuted)
+                                        Spacer()
+                                        Label(eta, systemImage: isDone ? "checkmark" : "clock")
+                                            .font(.system(size: 12, weight: .heavy, design: .rounded))
+                                            .foregroundStyle(tint)
+                                            .monospacedDigit()
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(tint.opacity(0.14), in: Capsule())
+                                            .accessibilityLabel(isDone ? "Done" : "Estimated time remaining, \(eta)")
+                                    }
+
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.08))
+                                        .frame(height: 6)
+                                        .overlay(alignment: .leading) {
+                                            Capsule()
+                                                .fill(
+                                                    LinearGradient(
+                                                        colors: isDone
+                                                            ? [AIscendTheme.Colors.accentMint, AIscendTheme.Colors.success]
+                                                            : [AIscendTheme.Colors.accentPrimary, AIscendTheme.Colors.accentGlow],
+                                                        startPoint: .leading,
+                                                        endPoint: .trailing
+                                                    )
+                                                )
+                                                .scaleEffect(x: ScanAnalysisTiming.progress(phase: phase, elapsed: elapsed), anchor: .leading)
+                                        }
+                                        .animation(reduceMotion ? nil : .linear(duration: isDone ? 0.4 : 1), value: elapsed)
+                                        .accessibilityHidden(true)
                                 }
                             }
 
@@ -1690,7 +1741,7 @@ private struct ScanAnalysisLoadingView: View {
             }
         }
         .onChange(of: phase) { _, newPhase in
-            analysisStartedAt = Date()
+            // The ETA counts down the whole scan, so the clock keeps running across phases.
             updateAnalysisStage(for: newPhase)
         }
         .onChange(of: activeStepIndex) { _, index in
@@ -1709,7 +1760,7 @@ private struct ScanAnalysisLoadingView: View {
             stageProgressTask = nil
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(activeStep.title)
+        .accessibilityLabel(headline)
     }
 
     private func sideThumbnail(_ image: UIImage) -> some View {
@@ -1742,19 +1793,15 @@ private struct ScanAnalysisLoadingView: View {
             analysisStageIndex = 0
         case .analysing:
             analysisStageIndex = 1
-            guard !reduceMotion else { return }
-
+            // The server reports one "analysing" phase for ~80 s, so pace the middle
+            // stages across it instead of rushing to the last one and stalling there.
             stageProgressTask = Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 1_700_000_000)
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeInOut(duration: 0.32)) {
-                    analysisStageIndex = 2
-                }
-
-                try? await Task.sleep(nanoseconds: 1_900_000_000)
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeInOut(duration: 0.32)) {
-                    analysisStageIndex = 3
+                for (delay, stage) in [(26.0, 2), (28.0, 3)] {
+                    try? await Task.sleep(for: .seconds(delay))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) {
+                        analysisStageIndex = stage
+                    }
                 }
             }
         case .complete:
@@ -1764,6 +1811,48 @@ private struct ScanAnalysisLoadingView: View {
         }
     }
 }
+
+#if DEBUG
+/// DEBUG screenshots: `--scan-briefing-preview` shows the pre-scan sheet alone;
+/// `--scan-loader-preview` runs the loader (add `--scan-loader-done` to finish after a few seconds).
+struct ScanFlowDebugPreview: View {
+    static var isRequested: Bool {
+        let args = ProcessInfo.processInfo.arguments
+        return args.contains("--scan-briefing-preview") || args.contains("--scan-loader-preview")
+    }
+
+    @State private var phase: ScanAnalysisRequestPhase = .uploading
+
+    var body: some View {
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--scan-briefing-preview") {
+            ScanPrelaunchBriefingView(
+                isPremium: false,
+                notificationState: .unknown,
+                onEnableNotifications: {},
+                onStart: { _ in },
+                onCancel: {}
+            )
+        } else {
+            ScanAnalysisLoadingView(
+                frontImage: UIImage(named: "AppIcon"),
+                sideImage: nil,
+                phase: phase,
+                notificationState: .enabled,
+                onEnableNotifications: {},
+                onCancel: {}
+            )
+            .task {
+                try? await Task.sleep(for: .seconds(2))
+                phase = .analysing
+                guard args.contains("--scan-loader-done") else { return }
+                try? await Task.sleep(for: .seconds(4))
+                phase = .complete
+            }
+        }
+    }
+}
+#endif
 
 /// Asks people who haven't enabled notifications to turn them on, so they
 /// can leave the app mid-scan and still hear when results are ready.
@@ -1824,25 +1913,26 @@ private struct ScanAnalysisLoadingBackdrop: View, Equatable {
 }
 
 enum ScanAnalysisTiming {
-    static func etaLabel(phase: ScanAnalysisRequestPhase, elapsed: TimeInterval) -> String {
-        let baseline: TimeInterval
-        switch phase {
-        case .preparing:
-            baseline = 55
-        case .uploading:
-            baseline = 45
-        case .analysing:
-            baseline = 32
-        case .complete:
-            return "Ready"
-        case .idle, .error:
-            baseline = 55
-        }
+    /// Upload plus analysis takes about 90 s end to end on a warm server.
+    static let expectedDuration: TimeInterval = 90
 
-        // The API exposes phases rather than an exact model percentage, so keep
-        // this visibly approximate and never count a slow response down to zero.
-        let remaining = max(8, Int((baseline - min(elapsed, baseline * 0.72)).rounded()))
-        return remaining >= 60 ? "About 1 min" : "~\(remaining)s left"
+    /// Counts the whole scan down from ~1:30. The API only reports coarse phases,
+    /// so it never reaches zero while still working: the last stretch (and any
+    /// cold-start overrun) reads "Almost done".
+    static func etaLabel(phase: ScanAnalysisRequestPhase, elapsed: TimeInterval) -> String {
+        guard phase != .complete else { return "Done" }
+        let remaining = Int((expectedDuration - elapsed).rounded(.up))
+        guard remaining > 10 else { return "Almost done" }
+        return "~\(remaining / 60):\(String(format: "%02d", remaining % 60)) left"
+    }
+
+    /// Bar fill: linear to 90% at the estimate, then creeps toward 97% so a slow
+    /// scan still moves but never looks finished before it is.
+    static func progress(phase: ScanAnalysisRequestPhase, elapsed: TimeInterval) -> Double {
+        guard phase != .complete else { return 1 }
+        let elapsed = max(0, elapsed)
+        if elapsed <= expectedDuration { return 0.02 + 0.88 * elapsed / expectedDuration }
+        return 0.9 + 0.07 * (1 - exp(-(elapsed - expectedDuration) / 60))
     }
 }
 
