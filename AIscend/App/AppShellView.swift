@@ -123,6 +123,7 @@ struct RoutineCleanSlateView: View {
     /// Bumped at midnight and on returning to the app so "today" is re-read.
     @State private var dayRolloverToken = 0
     @ObservedObject private var careStore = CareRoutineStore.shared
+    @StateObject private var knowledgeStore = KnowledgeTaskStore()
     @ObservedObject private var wakeUpStore = WakeUpStore.shared
     @State private var activeCareLaunch: CareSessionLaunch?
     @State private var showingWakeUpSession = false
@@ -527,6 +528,7 @@ struct RoutineCleanSlateView: View {
             todayRoutineStore.applyAuthenticatedUserID(authenticatedUserID)
             todayPlanStore.applyAuthenticatedUserID(authenticatedUserID)
             careStore.applyAuthenticatedUserID(authenticatedUserID)
+            knowledgeStore.applyAuthenticatedUserID(authenticatedUserID)
             routineLongTermStore.applyAuthenticatedUserID(authenticatedUserID)
             refreshLongTermSummary()
             gamificationStore.refreshForCurrentDate(streakSnapshot: dailyCheckInStore.snapshot)
@@ -601,55 +603,93 @@ struct RoutineCleanSlateView: View {
             )
             .transition(.opacity.combined(with: .move(edge: .top)))
         }
-
-        if let sleep = model.profile.lifestyle.sleepAccountability, sleep.needsNudge {
-            SleepNudgeBanner(
-                accountability: sleep,
-                actionTitle: "Fix my schedule",
-                action: { showingScheduleSettings = true }
-            )
-        }
     }
 
     // MARK: Today home
 
+    /// Cendi's hero, the day's steps in up to three parts of the day, and one "More"
+    /// menu for everything else (water, short version, guides, settings, review).
     @ViewBuilder
     private var todayHomeContent: some View {
         let summary = todayPlanSummary
-        let actions = todayPlanActions
 
         if todayRoutineStore.hasSyncProblem || glowPlanStore.hasSyncProblem || todayPlanStore.lastSaveFailed || careStore.lastSaveFailed {
             TodayPlanSyncNotice(onRetry: retryTodayPlanSaving)
         }
 
-        TodayPlanHeroCard(
+        TodayCendiHero(
             summary: summary,
             hasScan: !hasLoadedScanArchive || !longTermScanArchive.isEmpty || glowPlanStore.scanStatus != .none,
             isWeeklyReviewDue: routineMaturitySnapshot.weeklyReview.isDue,
-            cendiLine: todayCendiLine(summary),
             cendiEvent: todayCendiEvent,
-            actions: actions,
-            onToggleShortVersion: toggleShortVersion,
-            onOpenSettings: { showingPlanSettings = true },
+            onStart: { startGuidedRoutine(at: nil) },
+            onSetUp: { showingPlanSettings = true },
             onStartScan: onOpenScan,
             onOpenWeeklyReview: openWeeklyPlanReview
         )
 
         if summary.totalCount > 0 {
-            TodayPlanChecklist(summary: summary, actions: actions)
+            TodayStepsList(summary: summary, actions: todayPlanActions)
         }
 
-        routineScheduleSection
+        todayMoreMenu(summary)
 
-        // Today stays to the plan and water. The glow-up plan, schedule, settings, guides
-        // and activities live under Plan; the week, electrolytes and calories under Insights.
-        RoutineWaterRow(
-            totalMl: hydrationWaterSummary.totalWaterMl,
-            targetMl: hydrationWaterSummary.targetWaterMl,
-            glassMl: waterGlassMl,
-            onAdd: addWaterGlass,
-            onOpen: { openQuickLog(.hydration) }
-        )
+        routineScheduleSection
+    }
+
+    private func todayMoreMenu(_ summary: TodayPlanSummary) -> some View {
+        Menu {
+            Section {
+                Button("Add \(HydrationTrackingEngine.formatWater(waterGlassMl, prefersCompact: true)) of water", systemImage: "drop.fill", action: addWaterGlass)
+                Button(
+                    "Water: \(HydrationTrackingEngine.formatWater(hydrationWaterSummary.totalWaterMl, prefersCompact: true)) of \(HydrationTrackingEngine.formatWater(hydrationWaterSummary.targetWaterMl, prefersCompact: true))",
+                    systemImage: "waterbottle"
+                ) { openQuickLog(.hydration) }
+            }
+            Section {
+                if summary.isShortVersion || summary.items.contains(where: { $0.isOpen && !$0.survivesShortVersion }) {
+                    Button(
+                        summary.isShortVersion ? "Back to the full routine" : "Short on time? Essentials only",
+                        systemImage: "bolt.heart.fill",
+                        action: toggleShortVersion
+                    )
+                }
+                if routineMaturitySnapshot.weeklyReview.isDue {
+                    Button("This week's review", systemImage: "calendar", action: openWeeklyPlanReview)
+                }
+                if model.profile.lifestyle.sleepAccountability?.needsNudge == true {
+                    Button("Fix my sleep schedule", systemImage: "moon.zzz.fill") { showingScheduleSettings = true }
+                }
+            }
+            Section {
+                Button("Guides and sources", systemImage: "book.fill") { showingLearning = true }
+                Button("Activities", systemImage: "figure.walk") { showingActivities = true }
+                Button("Plan settings", systemImage: "slider.horizontal.3") { showingPlanSettings = true }
+            }
+        } label: {
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                Text("More for today")
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                Spacer(minLength: 0)
+                Text("Water, short version, guides")
+                    .font(.system(size: 12, weight: .medium, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(.horizontal, AIscendTheme.Spacing.medium)
+            .frame(minHeight: 50)
+            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous).stroke(Color.white.opacity(0.055), lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("More for today")
+        .accessibilityHint("Water, the short version, guides, activities and plan settings")
+        .accessibilityIdentifier("today-more-menu")
     }
 
     private var suggestedSkinCarePeriod: SkinCareSessionPeriod? {
@@ -3459,7 +3499,8 @@ extension RoutineCleanSlateView {
     fileprivate var todayPlanSummary: TodayPlanSummary {
         _ = dayRolloverToken
         return TodayPlanSummary.make(
-            items: todayRoutinePlanItems + todaySkinCarePlanItems + todayGlowPlanItems + todayCarePlanItems,
+            items: todayRoutinePlanItems + todaySkinCarePlanItems + todayGlowPlanItems + todayCarePlanItems
+                + todayKnowledgePlanItems,
             shortVersion: todayPlanStore.isShortVersion(on: todayDateKey)
         )
     }
@@ -3663,6 +3704,25 @@ extension RoutineCleanSlateView {
         }
     }
 
+    /// Catalogue tasks for the weakest pillars and readings. Scan-based picks are Premium,
+    /// like the scan-built skin care routine; goal-based and safety picks are for everyone.
+    private var todayKnowledgePlanItems: [TodayStep] {
+        _ = knowledgeStore.state
+        let dateKey = todayDateKey
+        let finished = knowledgeStore.oneOffsFinished(before: dateKey)
+        let fitnessIDs = FitnessGoalsStore.pickedTaskIDs
+        let input = KnowledgeTodaySteps.input(
+            scan: isPremium ? LatestCompletedScanSelector.latest(in: longTermScanArchive)?.payload.result : nil,
+            analysisGoals: model.analysisGoals,
+            isUnder18: glowPlanStore.preferences.isMinor,
+            excludedTaskIDs: finished.union(fitnessIDs),
+            seed: authenticatedUserID ?? "guest"
+        )
+        let fitness = KnowledgeTodaySteps.fitnessPicks(ids: fitnessIDs, finished: finished, on: .now)
+        let picks = fitness + KnowledgePlanPicker.picks(for: input, on: .now)
+        return KnowledgeTodaySteps.steps(picks: picks, store: knowledgeStore, dateKey: dateKey)
+    }
+
     // MARK: Care and movement
 
     fileprivate var careActivityCount: Int {
@@ -3838,6 +3898,10 @@ extension RoutineCleanSlateView {
             careStore.complete(item.sourceID, on: todayDateKey)
             saved = careStore.isDone(item.sourceID, on: todayDateKey)
             if saved { TodayPlanAnalytics.step(.taskCompleted, item: item, mode: mode, summary: before) }
+        case .knowledge:
+            knowledgeStore.complete(item.sourceID, on: todayDateKey)
+            saved = knowledgeStore.isDone(item.sourceID, on: todayDateKey)
+            if saved { TodayPlanAnalytics.step(.taskCompleted, item: item, mode: mode, summary: before) }
         }
 
         guard saved else { return false }
@@ -3862,6 +3926,9 @@ extension RoutineCleanSlateView {
             TodayPlanAnalytics.step(.taskSkipped, item: item, mode: mode, summary: summary)
         case .care:
             careStore.skip(item.sourceID, on: todayDateKey)
+            TodayPlanAnalytics.step(.taskSkipped, item: item, mode: mode, summary: summary)
+        case .knowledge:
+            knowledgeStore.skip(item.sourceID, on: todayDateKey)
             TodayPlanAnalytics.step(.taskSkipped, item: item, mode: mode, summary: summary)
         }
         refreshLongTermSummary()
@@ -3891,6 +3958,8 @@ extension RoutineCleanSlateView {
             }
         case .care:
             careStore.reopen(item.sourceID, on: todayDateKey)
+        case .knowledge:
+            knowledgeStore.reopen(item.sourceID, on: todayDateKey)
         }
     }
 
@@ -3905,7 +3974,7 @@ extension RoutineCleanSlateView {
                 glowPlanStore.snooze(occurrence)
                 AIscendHaptics.selection()
             }
-        case .skinCare, .care:
+        case .skinCare, .care, .knowledge:
             break
         }
     }
@@ -3948,22 +4017,6 @@ extension RoutineCleanSlateView {
         guard level != .minimal else { return }
         let celebrate = level == .full && reachedFull && CendiCompanionStore.shared.claimRoutineCelebration()
         todayCendiEvent = CendiEvent(celebrate ? .routineComplete : .smallSuccess, id: "\(todayDateKey)|\(item.id)")
-    }
-
-    fileprivate func todayCendiLine(_ summary: TodayPlanSummary) -> CendiLine {
-        let period = summary.nextItem?.period ?? summary.currentPeriod
-        let periodItems = summary.items(in: period)
-        return CendiDialogue.routineLine(.init(
-            isRestDay: false,
-            totalSteps: summary.totalCount,
-            remainingSteps: summary.openCount,
-            isEvening: period == .evening,
-            periodTotal: period == .daytime ? 0 : periodItems.count,
-            periodRemaining: periodItems.filter(\.isOpen).count,
-            nextStepTitle: summary.nextItem?.title,
-            isReturning: routineMaturitySnapshot.recoveryState != .active,
-            fullDaysThisWeek: todayRoutineStore.fullyCompletedDays()
-        ))
     }
 
     fileprivate func toggleShortVersion() {

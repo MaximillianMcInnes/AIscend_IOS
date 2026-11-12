@@ -31,6 +31,10 @@ struct AIscendApp: App {
             } else if ProcessInfo.processInfo.arguments.contains("--streak-playground") {
                 StreaksPlaygroundView()
                     .preferredColorScheme(.dark)
+            } else if ProcessInfo.processInfo.arguments.contains("--pillars-explainer-preview") {
+                CendiPillarsExplainerView(insights: .previewFixture, onDone: {})
+            } else if ProcessInfo.processInfo.arguments.contains("--fitness-cendi-preview") {
+                FitnessCendiIntroView(onFinish: {})
             } else if ProcessInfo.processInfo.arguments.contains("--cendi-rig-prototype") {
                 CendiRigPrototypeView()
                     .preferredColorScheme(.dark)

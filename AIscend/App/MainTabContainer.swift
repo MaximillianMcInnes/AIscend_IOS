@@ -91,6 +91,7 @@ struct MainTabContainer: View {
     @State private var contextualNotificationPrompt = ""
     @State private var ratioBattleUITestConfiguration = RatioBattleUITestConfiguration.current()
     @State private var showingHealthConnect = false
+    @State private var showingFitnessCendi = false
     @State private var showingWidgetGallery = false
     @State private var showingPreferences = false
     @State private var showingSleepCoach = false
@@ -414,6 +415,7 @@ struct MainTabContainer: View {
         }
         .onChange(of: selectedTab) { oldValue, newValue in
             if oldValue != newValue {
+                if newValue == .routine { maybePresentFitnessCendi() }
                 maybePresentDailyPhotoPrompt(.engagement)
             }
         }
@@ -581,6 +583,9 @@ struct MainTabContainer: View {
             .presentationDetents([.height(520)])
             .presentationDragIndicator(.visible)
         }
+        .fullScreenCover(isPresented: $showingFitnessCendi) {
+            FitnessCendiIntroView(onFinish: { showingFitnessCendi = false })
+        }
         .sheet(isPresented: $showingHealthConnect) {
             HealthConnectView(onDismiss: { showingHealthConnect = false })
                 .presentationDetents([.large])
@@ -704,6 +709,7 @@ struct MainTabContainer: View {
                 onDismiss: { showingSkinAnalysis = false }
             )
         }
+        .pillarsExplainerAfterFirstScan(userID: session.user?.id, isBlocked: isPresentingBlockingModal)
         .fullScreenCover(isPresented: $showingScanResults, onDismiss: runPendingPostScanRoutineHandoff) {
             ScanResultsFlowView(
                 session: session,
@@ -1264,6 +1270,7 @@ struct MainTabContainer: View {
             || showingContextualNotificationChoice
             || isProtocolTrackerPresented
             || showingCendiIntro
+            || showingFitnessCendi
     }
 
     private var hasPremiumAccess: Bool {
@@ -1679,6 +1686,19 @@ struct MainTabContainer: View {
         }
     }
 
+    /// Fitness Cendi, once per account on a tab switch to Routine. A switch made while a cover
+    /// is up (the post-scan hand-off, the Cendi intro) is skipped, so it never shares the scan beat.
+    private func maybePresentFitnessCendi() {
+        guard let userID = session.user?.id, !isPresentingBlockingModal, !isSettingUpAfterLaunch,
+              FitnessGoalsStore.shouldPresent(for: userID) else { return }
+        // Same settle as the daily photo prompt; this lands first, so that prompt then stands down.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            guard selectedTab == .routine, !isPresentingBlockingModal, !showingScheduleQuiz else { return }
+            FitnessGoalsStore.markSeen(for: userID)
+            showingFitnessCendi = true
+        }
+    }
+
     private var canShowCendiToast: Bool {
         postSignInActivationStage == nil && !isPresentingBlockingModal && !isSettingUpAfterLaunch
             && CendiChatter.isEnabled()
@@ -1775,6 +1795,7 @@ struct MainTabContainer: View {
     }
 
     private func finishFirstScan(then destination: (() -> Void)?) {
+        PillarsExplainerGate.markPending(for: session.user?.id)
         guard !hasPremiumAccess else {
             completePostSignInActivation()
             destination?()
