@@ -47,6 +47,8 @@ struct AIscendApp: App {
                     onContinue: {},
                     onDismiss: {}
                 )
+            } else if ProcessInfo.processInfo.arguments.contains("--post-scan-plan-preview") {
+                PostScanAscensionPreviewRoot()
             } else {
                 appRoot
             }
