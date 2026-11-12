@@ -88,7 +88,7 @@ The topic areas in Learn (Sleep & movement, Skin, Smile & oral care, Face/postur
 1. **Dead source link:** the `fda_hair_dye` URL in `GlowPlanSources` (`fda.gov/cosmetics/resources-consumers/cosmetics-safety-qa-hair-dyes`) returned 404 on 2026-11-03. The Glow Plan dye templates still cite it. Learn doesn't use it.
 2. **Over-cited template:** Glow Plan `smile.checkup` says "the interval is your dentist's call" and warns about DIY whitening, citing `nhs_teeth_gums`. That page covers neither. The `oral.evening` "bleeding for more than a couple of weeks" safety line is also not on `nhs_teeth_clean`.
 3. **Paywall headline tone:** existing paywall headlines ("Clear skin, with a plan made for you", "Watch your face actually change") promise outcomes. Learn's own offer card doesn't, but it hands over to that paywall. This is a product decision.
-4. **Privacy copy:** `CendiIntroView` says sleep logs and Cendi's memory "stay on this iPhone". UserDefaults is included in iCloud/Finder device backups. That's not uploaded to AIscend, but it's worth saying "aren't uploaded to AIscend's servers" consistently. Learn's footer already words it that way.
+4. **Privacy copy:** since 2026-11-12, Learn progress, sleep logs, the care routine, supplements and Today plan state are copied to `Users/{uid}/localBackups` (`AccountBackup.swift`), and the Learn footer, Cendi intro and sleep footer say so. Cendi's memory still stays on the device only.
 
 ## Open content and product decisions
 

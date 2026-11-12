@@ -7,7 +7,7 @@
 //  travel all resolve correctly. Manual entries are estimates of time in bed;
 //  Apple Health sleep is shown separately as measured sleep, never mixed in.
 //  Quality and notes are optional; a night without them is just unrated.
-//  Everything here lives in UserDefaults on this device only.
+//  Kept in UserDefaults per account and backed up to the account by AccountBackup.
 //
 
 import Combine
@@ -132,7 +132,7 @@ final class SleepLogStore: ObservableObject {
     static let minimumGoalMinutes = 360
     static let maximumGoalMinutes = 600
     static let defaultGoalMinutes = 480
-    private static let maxEntries = 120
+    nonisolated private static let maxEntries = 120
 
     @Published private(set) var entries: [SleepLogEntry] = []
     @Published private(set) var goalMinutes: Int = SleepLogStore.defaultGoalMinutes
@@ -304,12 +304,13 @@ final class SleepLogStore: ObservableObject {
         hasCustomGoal = false
         coach = nil
         defaults.removeObject(forKey: storageKey)
+        AccountBackup.shared.deleteBackup(.sleepLog, namespace: namespace)
         announceChange()
     }
 
     /// Clears a signed-out or deleted account's sleep data without loading it.
     nonisolated static func clearStoredData(userID: String?, defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: "aiscend.dailyPlan.sleepLog.v1.\(HydrationDayKey.namespace(for: userID))")
+        defaults.removeObject(forKey: storageKey(HydrationDayKey.namespace(for: userID)))
     }
 
     static let maxNoteLength = 280
@@ -363,7 +364,36 @@ final class SleepLogStore: ObservableObject {
 
     // MARK: Persistence
 
-    private var storageKey: String { "aiscend.dailyPlan.sleepLog.v1.\(namespace)" }
+    private var storageKey: String { Self.storageKey(namespace) }
+
+    nonisolated static func storageKey(_ namespace: String) -> String { "aiscend.dailyPlan.sleepLog.v1.\(namespace)" }
+
+    /// Every live store on `namespace` reloads (after a backup was restored into it).
+    static func reloadAll(namespace: String) {
+        NotificationCenter.default.post(name: didChange, object: nil, userInfo: ["namespace": namespace])
+    }
+
+    /// Union of two saved copies: one night per wake morning (the later edit wins,
+    /// the device on a tie); goal and coach schedule from the device when it has them.
+    nonisolated static func mergedBackup(local: Data?, remote: Data) -> Data? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let theirs = try? decoder.decode(Persisted.self, from: remote) else { return nil }
+        let ours = local.flatMap { try? decoder.decode(Persisted.self, from: $0) } ?? Persisted()
+        var byMorning: [String: SleepLogEntry] = [:]
+        for entry in theirs.entries + ours.entries {
+            if let kept = byMorning[entry.wakeDayKey],
+               (kept.editedAt ?? kept.createdAt) > (entry.editedAt ?? entry.createdAt) { continue }
+            byMorning[entry.wakeDayKey] = entry
+        }
+        var merged = ours
+        merged.entries = Array(byMorning.values.sorted { $0.wakeTime > $1.wakeTime }.prefix(maxEntries))
+        merged.goalMinutes = ours.goalMinutes ?? theirs.goalMinutes
+        merged.coach = ours.coach ?? theirs.coach
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return try? encoder.encode(merged)
+    }
 
     private func restore() {
         let decoder = JSONDecoder()
@@ -384,6 +414,7 @@ final class SleepLogStore: ObservableObject {
         encoder.dateEncodingStrategy = .iso8601
         if let data = try? encoder.encode(persisted) {
             defaults.set(data, forKey: storageKey)
+            AccountBackup.shared.scheduleUpload(.sleepLog, namespace: namespace, data: data)
         }
         announceChange()
     }

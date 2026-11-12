@@ -8,8 +8,10 @@
 //  the first onboarding screen get a "you made it" welcome instead of a second
 //  introduction. Four taps, skippable at any point, ending in a first action.
 //
-//  Every privacy line below was checked against the code on 2026-11-03:
-//  sleep logs and Cendi's memory live in UserDefaults only; face photos upload
+//  Every privacy line below was checked against the code on 2026-11-03
+//  (sleep backup line 2026-11-12): sleep logs live in UserDefaults and are copied
+//  to Users/{uid}/localBackups by AccountBackup; Cendi's memory stays in
+//  UserDefaults only; face photos upload
 //  only after the scan consent sheet (ScanFaceDataConsentCopy); Apple Health
 //  reads stay on device (HealthDataManager); sleep screens pause session replay.
 //  Change the copy if any of those change. No claims about encryption.
@@ -106,11 +108,11 @@ struct CendiIntroView: View {
     }
 
     private static let privacyPoints = [
-        PrivacyPoint(symbol: "iphone", text: "Sleep logs, notes and what I remember about you stay on this iPhone. They aren’t uploaded to AIscend’s servers."),
+        PrivacyPoint(symbol: "iphone", text: "Sleep logs, notes and your sleep schedule are saved on this iPhone and backed up to your AIscend account, so they come back on a new phone. What I remember about you stays on this iPhone."),
         PrivacyPoint(symbol: "camera.fill", text: "Face scan photos are uploaded for analysis only after you agree on the consent screen. Some are checked by OpenAI to make sure they’re real."),
         PrivacyPoint(symbol: "heart.fill", text: "Apple Health is read only if you allow it, and isn’t sent to AIscend’s servers."),
         PrivacyPoint(symbol: "chart.bar.fill", text: "AIscend collects usage analytics, like which features you use, to improve the app. Sleep times and notes aren’t included."),
-        PrivacyPoint(symbol: "trash.fill", text: "You can delete sleep data in Sleep, or your whole account in Profile.")
+        PrivacyPoint(symbol: "trash.fill", text: "You can delete sleep data and its backup in Sleep, or your whole account in Profile.")
     ]
 
     private let columns = [

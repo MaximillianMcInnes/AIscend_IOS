@@ -8,6 +8,7 @@
 //  guided flow always agree about what is done, skipped or still open.
 //
 
+import Combine
 import Foundation
 
 // MARK: - Period
@@ -547,11 +548,16 @@ final class TodayPlanStore: ObservableObject {
     private let defaults: UserDefaults
     private var namespace: String
     static let retentionDays = 60
+    private var restoreObserver: AnyCancellable?
 
     init(defaults: UserDefaults = .standard, userID: String? = nil) {
         self.defaults = defaults
         namespace = Self.namespace(for: userID)
         state = Self.load(defaults: defaults, namespace: namespace)
+        restoreObserver = AccountBackup.onRestore(.todayPlan) { [weak self] namespace in
+            guard let self, namespace == self.namespace else { return }
+            self.state = Self.load(defaults: self.defaults, namespace: namespace)
+        }
     }
 
     func applyAuthenticatedUserID(_ userID: String?) {
@@ -699,6 +705,7 @@ final class TodayPlanStore: ObservableObject {
         }
         defaults.set(data, forKey: Self.storageKey(namespace))
         lastSaveFailed = false
+        AccountBackup.shared.scheduleUpload(.todayPlan, namespace: namespace, data: data)
     }
 
     private func prune(now: Date) {
@@ -712,8 +719,25 @@ final class TodayPlanStore: ObservableObject {
         state.feedback.removeAll { $0.dateKey < cutoff }
     }
 
-    private static func storageKey(_ namespace: String) -> String {
+    nonisolated static func storageKey(_ namespace: String) -> String {
         "aiscend.todayPlan.v1.\(namespace)"
+    }
+
+    /// Union of two saved copies: every dated list and skip combined, device answers first.
+    nonisolated static func mergedBackup(local: Data?, remote: Data) -> Data? {
+        guard let theirs = try? JSONDecoder().decode(TodayPlanPersistedState.self, from: remote) else { return nil }
+        let ours = local.flatMap { try? JSONDecoder().decode(TodayPlanPersistedState.self, from: $0) } ?? TodayPlanPersistedState()
+        func union(_ a: [String], _ b: [String]) -> [String] { Array(Set(a + b)).sorted() }
+        var merged = ours
+        merged.skippedByDate.merge(theirs.skippedByDate) { mine, other in mine + other.filter { !mine.contains($0) } }
+        merged.shortVersionDates = union(ours.shortVersionDates, theirs.shortVersionDates)
+        merged.routineStartedDates = union(ours.routineStartedDates, theirs.routineStartedDates)
+        merged.planCompletedDates = union(ours.planCompletedDates, theirs.planCompletedDates)
+        merged.resolvedProposalWeeks = union(ours.resolvedProposalWeeks, theirs.resolvedProposalWeeks)
+        merged.ownedProducts = ours.ownedProducts ?? theirs.ownedProducts
+        merged.feedback = ours.feedback + theirs.feedback.filter { !ours.feedback.contains($0) }
+        merged.weeklyDifficulty.merge(theirs.weeklyDifficulty) { mine, _ in mine }
+        return try? JSONEncoder().encode(merged)
     }
 
     private static func load(defaults: UserDefaults, namespace: String) -> TodayPlanPersistedState {

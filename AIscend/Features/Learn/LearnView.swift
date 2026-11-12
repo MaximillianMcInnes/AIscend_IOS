@@ -724,7 +724,7 @@ private struct LearnHeader: View {
 /// Matches the code: progress lives in UserDefaults (LearnProgressStore); these events go to analytics.
 private struct LearnPrivacyFooter: View {
     var body: some View {
-        Text("Lesson progress and your check answers are saved on this iPhone, not on AIscend’s servers. To see whether lessons help, AIscend’s usage analytics records which lessons you open and finish, whether a check answer was right, and when you open or dismiss a Premium offer. Topics are an editorial way to organise lessons, not a scientific ranking of looks.")
+        Text("Lesson progress and your check answers are saved on this iPhone and backed up to your AIscend account. To see whether lessons help, AIscend’s usage analytics records which lessons you open and finish, whether a check answer was right, and when you open or dismiss a Premium offer. Topics are an editorial way to organise lessons, not a scientific ranking of looks.")
             .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("learn-privacy")

@@ -5,7 +5,7 @@
 //  Owns the opt-in care and movement activities: which ones the user picked,
 //  each day's completions and skips, how far an interrupted session got, and
 //  oral-care reminders. The Today plan only reads this store, like the others.
-//  Kept on this device in UserDefaults, per account.
+//  Kept in UserDefaults per account and backed up to the account by AccountBackup.
 //
 
 import Foundation
@@ -190,6 +190,12 @@ final class CareRoutineStore: ObservableObject {
 
     func retrySave() { save() }
 
+    /// Picks up a restored backup when it was written for the account on screen.
+    func reload(namespace: String) {
+        guard namespace == self.namespace else { return }
+        state = Self.load(defaults: defaults, namespace: namespace)
+    }
+
     // MARK: Persistence
 
     private func progressKey(_ occurrenceID: String, _ dateKey: String) -> String { "\(dateKey)|\(occurrenceID)" }
@@ -213,9 +219,29 @@ final class CareRoutineStore: ObservableObject {
         }
         defaults.set(data, forKey: Self.storageKey(namespace))
         lastSaveFailed = false
+        AccountBackup.shared.scheduleUpload(.careRoutine, namespace: namespace, data: data)
     }
 
-    private static func storageKey(_ namespace: String) -> String { "aiscend.careRoutine.v1.\(namespace)" }
+    nonisolated static func storageKey(_ namespace: String) -> String { "aiscend.careRoutine.v1.\(namespace)" }
+
+    /// Union of two saved copies: done and skipped per day (done wins), the furthest
+    /// step reached, and the device's choices unless it still has the defaults.
+    nonisolated static func mergedBackup(local: Data?, remote: Data) -> Data? {
+        guard let theirs = try? JSONDecoder().decode(CareRoutinePersistedState.self, from: remote) else { return nil }
+        let ours = local.flatMap { try? JSONDecoder().decode(CareRoutinePersistedState.self, from: $0) } ?? CareRoutinePersistedState()
+        var merged = ours
+        if ours.preferences == CareRoutinePreferences() { merged.preferences = theirs.preferences }
+        for (day, ids) in theirs.doneByDate {
+            merged.doneByDate[day] = (ours.doneByDate[day] ?? []) + ids.filter { !(ours.doneByDate[day] ?? []).contains($0) }
+        }
+        for (day, ids) in theirs.skippedByDate {
+            let all = (ours.skippedByDate[day] ?? []) + ids.filter { !(ours.skippedByDate[day] ?? []).contains($0) }
+            let open = all.filter { !(merged.doneByDate[day] ?? []).contains($0) }
+            merged.skippedByDate[day] = open.isEmpty ? nil : open
+        }
+        merged.stepProgress.merge(theirs.stepProgress) { max($0, $1) }
+        return try? JSONEncoder().encode(merged)
+    }
 
     private static func load(defaults: UserDefaults, namespace: String) -> CareRoutinePersistedState {
         guard let data = defaults.data(forKey: storageKey(namespace)),

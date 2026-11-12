@@ -7,6 +7,7 @@
 //  `TodayStep`s, and keeps their completions per task id and day, like the other sources.
 //
 
+import Combine
 import Foundation
 
 enum KnowledgeTodaySteps {
@@ -154,11 +155,16 @@ final class KnowledgeTaskStore: ObservableObject {
     private let defaults: UserDefaults
     private var namespace: String
     static let retentionDays = 60
+    private var restoreObserver: AnyCancellable?
 
     init(defaults: UserDefaults = .standard, userID: String? = nil) {
         self.defaults = defaults
         namespace = Self.namespace(for: userID)
         state = Self.load(defaults: defaults, namespace: namespace)
+        restoreObserver = AccountBackup.onRestore(.knowledgeTasks) { [weak self] namespace in
+            guard let self, namespace == self.namespace else { return }
+            self.state = Self.load(defaults: self.defaults, namespace: namespace)
+        }
     }
 
     func applyAuthenticatedUserID(_ userID: String?) {
@@ -215,10 +221,26 @@ final class KnowledgeTaskStore: ObservableObject {
         }
         if let data = try? JSONEncoder().encode(state) {
             defaults.set(data, forKey: Self.storageKey(namespace))
+            AccountBackup.shared.scheduleUpload(.knowledgeTasks, namespace: namespace, data: data)
         }
     }
 
-    private static func storageKey(_ namespace: String) -> String { "aiscend.knowledgeTasks.v1.\(namespace)" }
+    nonisolated static func storageKey(_ namespace: String) -> String { "aiscend.knowledgeTasks.v1.\(namespace)" }
+
+    /// Union of two saved copies: done and skipped per day (done wins), earliest one-off day.
+    nonisolated static func mergedBackup(local: Data?, remote: Data) -> Data? {
+        guard let theirs = try? JSONDecoder().decode(KnowledgeTaskPersistedState.self, from: remote) else { return nil }
+        let ours = local.flatMap { try? JSONDecoder().decode(KnowledgeTaskPersistedState.self, from: $0) } ?? KnowledgeTaskPersistedState()
+        var merged = ours
+        merged.doneByDate.merge(theirs.doneByDate) { mine, other in mine + other.filter { !mine.contains($0) } }
+        merged.skippedByDate.merge(theirs.skippedByDate) { mine, other in mine + other.filter { !mine.contains($0) } }
+        for (day, ids) in merged.skippedByDate {
+            let open = ids.filter { !(merged.doneByDate[day] ?? []).contains($0) }
+            merged.skippedByDate[day] = open.isEmpty ? nil : open
+        }
+        merged.oneOffDoneOn.merge(theirs.oneOffDoneOn) { min($0, $1) }
+        return try? JSONEncoder().encode(merged)
+    }
 
     private static func load(defaults: UserDefaults, namespace: String) -> KnowledgeTaskPersistedState {
         guard let data = defaults.data(forKey: storageKey(namespace)),

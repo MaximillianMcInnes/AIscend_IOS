@@ -38,7 +38,7 @@ struct TodayStepFeedbackSheet: View {
                         if let reason {
                             response(for: reason)
                         } else {
-                            Text("What's getting in the way? Your answer stays on this iPhone and helps your weekly review.")
+                            Text("What's getting in the way? Your answer is saved with your account and helps your weekly review.")
                                 .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                             ForEach(TodayStepFeedbackReason.allCases) { option in
