@@ -27,14 +27,15 @@ because widgets cannot run `TimelineView(.animation)`.
 ## Choosing what to use
 
 - Resting mood on the rig: `CendiExpression` — `attention`, `curiosity`, `reassurance`,
-  `thoughtfulness`, `happiness`, `listening`, `sleepy`. Pass as `expression:`; changing it
+  `thoughtfulness`, `happiness`, `listening`, `sleepy`, `proud`, `determined`, `surprised`,
+  `unimpressed`, `nerdy`, `laughing`, `sheepish`, `excited`. Pass as `expression:`; changing it
   blends (`CendiAct.settle`).
 - One-off gesture on the rig: `CendiCue(CendiAct…)`; a new cue id replays it.
   Acts: `entrance`, `wave`, `introduce(toward:)`, `lookToward`, `acknowledge`,
-  `thinkThenHappy`, `reassure`, `demonstrateScan`, `celebrate`, `handToChest`, `role(outfit)`.
+  `thinkThenHappy`, `reassure`, `demonstrateScan`, `celebrate`, `handToChest`, `role(outfit)`, `strike(outfit)` and the everyday acts (facepalm, shrug, mittenPump, nodYes, shakeNo, gasp, laugh, flex, pushGlasses, yawn, peekIn, jumpCelebrate, bounceBack).
 - Mascot screens: `CendiView(mood:state:event:)`; `CendiState` = idle / curious / thinking;
   `CendiEvent(CendiReaction)` = tap, smallSuccess, routineComplete, greeting, welcomeBack,
-  wave, encourage.
+  wave, encourage, laugh, gasp, nod, headShake, bounceBack (2), flex, cheer (3). New moods: laughing, determined, sheepish, unimpressed, excited.
 - Speaking: `CendiVoice.say(parts, caption:)` and pass `voice:` to `CendiCharacter`; the jaw
   follows the clip loudness. This is amplitude lip-flap, **not** phoneme visemes — say so.
 
