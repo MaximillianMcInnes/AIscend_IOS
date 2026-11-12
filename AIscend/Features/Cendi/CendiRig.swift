@@ -426,6 +426,36 @@ struct CendiRigFrame {
     var blink: CGFloat
     /// Degrees a floppy hat tip trails the head tilt, so it settles a beat after the head.
     var hatSwing: CGFloat = 0
+    /// Skin and jaw, set by the view (not an acted channel), so acts and settles never reset it.
+    var look = CendiLook()
+}
+
+/// Appearance for the first-open glow-up: acne, a soft double chin and a defined jaw.
+/// Each is 0…1; `acne` clears its spots top to bottom as it falls, so a scan beam can lead it.
+struct CendiLook: Equatable {
+    var acne: CGFloat = 0
+    var doubleChin: CGFloat = 0
+    var jawline: CGFloat = 0
+
+    /// Spots as (longitude, latitude, size) on the head sphere.
+    static let acneSpots: [(lon: Double, lat: Double, size: CGFloat)] = [
+        (-0.18, -0.62, 0.9), (0.24, -0.58, 0.75), (0.05, -0.5, 0.6),
+        (-0.62, 0.02, 1), (0.6, 0.05, 0.85), (-0.5, 0.12, 0.7),
+        (0.7, 0.16, 0.65), (-0.68, 0.22, 0.8), (0.48, 0.24, 0.95),
+        (-0.24, 0.44, 0.7), (0.3, 0.46, 0.6)
+    ]
+
+    /// How far down the head (0 = top, 1 = bottom) a spot at `lat` sits.
+    static func depth(ofLatitude lat: Double) -> CGFloat {
+        CGFloat((sin(lat) + 1) / 2)
+    }
+
+    /// 1 = spot there, 0 = cleared. `1 - acne` is how far down the head the clearing has
+    /// swept, so a beam drawn at that depth wipes each spot as it passes.
+    static func spotVisibility(lat: Double, acne: CGFloat) -> CGFloat {
+        let swept = 1 - acne
+        return 1 - min(max((swept - depth(ofLatitude: lat)) / 0.08, 0), 1)
+    }
 }
 
 /// A playing performance plus where it started. Pure, so frames can be sampled
@@ -645,6 +675,9 @@ enum CendiRigRenderer {
             drawHalo(in: &body, center: center, radius: radius, time: time, boost: p.sparkle)
         }
         drawHead(in: &body, center: center, radius: radius, yaw: p.headYaw)
+        if frame.look != CendiLook() {
+            drawLook(frame, in: &body, center: center, radius: radius, size: size, time: time)
+        }
         if outfit != .none {
             drawGarment(outfit, frame, in: &body, center: center, radius: radius, size: size)
         }
@@ -899,6 +932,84 @@ enum CendiRigRenderer {
         glow.addFilter(.blur(radius: size * 0.02))
         glow.stroke(upper, with: .color(Color.white.opacity(0.55)), style: StrokeStyle(lineWidth: size * 0.06, lineCap: .round))
         context.stroke(upper, with: .color(.white), style: StrokeStyle(lineWidth: size * 0.052, lineCap: .round))
+    }
+
+    /// Double chin, jaw definition and acne, projected on the head so they turn with it.
+    private static func drawLook(_ frame: CendiRigFrame, in context: inout GraphicsContext, center: CGPoint, radius: CGFloat, size: CGFloat, time: Double) {
+        let p = frame.pose
+        let look = frame.look
+        var face = context
+        face.translateBy(x: center.x, y: center.y)
+        face.rotate(by: .degrees(Double(p.headRoll)))
+        face.translateBy(x: -center.x, y: -center.y)
+        let head = Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
+        let project = Projector(center: center, radius: radius, yaw: Double(p.headYaw) * 0.8, pitch: Double(p.headPitch) * 0.42)
+
+        if look.doubleChin > 0.01 {
+            // A soft lower roll under the mouth: a crease arc with a lit pad beneath it.
+            let c = Double(look.doubleChin)
+            var crease = Path()
+            for (index, lon) in stride(from: -0.62, through: 0.62, by: 0.124).enumerated() {
+                let point = project(lon, 0.56 - 0.1 * lon * lon).point
+                index == 0 ? crease.move(to: point) : crease.addLine(to: point)
+            }
+            var pad = face
+            pad.clip(to: head)
+            pad.addFilter(.blur(radius: size * 0.035))
+            let low = project(0, 0.74).point
+            pad.fill(Path(ellipseIn: CGRect(x: low.x - radius * 0.62, y: low.y - radius * 0.2, width: radius * 1.24, height: radius * 0.4)),
+                     with: .color(bodyLight.opacity(0.28 * c)))
+            var shade = face
+            shade.addFilter(.blur(radius: size * 0.012))
+            shade.stroke(crease, with: .color(contour.opacity(0.8 * c)), style: StrokeStyle(lineWidth: size * 0.022, lineCap: .round))
+            face.stroke(crease, with: .color(rim.opacity(0.18 * c)), style: StrokeStyle(lineWidth: size * 0.006, lineCap: .round))
+        }
+
+        if look.jawline > 0.01 {
+            // Contour under the cheekbones and a lilac jawline that catches the light.
+            let j = Double(look.jawline)
+            var hollows = face
+            hollows.clip(to: head)
+            hollows.addFilter(.blur(radius: size * 0.05))
+            for side in [-1.0, 1.0] {
+                let hollow = project(side * 0.78, 0.42).point
+                hollows.fill(Path(ellipseIn: CGRect(x: hollow.x - radius * 0.24, y: hollow.y - radius * 0.32, width: radius * 0.48, height: radius * 0.64)),
+                             with: .color(contour.opacity(0.5 * j)))
+            }
+            var jaw = Path()
+            for (index, lon) in stride(from: -1.05, through: 1.05, by: 0.105).enumerated() {
+                // Squared off towards the chin: flatter in the middle, rising at the angles.
+                let lat = 0.7 - 0.2 * pow(abs(lon), 1.6)
+                let point = project(lon, lat).point
+                index == 0 ? jaw.move(to: point) : jaw.addLine(to: point)
+            }
+            let shimmer = 0.85 + 0.15 * sin(time * 2.4)
+            var glow = face
+            glow.addFilter(.blur(radius: size * 0.025))
+            glow.stroke(jaw, with: .color(rim.opacity(0.55 * j * shimmer)), style: StrokeStyle(lineWidth: size * 0.04, lineCap: .round))
+            face.stroke(jaw, with: .color(Color.white.opacity(0.5 * j)), style: StrokeStyle(lineWidth: size * 0.01, lineCap: .round))
+        }
+
+        if look.acne > 0.01 {
+            for spot in CendiLook.acneSpots {
+                let visible = CendiLook.spotVisibility(lat: spot.lat, acne: look.acne)
+                guard visible > 0.01 else { continue }
+                let projected = project(spot.lon, spot.lat)
+                guard projected.fx > 0.25 else { continue }
+                // Pops a touch larger as it clears, then shrinks away.
+                let pop = 1 + 0.35 * sin(Double.pi * Double(1 - visible))
+                let r = size * 0.022 * spot.size * CGFloat(pop) * min(visible * 1.6, 1)
+                let w = r * 2 * projected.fx
+                let h = r * 2 * projected.fy
+                let rect = CGRect(x: projected.point.x - w / 2, y: projected.point.y - h / 2, width: w, height: h)
+                var halo = face
+                halo.addFilter(.blur(radius: r * 0.7))
+                halo.fill(Path(ellipseIn: rect.insetBy(dx: -r * 0.5, dy: -r * 0.5)), with: .color(Color(red: 1, green: 0.38, blue: 0.5).opacity(0.45 * Double(visible))))
+                face.fill(Path(ellipseIn: rect), with: .color(Color(red: 0.95, green: 0.42, blue: 0.55).opacity(0.95 * Double(visible))))
+                face.fill(Path(ellipseIn: CGRect(x: rect.minX + w * 0.22, y: rect.minY + h * 0.18, width: w * 0.3, height: h * 0.3)),
+                          with: .color(Color.white.opacity(0.55 * Double(visible))))
+            }
+        }
     }
 
     /// A bead of sweat at the right temple that slides a little way down and fades, then repeats.

@@ -359,6 +359,12 @@ struct EntryOnboardingFlowView: View {
         }
 
         guard let snapshot = EntryOnboardingProgressStore.load(defaults: progressDefaults) else {
+            // Pre-selects the answer from the first-open "What do you want to change first?".
+            if variant == .streamlined, let firstChange = FirstOpenSequence.firstChange() {
+                var seeded = EntryOnboardingDraft()
+                seeded.goals = [firstChange]
+                _draft = State(initialValue: seeded)
+            }
             return
         }
 
