@@ -33,9 +33,8 @@ struct ColourAnalysisResultsPage: View {
         ) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                 ResultsAnimatedPageHero(
-                    title: "Your colour read",
-                    copy: "These values describe colours observed in this image. Lighting and camera processing can change the samples; they do not indicate ethnicity.",
-                    systemImage: "paintpalette.fill",
+                    title: "Your colours",
+                    copy: "These are the colours I saw in this photo. Lighting changes them, and they say nothing about ethnicity.",
                     score: nil
                 )
                 .resultsCardEntrance(index: 0)

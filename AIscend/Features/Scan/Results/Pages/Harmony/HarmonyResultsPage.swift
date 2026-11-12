@@ -33,9 +33,8 @@ struct HarmonyResultsPage: View {
         ) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                 ResultsAnimatedPageHero(
-                    title: "Balance and proportions",
-                    copy: "This page interprets how facial regions relate. Your four computational scores remain on The 4 Pillars.",
-                    systemImage: "scope",
+                    title: "How your face balances",
+                    copy: "This is how your features work together. Tap one and I'll be straight about what can change.",
                     score: nil
                 )
                 .resultsCardEntrance(index: 0)

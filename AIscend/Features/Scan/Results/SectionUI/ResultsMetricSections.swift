@@ -10,7 +10,6 @@ struct ResultsAnimatedPageHero: View {
 
     let title: String
     let copy: String
-    let systemImage: String
     var score: Double?
 
     @State private var appeared = false
@@ -42,15 +41,10 @@ struct ResultsAnimatedPageHero: View {
 
     private var textLockup: some View {
         HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-            ZStack {
-                Circle()
-                    .fill(AIscendTheme.Colors.accentGlow.opacity(0.18))
-                    .frame(width: 50, height: 50)
-
-                Image(systemName: systemImage)
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-            }
+            // Cendi introduces each results page; the copy is written in Cendi's voice.
+            CendiView(mood: .happy, size: 50, showsHalo: false, isInteractive: false)
+                .frame(width: 54, height: 54)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
                 Text(title)
@@ -149,73 +143,96 @@ private struct ResultsUnsupportedMetricRow: View {
     }
 }
 
+/// One metric, opened: Cendi's reaction, a plain-words headline, one visual, and what you can gain.
 struct ResultsMetricExplanation: View {
     let metric: PageOwnedMetric
 
+    private var story: MetricStory? { MetricStory.story(for: metric.id) }
+
+    private var rangeInput: (value: Double, reference: MetricRatioReference, reading: MetricReading)? {
+        guard let value = metric.technicalNumber, value.isFinite, let reference = metric.ratioReference else { return nil }
+        return (value, reference, MetricReading(value: value, reference: reference))
+    }
+
+    private var headline: String {
+        if let story, let rangeInput { return rangeInput.reading.headline(story) }
+        return metric.value.capitalizedFirst
+    }
+
     var body: some View {
+        let reading = rangeInput?.reading
+
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            if let value = metric.technicalNumber, let reference = metric.ratioReference {
-                MetricSummaryCard(metricTitle: metric.title, userValue: value, reference: reference)
-                MetricPlacementCard(userValue: value, reference: reference)
-                MetricDistributionCard(userValue: value, reference: reference)
-            } else if let technicalValue = metric.technicalValue {
-                MetricDetailCard {
-                    Text("MEASURED VALUE")
-                        .font(.system(size: 12, weight: .semibold))
-                        .tracking(0.7)
-                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+            HStack(alignment: .top, spacing: 10) {
+                CendiView(mood: MetricCendiLine.mood(reading), size: 44, showsHalo: false, isInteractive: false)
+                    .frame(width: 48, height: 48)
+                    .accessibilityHidden(true)
+                CendiBubble(text: MetricCendiLine.line(reading: reading, story: story), fontSize: 14)
+                    .accessibilityLabel("Cendi: \(MetricCendiLine.line(reading: reading, story: story))")
+            }
 
-                    Text(technicalValue)
-                        .font(.system(size: 28, weight: .bold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .monospacedDigit()
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(headline)
+                        .font(.system(size: 20, weight: .heavy, design: .rounded))
+                        .foregroundStyle(reading?.tint ?? AIscendTheme.Colors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(story?.looks ?? metric.explanation)
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let story, let rangeInput {
+                    MetricRangeVisual(value: rangeInput.value, reference: rangeInput.reference, story: story, reading: rangeInput.reading)
+                } else if metric.id == "facial_thirds" {
+                    FacialThirdsProportionBreakdown(details: metric.details)
+                }
+
+                if let story {
+                    gainRow(story, isIdeal: reading?.zone == .ideal)
                 }
             }
+            .padding(AIscendTheme.Spacing.mediumLarge)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(hex: "241845"), Color(hex: "160E2C")], startPoint: .topLeading, endPoint: .bottomTrailing))
+            )
+            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
 
-            explanationBlock(title: "What this means", text: metric.explanation, symbol: "text.bubble.fill")
-
-            if metric.id == "facial_thirds" {
-                FacialThirdsProportionBreakdown(details: metric.details)
-            }
-
-            explanationBlock(title: "How it is measured", text: metric.measurementExplanation, symbol: "ruler.fill")
-
-            if !remainingDetails.isEmpty {
-                MetricDetailCard(title: "Measurement details", systemImage: "list.bullet.rectangle") {
-                    ForEach(remainingDetails) { detail in
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(detail.displayName)
-                                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                            Spacer()
-                            Text(detail.formattedValue)
-                                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                                .monospacedDigit()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private var remainingDetails: [NormalizedScanMetric] {
-        guard metric.id == "facial_thirds" else { return metric.details }
-        return metric.details.filter { detail in
-            let key = ScanResultPagePresentation.normalizedKey(detail.id)
-            return !key.contains("upper")
-                && !key.contains("middle")
-                && !key.contains("midface")
-                && !key.contains("lower")
-        }
-    }
-
-    private func explanationBlock(title: String, text: String, symbol: String) -> some View {
-        MetricDetailCard(title: title, systemImage: symbol) {
-            Text(text)
-                .font(.system(size: 15))
-                .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                .lineSpacing(3)
+            Text(footnote)
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
         }
+    }
+
+    private var footnote: String {
+        let measured = rangeInput == nil ? metric.technicalValue.map { "Measured value \($0). " } ?? "" : ""
+        return measured + "How I measured it: " + metric.measurementExplanation
+    }
+
+    private func gainRow(_ story: MetricStory, isIdeal: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: isIdeal ? "checkmark.seal.fill" : (story.changeable ? "arrow.up.right.circle.fill" : "sparkles"))
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(story.changeable ? AIscendTheme.Colors.accentMint : AIscendTheme.Colors.accentGlow)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(isIdeal ? "Keep it working" : (story.changeable ? "What you can gain" : "What you can change"))
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                Text(story.lever)
+                    .font(.system(size: 14, weight: .medium, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -249,7 +266,7 @@ private struct FacialThirdsProportionBreakdown: View {
 
     var body: some View {
         if !rows.isEmpty {
-            MetricDetailCard(title: "Your proportions", systemImage: "rectangle.split.3x1.fill") {
+            VStack(alignment: .leading, spacing: 10) {
                 ForEach(rows, id: \.title) { row in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
