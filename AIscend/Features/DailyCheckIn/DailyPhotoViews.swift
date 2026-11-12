@@ -313,8 +313,12 @@ struct DailyPhotoCaptureSheet: View {
     @State private var isSaving = false
     @State private var feedbackMessage: String?
     @State private var showingPhotoLibrary = false
-    @State private var showingCameraCapture = false
     @State private var cameraAlert: DailyPhotoCameraAlert?
+    @StateObject private var camera = DailyPhotoCameraModel()
+    /// Set once camera access is granted; the frame then shows the live front camera.
+    @State private var cameraEnabled = false
+    @State private var isRetaking = false
+    @AppStorage("dailyPhoto.showsLastPhotoGhost") private var showsGhost = true
 
     private var canUseCamera: Bool {
         UIImagePickerController.isSourceTypeAvailable(.camera)
@@ -337,8 +341,13 @@ struct DailyPhotoCaptureSheet: View {
         store.sortedEntries().first { $0.ymd != store.todayEntry?.ymd }
     }
 
+    /// Live camera in the frame: no photo yet today, or retaking it.
+    private var showsLiveCamera: Bool {
+        cameraEnabled && (store.todayEntry == nil || isRetaking)
+    }
+
     var body: some View {
-        GeometryReader { _ in
+        GeometryReader { proxy in
             ZStack {
                 AIscendBackdrop()
 
@@ -347,6 +356,8 @@ struct DailyPhotoCaptureSheet: View {
                         topBar
                         DailyPhotoTipsRow()
                         photoFrame
+                            // 3:4 across the card, but short enough to keep the buttons on screen.
+                            .frame(maxHeight: max(proxy.size.height * 0.62, 320))
 
                         if let feedbackMessage {
                             feedbackBanner(feedbackMessage)
@@ -369,21 +380,16 @@ struct DailyPhotoCaptureSheet: View {
             selection: $selectedItem,
             matching: .images
         )
-        .fullScreenCover(isPresented: $showingCameraCapture) {
-            AIscendEditedCameraPicker(
-                onImagePicked: { image in
-                    showingCameraCapture = false
-
-                    Task {
-                        await saveCapturedImage(image)
-                    }
-                },
-                onCancel: {
-                    showingCameraCapture = false
-                }
-            )
-            .ignoresSafeArea()
+        .onAppear {
+            if canUseCamera, store.todayEntry == nil,
+               AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
+                cameraEnabled = true
+            }
         }
+        .onChange(of: showsLiveCamera, initial: true) { _, live in
+            live ? camera.start() : camera.stop()
+        }
+        .onDisappear { camera.stop() }
         .alert(item: $cameraAlert) { alert in
             switch alert {
             case .unavailable:
@@ -467,15 +473,25 @@ struct DailyPhotoCaptureSheet: View {
             RoundedRectangle(cornerRadius: 30, style: .continuous)
                 .fill(AIscendTheme.Colors.deepPurpleBlack.opacity(0.9))
 
-            if let entry = store.todayEntry {
+            if let entry = store.todayEntry, !isRetaking {
                 DailyPhotoHeroPreview(entry: entry, store: store)
             } else {
-                if let lastEntry, let url = store.imageURL(for: lastEntry) {
+                if showsLiveCamera {
+                    ScanFaceGuidedCameraPreview(session: camera.session, isMirrored: true)
+                        .aiscendReplayMask()
+                        .opacity(camera.isRunning ? 1 : 0)
+                        .animation(.easeOut(duration: 0.2), value: camera.isRunning)
+                        .accessibilityHidden(true)
+                }
+
+                // The preview is mirrored like a mirror, so the ghost is too; saved photos stay unmirrored.
+                if showsGhost, let lastEntry, let url = store.imageURL(for: lastEntry) {
                     AIscendCachedImage(localURL: url, maxPixelDimension: 700) { Color.clear }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipped()
-                        .opacity(0.22)
-                        .saturation(0)
+                        .scaleEffect(x: showsLiveCamera ? -1 : 1, y: 1)
+                        .opacity(showsLiveCamera ? 0.28 : 0.4)
+                        .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
 
@@ -489,8 +505,15 @@ struct DailyPhotoCaptureSheet: View {
                     .accessibilityHidden(true)
 
                 VStack {
+                    if lastEntry != nil {
+                        HStack {
+                            ghostToggle
+                            Spacer(minLength: 0)
+                        }
+                        .padding(AIscendTheme.Spacing.medium)
+                    }
                     Spacer()
-                    Text(lastEntry == nil ? "Fit your face in the oval" : "Line up with your last photo")
+                    Text(lastEntry == nil || !showsGhost ? "Fit your face in the oval" : "Line up with your last photo")
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .foregroundStyle(AIscendTheme.Colors.textPrimary)
                         .padding(.horizontal, 14)
@@ -507,7 +530,7 @@ struct DailyPhotoCaptureSheet: View {
                 .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
         )
         .overlay(alignment: .topTrailing) {
-            if store.hasPhotoToday {
+            if store.hasPhotoToday && !isRetaking {
                 Label("Saved", systemImage: "checkmark.circle.fill")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.success)
@@ -517,13 +540,29 @@ struct DailyPhotoCaptureSheet: View {
                     .padding(AIscendTheme.Spacing.medium)
             }
         }
-        .frame(maxHeight: 460)
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .onTapGesture {
-            guard !store.hasPhotoToday, !isSaving else { return }
+            // Tapping wakes the camera; only the button takes the shot.
+            guard !store.hasPhotoToday || isRetaking, !isSaving, !showsLiveCamera else { return }
             if canUseCamera { startCameraCapture() } else { openPhotoLibrary() }
         }
+    }
+
+    private var ghostToggle: some View {
+        Button {
+            showsGhost.toggle()
+        } label: {
+            Label("Last photo", systemImage: showsGhost ? "eye.fill" : "eye.slash.fill")
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 32)
+                .background(Capsule().fill(Color.black.opacity(0.45)))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(showsGhost ? "Hide last photo overlay" : "Show last photo overlay")
     }
 
     private var actionBar: some View {
@@ -533,7 +572,7 @@ struct DailyPhotoCaptureSheet: View {
                     .frame(maxWidth: .infinity, alignment: .center)
             }
 
-            if store.hasPhotoToday {
+            if store.hasPhotoToday && !isRetaking {
                 Button(action: onDismiss) {
                     AIscendButtonLabel(title: "Done", leadingSymbol: "checkmark")
                 }
@@ -542,7 +581,10 @@ struct DailyPhotoCaptureSheet: View {
 
                 HStack(spacing: AIscendTheme.Spacing.large) {
                     if canUseCamera {
-                        quietButton("Retake", symbol: "camera.fill", action: startCameraCapture)
+                        quietButton("Retake", symbol: "camera.fill") {
+                            isRetaking = true
+                            startCameraCapture()
+                        }
                     }
                     quietButton("Choose another", symbol: "photo", action: openPhotoLibrary)
                 }
@@ -554,7 +596,7 @@ struct DailyPhotoCaptureSheet: View {
                     )
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .primary))
-                .disabled(isSaving)
+                .disabled(isSaving || camera.isCapturing)
 
                 if canUseCamera {
                     quietButton("Choose from Photos", symbol: "photo", action: openPhotoLibrary)
@@ -622,12 +664,23 @@ struct DailyPhotoCaptureSheet: View {
 
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
-            showingCameraCapture = true
+            if showsLiveCamera && camera.isRunning {
+                AIscendHaptics.lightTap()
+                camera.capture { image in
+                    guard let image else {
+                        feedbackMessage = "That photo could not be captured. Try again."
+                        return
+                    }
+                    Task { await saveCapturedImage(image) }
+                }
+            } else {
+                cameraEnabled = true
+            }
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { granted in
                 DispatchQueue.main.async {
                     if granted {
-                        showingCameraCapture = true
+                        cameraEnabled = true
                     } else {
                         cameraAlert = .denied
                     }
@@ -681,7 +734,10 @@ struct DailyPhotoCaptureSheet: View {
 
     @MainActor
     private func saveCapturedImage(_ image: UIImage) async {
-        guard let compressedData = image.aiscendDailyPhotoJPEGData() else {
+        // Crop + JPEG off the main thread so the shutter never hitches the UI.
+        guard let compressedData = await Task.detached(priority: .userInitiated, operation: {
+            image.aiscendDailyPhotoJPEGData()
+        }).value else {
             feedbackMessage = "That photo format is not supported."
             return
         }
@@ -698,6 +754,7 @@ struct DailyPhotoCaptureSheet: View {
             _ = try store.saveTodayPhoto(data: data)
             feedbackMessage = "Today's photo was saved locally."
             isSaving = false
+            isRetaking = false
 
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
                 onDismiss()
@@ -709,11 +766,87 @@ struct DailyPhotoCaptureSheet: View {
     }
 }
 
+/// Live front camera for the daily photo frame. Every session call runs on `sessionQueue`
+/// and the photo is decoded on AVFoundation's queue, so the main thread only draws.
+final class DailyPhotoCameraModel: NSObject, ObservableObject {
+    let session = AVCaptureSession()
+    @Published private(set) var isRunning = false
+    @Published private(set) var isCapturing = false
+
+    private let sessionQueue = DispatchQueue(label: "uk.co.aiscend.daily-photo.camera")
+    private let photoOutput = AVCapturePhotoOutput()
+    private var didConfigure = false
+    private var onPhoto: ((UIImage?) -> Void)?
+
+    func start() {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            dispatchPrecondition(condition: .notOnQueue(.main))
+            guard self.configureIfNeeded() else { return }
+            if !self.session.isRunning { self.session.startRunning() }
+            let running = self.session.isRunning
+            DispatchQueue.main.async { self.isRunning = running }
+        }
+    }
+
+    func stop() {
+        sessionQueue.async { [weak self] in
+            guard let self, self.session.isRunning else { return }
+            self.session.stopRunning()
+            DispatchQueue.main.async { self.isRunning = false }
+        }
+    }
+
+    func capture(_ completion: @escaping (UIImage?) -> Void) {
+        guard isRunning, !isCapturing else { return }
+        isCapturing = true
+        onPhoto = completion
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+            self.photoOutput.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
+        }
+    }
+
+    private func configureIfNeeded() -> Bool {
+        guard !didConfigure else { return true }
+        session.beginConfiguration()
+        defer { session.commitConfiguration() }
+        // 4:3 sensor output, so the 3:4 preview shows exactly what gets saved.
+        session.sessionPreset = .photo
+
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front),
+              let input = try? AVCaptureDeviceInput(device: device),
+              session.canAddInput(input),
+              session.canAddOutput(photoOutput) else {
+            return false
+        }
+        session.addInput(input)
+        session.addOutput(photoOutput)
+        if let connection = photoOutput.connection(with: .video), connection.isVideoRotationAngleSupported(90) {
+            connection.videoRotationAngle = 90 // portrait
+        }
+        didConfigure = true
+        return true
+    }
+}
+
+extension DailyPhotoCameraModel: AVCapturePhotoCaptureDelegate {
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        let image = error == nil ? photo.fileDataRepresentation().flatMap { UIImage(data: $0) } : nil
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.isCapturing = false
+            self.onPhoto?(image)
+            self.onPhoto = nil
+        }
+    }
+}
+
 /// What makes two photos fair to compare, cut to three glanceable chips. Saved photos
 /// are only cropped and resized, never smoothed or filtered.
 private struct DailyPhotoTipsRow: View {
     private let tips: [(symbol: String, text: String)] = [
-        ("sun.max.fill", "Window light"),
+        ("sun.max.fill", "Daylight"),
         ("iphone", "Eye level"),
         ("face.smiling", "Neutral face")
     ]
@@ -732,7 +865,7 @@ private struct DailyPhotoTipsRow: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Tips: window light, phone at eye level, neutral face")
+        .accessibilityLabel("Tips: daylight, phone at eye level, neutral face")
         .accessibilityIdentifier("daily-photo-consistency-guide")
     }
 }
