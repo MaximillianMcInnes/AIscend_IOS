@@ -232,6 +232,7 @@ final class DailyCheckInStore: ObservableObject {
         snapshot = updatedSnapshot
         persist()
         WidgetBridge.shared.updateCheckIn(streakDays: updatedSnapshot.currentStreak, checkedInToday: true)
+        ReviewMoments.shared.celebrateStreak(updatedSnapshot.currentStreak)
         publishWidgetWeek()
 
         return DailyCheckInOutcome(
@@ -279,6 +280,7 @@ final class DailyCheckInStore: ObservableObject {
         )
         persist()
         WidgetBridge.shared.updateCheckIn(streakDays: snapshot.currentStreak, checkedInToday: true)
+        ReviewMoments.shared.celebrateStreak(snapshot.currentStreak)
         publishWidgetWeek(now: now)
         return true
     }

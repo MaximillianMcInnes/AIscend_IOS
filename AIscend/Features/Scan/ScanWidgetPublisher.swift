@@ -19,22 +19,24 @@ enum ScanWidgetPublisher {
     static var routineCompletionRate = 0.5
 
     /// Reads the cached (local-only) archive, so it is cheap enough for every foreground.
+    @discardableResult
     static func publishFromCache(
         repository: any ScanResultsRepositoryProtocol = ScanResultsRepository(),
         completionRate: Double? = nil
-    ) async {
+    ) async -> WidgetScanSnapshot? {
         let archive = await repository.loadCachedPersistedArchive()
-        publish(archive: archive, completionRate: completionRate)
+        return publish(archive: archive, completionRate: completionRate)
     }
 
-    static func publish(archive: [PersistedScanRecord], completionRate: Double? = nil) {
-        WidgetBridge.shared.updateScan(
-            makeSnapshot(
-                archive: archive,
-                completionRate: completionRate ?? routineCompletionRate,
-                lifestyleFactor: HealthDataManager.shared.lifestyleFactor
-            )
+    @discardableResult
+    static func publish(archive: [PersistedScanRecord], completionRate: Double? = nil) -> WidgetScanSnapshot? {
+        let snapshot = makeSnapshot(
+            archive: archive,
+            completionRate: completionRate ?? routineCompletionRate,
+            lifestyleFactor: HealthDataManager.shared.lifestyleFactor
         )
+        WidgetBridge.shared.updateScan(snapshot)
+        return snapshot
     }
 
     static func makeSnapshot(

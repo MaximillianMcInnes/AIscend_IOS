@@ -586,6 +586,7 @@ final class SkinAnalysisFlowViewModel: ObservableObject {
         NotificationCenter.default.post(name: .aiscendSkinAnalysisCompleted, object: scan)
         acceptedAt = nil
         phase = .completed(scan)
+        ReviewMoments.shared.celebrate(.skinLabsScan)
         // If the flow is closed the dashboard also picks the scan up from the
         // completion post; the report waits here, unseen, so the "ready"
         // notification (or the next visit) opens straight onto it.

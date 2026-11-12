@@ -449,6 +449,7 @@ struct EntryFaceMeshOnboardingPage: View {
             try? await Task.sleep(for: .seconds(1.4))
             guard !Task.isCancelled else { return }
             defaults.set(true, forKey: Self.reviewAskedKey)
+            ReviewMomentsPolicy.standard.recordAsk(.onboarding)
             AnalyticsManager.logRaw("onboarding_review_requested", parameters: ["app_area": "onboarding", "moment": "face_mesh_explained"])
             requestReview()
         }
