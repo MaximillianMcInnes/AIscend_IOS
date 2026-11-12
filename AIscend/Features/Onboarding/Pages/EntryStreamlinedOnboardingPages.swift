@@ -280,7 +280,9 @@ struct EntryYourDayOnboardingPage: View {
     @Binding var lifestyle: RoutineLifestyleProfile
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var contentVisible = false
-    @State private var editing: EntryRoutineTimeQuestion?
+    /// The time card that is open as a big slider; nil shows all four as a grid.
+    @State private var expanded: EntryRoutineTimeQuestion?
+    @Namespace private var cardSpace
 
     var body: some View {
         EntryOnboardingPageContainer(
@@ -316,11 +318,7 @@ struct EntryYourDayOnboardingPage: View {
                 EntryDayTimeline(day: day)
                     .modifier(EntryStaggeredReveal(isVisible: contentVisible, index: 1))
 
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    ForEach(EntryRoutineTimeQuestion.allCases, id: \.self) { question in
-                        timeTile(question)
-                    }
-                }
+                timeCards
                 .modifier(EntryStaggeredReveal(isVisible: contentVisible, index: 2))
             }
             .padding(.top, 4)
@@ -355,96 +353,159 @@ struct EntryYourDayOnboardingPage: View {
         return "Up at \(lifestyle.wakeLabel), so you’ve got \(Self.duration(morning)) before work and \(Self.duration(evening)) after. I’ll fit your routine in there."
     }
 
-    private func timeTile(_ question: EntryRoutineTimeQuestion) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: question.symbol)
-                    .symbolRenderingMode(.hierarchical)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(question.accent)
-                Text(question.tileTitle)
-                    .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(EntryOnboardingStyle.mutedText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-
-            HStack(spacing: 4) {
-                nudge(question, by: -15)
-                Button {
-                    EntryOnboardingHaptics.tap()
-                    editing = question
-                } label: {
-                    Text(question.label(for: lifestyle))
-                        .font(.system(size: 19, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .contentTransition(.numericText())
-                        .frame(maxWidth: .infinity, minHeight: 36)
+    /// 2×2 grid of times; tapping one grows it into a full-width slider and tucks the
+    /// other three into a row underneath.
+    private var timeCards: some View {
+        VStack(spacing: 10) {
+            if let expanded {
+                expandedCard(expanded)
+                HStack(spacing: 8) {
+                    ForEach(EntryRoutineTimeQuestion.allCases.filter { $0 != expanded }, id: \.self) { question in
+                        compactCard(question, isMini: true)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(question.title), \(question.label(for: lifestyle))")
-                .accessibilityHint("Opens a time picker")
-                .popover(isPresented: Binding(get: { editing == question }, set: { if !$0 { editing = nil } })) {
-                    DatePicker(question.title, selection: timeSelection(for: question), displayedComponents: .hourAndMinute)
-                        .datePickerStyle(.wheel)
-                        .labelsHidden()
-                        .frame(width: 260)
-                        .padding(8)
-                        .presentationCompactAdaptation(.popover)
+            } else {
+                HStack(spacing: 10) {
+                    compactCard(.wakeUp, isMini: false)
+                    compactCard(.bedTime, isMini: false)
                 }
-                nudge(question, by: 15)
+                HStack(spacing: 10) {
+                    compactCard(.workStart, isMini: false)
+                    compactCard(.workEnd, isMini: false)
+                }
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(EntryOnboardingStyle.panelStrong))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(question.accent.opacity(0.22), lineWidth: 1))
-        .accessibilityElement(children: .contain)
     }
 
-    private func nudge(_ question: EntryRoutineTimeQuestion, by delta: Int) -> some View {
+    private func toggle(_ question: EntryRoutineTimeQuestion?) {
+        EntryOnboardingHaptics.tap()
+        withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.84)) {
+            expanded = question
+        }
+    }
+
+    private func compactCard(_ question: EntryRoutineTimeQuestion, isMini: Bool) -> some View {
         Button {
-            EntryOnboardingHaptics.selection()
-            let total = (minutes(question) + delta + 1440) % 1440
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.2)) {
-                lifestyle[keyPath: question.hourKeyPath] = total / 60
-                lifestyle[keyPath: question.minuteKeyPath] = total % 60
-            }
+            toggle(question)
         } label: {
-            Image(systemName: delta < 0 ? "minus" : "plus")
-                .font(.system(size: 12, weight: .black))
-                .foregroundStyle(.white.opacity(0.8))
-                .frame(width: 30, height: 30)
-                .background(Circle().fill(Color.white.opacity(0.08)))
-                .frame(width: 36, height: 44)
-                .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: isMini ? 4 : 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: question.symbol)
+                        .symbolRenderingMode(.hierarchical)
+                        .font(.system(size: isMini ? 11 : 13, weight: .bold))
+                        .foregroundStyle(question.accent)
+                    Text(question.tileTitle)
+                        .font(.system(size: isMini ? 11 : 12, weight: .heavy, design: .rounded))
+                        .foregroundStyle(EntryOnboardingStyle.mutedText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Spacer(minLength: 0)
+                    if !isMini {
+                        Image(systemName: "slider.horizontal.below.rectangle")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Color.white.opacity(0.28))
+                    }
+                }
+                Text(question.label(for: lifestyle))
+                    .font(.system(size: isMini ? 16 : 24, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .contentTransition(.numericText())
+            }
+            .padding(.horizontal, isMini ? 10 : 14)
+            .padding(.vertical, isMini ? 10 : 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(cardBackground(question, isOpen: false))
+            .matchedGeometryEffect(id: question, in: cardSpace)
         }
         .buttonStyle(EntryOnboardingTactileButtonStyle())
-        .accessibilityLabel("\(question.title) \(delta < 0 ? "15 minutes earlier" : "15 minutes later")")
+        .accessibilityLabel("\(question.tileTitle), \(question.label(for: lifestyle))")
+        .accessibilityHint("Opens a slider to change it")
+    }
+
+    private func expandedCard(_ question: EntryRoutineTimeQuestion) -> some View {
+        let range = question.sliderRange
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 7) {
+                Image(systemName: question.symbol)
+                    .symbolRenderingMode(.hierarchical)
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(question.accent)
+                Text(question.tileTitle)
+                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .foregroundStyle(EntryOnboardingStyle.mutedText)
+                Spacer(minLength: 0)
+                Button("Done") { toggle(nil) }
+                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .foregroundStyle(question.accent)
+                    .frame(minWidth: 44, minHeight: 32)
+                    .accessibilityHint("Closes the slider")
+            }
+
+            Text(question.label(for: lifestyle))
+                .font(.system(size: 44, weight: .black, design: .rounded))
+                .foregroundStyle(.white)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .contentTransition(.numericText())
+                .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: minutes(question))
+                .accessibilityHidden(true)
+
+            EntryTimeSlider(
+                minutes: Binding(get: { minutes(question) }, set: { set(question, to: $0) }),
+                start: range.start,
+                span: range.span,
+                accent: question.accent,
+                valueLabel: question.label(for: lifestyle),
+                title: question.tileTitle
+            )
+
+            HStack {
+                Text(Self.clock(range.start))
+                Spacer()
+                Text(Self.clock(range.start + range.span))
+            }
+            .font(.system(size: 11, weight: .bold, design: .rounded))
+            .foregroundStyle(Color.white.opacity(0.38))
+            .accessibilityHidden(true)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardBackground(question, isOpen: true))
+        .matchedGeometryEffect(id: question, in: cardSpace)
+    }
+
+    private func cardBackground(_ question: EntryRoutineTimeQuestion, isOpen: Bool) -> some View {
+        RoundedRectangle(cornerRadius: isOpen ? 22 : 16, style: .continuous)
+            .fill(EntryOnboardingStyle.panelStrong)
+            .overlay(
+                RoundedRectangle(cornerRadius: isOpen ? 22 : 16, style: .continuous)
+                    .fill(LinearGradient(colors: [question.accent.opacity(isOpen ? 0.16 : 0.05), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: isOpen ? 22 : 16, style: .continuous)
+                    .stroke(question.accent.opacity(isOpen ? 0.55 : 0.22), lineWidth: isOpen ? 1.4 : 1)
+            )
+    }
+
+    private func set(_ question: EntryRoutineTimeQuestion, to total: Int) {
+        lifestyle[keyPath: question.hourKeyPath] = total / 60
+        lifestyle[keyPath: question.minuteKeyPath] = total % 60
+    }
+
+    /// "4am", "12pm", "3am" for the slider's ends.
+    static func clock(_ minutes: Int) -> String {
+        let hour = (minutes / 60) % 24
+        let twelve = hour % 12 == 0 ? 12 : hour % 12
+        return "\(twelve)\(hour < 12 ? "am" : "pm")"
     }
 
     private func minutes(_ question: EntryRoutineTimeQuestion) -> Int {
         (lifestyle[keyPath: question.hourKeyPath] ?? question.fallbackHour) * 60
             + (lifestyle[keyPath: question.minuteKeyPath] ?? question.fallbackMinute)
-    }
-
-    private func timeSelection(for question: EntryRoutineTimeQuestion) -> Binding<Date> {
-        Binding {
-            Calendar.current.date(
-                from: DateComponents(
-                    calendar: .current,
-                    hour: lifestyle[keyPath: question.hourKeyPath] ?? question.fallbackHour,
-                    minute: lifestyle[keyPath: question.minuteKeyPath] ?? question.fallbackMinute
-                )
-            ) ?? .now
-        } set: { newValue in
-            let components = Calendar.current.dateComponents([.hour, .minute], from: newValue)
-            lifestyle[keyPath: question.hourKeyPath] = components.hour ?? question.fallbackHour
-            lifestyle[keyPath: question.minuteKeyPath] = components.minute ?? question.fallbackMinute
-            EntryOnboardingHaptics.selection()
-        }
     }
 
     private func fillTypicalTimes() {
@@ -571,6 +632,106 @@ extension EntryRoutineTimeQuestion {
         case .workStart: "Work starts"
         case .workEnd: "Work ends"
         }
+    }
+
+    /// Where the Your day slider starts and how many minutes it covers. Bed time runs
+    /// past midnight, so values wrap.
+    var sliderRange: (start: Int, span: Int) {
+        switch self {
+        case .wakeUp: (4 * 60, 8 * 60)
+        case .bedTime: (19 * 60, 8 * 60)
+        case .workStart: (5 * 60, 9 * 60)
+        case .workEnd: (12 * 60, 11 * 60)
+        }
+    }
+}
+
+/// A big, thumb-friendly time slider: snaps to 15 minutes with a haptic tick per step,
+/// hour ticks on the track, and a VoiceOver adjustable action of the same step.
+private struct EntryTimeSlider: View {
+    @Binding var minutes: Int
+    let start: Int
+    let span: Int
+    let accent: Color
+    let valueLabel: String
+    let title: String
+
+    @State private var isDragging = false
+    @State private var ticker = UISelectionFeedbackGenerator()
+    private let thumb: CGFloat = 50
+
+    /// Minutes into the range; a value outside it pins to the nearer end.
+    private var offset: Int {
+        let raw = (minutes - start + 1440) % 1440
+        guard raw > span else { return raw }
+        return raw - span < (1440 - span) / 2 ? span : 0
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let usable = max(geometry.size.width - thumb, 1)
+            let x = usable * CGFloat(offset) / CGFloat(span)
+
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.07))
+
+                ForEach(1..<(span / 60), id: \.self) { hour in
+                    Capsule()
+                        .fill(Color.white.opacity(0.16))
+                        .frame(width: 2, height: 12)
+                        .offset(x: thumb / 2 + usable * CGFloat(hour * 60) / CGFloat(span) - 1)
+                }
+
+                Capsule()
+                    .fill(LinearGradient(colors: [accent.opacity(0.3), accent.opacity(0.85)], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: x + thumb)
+
+                Circle()
+                    .fill(.white)
+                    .overlay(
+                        Image(systemName: "chevron.left.chevron.right")
+                            .font(.system(size: 13, weight: .black))
+                            .foregroundStyle(Color(hex: "100822").opacity(0.7))
+                    )
+                    .frame(width: thumb - 8, height: thumb - 8)
+                    .shadow(color: accent.opacity(isDragging ? 0.8 : 0.4), radius: isDragging ? 14 : 8)
+                    .scaleEffect(isDragging ? 1.1 : 1)
+                    .offset(x: x + 4)
+                    .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isDragging)
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        if !isDragging {
+                            isDragging = true
+                            ticker.prepare()
+                        }
+                        let fraction = min(max((value.location.x - thumb / 2) / usable, 0), 1)
+                        let snapped = Int((Double(fraction) * Double(span) / 15).rounded()) * 15
+                        update(to: snapped)
+                    }
+                    .onEnded { _ in isDragging = false }
+            )
+        }
+        .frame(height: thumb + 6)
+        .accessibilityElement()
+        .accessibilityLabel(title)
+        .accessibilityValue(valueLabel)
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: update(to: min(offset + 15, span))
+            case .decrement: update(to: max(offset - 15, 0))
+            @unknown default: break
+            }
+        }
+    }
+
+    private func update(to newOffset: Int) {
+        let value = (start + newOffset) % 1440
+        guard value != minutes else { return }
+        minutes = value
+        ticker.selectionChanged()
     }
 }
 

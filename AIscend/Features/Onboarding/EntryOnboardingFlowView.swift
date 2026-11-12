@@ -1774,7 +1774,8 @@ private extension EntryOnboardingPage {
     /// Pages where Cendi is already the centrepiece, so the footer skips the small face.
     var featuresCendi: Bool {
         switch self {
-        case .meetCendi, .firstSteps, .everythingNeeded, .analysisAdvantage, .yourDay, .notifications, .cendiNotes:
+        case .meetCendi, .firstSteps, .everythingNeeded, .analysisAdvantage, .yourDay, .notifications, .cendiNotes,
+             .yourScore, .yourPotential: // The loader on these pages has its own Cendi.
             true
         default:
             false
