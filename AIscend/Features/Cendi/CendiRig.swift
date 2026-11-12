@@ -77,6 +77,15 @@ struct CendiRigPose: Equatable {
     var propTurn: CGFloat = 0
     /// Floating Zzzs.
     var zzz: CGFloat = 0
+    /// Sends the front right mitten (`faceHandR`) to the middle of the face instead:
+    /// over the eyes for a facepalm, at the bridge of the nose to push glasses up.
+    var faceHandCover: CGFloat = 0
+    /// Square reading glasses for a nerdy beat when the outfit has none; fades in with the value.
+    var specs: CGFloat = 0
+    /// Glasses sliding down the nose (0 = in place, 1 = slipped), pushed back up by a mitten.
+    var glassesSlip: CGFloat = 0
+    /// A bead of sweat at the right temple: effort (fitness) or an awkward moment (sheepish, facepalm).
+    var sweat: CGFloat = 0
 
     static let armRest: CGFloat = 158
     static let reachRest: CGFloat = 0.66
@@ -86,12 +95,13 @@ struct CendiRigPose: Equatable {
         \.lidL, \.lidR, \.squintL, \.squintR, \.browL, \.browR, \.browWorry, \.eyeWide,
         \.smile, \.mouthOpen, \.mouthSkew, \.cheek,
         \.armLAngle, \.armRAngle, \.armLReach, \.armRReach, \.handL, \.handR, \.sparkle, \.chinHand,
-        \.faceHandR, \.faceHandLift, \.glassesOff, \.propTurn, \.zzz
+        \.faceHandR, \.faceHandLift, \.glassesOff, \.propTurn, \.zzz,
+        \.faceHandCover, \.specs, \.glassesSlip, \.sweat
     ]
 }
 
 /// The resting moods a performance can settle into. Each is a little uneven on purpose.
-enum CendiExpression: Equatable {
+enum CendiExpression: Equatable, CaseIterable {
     case attention
     case curiosity
     case reassurance
@@ -101,6 +111,22 @@ enum CendiExpression: Equatable {
     case listening
     /// Heavy lids, chin down, soft smile and drifting Zzzs: sleep coach and wind-down.
     case sleepy
+    /// Chin up, smiling eyes, a settled lopsided smile: you did the thing.
+    case proud
+    /// Knitted brows, lids a touch low, a set half-smile: "let's do this".
+    case determined
+    /// Eyes wide, brows up, a small open mouth. Not scared: "oh!".
+    case surprised
+    /// Deadpan, for playful moments only: half lids, flat mouth pulled to one side. Never at the user's result.
+    case unimpressed
+    /// Square reading glasses on, one brow up, eyes down at the notes, a pleased little smirk.
+    case nerdy
+    /// Eyes squeezed shut into smiles, head back, mouth open. Chuckles while idle.
+    case laughing
+    /// Worried brows, eyes down and away, blushing with a crooked smile and a bead of sweat: "oops".
+    case sheepish
+    /// Wide eyes, big open grin, brows high, bouncing on the spot.
+    case excited
 
     var pose: CendiRigPose {
         var p = CendiRigPose()
@@ -179,6 +205,106 @@ enum CendiExpression: Equatable {
             p.cheek = 0.18
             p.squash = 0.985
             p.zzz = 1
+        case .proud:
+            p.headPitch = -0.14
+            p.lean = -2
+            p.squash = 1.02
+            p.lidL = 0.16
+            p.lidR = 0.2
+            p.squintL = 0.34
+            p.squintR = 0.4
+            p.browL = 0.18
+            p.browR = 0.3
+            p.smile = 0.72
+            p.mouthSkew = 0.26
+            p.cheek = 0.62
+        case .determined:
+            p.browL = -0.2
+            p.browR = -0.14
+            p.browWorry = -0.75
+            p.lidL = 0.2
+            p.lidR = 0.16
+            p.squintL = 0.12
+            p.squintR = 0.1
+            p.headPitch = 0.08
+            p.smile = 0.2
+            p.mouthSkew = 0.3
+            p.cheek = 0.2
+            p.squash = 1.01
+        case .surprised:
+            p.eyeWide = 0.6
+            p.browL = 0.58
+            p.browR = 0.66
+            p.smile = 0.04
+            p.mouthOpen = 0.5
+            p.headPitch = -0.06
+            p.squash = 1.03
+            p.lean = -2
+        case .unimpressed:
+            p.lidL = 0.46
+            p.lidR = 0.4
+            p.browL = -0.06
+            p.browR = 0.22
+            p.smile = 0.02
+            p.mouthSkew = -0.34
+            p.gazeX = 0.22
+            p.headFollow = 0.2
+            p.headRoll = -3
+            p.cheek = 0.12
+        case .nerdy:
+            p.specs = 1
+            p.browL = 0.34
+            p.browR = 0.06
+            p.browWorry = -0.14
+            p.gazeY = 0.18
+            p.headFollow = 0.3
+            p.headPitch = 0.06
+            p.lidL = 0.1
+            p.lidR = 0.12
+            p.smile = 0.32
+            p.mouthSkew = 0.24
+            p.cheek = 0.28
+        case .laughing:
+            p.squintL = 0.88
+            p.squintR = 0.92
+            p.lidL = 0.42
+            p.lidR = 0.46
+            p.browL = 0.3
+            p.browR = 0.34
+            p.browWorry = 0.2
+            p.smile = 1
+            p.mouthOpen = 0.36
+            p.cheek = 0.95
+            p.headPitch = -0.16
+            p.headRoll = 5
+        case .sheepish:
+            p.browWorry = 0.42
+            p.browL = 0.16
+            p.browR = 0.08
+            p.gazeX = -0.42
+            p.gazeY = 0.34
+            p.headFollow = 0.35
+            p.headRoll = -7
+            p.lidL = 0.12
+            p.lidR = 0.16
+            p.squintL = 0.2
+            p.squintR = 0.16
+            p.smile = 0.3
+            p.mouthSkew = -0.32
+            p.cheek = 0.85
+            p.sweat = 1
+        case .excited:
+            p.eyeWide = 0.36
+            p.browL = 0.42
+            p.browR = 0.48
+            p.smile = 0.92
+            p.mouthOpen = 0.22
+            p.mouthSkew = 0.06
+            p.squintL = 0.18
+            p.squintR = 0.22
+            p.cheek = 0.82
+            p.headPitch = -0.08
+            p.squash = 1.02
         }
         return p
     }
@@ -329,12 +455,18 @@ struct CendiRigPlayback {
         var pose = performance.pose(at: time - startTime, start: start)
         let weight = idleWeight(at: time)
         if weight > 0 {
-            // Calmer glances while thinking, so the gaze stays up and away.
-            let range: CGFloat = performance.settle == .thoughtfulness ? 0.35 : 1
+            // Calmer glances while thinking or focused, so the gaze stays where it is.
+            let range: CGFloat = switch performance.settle {
+            case .thoughtfulness: 0.35
+            case .determined, .nerdy, .unimpressed: 0.4
+            default: 1
+            }
             pose.gazeX += weight * range * AIscendMascot.irregularHold(time: time, unit: 2.4, seed: 23, restChance: 0.55) * 0.5
             pose.gazeY += weight * range * AIscendMascot.irregularHold(time: time, unit: 2.4, seed: 31, restChance: 0.65) * 0.22
             pose.headRoll += weight * AIscendMascot.irregularHold(time: time, unit: 3.3, seed: 41, restChance: 0.6) * 2.4
             pose.smile += weight * AIscendMascot.irregularHold(time: time, unit: 4.1, seed: 47, restChance: 0.6) * 0.05
+            Self.addMoodIdle(&pose, settle: performance.settle, time: time, weight: weight)
+            Self.addIdleBeat(&pose, settle: performance.settle, time: time, weight: weight)
         }
         return pose
     }
@@ -380,6 +512,91 @@ struct CendiRigPlayback {
             blink: CGFloat(Self.blink(at: time)),
             hatSwing: hatSwing
         )
+    }
+
+    /// A resting mood's own small loop: a laugh keeps chuckling, excitement bounces on the spot.
+    static func addMoodIdle(_ pose: inout CendiRigPose, settle: CendiExpression, time t: Double, weight w: CGFloat) {
+        switch settle {
+        case .laughing:
+            // Chuckles come in bursts with quiet gaps between them.
+            let burst = max(0, sin(t * 2 * .pi / 3.1))
+            let shake = CGFloat(abs(sin(t * 2 * .pi * 2.6)) * burst)
+            pose.mouthOpen += w * 0.12 * shake
+            pose.squash -= w * 0.015 * shake
+            pose.headPitch -= w * 0.03 * shake
+        case .excited:
+            pose.hop -= w * 0.012 * CGFloat(max(0, sin(t * 2 * .pi / 0.85)))
+        case .sheepish:
+            // Shifts weight from side to side.
+            pose.lean += w * 2.2 * CGFloat(sin(t * 2 * .pi / 3.4))
+        default:
+            break
+        }
+    }
+
+    /// One small unscripted beat every so often while idle: a look around, a content
+    /// sigh, a fidget or a "hm!" brow flick. Picked per 7 s slot from stable noise, so it
+    /// needs no timers, never overlaps another beat and looks the same in every frame sample.
+    enum IdleBeat: CaseIterable { case lookAround, sigh, fidget, browFlick }
+
+    static let idleBeatSlot = 7.0
+    static let idleBeatLength = 2.2
+
+    /// The beat playing at `time` and how far into it (0...1), or nil between beats.
+    static func idleBeat(at time: Double, settle: CendiExpression) -> (beat: IdleBeat, progress: Double)? {
+        // A sleeping or chin-on-hand Cendi stays put; the sleep coach only ever sighs.
+        if settle == .thoughtfulness { return nil }
+        let index = Int(floor(time / idleBeatSlot))
+        guard AIscendMascot.noise(index, seed: 61) < 0.5 else { return nil }
+        let start = 2 + 2.4 * AIscendMascot.noise(index, seed: 63)
+        let progress = (time - Double(index) * idleBeatSlot - start) / idleBeatLength
+        guard progress > 0, progress < 1 else { return nil }
+        if settle == .sleepy { return (.sigh, progress) }
+        let pick = Int(AIscendMascot.noise(index, seed: 67) * Double(IdleBeat.allCases.count))
+        return (IdleBeat.allCases[min(pick, IdleBeat.allCases.count - 1)], progress)
+    }
+
+    static func addIdleBeat(_ pose: inout CendiRigPose, settle: CendiExpression, time: Double, weight w: CGFloat) {
+        guard let hit = idleBeat(at: time, settle: settle) else { return }
+        let u = hit.progress
+        /// 0 → 1 → 0 across `a...d`, ramping over `a...b` and `c...d`.
+        func hold(_ a: Double, _ b: Double, _ c: Double, _ d: Double) -> CGFloat {
+            if u <= a || u >= d { return 0 }
+            if u < b { return CGFloat(CendiEase.out.apply((u - a) / (b - a))) }
+            if u <= c { return 1 }
+            return CGFloat(1 - CendiEase.smooth.apply((u - c) / (d - c)))
+        }
+        switch hit.beat {
+        case .lookAround:
+            // Eyes dart left, hold, dart right, hold, back to you; the head follows on its own.
+            pose.gazeX += w * (-0.7 * hold(0, 0.06, 0.4, 0.46) + 0.7 * hold(0.46, 0.52, 0.86, 0.92))
+            pose.gazeY += w * -0.12 * hold(0, 0.06, 0.86, 0.92)
+            pose.browR += w * 0.14 * hold(0.05, 0.15, 0.8, 0.95)
+        case .sigh:
+            // A content breath: in (taller), out (softer, lids drop a little), never sad.
+            let inhale = hold(0, 0.3, 0.34, 0.6)
+            let exhale = hold(0.36, 0.62, 0.7, 1)
+            pose.squash += w * (0.03 * inhale - 0.03 * exhale)
+            pose.headPitch += w * (-0.05 * inhale + 0.07 * exhale)
+            pose.lidL += w * 0.26 * exhale
+            pose.lidR += w * 0.28 * exhale
+            pose.mouthOpen += w * 0.07 * hold(0.38, 0.5, 0.62, 0.8)
+            pose.browWorry += w * 0.1 * exhale
+        case .fidget:
+            // A little wrist wiggle and a weight shift.
+            let on = hold(0, 0.15, 0.8, 1)
+            pose.handR += w * 9 * CGFloat(sin(u * 2 * .pi * 3)) * on
+            pose.armRAngle -= w * 10 * on
+            pose.lean += w * 2.5 * CGFloat(sin(u * .pi))
+            pose.bodyX += w * 0.008 * CGFloat(sin(u * .pi))
+        case .browFlick:
+            // "Hm!": brows pop twice, a small grin, a tiny hop.
+            let flicks = CGFloat(max(0, sin(u * 2 * .pi * 2))) * hold(0, 0.05, 0.55, 0.6)
+            pose.browL += w * 0.22 * flicks
+            pose.browR += w * 0.26 * flicks
+            pose.smile += w * 0.12 * hold(0.1, 0.25, 0.7, 0.95)
+            pose.hop -= w * 0.008 * flicks
+        }
     }
 
     /// Uneven blinks every ~2.5–6s, sometimes doubled.
@@ -432,6 +649,19 @@ enum CendiRigRenderer {
             drawGarment(outfit, frame, in: &body, center: center, radius: radius, size: size)
         }
         drawFace(frame, in: &body, center: center, radius: radius, size: size)
+        if p.specs > 0.01, outfit.glasses == nil {
+            // Reading glasses for a nerdy beat, faded in so they never pop.
+            var specs = body
+            specs.opacity = Double(min(p.specs, 1))
+            specs.translateBy(x: center.x, y: center.y)
+            specs.rotate(by: .degrees(Double(p.headRoll)))
+            specs.translateBy(x: -center.x, y: -center.y)
+            let project = Projector(center: center, radius: radius, yaw: Double(p.headYaw) * 0.8, pitch: Double(p.headPitch) * 0.42)
+            drawGlasses(.square, in: &specs, project: project, size: size, slip: p.glassesSlip)
+        }
+        if p.sweat > 0.01 {
+            drawSweat(frame, in: &body, center: center, radius: radius, size: size, time: time)
+        }
         if outfit != .none {
             drawHeadwear(outfit, frame, in: &body, center: center, radius: radius, size: size, time: time)
         }
@@ -669,6 +899,28 @@ enum CendiRigRenderer {
         glow.addFilter(.blur(radius: size * 0.02))
         glow.stroke(upper, with: .color(Color.white.opacity(0.55)), style: StrokeStyle(lineWidth: size * 0.06, lineCap: .round))
         context.stroke(upper, with: .color(.white), style: StrokeStyle(lineWidth: size * 0.052, lineCap: .round))
+    }
+
+    /// A bead of sweat at the right temple that slides a little way down and fades, then repeats.
+    private static func drawSweat(_ frame: CendiRigFrame, in context: inout GraphicsContext, center: CGPoint, radius: CGFloat, size: CGFloat, time: Double) {
+        let p = frame.pose
+        let cycle = (time / 1.8).truncatingRemainder(dividingBy: 1)
+        var face = context
+        face.translateBy(x: center.x, y: center.y)
+        face.rotate(by: .degrees(Double(p.headRoll)))
+        face.translateBy(x: -center.x, y: -center.y)
+        let project = Projector(center: center, radius: radius, yaw: Double(p.headYaw) * 0.8, pitch: Double(p.headPitch) * 0.42)
+        let spot = project(0.86, -0.5 + 0.24 * cycle)
+        guard spot.fx > 0.2 else { return }
+        let w = size * 0.034 * spot.fx
+        let tip = CGPoint(x: spot.point.x, y: spot.point.y - w * 1.4)
+        var drop = Path()
+        drop.move(to: tip)
+        drop.addQuadCurve(to: CGPoint(x: tip.x, y: tip.y + w * 2.7), control: CGPoint(x: tip.x + w * 1.7, y: tip.y + w * 2.5))
+        drop.addQuadCurve(to: tip, control: CGPoint(x: tip.x - w * 1.7, y: tip.y + w * 2.5))
+        let fade = Double(min(p.sweat, 1)) * min(1, (1 - cycle) / 0.3)
+        face.fill(drop, with: .color(Color(hex: "9EE7FF").opacity(0.92 * fade)))
+        face.fill(Path(ellipseIn: CGRect(x: tip.x - w * 0.45, y: tip.y + w * 1.2, width: w * 0.4, height: w * 0.6)), with: .color(Color.white.opacity(0.8 * fade)))
     }
 
     private static func drawSparkles(in context: inout GraphicsContext, center: CGPoint, radius: CGFloat, size: CGFloat, amount: CGFloat, time: Double) {

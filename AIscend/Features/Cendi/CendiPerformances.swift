@@ -45,6 +45,33 @@ enum CendiAct: Equatable {
     case strike(CendiOutfit)
     /// Acts authored in CendiJourneyActs.swift (chapter breaks, post-sign-in tour).
     case journey(CendiJourneyAct)
+    // Everyday gestures, authored in CendiExpressiveActs.swift.
+    /// Mitten over the eyes, head drops into it, sheepish peek. Settles `.sheepish`.
+    case facepalm
+    /// Palms out, shoulders up, one brow raised: "who knows?".
+    case shrug
+    /// Right fist pumps twice with a wink: the mitten thumbs-up. Settles `.proud`.
+    case mittenPump
+    /// Two eager nods. Settles `.happiness`.
+    case nodYes
+    /// A playful eyes-shut head shake. Never about the user's result.
+    case shakeNo
+    /// Eyes and mouth pop open, a startled lift, hands up.
+    case gasp
+    /// Head back, eyes squeezed, hand on belly, bouncing. Settles `.happiness`.
+    case laugh
+    /// Double-biceps flex with a strain tremble (fitness). Settles `.proud`.
+    case flex
+    /// Glasses slide down, a mitten pushes them up, a glint. Settles `.nerdy`.
+    case pushGlasses
+    /// Stretch, big yawn, little shake awake.
+    case yawn
+    /// Leans in from the right edge, notices you, hops into place.
+    case peekIn
+    /// Crouch, jump with arms up, squashy landing, sparkles: the biggest celebration.
+    case jumpCelebrate
+    /// Short slump, then chin up and a bounce: for misses and resets. Settles `.determined`.
+    case bounceBack
 
     var performance: CendiPerformance {
         switch self {
@@ -63,6 +90,19 @@ enum CendiAct: Equatable {
         case .role(let outfit): .role(outfit)
         case .strike(let outfit): .strike(outfit)
         case .journey(let act): act.performance
+        case .facepalm: .facepalm
+        case .shrug: .shrug
+        case .mittenPump: .mittenPump
+        case .nodYes: .nodYes
+        case .shakeNo: .shakeNo
+        case .gasp: .gasp
+        case .laugh: .laugh
+        case .flex: .flex
+        case .pushGlasses: .pushGlasses
+        case .yawn: .yawn
+        case .peekIn: .peekIn
+        case .jumpCelebrate: .jumpCelebrate
+        case .bounceBack: .bounceBack
         }
     }
 }
@@ -395,6 +435,7 @@ extension CendiPerformance {
         case .peptide: 1.8
         case .style: 2.3
         case .voice: 1.8
+        case .fitness: 2.4
         case .none: 0.6
         }
     }
@@ -529,6 +570,33 @@ extension CendiPerformance {
                 CendiTrack(\.browL, k(2.2, 0.1), k(2.35, 0.34), k(3.0, 0.2)),
                 CendiTrack(\.browR, k(2.2, 0.14), k(2.35, 0.48), k(3.0, 0.4))
             ]
+        case .fitness:
+            // Signature move: grabs the dumbbell, two quick curls, then a double-biceps
+            // flex with a sparkle and a proud grin. Effort shows: knitted brows, a bead of sweat.
+            settle = .proud
+            duration = 4.2
+            tracks = [
+                CendiTrack(\.gazeX, k(0.05, down.x, .out), k(0.42, down.x), k(0.52, 0.55, .out), k(1.85, 0.5), k(1.97, 0, .out)),
+                CendiTrack(\.gazeY, k(0.05, down.y, .out), k(0.42, down.y), k(0.52, 0.2, .out), k(1.85, 0.1), k(1.97, 0, .out)),
+                CendiTrack(\.armRAngle, k(0.5, armRest), k(0.85, 128, .out), k(1.1, 58, .back), k(1.35, 120), k(1.6, 58, .back), k(1.85, 110), k(2.2, 64, .back), k(3.3, 62), k(3.8, armRest)),
+                CendiTrack(\.armRReach, k(0.5, reachRest), k(0.85, 0.82), k(1.1, 0.7), k(1.35, 0.82), k(1.6, 0.7), k(1.85, 0.8), k(3.3, 0.8), k(3.8, reachRest)),
+                CendiTrack(\.propTurn, k(0.85, 0), k(1.1, 1), k(1.35, 0), k(1.6, 1), k(1.85, 0)),
+                CendiTrack(\.armLAngle, k(1.8, armRest), k(2.2, 64, .back), k(3.3, 62), k(3.8, armRest)),
+                CendiTrack(\.armLReach, k(1.8, reachRest), k(2.2, 0.8, .back), k(3.3, 0.8), k(3.8, reachRest)),
+                CendiTrack(\.handL, k(2.0, 0), k(2.3, -30, .back), k(3.3, -28), k(3.7, 0)),
+                CendiTrack(\.handR, k(2.0, 0), k(2.3, -30, .back), k(3.3, -28), k(3.7, 0)),
+                CendiTrack(\.squash, k(1.05, 1), k(1.15, 0.95), k(1.3, 1), k(1.55, 1), k(1.65, 0.95), k(1.8, 1), k(1.95, 0.92, .in), k(2.25, 1.06, .back), k(3.2, 1.04), k(3.6, 1)),
+                CendiTrack(\.hop, k(1.95, 0), k(2.2, -0.03, .out), k(3.2, -0.01), k(3.6, 0)),
+                CendiTrack(\.browL, k(0.9, 0.08), k(1.1, -0.1), k(1.9, -0.1), k(2.3, 0.24)),
+                CendiTrack(\.browR, k(0.9, 0.14), k(1.1, -0.06), k(1.9, -0.06), k(2.3, 0.34)),
+                CendiTrack(\.browWorry, k(0.9, 0), k(1.1, -0.4), k(1.9, -0.4), k(2.3, 0)),
+                CendiTrack(\.squintL, k(1.0, 0.1), k(1.1, 0.4), k(1.9, 0.4), k(2.3, 0.36)),
+                CendiTrack(\.squintR, k(1.0, 0.1), k(1.1, 0.42), k(1.9, 0.42), k(2.3, 0.42)),
+                CendiTrack(\.smile, k(1.0, 0.4), k(1.9, 0.4), k(2.3, 0.9)),
+                CendiTrack(\.mouthSkew, k(1.0, 0.08), k(1.1, 0.34), k(2.3, 0.2)),
+                CendiTrack(\.sparkle, k(2.1, 0), k(2.35, 0.7), k(3.2, 0)),
+                CendiTrack(\.sweat, k(1.2, 0), k(1.5, 0.9), k(2.8, 0.9))
+            ]
         case .voice:
             // Raises the mic, then turns it toward you. Only a prop: no recording here.
             duration = 4.2
@@ -558,6 +626,7 @@ extension CendiPerformance {
         case .peptide: 1.6
         case .style: 1.2
         case .voice: 1.75
+        case .fitness: 2.35
         case .none: 0
         }
     }

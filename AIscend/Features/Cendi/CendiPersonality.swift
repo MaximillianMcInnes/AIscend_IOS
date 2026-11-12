@@ -52,6 +52,7 @@ extension CendiOutfit {
         case .peptide: .researcher
         case .style: .stylist
         case .voice: .singer
+        case .fitness: .trainer
         }
     }
 
@@ -62,6 +63,7 @@ extension CendiOutfit {
         // Every role nods a little on its syllables; the coach and singer more.
         let talkNod: CGFloat = switch self {
         case .chat, .voice: 0.55
+        case .fitness: 0.45
         case .sleep: 0.2
         default: 0.35
         }
@@ -108,6 +110,12 @@ extension CendiOutfit {
             // Head bop on the beat.
             p.headRoll += w * 3.5 * wave(1.2)
             p.hop += w * -0.008 * max(0, wave(0.6))
+        case .fitness:
+            // Bouncing on his toes, ready to go, with the odd bead of effort.
+            p.hop += w * -0.01 * max(0, wave(0.75))
+            p.squash += w * 0.012 * max(0, wave(0.75, 0.375))
+            p.browWorry += w * -0.12
+            p.sweat = max(p.sweat, w * CGFloat(max(0, sin(t * 2 * .pi / 7.2))))
         }
     }
 }

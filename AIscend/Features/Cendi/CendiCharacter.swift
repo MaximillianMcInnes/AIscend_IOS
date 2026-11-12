@@ -197,7 +197,10 @@ struct CendiCharacter: View {
     private func faceMitten(_ p: CendiRigPose) -> some View {
         let anchor = UnitPoint(x: 0.5, y: 0.1 / 0.47)
         let c = p.faceHandR
-        let target = CGPoint(x: 0.14 + 0.16 * p.faceHandLift, y: 0.34 - 0.4 * p.faceHandLift)
+        let side = CGPoint(x: 0.14 + 0.16 * p.faceHandLift, y: 0.34 - 0.4 * p.faceHandLift)
+        // `faceHandCover` swings the target to the middle of the face: over the eyes, or the bridge of the nose.
+        let cover = min(max(p.faceHandCover, 0), 1)
+        let target = CGPoint(x: side.x + (0.05 - side.x) * cover, y: side.y + (-0.05 - side.y) * cover)
         let x = 0.5 + (target.x - 0.5) * c
         let y = 0.33 + (target.y - 0.33) * c + 0.06 * sin(.pi * c)
         return ZStack {
@@ -209,7 +212,7 @@ struct CendiCharacter: View {
             CendiArm(size: size)
                 .mask(alignment: .top) { Rectangle().frame(height: size * 0.205) }
                 .rotationEffect(.degrees(Double(10 - 34 * c)), anchor: anchor)
-                .scaleEffect(0.66 + 0.2 * c, anchor: anchor)
+                .scaleEffect(0.66 + (0.2 + 0.36 * cover) * c, anchor: anchor)
                 .offset(y: size * 0.135)
         }
         .offset(x: size * x, y: size * y)
@@ -260,14 +263,22 @@ struct CendiRigPrototypeView: View {
         ("lid L", \.lidL, 0...1), ("lid R", \.lidR, 0...1), ("squint L", \.squintL, 0...1), ("squint R", \.squintR, 0...1),
         ("brow L", \.browL, -0.3...0.6), ("brow R", \.browR, -0.3...0.6), ("brow worry", \.browWorry, -0.5...0.6),
         ("smile", \.smile, -0.3...1), ("smile skew", \.mouthSkew, -0.5...0.5), ("mouth open", \.mouthOpen, 0...0.6),
-        ("cheek", \.cheek, 0...1), ("arm R", \.armRAngle, 20...170), ("wrist R", \.handR, -20...20), ("chin hand", \.chinHand, 0...1)
+        ("cheek", \.cheek, 0...1), ("arm R", \.armRAngle, 20...170), ("wrist R", \.handR, -20...20), ("chin hand", \.chinHand, 0...1),
+        ("hand R front", \.faceHandR, 0...1), ("hand cover", \.faceHandCover, 0...1), ("specs", \.specs, 0...1),
+        ("glasses slip", \.glassesSlip, 0...1), ("sweat", \.sweat, 0...1)
     ]
 
     /// Key poses of the other acts, frozen, then every beat of the rig demo.
     private var poseFrames: [(CendiAct, Double, String)] {
         [(CendiAct.thinkThenHappy, 1.2, "think 1.2s chin"), (.reassure, 1.1, "reassure 1.1s palm"),
          (.celebrate, 0.6, "celebrate 0.6s"), (.demonstrateScan, 1.6, "scan demo 1.6s left"),
-         (.introduce(toward: CGPoint(x: 0.5, y: -0.8)), 0.8, "introduce 0.8s"), (.entrance, 0.3, "entrance 0.3s away")]
+         (.introduce(toward: CGPoint(x: 0.5, y: -0.8)), 0.8, "introduce 0.8s"), (.entrance, 0.3, "entrance 0.3s away"),
+         (.facepalm, 1.0, "facepalm 1.0s"), (.shrug, 0.8, "shrug 0.8s"), (.mittenPump, 0.7, "mitten pump 0.7s"),
+         (.nodYes, 0.3, "nod yes 0.3s"), (.shakeNo, 0.3, "shake no 0.3s"), (.gasp, 0.4, "gasp 0.4s"),
+         (.laugh, 0.58, "laugh 0.58s"), (.flex, 1.0, "flex 1.0s"), (.pushGlasses, 0.9, "glasses slipped 0.9s"),
+         (.pushGlasses, 1.12, "glasses push 1.1s"), (.yawn, 1.0, "yawn 1.0s"), (.peekIn, 1.2, "peek in 1.2s"),
+         (.jumpCelebrate, 0.62, "jump 0.62s"), (.bounceBack, 1.0, "slump 1.0s"), (.bounceBack, 2.0, "bounce back 2.0s"),
+         (.role(.fitness), 1.1, "fitness curl 1.1s"), (.role(.fitness), 2.6, "fitness flex 2.6s")]
             + frames.map { (CendiAct.rigDemo, $0.0, $0.1) }
     }
 
@@ -280,8 +291,11 @@ struct CendiRigPrototypeView: View {
     private let acts: [(String, CendiAct)] = [
         ("demo", .rigDemo), ("entrance", .entrance), ("wave", .wave), ("introduce", .introduce(toward: CGPoint(x: 0.5, y: -0.8))),
         ("look", .lookToward(CGPoint(x: 0.5, y: -0.8))), ("nod", .acknowledge), ("think", .thinkThenHappy), ("reassure", .reassure), ("scan", .demonstrateScan), ("celebrate", .celebrate),
-        ("chest", .handToChest)
+        ("chest", .handToChest), ("facepalm", .facepalm), ("shrug", .shrug), ("pump", .mittenPump), ("yes", .nodYes),
+        ("no", .shakeNo), ("gasp", .gasp), ("laugh", .laugh), ("flex", .flex), ("glasses", .pushGlasses), ("yawn", .yawn),
+        ("peek", .peekIn), ("jump", .jumpCelebrate), ("bounce back", .bounceBack)
     ] + CendiOutfit.allCases.filter { $0 != .none }.map { ($0.rawValue, CendiAct.role($0)) }
+      + [("strike fitness", .strike(.fitness))]
 
     var body: some View {
         ScrollView {
@@ -329,7 +343,10 @@ struct CendiRigPrototypeView: View {
 
                 FlowChips(acts: acts) { name, act in
                     self.act = act
-                    if case .role(let next) = act { outfit = next } else { outfit = .none }
+                    switch act {
+                    case .role(let next), .strike(let next): outfit = next
+                    default: outfit = .none
+                    }
                     manual = nil
                     cue = CendiCue(act)
                     startedAt = Date()
@@ -346,10 +363,25 @@ struct CendiRigPrototypeView: View {
                 .padding(.horizontal, 24)
                 .padding(.vertical, 18)
 
+                // Every resting expression, live, so the idle loops (chuckle, bounce, sway) show too.
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), spacing: 4) {
+                    ForEach(CendiExpression.allCases, id: \.self) { mood in
+                        VStack(spacing: 0) {
+                            CendiCharacter(size: 84, expression: mood, showsHalo: false)
+                                .frame(height: 124)
+                            Text("\(mood)")
+                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(Color.white.opacity(0.7))
+                        }
+                        .accessibilityIdentifier("cendi-expression-\(mood)")
+                    }
+                }
+                .padding(.horizontal, 12)
+
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                     ForEach(poseFrames, id: \.2) { act, time, label in
                         VStack(spacing: 2) {
-                            CendiCharacter(size: 120, cue: CendiCue(act, id: "frozen"), frozenAt: time)
+                            CendiCharacter(size: 120, cue: CendiCue(act, id: "frozen"), outfit: Self.outfit(of: act), frozenAt: time)
                                 .frame(height: 170)
                             Text(label)
                                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -382,6 +414,13 @@ struct CendiRigPrototypeView: View {
             .padding(.bottom, 40)
         }
         .background(EntryOnboardingStyle.canvas.ignoresSafeArea())
+    }
+
+    private static func outfit(of act: CendiAct) -> CendiOutfit {
+        switch act {
+        case .role(let outfit), .strike(let outfit): outfit
+        default: .none
+        }
     }
 
     private func beatLabel(at elapsed: Double) -> String {
