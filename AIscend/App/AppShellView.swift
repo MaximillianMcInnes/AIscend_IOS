@@ -3727,7 +3727,7 @@ extension RoutineCleanSlateView {
 
     fileprivate var careActivityCount: Int {
         let p = careStore.preferences
-        return [wakeUpStore.preferences.enabled, p.neckMobilityEnabled, p.brushingEnabled, p.flossEnabled, p.waterFlossEnabled, p.whiteningEnabled]
+        return [wakeUpStore.preferences.enabled, p.neckMobilityEnabled, p.chinTucksEnabled, p.brushingEnabled, p.flossEnabled, p.waterFlossEnabled, p.whiteningEnabled]
             .filter { $0 }.count
     }
 
