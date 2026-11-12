@@ -400,6 +400,22 @@ const CS = {
       .forEach(([f, at, amp], i) => harmonic(o, at, f, { t60: 1.3, amp, attack: 0.012, seed: 37 + i }));
   })),
   type: [0, 1, 2, 3].map((v) => () => render(0.05, (o) => cupTick(o, 0, { f0: 3300 * (0.94 + 0.04 * v), seed: 131 + v, dry: 0.25 }))),
+  // AIscend-specific: Cendi's babble while his lines type. A soft voiced "bah" (warm harmonics
+  // through two vowel formants, pitch falling a little), 6 pitches so a line sounds like speech.
+  cendiTalk: [392, 440, 415, 466, 370, 494].map((f0, v) => () => render(0.11, (o) => {
+    const n = T(0.09), formants = [[820 + 60 * v, 5, 1], [1250 + 90 * (v % 3), 6, 0.55]];
+    const x = new Float32Array(n);
+    let ph = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / SR;
+      ph += (TAU * f0 * (1.06 - 0.1 * Math.min(t / 0.07, 1))) / SR;
+      let s = 0;
+      for (let k = 1; k <= 8; k++) s += Math.sin(k * ph) / k;
+      x[i] = s * Math.min(t / 0.006, 1) * Math.exp(-t / 0.028);
+    }
+    for (const [f, Q, a] of formants) mix(o, filter(x, 'bp', f, Q), 0, a);
+    mix(o, x, 0, 0.12);
+  })),
   // Played in order, never shuffled: tick, tock, tick, tock — a quiet ceramic clock.
   timerTick: [2650, 2080].map((f0, v) => () => render(0.08, (o) => cupTick(o, 0, { f0, seed: 141 + v, dry: 0.45 }))),
   timerPhase: [0].map(() => () => render(1.1, (o) => {
@@ -488,6 +504,7 @@ const GA = {
 // Keep `priority` and `order` in sync with AIscendSound.swift.
 const CUE_MAP = {
   type:       { sound: 'Ceramic grain, 4 pitches', rel: -17, priority: 0, order: 'shuffle', trigger: 'Typed copy, per character (onboarding, Cendi lines)' },
+  cendiTalk:  { sound: 'Soft voiced blip through two vowel formants, 6 pitches', rel: -15, priority: 0, order: 'shuffle', trigger: 'Cendi speech bubbles, every other typed letter' },
   timerTick:  { sound: 'Dry rim tick then a lower tock, alternating', rel: -13, priority: 0, order: 'sequence', trigger: 'Skin care / step timers, last seconds (tick-tock)' },
   tap:        { sound: 'Spoon on a teacup rim, 4 slightly different cups', rel: -11, priority: 1, order: 'shuffle', trigger: 'Haptics lightTap / softImpact: buttons, cards, small adds' },
   select:     { sound: 'Short muted pluck on D6 (pick up), 4 takes', rel: -11, priority: 2, order: 'shuffle', trigger: 'Haptics selection: picking a chip, tab, option (pick-up pluck)' },

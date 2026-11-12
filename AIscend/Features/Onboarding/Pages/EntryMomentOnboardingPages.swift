@@ -499,8 +499,8 @@ struct EntryMomentTypedScript: View {
 
                     let pauses = ".,!?"
                     let delay = pauses.contains(character)
-                        ? (isHeadline ? 110 : 80)
-                        : (isHeadline ? 30 : 13)
+                        ? (isHeadline ? 130 : 100)
+                        : (isHeadline ? 38 : 20)
                     try? await Task.sleep(for: .milliseconds(delay))
                 }
 

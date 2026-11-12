@@ -50,6 +50,15 @@ struct CendiRigTests {
         #expect(strike.pose(at: strike.settledAt + 0.01, start: start) == full.settle.pose)
     }
 
+    @Test func disappointedFrownsMidActThenSettlesThoughtful() {
+        let perf = CendiPerformance.disappointed
+        let start = CendiExpression.attention.pose
+        let peak = perf.pose(at: 1.2, start: start)
+        #expect(peak.smile < 0)
+        #expect(peak.browWorry > 0.5)
+        #expect(perf.pose(at: perf.settledAt + 0.01, start: start) == CendiExpression.thoughtfulness.pose)
+    }
+
     @Test func cueCanOverrideTheMoodItSettlesInto() {
         #expect(CendiCue(.acknowledge, then: .happiness).performance.settle == .happiness)
         #expect(CendiCue(.acknowledge).performance.settle == .attention)

@@ -4,9 +4,9 @@
 //
 //  The Cendi intro after "Get started" on the welcome slides, about 10 seconds
 //  long. Cendi says hi in a typed speech bubble (no audio; his mouth moves while
-//  the text types), then snaps through each of his expert roles: a whip-spin,
-//  the outfit swaps while he is edge-on, and he lands already in the role's
-//  signature pose (`CendiAct.strike`) with a colour shockwave. Tapping anywhere
+//  the text types), then pops through each of his expert roles: he crouches into
+//  a bright squash, the outfit swaps at the flash, and he springs up already in the
+//  role's signature pose (`CendiAct.strike`) with a colour shockwave. Tapping anywhere
 //  hurries the current beat. "Let’s go" appears on the last line.
 //
 import SwiftUI
@@ -46,8 +46,6 @@ struct CendiWelcomeView: View {
         Persona(outfit: .chat, title: "MENTOR", line: "And your mentor. Ask me anything.", symbol: "graduationcap.fill", tint: Color(hex: "E9C46A"))
     ]
 
-    /// CendiTypewriterText's default speed.
-    private static let typingCharactersPerSecond = 48.0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var cue: CendiCue?
@@ -58,7 +56,8 @@ struct CendiWelcomeView: View {
     @State private var collected = 0
     @State private var tint = EntryOnboardingStyle.purple
     // Role swap
-    @State private var spin: Double = 0
+    /// 0 at rest, 1 at the bottom of the swap crouch; the release spring overshoots below 0,
+    /// which reads as a stretch on the way up.
     @State private var flash: Double = 0
     @State private var burst = 0
     // Tap to hurry the current beat.
@@ -93,11 +92,15 @@ struct CendiWelcomeView: View {
 
                 ZStack {
                     morphBurst(size: cendiSize)
+                    Circle()
+                        .fill(RadialGradient(colors: [.white.opacity(0.9), tint.opacity(0.5), .clear], center: .center, startRadius: 0, endRadius: cendiSize * 0.55))
+                        .frame(width: cendiSize * 1.1, height: cendiSize * 1.1)
+                        .scaleEffect(0.6 + 0.5 * max(flash, 0))
+                        .opacity(max(flash, 0))
+                        .allowsHitTesting(false)
                     CendiCharacter(size: cendiSize, cue: cue, expression: .happiness, outfit: outfit, isTalking: isTalking)
-                        .rotation3DEffect(.degrees(spin), axis: (x: 0, y: 1, z: 0), perspective: 0.45)
-                        .scaleEffect(1 - 0.12 * flash)
-                        .brightness(0.6 * flash)
-                        .blur(radius: 2 * flash)
+                        .scaleEffect(x: 1 + 0.1 * flash, y: 1 - 0.16 * flash, anchor: .bottom)
+                        .brightness(0.55 * max(flash, 0))
                 }
                 .frame(width: cendiSize * 1.6, height: cendiSize * 1.5)
 
@@ -245,8 +248,8 @@ struct CendiWelcomeView: View {
         _ = await say("Let’s find out where you’re starting.", hold: 0)
     }
 
-    /// Whip-spins Cendi edge-on (~0.1s), swaps the outfit while he is invisible, and lands
-    /// him mid signature pose with a shockwave: under 0.4s in all. Reduce Motion crossfades.
+    /// Cendi crouches into a bright squash (~0.16s), the outfit swaps under the flash, and he
+    /// springs up mid signature pose with a shockwave. Reduce Motion crossfades.
     @MainActor
     private func swap(to item: Persona?) async {
         let newTint = item?.tint ?? EntryOnboardingStyle.purple
@@ -262,28 +265,23 @@ struct CendiWelcomeView: View {
             return
         }
         AIscendHaptics.softImpact()
-        withAnimation(.easeIn(duration: 0.1)) {
-            spin = 90
-            flash = 1
-        }
-        guard await hold(0.1, hurriable: false) else { return }
+        withAnimation(.easeIn(duration: 0.16)) { flash = 1 }
+        guard await hold(0.16, hurriable: false) else { return }
         var instant = Transaction()
         instant.disablesAnimations = true
         withTransaction(instant) {
             outfit = newOutfit
             cue = CendiCue(item.map { .strike($0.outfit) } ?? .settle(.happiness))
-            spin = -90
         }
         burst += 1
         AIscendHaptics.mediumImpact()
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.62)) {
-            spin = 0
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.5)) {
             flash = 0
             persona = item
             tint = newTint
             if item != nil { collected += 1 }
         }
-        _ = await hold(0.12, hurriable: false)
+        _ = await hold(0.2, hurriable: false)
     }
 
     /// Shows a line in the bubble, moves Cendi's mouth while it types, then holds it.
@@ -292,7 +290,7 @@ struct CendiWelcomeView: View {
         guard !Task.isCancelled else { return false }
         line = text
         isTalking = true
-        let typing = Double(text.count) / Self.typingCharactersPerSecond
+        let typing = Double(text.count) / CendiTypewriterText.defaultSpeed
         let ok = await hold(typing)
         isTalking = false
         guard ok else { return false }
