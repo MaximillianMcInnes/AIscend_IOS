@@ -316,6 +316,7 @@ struct MainTabContainer: View {
             dailyCheckInStore.refreshForCurrentDate()
             gamificationStore.refreshForCurrentDate(streakSnapshot: dailyCheckInStore.snapshot)
             Task { await hydrationStore.refreshFromCloud() }
+            Task { await AccountBackup.shared.restoreIfNeeded(userID: session.user?.id) }
             refreshHealthAndScanWidgets()
             if let userID = session.user?.id, userID != "ui-test-user" {
                 let legacyGrowthSnapshot = LegacyGrowthProfileSnapshot(
@@ -389,6 +390,7 @@ struct MainTabContainer: View {
     private func eventHandlers<Content: View>(for content: Content) -> some View {
         content
         .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .background { AccountBackup.shared.flushNow() }
             if newPhase == .active {
                 cendi.noteVisit()
                 WidgetBridge.shared.drainPendingHydrationActions(hydrationStore: hydrationStore)

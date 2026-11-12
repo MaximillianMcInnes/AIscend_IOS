@@ -10,7 +10,7 @@
 //  so double taps, reminders and widgets can't create duplicates. Entries without
 //  a schedule ("as needed") are separate records each time.
 //
-//  Stored in UserDefaults on this device, per account, like the sleep log.
+//  Stored in UserDefaults per account, like the sleep log, and backed up by AccountBackup.
 //
 
 import Combine
@@ -145,18 +145,23 @@ final class SupplementStore: ObservableObject {
 
     static let maxNoteLength = 280
     static let maxAmount = 100_000.0
-    private static let maxLogs = 3_000
+    nonisolated private static let maxLogs = 3_000
 
     @Published private(set) var supplements: [Supplement] = []
     @Published private(set) var logs: [SupplementLog] = []
 
     private let defaults: UserDefaults
     private var namespace: String
+    private var restoreObserver: AnyCancellable?
 
     init(defaults: UserDefaults = .standard, userID: String? = nil) {
         self.defaults = defaults
         namespace = HydrationDayKey.namespace(for: userID)
         restore()
+        restoreObserver = AccountBackup.onRestore(.supplements) { [weak self] namespace in
+            guard let self, namespace == self.namespace else { return }
+            self.restore()
+        }
     }
 
     func applyAuthenticatedUserID(_ userID: String?) {
@@ -330,11 +335,36 @@ final class SupplementStore: ObservableObject {
 
     private var storageKey: String { Self.storageKey(namespace) }
 
-    private static func storageKey(_ namespace: String) -> String { "aiscend.supplements.v1.\(namespace)" }
+    nonisolated static func storageKey(_ namespace: String) -> String { "aiscend.supplements.v1.\(namespace)" }
+
+    /// Union of two saved copies: supplements by id (device wins), logs by id and one per
+    /// scheduled slot a day, keeping the later edit (the device on a tie).
+    nonisolated static func mergedBackup(local: Data?, remote: Data) -> Data? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let theirs = try? decoder.decode(Persisted.self, from: remote) else { return nil }
+        let ours = local.flatMap { try? decoder.decode(Persisted.self, from: $0) } ?? Persisted()
+        let ourIDs = Set(ours.supplements.map(\.id))
+        var byKey: [String: SupplementLog] = [:]
+        for log in theirs.logs + ours.logs {
+            let key = log.slotMinutes.map { "\(log.supplementID)|\(log.dayKey)|\($0)" } ?? "id|\(log.id)"
+            if let kept = byKey[key], (kept.editedAt ?? kept.createdAt) > (log.editedAt ?? log.createdAt) { continue }
+            byKey[key] = log
+        }
+        var seenIDs = Set<String>()
+        let logs = byKey.values.sorted { $0.takenAt > $1.takenAt }.filter { seenIDs.insert($0.id).inserted }
+        let merged = Persisted(
+            supplements: ours.supplements + theirs.supplements.filter { !ourIDs.contains($0.id) },
+            logs: Array(logs.prefix(maxLogs))
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        return try? encoder.encode(merged)
+    }
 
     /// Clears a signed-out or deleted account's supplement data without loading it.
     nonisolated static func clearStoredData(userID: String?, defaults: UserDefaults = .standard) {
-        defaults.removeObject(forKey: "aiscend.supplements.v1.\(HydrationDayKey.namespace(for: userID))")
+        defaults.removeObject(forKey: storageKey(HydrationDayKey.namespace(for: userID)))
     }
 
     private func restore() {
@@ -351,6 +381,7 @@ final class SupplementStore: ObservableObject {
         let persisted = Persisted(supplements: supplements, logs: logs)
         if let data = try? encoder.encode(persisted) {
             defaults.set(data, forKey: storageKey)
+            AccountBackup.shared.scheduleUpload(.supplements, namespace: namespace, data: data)
         }
     }
 }

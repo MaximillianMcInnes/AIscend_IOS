@@ -3,7 +3,7 @@
 //  AIscend
 //
 //  Lesson progress, check answers and Premium-offer dismissals, kept in
-//  UserDefaults on this iPhone per account. Nothing here is uploaded; the
+//  UserDefaults on this iPhone per account and backed up by AccountBackup; the
 //  analytics events Learn sends are listed in Docs/LearnAndPremiumDiscovery.md.
 //
 
@@ -54,10 +54,12 @@ final class LearnProgressStore: ObservableObject {
 
     private let defaults: UserDefaults
     private let key: String
+    private let namespace: String
 
     init(userID: String?, defaults: UserDefaults = .standard, now: Date = .now) {
         self.defaults = defaults
         key = Self.key(userID)
+        namespace = userID ?? "local"
         var loaded = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(LearnProgress.self, from: $0) } ?? LearnProgress()
         previousVisit = loaded.lastVisit
         loaded.lastVisit = now
@@ -67,6 +69,23 @@ final class LearnProgressStore: ObservableObject {
 
     nonisolated static func key(_ userID: String?) -> String {
         "aiscend.learn.progress.\(userID ?? "local")"
+    }
+
+    /// Union of two saved copies: earliest completion per lesson, device answers and
+    /// offer state first, every "not now" tap kept.
+    nonisolated static func mergedBackup(local: Data?, remote: Data) -> Data? {
+        guard let theirs = try? JSONDecoder().decode(LearnProgress.self, from: remote) else { return nil }
+        let ours = local.flatMap { try? JSONDecoder().decode(LearnProgress.self, from: $0) } ?? LearnProgress()
+        var merged = ours
+        merged.completed.merge(theirs.completed) { min($0, $1) }
+        merged.checkAnswers.merge(theirs.checkAnswers) { mine, _ in mine }
+        merged.offerDismissals.merge(theirs.offerDismissals) { Array(Set($0 + $1)).sorted() }
+        if ours.offerDay == nil {
+            merged.offerDay = theirs.offerDay
+            merged.offersShownOnDay = theirs.offersShownOnDay
+        }
+        merged.lastVisit = [ours.lastVisit, theirs.lastVisit].compactMap { $0 }.max()
+        return try? JSONEncoder().encode(merged)
     }
 
     nonisolated static func clearStoredData(userID: String?, defaults: UserDefaults = .standard) {
@@ -134,6 +153,7 @@ final class LearnProgressStore: ObservableObject {
     private func save() {
         if let data = try? JSONEncoder().encode(progress) {
             defaults.set(data, forKey: key)
+            AccountBackup.shared.scheduleUpload(.learnProgress, namespace: namespace, data: data)
         }
     }
 }

@@ -111,7 +111,7 @@ struct SleepCoachView: View {
                 AnalyticsManager.logEvent("sleep_data_deleted")
             }
         } message: {
-            Text("Removes every logged night, your sleep schedule and sleep reminders from this iPhone. This can’t be undone.")
+            Text("Removes every logged night, your sleep schedule and sleep reminders from this iPhone and from your account backup. This can’t be undone.")
         }
         .task {
             await refreshReminders()
@@ -913,7 +913,7 @@ struct SleepCoachView: View {
             Text("General wellness guidance, not medical advice. If sleep problems have gone on for months or make daily life hard, the NHS suggests seeing a GP.")
                 .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Your sleep logs, notes and schedule are saved on this iPhone and aren’t uploaded to AIscend’s servers.")
+            Text("Your sleep logs, notes and schedule are saved on this iPhone and backed up to your AIscend account, so a new phone gets them back.")
                 .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
 

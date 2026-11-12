@@ -949,6 +949,7 @@ final class AuthSessionStore {
 
         collect(firestore.collection("Users").document(userID))
         collect(firestore.collection("Routines").document(userID))
+        AccountBackup.documents(uid: userID).forEach(collect)
 
         if let normalizedEmail, !normalizedEmail.isEmpty {
             collect(firestore.collection("Users").document(normalizedEmail))

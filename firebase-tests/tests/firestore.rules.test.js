@@ -140,6 +140,20 @@ describe('private per-user subcollections', () => {
     await assertFails(alice().doc(`Users/${ALICE}/skinScans/s2`).set({ ...scan, scanID: 's2', isPremium: true }));
   });
 
+  it('localBackups: owner writes known stores as bytes only', async () => {
+    const payload = firebase.firestore.Blob.fromUint8Array(new Uint8Array([123, 125]));
+    const backup = { payload, schemaVersion: 1, updatedAt: ts() };
+    const path = `Users/${ALICE}/localBackups/sleepLog`;
+    await assertSucceeds(alice().doc(path).set(backup));
+    await assertSucceeds(alice().doc(path).get());
+    await assertSucceeds(alice().doc(path).delete());
+    await assertFails(bob().doc(path).get());
+    await assertFails(bob().doc(`Users/${ALICE}/localBackups/careRoutine`).set(backup));
+    await assertFails(alice().doc(`Users/${ALICE}/localBackups/other`).set(backup));
+    await assertFails(alice().doc(path).set({ ...backup, payload: 'text' }));
+    await assertFails(alice().doc(path).set({ ...backup, extra: true }));
+  });
+
   it('ratingsProfile in private is server authoritative', async () => {
     await assertFails(alice().doc(`Users/${ALICE}/private/ratingsProfile`).set({ elo: 5000 }));
     await assertSucceeds(alice().doc(`Users/${ALICE}/private/other`).set({ a: 1 }));

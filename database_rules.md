@@ -1109,6 +1109,21 @@ service cloud.firestore {
         allow read, write: if signedIn() && request.auth.uid == uid;
       }
 
+      // Owner-only copies of on-device stores (AccountBackup.swift): one doc per
+      // store, holding the store's own JSON as bytes.
+      match /localBackups/{kind} {
+        allow read, delete: if signedIn() && request.auth.uid == uid;
+        allow create, update: if signedIn()
+                              && request.auth.uid == uid
+                              && kind in ['sleepLog', 'careRoutine', 'supplements', 'learnProgress', 'todayPlan', 'knowledgeTasks']
+                              && onlyIncoming(['payload', 'schemaVersion', 'updatedAt'])
+                              && requires(['payload', 'schemaVersion', 'updatedAt'])
+                              && request.resource.data.payload is bytes
+                              && request.resource.data.payload.size() <= 500000
+                              && request.resource.data.schemaVersion is int
+                              && request.resource.data.updatedAt == request.time;
+      }
+
       match /private/{doc} {
         allow read: if signedIn() && request.auth.uid == uid;
         // ratingsProfile is server authoritative; other existing private docs
