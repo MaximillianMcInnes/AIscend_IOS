@@ -136,6 +136,7 @@ struct RoutineCleanSlateView: View {
     var onOpenProgressPhotos: () -> Void = {}
     var onCaptureProgressPhoto: () -> Void = {}
     @ObservedObject var supplementStore: SupplementStore
+    @ObservedObject var dailyPhotoStore: DailyPhotoStore
     var onOpenSleep: () -> Void = {}
     var onOpenSupplements: () -> Void = {}
     @StateObject private var sleepStore = SleepLogStore()
@@ -144,6 +145,15 @@ struct RoutineCleanSlateView: View {
     @State private var showingTrackerLayout = false
     @State private var showingRestartGently = false
     @State private var celebratingMilestone: TrackingMilestone?
+    @StateObject private var loopStore = SixtyDayLoopStore()
+    @State private var loopPathActive = false
+    /// Done + skipped count when the current leg of the path opened.
+    @State private var loopLegMark = 0
+    @State private var showingLoopPhoto = false
+    @State private var showingLoopDone = false
+    @State private var showingLoopRundown = false
+    @State private var showingMyPlan = false
+    @AppStorage("aiscend.loop60.shortPathDay") private var loopShortPathDay = ""
 
     private var hydrationDrinkSummary: HydrationDaySummary {
         hydrationStore.todayHydrationSummary
@@ -320,23 +330,12 @@ struct RoutineCleanSlateView: View {
             AIscendBackdrop()
             DashboardAmbientLayer()
             todayPlanPresentationHost
+            loopPresentationHost
 
             ScrollView(showsIndicators: false) {
-                // One header for Today, Plan and Insights, so the switch never moves.
+                // Concept E: one 60-day loop, no Today/Plan/Tracking switch. Tracking lives in My plan.
                 LazyVStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                    RoutineHomeHeader(
-                        name: GreetingName.resolve(model.profile.name) ?? "",
-                        streakDays: max(
-                            todayRoutineStore.streakHistory.currentStreak,
-                            dailyCheckInStore.snapshot.currentStreak
-                        ),
-                        remindersOn: reminderStore.preferences.anyScheduledEnabled,
-                        onOpenReminders: { showingReminders = true },
-                        onOpenStreak: onOpenConsistency
-                    )
-                    routineTabBar
-                    // Kickstart progress stays behind the header's streak chip; Today keeps one job.
-                    selectedRoutineContent
+                    loopHomeContent
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
             }
@@ -380,6 +379,7 @@ struct RoutineCleanSlateView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
+        .navigationDestination(isPresented: $showingMyPlan) { loopMyPlanPage }
         // Training is finished but not launched yet; both entry points show a
         // "coming soon" screen with a live preview of the posture demo.
         .sheet(isPresented: $showingJawTraining) {
@@ -461,7 +461,7 @@ struct RoutineCleanSlateView: View {
                 onRequestPermission: requestReminderPermission
             )
         }
-        .fullScreenCover(item: $activeSkinCareSession) { period in
+        .fullScreenCover(item: $activeSkinCareSession, onDismiss: loopLegClosed) { period in
             let section = skinCareSessionSection(for: period)
             SkinCareSessionView(
                 period: period,
@@ -530,6 +530,7 @@ struct RoutineCleanSlateView: View {
             careStore.applyAuthenticatedUserID(authenticatedUserID)
             knowledgeStore.applyAuthenticatedUserID(authenticatedUserID)
             routineLongTermStore.applyAuthenticatedUserID(authenticatedUserID)
+            loopStore.applyAuthenticatedUserID(authenticatedUserID)
             refreshLongTermSummary()
             gamificationStore.refreshForCurrentDate(streakSnapshot: dailyCheckInStore.snapshot)
 
@@ -545,6 +546,7 @@ struct RoutineCleanSlateView: View {
             )
             longTermScanArchive = cachedArchive
             hasLoadedScanArchive = true
+            loopStore.claimAnchorIfNeeded(latestScanDate: loopLatestScanDate)
             refreshLongTermSummary()
             await scanRoutineTaskStore.loadGenericSkinCareCompletion()
             reconcileGenericSkinCareCompletion()
@@ -565,6 +567,7 @@ struct RoutineCleanSlateView: View {
             WidgetBridge.shared.updateToday(summary)
         }
         .onAppear(perform: startPendingNextStep)
+        .task(id: "\(todayDateKey)|\(hasLoadedScanArchive)") { applyLoopShortPathIfNeeded() }
         .onReceive(NotificationCenter.default.publisher(for: .aiscendStartNextStepRequested)) { _ in
             startPendingNextStep()
         }
@@ -4297,9 +4300,9 @@ extension RoutineCleanSlateView {
         Color.clear
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
-            .fullScreenCover(item: $guidedSession) { session in
+            .fullScreenCover(item: $guidedSession, onDismiss: loopLegClosed) { session in
                 TodayGuidedRoutineView(
-                    summary: todayPlanSummary,
+                    summary: loopSummary,
                     startItemID: session.startItemID,
                     actions: todayPlanActions,
                     feedbackContent: { item, dismiss in
@@ -4311,7 +4314,7 @@ extension RoutineCleanSlateView {
             .sheet(item: $feedbackItem) { item in
                 todayFeedbackSheet(for: item, mode: .checklist, dismiss: { feedbackItem = nil })
             }
-            .fullScreenCover(item: $activeCareLaunch) { launch in
+            .fullScreenCover(item: $activeCareLaunch, onDismiss: loopLegClosed) { launch in
                 FollowAlongSessionView(
                     session: launch.session,
                     initialStepsFinished: careStore.stepsFinished(launch.occurrenceID, on: todayDateKey),
@@ -9133,4 +9136,245 @@ struct ProfileAvatarView: View {
 
 #Preview {
     AppShellView(model: AppModel(), session: AuthSessionStore())
+}
+
+// MARK: - 60-day loop
+
+/// Concept E: the Routine tab is one loop. The path runs today's unlocked steps (skin care in
+/// its own session), always ends on the daily photo, then shows the done screen.
+extension RoutineCleanSlateView {
+    fileprivate var loopLatestScanDate: Date? {
+        longTermScanArchive.compactMap(\.savedAt).max()
+    }
+
+    fileprivate var loop: SixtyDayLoop {
+        _ = dayRolloverToken
+        return loopStore.loop(latestScanDate: loopLatestScanDate)
+    }
+
+    private var loopAllGroups: [LoopFocusGroup] {
+        LoopFocusPlan.groups(items: todayPlanSummary.items, goals: model.analysisGoals, isPremium: isPremium)
+    }
+
+    /// Today's plan without locked areas; the guided flow and the path both run this.
+    fileprivate var loopSummary: TodayPlanSummary {
+        let summary = todayPlanSummary
+        return TodayPlanSummary.make(items: LoopFocusPlan.unlockedItems(loopAllGroups), shortVersion: summary.isShortVersion)
+    }
+
+    /// Open steps up to the current part of the day; later ones wait for their time.
+    private var loopPathQueue: [TodayStep] {
+        let summary = loopSummary
+        return summary.guidedQueue.filter { $0.period.sortRank <= summary.currentPeriod.sortRank }
+    }
+
+    fileprivate var loopMissedDay: LoopMissedDay {
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: .now) ?? .now
+        let key = DailyCheckInStore.ymd(for: yesterday)
+        let status = dailyCheckInStore.snapshot.recentDays.first { $0.id == key }?.status
+        return LoopMissedDay(yesterday: status, day: loop.day)
+    }
+
+    private var loopIsDayDone: Bool {
+        loopPathQueue.isEmpty && dailyPhotoStore.hasPhotoToday
+    }
+
+    private var loopPrimaryAction: LoopPrimaryAction {
+        let loop = loop
+        if loop.isRescanDue { return .rescan }
+        if let key = loop.checkpointKey, loop.hasRescannedForCheckpoint,
+           loopStore.answers(for: key).count < LoopFocusPlan.areas(from: model.analysisGoals).count {
+            return .rundown
+        }
+        let queue = loopPathQueue
+        if !queue.isEmpty {
+            let seconds = queue.filter { !$0.isScheduleAnchor }.reduce(0) { $0 + $1.estimatedSeconds }
+                + (dailyPhotoStore.hasPhotoToday ? 0 : 30)
+            let minutes = max(Int((Double(seconds) / 60).rounded(.up)), 1)
+            let summary = loopSummary
+            let title: String
+            if !summary.hasStarted {
+                title = "Start today"
+            } else if summary.currentPeriod == .evening {
+                title = "Start evening"
+            } else {
+                title = "Keep going"
+            }
+            return .start(title: title, minutes: minutes)
+        }
+        return dailyPhotoStore.hasPhotoToday ? .seeToday : .photo
+    }
+
+    private var loopFirstPhoto: DailyPhotoEntry? {
+        let startKey = DailyPhotoStore.ymd(for: loop.cycleStart)
+        let entries = dailyPhotoStore.sortedEntries(order: .oldestFirst)
+        return entries.first { $0.ymd >= startKey } ?? entries.first
+    }
+
+    private var loopGiftLine: (text: String, isReady: Bool)? {
+        let progress = dailyCheckInStore.snapshot.weeklyProgress
+        if let ready = progress.claimableReward {
+            return ("Your \(ready.tier.title) gift is ready. Tap to open", true)
+        }
+        guard let next = progress.rewards.first(where: { $0.state == .locked }) else { return nil }
+        let left = max(next.tier.rawValue - progress.completedDays, 1)
+        let prizes = next.tier.prizes(isPremium: isPremium).map(\.title).joined(separator: " + ")
+        guard !prizes.isEmpty else { return nil }
+        return ("\(left) more \(left == 1 ? "day" : "days") to a \(prizes.lowercased())", false)
+    }
+
+    @ViewBuilder
+    fileprivate var loopHomeContent: some View {
+        let summary = todayPlanSummary
+        let current = summary.currentPeriod.sortRank
+        let unlockedIDs = Set(loopSummary.items.map(\.id))
+        let loop = loop
+        let areas = LoopFocusPlan.areas(from: model.analysisGoals)
+
+        if todayRoutineStore.hasSyncProblem || glowPlanStore.hasSyncProblem || todayPlanStore.lastSaveFailed || careStore.lastSaveFailed {
+            TodayPlanSyncNotice(onRetry: retryTodayPlanSaving)
+        }
+
+        LoopHomeView(
+            loop: loop,
+            cendiLine: LoopCendiLine.make(
+                loop: loop,
+                missed: loopMissedDay,
+                streak: dailyCheckInStore.snapshot.currentStreak,
+                isDayDone: loopIsDayDone,
+                firstArea: areas[0]
+            ),
+            cendiEvent: todayCendiEvent,
+            groups: LoopFocusPlan.groups(
+                items: summary.items.filter { $0.period.sortRank >= current },
+                goals: model.analysisGoals,
+                isPremium: isPremium
+            ),
+            earlierItems: summary.items.filter { $0.period.sortRank < current && unlockedIDs.contains($0.id) },
+            primary: loopPrimaryAction,
+            isPremium: isPremium,
+            onPrimary: runLoopPrimary,
+            onOpenItem: { startGuidedRoutine(at: $0) },
+            onUnlock: { onRequestPremiumFeature(.glowUpRoutine, "routine-60day-plan") },
+            onOpenMyPlan: { showingMyPlan = true }
+        )
+
+        routineScheduleSection
+    }
+
+    private func runLoopPrimary() {
+        switch loopPrimaryAction {
+        case .rescan:
+            AnalyticsManager.logRaw("loop_rescan_tapped", parameters: ["day": loop.day])
+            onOpenScan()
+        case .rundown:
+            showingLoopRundown = true
+        case .start:
+            AnalyticsManager.logRaw("loop_path_started", parameters: ["day": loop.day, "missed": loopMissedDay != .none])
+            loopPathActive = true
+            runNextLoopLeg()
+        case .photo:
+            loopPathActive = true
+            showingLoopPhoto = true
+        case .seeToday:
+            showingLoopDone = true
+        }
+    }
+
+    /// Opens the next step's session, or the photo once the path is empty.
+    private func runNextLoopLeg() {
+        let summary = loopSummary
+        loopLegMark = summary.doneCount + summary.skippedCount
+        guard let next = loopPathQueue.first else {
+            if dailyPhotoStore.hasPhotoToday {
+                loopPathActive = false
+                showingLoopDone = true
+            } else {
+                showingLoopPhoto = true
+            }
+            return
+        }
+        startGuidedRoutine(at: next)
+    }
+
+    /// A session closed. Carry on if it moved the day forward; closing without doing
+    /// anything means the user stepped out, so the path stops there.
+    fileprivate func loopLegClosed() {
+        guard loopPathActive else { return }
+        let summary = loopSummary
+        guard summary.doneCount + summary.skippedCount > loopLegMark else {
+            loopPathActive = false
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { runNextLoopLeg() }
+    }
+
+    private func loopPhotoClosed() {
+        guard loopPathActive else { return }
+        loopPathActive = false
+        guard dailyPhotoStore.hasPhotoToday else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showingLoopDone = true }
+    }
+
+    /// A missed day runs the short version, once, so turning it back off sticks.
+    fileprivate func applyLoopShortPathIfNeeded() {
+        guard loopMissedDay.usesShortPath, loopShortPathDay != todayDateKey else { return }
+        loopShortPathDay = todayDateKey
+        if !todayPlanStore.isShortVersion(on: todayDateKey) { toggleShortVersion() }
+    }
+
+    fileprivate var loopMyPlanPage: some View {
+        LoopMyPlanView(
+            loop: loop,
+            groups: loopAllGroups,
+            first: loopFirstPhoto,
+            latest: dailyPhotoStore.sortedEntries().first,
+            photoStore: dailyPhotoStore,
+            isPremium: isPremium,
+            onOpenPhotos: onOpenProgressPhotos,
+            onOpenSchedule: { showingScheduleSettings = true },
+            onUnlock: { onRequestPremiumFeature(.glowUpRoutine, "routine-60day-myplan") },
+            tracking: { habitFirstProgressTab }
+        )
+    }
+
+    fileprivate var loopPresentationHost: some View {
+        let loop = loop
+        let areas = LoopFocusPlan.areas(from: model.analysisGoals)
+        return Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .fullScreenCover(isPresented: $showingLoopPhoto, onDismiss: loopPhotoClosed) {
+                DailyPhotoCaptureSheet(store: dailyPhotoStore, onDismiss: { showingLoopPhoto = false })
+            }
+            .fullScreenCover(isPresented: $showingLoopDone) {
+                LoopDoneView(
+                    day: loop.day,
+                    first: loopFirstPhoto,
+                    today: dailyPhotoStore.todayEntry,
+                    store: dailyPhotoStore,
+                    giftLine: loopGiftLine?.text,
+                    onOpenGift: loopGiftLine?.isReady == true
+                        ? {
+                            showingLoopDone = false
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { onOpenConsistency() }
+                        }
+                        : nil,
+                    onClose: { showingLoopDone = false }
+                )
+            }
+            .fullScreenCover(isPresented: $showingLoopRundown) {
+                let key = loop.checkpointKey ?? "c\(loop.cycle)-d\(loop.day)"
+                LoopRundownView(
+                    day: loop.day,
+                    areas: areas,
+                    first: loopFirstPhoto,
+                    today: dailyPhotoStore.todayEntry ?? dailyPhotoStore.sortedEntries().first,
+                    photoStore: dailyPhotoStore,
+                    answers: loopStore.answers(for: key),
+                    onAnswer: { area, answer in loopStore.setAnswer(answer, area: area, checkpointKey: key) },
+                    onClose: { showingLoopRundown = false }
+                )
+            }
+    }
 }

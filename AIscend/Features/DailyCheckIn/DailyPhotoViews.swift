@@ -2628,7 +2628,7 @@ private struct DailyPhotoImageLoadingPlaceholder: View {
     }
 }
 
-private extension DailyPhotoEntry {
+extension DailyPhotoEntry {
     var remotePhotoURL: URL? {
         guard let photoUrl else {
             return nil

@@ -1164,6 +1164,7 @@ struct MainTabContainer: View {
                 onOpenProgressPhotos: { showingDailyPhotoArchive = true },
                 onCaptureProgressPhoto: { showingDailyPhotoCapture = true },
                 supplementStore: supplementStore,
+                dailyPhotoStore: dailyPhotoStore,
                 onOpenSleep: { showingSleepCoach = true },
                 onOpenSupplements: { showingSupplements = true }
             )
