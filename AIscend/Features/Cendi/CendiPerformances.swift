@@ -75,6 +75,8 @@ enum CendiAct: Equatable {
     case jumpCelebrate
     /// Short slump, then chin up and a bounce: for misses and resets. Settles `.determined`.
     case bounceBack
+    /// First-open glow-up: glum, watches a scan beam sweep down, chin lifts, happy. Pair with `CendiGlowUp.look(at:)`.
+    case glowUp
 
     var performance: CendiPerformance {
         switch self {
@@ -107,6 +109,7 @@ enum CendiAct: Equatable {
         case .peekIn: .peekIn
         case .jumpCelebrate: .jumpCelebrate
         case .bounceBack: .bounceBack
+        case .glowUp: .glowUp
         }
     }
 }
@@ -403,6 +406,47 @@ extension CendiPerformance {
         ]
     )
 
+    static let glowUp: CendiPerformance = {
+        let g = CendiGlowUp.self
+        return CendiPerformance(
+            name: "glowUp",
+            duration: g.duration,
+            settle: .happiness,
+            from: g.glumPose,
+            tracks: [
+                // Glum: eyes down and away; they flick up to the beam first, then ride it down.
+                CendiTrack(\.gazeX, k(1.0, -0.26), k(1.4, -0.3), k(g.scanStart - 0.1, -0.08, .out), k(g.scanEnd, 0.02), k(g.scanEnd + 0.4, 0)),
+                CendiTrack(\.gazeY, k(1.4, 0.42), k(g.scanStart - 0.3, 0.38), k(g.scanStart, -0.72, .out), k(g.scanEnd, 0.62), k(g.scanEnd + 0.35, -0.12, .back)),
+                CendiTrack(\.headFollow, k(g.scanStart, 0.3), k(g.scanStart + 0.4, 0.55), k(g.scanEnd + 0.4, 0.3)),
+                CendiTrack(\.browWorry, k(1.2, 0.85), k(g.scanStart - 0.2, 0.8), k(g.scanStart + 0.2, 0.35), k(g.scanEnd, 0.2), k(g.jawEnd, 0)),
+                CendiTrack(\.browL, k(g.scanStart - 0.2, 0), k(g.scanStart + 0.15, 0.3, .out), k(g.scanEnd, 0.16), k(g.scanEnd + 0.3, 0.5, .back), k(g.cheerAt + 0.4, 0.36)),
+                CendiTrack(\.browR, k(g.scanStart - 0.16, 0.04), k(g.scanStart + 0.2, 0.36, .out), k(g.scanEnd, 0.2), k(g.scanEnd + 0.32, 0.56, .back), k(g.cheerAt + 0.4, 0.42)),
+                CendiTrack(\.lidL, k(1.2, 0.36), k(g.scanStart - 0.1, 0.32), k(g.scanStart + 0.1, 0.02, .out)),
+                CendiTrack(\.lidR, k(1.25, 0.42), k(g.scanStart - 0.08, 0.38), k(g.scanStart + 0.12, 0.04, .out)),
+                CendiTrack(\.eyeWide, k(g.scanStart, 0), k(g.scanStart + 0.2, 0.22, .out), k(g.scanEnd, 0.1), k(g.scanEnd + 0.25, 0.5, .back), k(g.cheerAt, 0.1)),
+                // The sigh, then a straighter back once the beam lands.
+                CendiTrack(\.squash, k(0.9, 0.96), k(1.3, 0.93), k(1.9, 0.96), k(g.scanEnd, 0.99), k(g.cheerAt, 0.92, .in), k(g.cheerAt + 0.24, 1.05, .back), k(g.cheerAt + 0.6, 1)),
+                CendiTrack(\.hop, k(g.cheerAt, 0), k(g.cheerAt + 0.26, -0.06, .out), k(g.cheerAt + 0.6, 0)),
+                CendiTrack(\.headPitch, k(1.3, 0.2), k(g.scanStart - 0.2, 0.16), k(g.scanEnd, 0.08), k(g.scanEnd + 0.4, -0.16, .out), k(g.jawEnd + 0.4, -0.08)),
+                CendiTrack(\.headRoll, k(1.3, -6), k(g.scanStart, -3), k(g.scanEnd + 0.4, 0), k(g.cheerAt + 0.3, 4), k(g.cheerAt + 1, 2)),
+                CendiTrack(\.lean, k(1.3, 2), k(g.scanEnd, 0), k(g.cheerAt + 0.3, -2), k(g.cheerAt + 1, 0)),
+                // Frown → "oh" as the jaw sets → the big smile.
+                CendiTrack(\.smile, k(1.3, -0.3), k(g.scanStart, -0.22), k(g.scanEnd, 0.02), k(g.jawEnd - 0.2, 0.3), k(g.cheerAt + 0.3, 1)),
+                CendiTrack(\.mouthOpen, k(g.scanEnd, 0), k(g.scanEnd + 0.25, 0.3, .out), k(g.jawEnd - 0.2, 0.06), k(g.cheerAt + 0.3, 0.34), k(g.cheerAt + 1.2, 0.16)),
+                CendiTrack(\.mouthSkew, k(1.3, -0.3), k(g.scanEnd, 0), k(g.cheerAt + 0.4, 0.14)),
+                CendiTrack(\.squintL, k(g.cheerAt, 0), k(g.cheerAt + 0.32, 0.66), k(g.cheerAt + 1.4, 0.46)),
+                CendiTrack(\.squintR, k(g.cheerAt - 0.02, 0), k(g.cheerAt + 0.3, 0.72), k(g.cheerAt + 1.4, 0.5)),
+                CendiTrack(\.cheek, k(g.scanEnd, 0.05), k(g.cheerAt + 0.4, 0.9), k(g.cheerAt + 1.4, 0.74)),
+                CendiTrack(\.armLAngle, k(g.cheerAt, armRest), k(g.cheerAt + 0.3, 36, .back), k(g.cheerAt + 0.65, 44), k(g.cheerAt + 1.0, 38), k(g.cheerAt + 1.5, armRest)),
+                CendiTrack(\.armRAngle, k(g.cheerAt + 0.02, armRest), k(g.cheerAt + 0.32, 34, .back), k(g.cheerAt + 0.68, 42), k(g.cheerAt + 1.02, 36), k(g.cheerAt + 1.52, armRest)),
+                CendiTrack(\.armLReach, k(g.cheerAt, reachRest), k(g.cheerAt + 0.3, 0.95, .back), k(g.cheerAt + 1.1, 0.95), k(g.cheerAt + 1.5, reachRest)),
+                CendiTrack(\.armRReach, k(g.cheerAt + 0.02, reachRest), k(g.cheerAt + 0.32, 0.95, .back), k(g.cheerAt + 1.12, 0.95), k(g.cheerAt + 1.52, reachRest)),
+                CendiTrack(\.sparkle, k(g.jawStart, 0), k(g.jawEnd, 0.5), k(g.cheerAt + 0.4, 0.8), k(g.cheerAt + 1.6, 0))
+            ],
+            beats: [(0, "glum"), (g.scanStart, "scan"), (g.jawStart, "jaw"), (g.cheerAt, "happy")]
+        )
+    }()
+
     static let celebrate = CendiPerformance(
         name: "celebrate",
         duration: 2.4,
@@ -691,5 +735,45 @@ extension CendiTrack {
     init(_ path: WritableKeyPath<CendiRigPose, CGFloat>, keys: [CendiKey]) {
         self.path = path
         self.keys = keys
+    }
+}
+
+/// Shared clock for the first-open glow-up, so the scan beam, the skin and Cendi's
+/// eyes line up. Times are seconds from the start of `CendiAct.glowUp`.
+enum CendiGlowUp {
+    static let scanStart = 2.3
+    static let scanEnd = 4.1
+    static let jawStart = 4.2
+    static let jawEnd = 5.1
+    static let cheerAt = 5.3
+    static let duration = 7.2
+
+    /// Slumped, worried, a small frown, looking down and away.
+    static let glumPose: CendiRigPose = {
+        var p = CendiExpression.attention.pose
+        p.gazeX = -0.2
+        p.gazeY = 0.36
+        p.headFollow = 0.3
+        p.browWorry = 0.75
+        p.lidL = 0.3
+        p.lidR = 0.36
+        p.smile = -0.26
+        p.mouthSkew = -0.24
+        p.cheek = 0
+        p.headPitch = 0.16
+        p.headRoll = -5
+        p.squash = 0.96
+        return p
+    }()
+
+    /// How far the beam has swept down the head, 0…1.
+    static func scanProgress(at t: Double) -> CGFloat {
+        CGFloat(CendiEase.smooth.apply(min(max((t - scanStart) / (scanEnd - scanStart), 0), 1)))
+    }
+
+    /// The beam clears acne at its own depth; the chin then tightens and the jaw sets.
+    static func look(at t: Double) -> CendiLook {
+        let jaw = CGFloat(CendiEase.smooth.apply(min(max((t - jawStart) / (jawEnd - jawStart), 0), 1)))
+        return CendiLook(acne: 1 - scanProgress(at: t), doubleChin: 1 - jaw, jawline: jaw)
     }
 }

@@ -22,6 +22,8 @@ struct ContentView: View {
     /// The launch loader sits above the root instead of being it, so the first real
     /// screen can build underneath it before the loader exits.
     @State private var showsLaunchLoader = true
+    /// First launch only: the first-open sequence replaces the launch loader. Decided once.
+    @State private var playsFirstOpen: Bool
     @State private var postSignInBestVersionRevision = 0
     @State private var hasDismissedConnectionNotice = false
     @State private var showsLimitedBanner = false
@@ -31,6 +33,15 @@ struct ContentView: View {
     /// Until it matches `session.user`, routing would read the previous account's (or an
     /// empty reinstall's) onboarding flags.
     @State private var preparedUserID: String?
+
+    init(model: AppModel, session: AuthSessionStore) {
+        self.model = model
+        self.session = session
+        _playsFirstOpen = State(initialValue: FirstOpenSequence.shouldPlay(
+            hasStartedOnboarding: model.hasCompletedEntryIntro || model.hasCompletedEntryOnboarding || EntryOnboardingProgressStore.hasSavedProgress(),
+            isStreamlined: EntryOnboardingVariant.peek == .streamlined
+        ))
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -72,15 +83,23 @@ struct ContentView: View {
                 }
             }
 
-            if showsLaunchLoader {
+            if showsLaunchLoader, playsFirstOpen {
+                FirstOpenSequenceView(
+                    isReady: { launchIsReady },
+                    asksFirstChange: { session.phase != .signedIn },
+                    onHandOff: {
+                        await handOffFromLaunchLoader()
+                    },
+                    onComplete: {
+                        showsLaunchLoader = false
+                    }
+                )
+                .zIndex(200)
+            } else if showsLaunchLoader {
                 // Also waits for a signed-in account to be prepared, so the loader hands
                 // straight to the app instead of flashing a second loading screen.
                 InitialAppLoader(
-                    isReady: {
-                        guard session.phase != .checking else { return false }
-                        guard session.phase == .signedIn, let user = session.user else { return true }
-                        return preparedUserID == user.id
-                    },
+                    isReady: { launchIsReady },
                     onHandOff: {
                         await handOffFromLaunchLoader()
                     },
@@ -171,6 +190,13 @@ struct ContentView: View {
         .animation(.smooth(duration: 0.35), value: model.hasCompletedEntryIntro)
         .animation(.smooth(duration: 0.35), value: model.hasCompletedEntryOnboarding)
         .animation(.smooth(duration: 0.35), value: model.hasCompletedOnboarding)
+    }
+
+    /// Auth has resolved and, when signed in, the account is prepared.
+    private var launchIsReady: Bool {
+        guard session.phase != .checking else { return false }
+        guard session.phase == .signedIn, let user = session.user else { return true }
+        return preparedUserID == user.id
     }
 
     @ViewBuilder

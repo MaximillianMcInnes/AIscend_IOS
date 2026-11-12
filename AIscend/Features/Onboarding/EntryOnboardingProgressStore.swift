@@ -88,6 +88,16 @@ enum EntryOnboardingVariant: String {
 
     private static let key = "aiscend.entryOnboarding.variant.v1"
 
+    /// The variant this install will get, without locking it in or logging the assignment.
+    @MainActor
+    static var peek: EntryOnboardingVariant {
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("--uitest-onboarding-classic") { return .classic }
+        if arguments.contains("--uitest-onboarding-streamlined") { return .streamlined }
+        if let saved = UserDefaults.standard.string(forKey: key).flatMap(Self.init(rawValue:)) { return saved }
+        return RemoteConfigManager.shared.onboardingV2Enabled ? .streamlined : .classic
+    }
+
     @MainActor
     static var current: EntryOnboardingVariant {
         let arguments = ProcessInfo.processInfo.arguments

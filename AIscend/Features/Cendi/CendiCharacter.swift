@@ -19,6 +19,8 @@ struct CendiCharacter: View {
     var expression: CendiExpression = .attention
     var showsHalo = true
     var outfit: CendiOutfit = .none
+    /// Skin and jaw (first-open glow-up). Drawn as given; acts never change it.
+    var look = CendiLook()
     /// While a line types out, the jaw flaps on a syllable rhythm and the head nods with it.
     /// Typed text has no audio, so this is rhythm, not lip-sync.
     var isTalking = false
@@ -107,6 +109,9 @@ struct CendiCharacter: View {
     }
 
     private func figure(_ frame: CendiRigFrame, time: Double) -> some View {
+        var looked = frame
+        looked.look = look
+        let frame = looked
         let p = frame.pose
         return ZStack {
             if showsHalo, size >= 90 {
