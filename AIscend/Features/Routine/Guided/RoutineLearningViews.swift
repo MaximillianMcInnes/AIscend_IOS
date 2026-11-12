@@ -88,7 +88,8 @@ struct RoutineLearningSheet: View {
         CareSessionCatalogue.flossing,
         CareSessionCatalogue.waterFlossing,
         CareSessionCatalogue.whitening(productMinutes: nil),
-        CareSessionCatalogue.neckMobility
+        CareSessionCatalogue.neckMobility,
+        CareSessionCatalogue.chinTucks
     ]
 
     var body: some View {
@@ -228,10 +229,14 @@ struct CareActivitiesSheet: View {
                     if draft.neckMobilityEnabled {
                         CareWeekdayPicker(weekdays: $draft.neckMobilityWeekdays)
                     }
+                    Toggle("Chin tucks", isOn: $draft.chinTucksEnabled)
+                    if draft.chinTucksEnabled {
+                        CareWeekdayPicker(weekdays: $draft.chinTucksWeekdays)
+                    }
                 } header: {
                     Text("Movement")
                 } footer: {
-                    Text("Neck mobility uses two NHS flexibility exercises. The NHS suggests flexibility work at least twice a week.")
+                    Text("Neck mobility uses two NHS flexibility exercises. The NHS suggests flexibility work at least twice a week. Chin tucks are an NHS physiotherapy exercise; the sources give no set frequency, so you pick the days.")
                 }
 
                 Section {

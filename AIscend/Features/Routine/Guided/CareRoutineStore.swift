@@ -23,6 +23,9 @@ struct CareRoutinePreferences: Codable, Equatable, Sendable {
     var neckMobilityEnabled = false
     /// The NHS suggests flexibility work at least twice a week.
     var neckMobilityWeekdays: [Int] = [2, 5]
+    var chinTucksEnabled = false
+    /// The sources give no frequency for general use, so the user picks the days.
+    var chinTucksWeekdays: [Int] = [1, 2, 3, 4, 5, 6, 7]
     var oralRemindersEnabled = false
     var oralMorningMinutes = 7 * 60 + 30
     var oralEveningMinutes = 22 * 60
@@ -41,6 +44,8 @@ struct CareRoutinePreferences: Codable, Equatable, Sendable {
         whiteningMinutes = try? c.decodeIfPresent(Int.self, forKey: .whiteningMinutes)
         neckMobilityEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .neckMobilityEnabled)) ?? d.neckMobilityEnabled
         neckMobilityWeekdays = (try? c.decodeIfPresent([Int].self, forKey: .neckMobilityWeekdays)) ?? d.neckMobilityWeekdays
+        chinTucksEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .chinTucksEnabled)) ?? d.chinTucksEnabled
+        chinTucksWeekdays = (try? c.decodeIfPresent([Int].self, forKey: .chinTucksWeekdays)) ?? d.chinTucksWeekdays
         oralRemindersEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .oralRemindersEnabled)) ?? d.oralRemindersEnabled
         oralMorningMinutes = (try? c.decodeIfPresent(Int.self, forKey: .oralMorningMinutes)) ?? d.oralMorningMinutes
         oralEveningMinutes = (try? c.decodeIfPresent(Int.self, forKey: .oralEveningMinutes)) ?? d.oralEveningMinutes
@@ -125,6 +130,9 @@ final class CareRoutineStore: ObservableObject {
         }
         if p.neckMobilityEnabled, p.neckMobilityWeekdays.contains(weekday) {
             result.append(CareOccurrence(id: "neck.mobility", sessionID: CareSessionCatalogue.neckMobility.id, period: .daytime, order: 2))
+        }
+        if p.chinTucksEnabled, p.chinTucksWeekdays.contains(weekday) {
+            result.append(CareOccurrence(id: "neck.posture", sessionID: CareSessionCatalogue.chinTucks.id, period: .daytime, order: 2))
         }
         if p.whiteningEnabled, p.whiteningWeekdays.contains(weekday) {
             result.append(CareOccurrence(id: "oral.whitening", sessionID: "oral.whitening", period: .daytime, order: 3))

@@ -30,7 +30,11 @@ enum GlowPlanSources {
         GlowPlanSource(id: "nhs_activity", title: "NHS: Physical activity guidelines for adults", url: "https://www.nhs.uk/live-well/exercise/physical-activity-guidelines-for-adults-aged-19-to-64/"),
         GlowPlanSource(id: "nhs_wales_dye", title: "NHS 111 Wales: Hair dye reactions", url: "https://111.wales.nhs.uk/encyclopaedia/H/article/Hairdyereactions?locale=en"),
         GlowPlanSource(id: "fda_eye_cosmetics", title: "FDA: Eye cosmetic safety", url: "https://www.fda.gov/cosmetics/cosmetic-products/eye-cosmetic-safety"),
-        GlowPlanSource(id: "fda_hair_dye", title: "FDA: Hair dye safety Q&A", url: "https://www.fda.gov/cosmetics/resources-consumers/cosmetics-safety-qa-hair-dyes"),
+        GlowPlanSource(id: "fda_hair_dye", title: "FDA: Hair dye safety Q&A", url: "https://www.fda.gov/cosmetics/resources-consumers-cosmetics/cosmetics-safety-qa-hair-dyes"),
+        GlowPlanSource(id: "fda_hair_dyes", title: "FDA: Hair dyes", url: "https://www.fda.gov/cosmetics/cosmetic-products/hair-dyes"),
+        GlowPlanSource(id: "nhs_dental_checkups", title: "NHS: Dental check-ups", url: "https://www.nhs.uk/live-well/healthy-teeth-and-gums/dental-check-ups/"),
+        GlowPlanSource(id: "nhs_whitening", title: "NHS: Teeth whitening", url: "https://www.nhs.uk/tests-and-treatments/teeth-whitening/"),
+        GlowPlanSource(id: "nhs_gum_disease", title: "NHS: Gum disease", url: "https://www.nhs.uk/conditions/gum-disease/"),
         GlowPlanSource(id: "aao_mewing", title: "American Association of Orthodontists: Is mewing bad for you?", url: "https://aaoinfo.org/whats-trending/is-mewing-bad-for-you/"),
         GlowPlanSource(id: "nidcr_tmd", title: "NIDCR: TMD (jaw joint disorders)", url: "https://www.nidcr.nih.gov/health-info/tmd"),
         GlowPlanSource(id: "ward_photo_distortion", title: "Ward et al.: Nasal distortion in short-distance photographs", url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC5876805/")
@@ -265,17 +269,17 @@ enum GlowPlanCatalogue {
             "oral.evening", kind: .dailyHabit, category: .foundations, slot: .evening,
             title: "Brush and clean between your teeth",
             steps: [
-                "Clean between your teeth with floss or interdental brushes that fit your gaps. Your dentist can tell you which suits you.",
+                "Clean between your teeth with floss, or interdental brushes that fit snugly between your teeth. If in doubt, ask a dentist or hygienist which suits you.",
                 "Brush with fluoride toothpaste for about two minutes.",
                 "Spit, don't rinse."
             ],
             done: "Teeth brushed and the gaps cleaned.",
-            outcome: "Removes plaque a toothbrush misses; supports gum health.",
+            outcome: "Regular flossing may reduce gum disease, tooth decay and bad breath by removing plaque along the gum line.",
             limits: "Doesn't whiten or straighten teeth.",
-            evidence: .establishedHealthGuidance, sources: ["nhs_teeth_clean"],
+            evidence: .establishedHealthGuidance, sources: ["nhs_teeth_clean", "nhs_gum_disease"],
             minutes: 4, cost: .usesWhatYouHave, materials: ["Floss or interdental brushes"],
             noPurchase: "If you have no floss yet, brush thoroughly tonight and add it when you next shop.",
-            recurrence: .daily, safety: "Some bleeding when you start is common; if it continues for more than a couple of weeks, see a dentist.",
+            recurrence: .daily, safety: "Gums that bleed when you brush or floss are a reason to see a dentist; the NHS lists it as a sign of gum disease.",
             review: "Is the gap-cleaning tool comfortable?"
         ),
         GlowPlanTemplate(
@@ -642,7 +646,7 @@ enum GlowPlanCatalogue {
                 done: "Suitability and next steps recorded.",
                 outcome: "A professional decides whether tinting is suitable for you.",
                 limits: "Requirements differ by product and country; follow your professional's advice.",
-                evidence: .limitedEvidence, sources: ["fda_hair_dye", "nhs_wales_dye"],
+                evidence: .limitedEvidence, sources: ["fda_hair_dye", "fda_hair_dyes", "nhs_wales_dye"],
                 eligibility: tintRules, exclusions: tintExclusions, minutes: 20, cost: .appointmentFee,
                 prerequisites: ["brows.trialDecision"], gapDays: 0,
                 safety: "Don't tint at home with scalp hair dye, black henna or mixed chemicals.",
@@ -660,7 +664,7 @@ enum GlowPlanCatalogue {
                 done: "Test result recorded by you.",
                 outcome: "The appointment only unlocks after you record a clear result.",
                 limits: "Time passing never counts as a pass.",
-                evidence: .limitedEvidence, sources: ["nhs_wales_dye", "fda_hair_dye"],
+                evidence: .limitedEvidence, sources: ["nhs_wales_dye", "fda_hair_dye", "fda_hair_dyes"],
                 eligibility: tintRules, exclusions: tintExclusions, minutes: 5,
                 prerequisites: ["brows.tintConsult"], gapDays: 0,
                 safety: "Itching, redness or swelling means no tint. Get medical advice for a severe reaction.",
@@ -777,14 +781,14 @@ enum GlowPlanCatalogue {
             title: "Check when your dental check-up is due",
             steps: [
                 "Find out when your dentist last asked to see you again, or call and ask.",
-                "Book if it's due. The interval is your dentist's call, not a fixed rule.",
-                "If you'd like whiter teeth, ask about suitable options at that visit. Skip DIY acids, baking-soda scrubs and abrasive mixtures."
+                "Book if it's due. The NHS says your dentist suggests the interval from your oral health. For adults it can be anywhere from 3 months to 2 years.",
+                "If you'd like whiter teeth, ask about suitable options at that visit. The NHS says whitening chemicals should only be used or sold by dental professionals, and salon, pharmacy or online kits may harm teeth and gums."
             ],
             done: "Due date checked; booked if needed.",
             outcome: "Professional care at the interval that's right for you.",
             limits: "AIscend can't assess teeth, gums or bite from a selfie.",
-            evidence: .establishedHealthGuidance, sources: ["nhs_teeth_gums"], minutes: 5,
-            safety: "Jaw pain, bite concerns or ongoing mouth symptoms are for a dentist to assess.",
+            evidence: .establishedHealthGuidance, sources: ["nhs_dental_checkups", "nhs_whitening"], minutes: 5,
+            safety: "If you have problems with your teeth between check-ups, contact your dental surgery rather than waiting.",
             review: "Due or not?",
             decisions: [
                 GlowPlanDecisionOption(decision: .needed, label: "Due, booking it"),

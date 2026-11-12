@@ -128,6 +128,14 @@ enum CareSources {
         backs: [.technique],
         usedFor: "Whitening chemicals should only be used or sold by dental professionals; dentist home kits are worn for around 2 to 6 weeks; salon, pharmacy and online kits may not work as well and may harm teeth and gums; side effects."
     )
+    static let nhsGumDisease = CareSessionSource(
+        id: "nhs-gum-disease",
+        title: "NHS: Gum disease",
+        url: "https://www.nhs.uk/conditions/gum-disease/",
+        checked: "12 Nov 2026",
+        backs: [.technique],
+        usedFor: "Gums bleeding when you brush or floss is a symptom; see a dentist."
+    )
     static let nhsFlexibility = CareSessionSource(
         id: "nhs-flexibility",
         title: "NHS: Flexibility exercises",
@@ -148,9 +156,33 @@ enum CareSources {
         id: "nhs-neck-pain",
         title: "NHS: Neck pain",
         url: "https://www.nhs.uk/conditions/neck-pain/",
-        checked: "3 Nov 2026",
+        checked: "12 Nov 2026",
         backs: [.technique],
-        usedFor: "When to see a GP: pain that lasts a few weeks, or pins and needles or a cold arm."
+        usedFor: "Sit upright, roll your shoulders back gently and bring your neck back; keep your neck moving. When to see a GP: pain or stiffness that lasts a few weeks, painkillers that haven't worked, worry, or pins and needles or a cold arm."
+    )
+    static let nhsLeedsChinTuck = CareSessionSource(
+        id: "nhs-leeds-chin-tuck",
+        title: "Leeds Community Healthcare NHS Trust: New and undiagnosed neck problems",
+        url: "https://leedscommunityhealthcare.nhs.uk/our-services-a-z/musculoskeletal-msk/neck-problems/new-and-undiagnosed-neck-problems/",
+        checked: "12 Nov 2026",
+        backs: [.technique],
+        usedFor: "Chin tuck: sit or stand tall, gently draw your head back to make a double chin with your eyes forward, hold 5 seconds, relax, repeat 10 times. The page is for people with new neck problems and gives no daily frequency."
+    )
+    static let nhsCalderdaleNeck = CareSessionSource(
+        id: "nhs-calderdale-neck",
+        title: "Calderdale and Huddersfield NHS Foundation Trust: Neck strength and stability exercises (physiotherapy hand-out)",
+        url: "https://plr.cht.nhs.uk/download/1077/Neck%20Strength%20and%20stability%20Exercises%20A4",
+        checked: "12 Nov 2026",
+        backs: [.technique],
+        usedFor: "Chin tuck cues: feet flat, shoulder blades gently back and down, draw the chin straight back, don't move your shoulders, you may feel a stretch at the back of the neck and the muscles at the front working."
+    )
+    static let nhsAyrshireNeck = CareSessionSource(
+        id: "nhs-ayrshire-neck",
+        title: "NHS Ayrshire & Arran: Neck pain exercises (MSK patient portal)",
+        url: "https://www.nhsaaa.net/musculoskeletal-msk-service-patient-portal/neck-msk-patient-portal/neck-pain-exercises-msk-patient-portal/",
+        checked: "12 Nov 2026",
+        backs: [.technique],
+        usedFor: "Safety only: stop and seek advice if an exercise makes you dizzy. Written for adults with neck pain."
     )
     static let nhsLymphoedema = CareSessionSource(
         id: "nhs-lymphoedema",
@@ -275,8 +307,11 @@ enum CareSessionCatalogue {
                 demoDescription: "Move along the mouth gap by gap until every space has been cleaned."
             )
         ],
-        stopConditions: ["A little bleeding can happen if you're new to it. If it keeps happening or hurts, ask a dentist."],
-        sources: [CareSources.nhsTeethClean, CareSources.adaFlossing],
+        stopConditions: [
+            "Floss gently. The ADA says flossing too hard can damage the tissue between your teeth, and to talk with your dentist if cleaning between your teeth still hurts.",
+            "Gums that bleed when you brush or floss are a reason to see a dentist. The NHS lists it as a sign of gum disease."
+        ],
+        sources: [CareSources.nhsTeethClean, CareSources.adaFlossing, CareSources.nhsGumDisease],
         isOptional: true,
         cendiIntro: "Before brushing tonight. Slow and gentle beats fast here."
     )
@@ -377,6 +412,54 @@ enum CareSessionCatalogue {
         cendiIntro: "Slow and small. Comfortable range only, nothing forced."
     )
 
+    static let chinTucks = CareSession(
+        id: "neck.posture",
+        title: "Chin tucks",
+        category: .mobility,
+        purpose: "A gentle chin-tuck exercise from NHS physiotherapy handouts for neck problems. It's a movement practice, not treatment for neck pain, and no source here says it changes your jawline, face or profile.",
+        preparation: [
+            "A supportive chair with your feet flat on the floor, or stand tall.",
+            "Nothing else needed. Skip it if you have neck pain that worries you and ask a GP or physiotherapist first."
+        ],
+        steps: [
+            CareSessionStep(
+                id: "set",
+                title: "Sit or stand tall",
+                purpose: "A steady start so the movement comes from your head and neck, not your shoulders.",
+                instructions: [
+                    "Sit or stand tall with your feet flat on the floor.",
+                    "Gently draw your shoulder blades back and down.",
+                    "Keep your eyes forward."
+                ],
+                demoSymbol: "figure.stand",
+                demoDescription: "Upright, eyes forward, shoulder blades gently back and down."
+            ),
+            CareSessionStep(
+                id: "tuck",
+                title: "Chin tuck",
+                purpose: "The NHS exercise sheets use this movement: draw the chin straight back, hold, relax.",
+                instructions: [
+                    "Gently draw your head straight back, as if making a double chin, eyes still forward.",
+                    "Hold for 5 seconds, then relax and return to the start.",
+                    "Keep your shoulders still. You may feel a stretch at the back of your neck."
+                ],
+                demoSymbol: "arrow.backward",
+                demoDescription: "The head glides straight back with the chin level, like closing a filing-cabinet drawer.",
+                timerSeconds: 5,
+                repetitions: 10,
+                tips: ["One NHS leaflet suggests imagining the top drawer of a filing cabinet closing."],
+                cautions: ["Gentle only. Stop if it hurts or you feel dizzy."]
+            )
+        ],
+        stopConditions: [
+            "Stop if it hurts, or if you feel dizzy, and ask a GP or physiotherapist before trying again.",
+            "See a GP if neck pain or stiffness doesn't go away after a few weeks, painkillers haven't worked, you're worried, or you have pins and needles or a cold arm."
+        ],
+        sources: [CareSources.nhsLeedsChinTuck, CareSources.nhsCalderdaleNeck, CareSources.nhsNeckPain, CareSources.nhsAyrshireNeck],
+        isOptional: true,
+        cendiIntro: "Ten small tucks, five seconds each. Gentle is the whole point."
+    )
+
     private static func rotation(_ side: String) -> CareSessionStep {
         CareSessionStep(
             id: "rotate-\(side)",
@@ -418,6 +501,7 @@ enum CareSessionCatalogue {
         case waterFlossing.id: waterFlossing
         case "oral.whitening": whitening(productMinutes: whiteningMinutes)
         case neckMobility.id: neckMobility
+        case chinTucks.id: chinTucks
         default: nil
         }
     }
@@ -425,15 +509,16 @@ enum CareSessionCatalogue {
     // MARK: Awaiting review
 
     /// Drafts in `FacialTrainingExerciseLibrary` (unsourced, written 10 May 2026) that
-    /// stay unavailable as self-guided sessions until the review below is done.
+    /// stay unavailable as self-guided sessions. Re-reviewed 12 Nov 2026: the chin tuck
+    /// is now published (`chinTucks`); the three below were held.
     static let awaitingReview: [CareSessionReview] = [
         CareSessionReview(
             id: "face.massage",
             title: "Facial massage",
             draftSource: "\"Facial relaxation\" draft: three one-line cues, no pressure, timing or sources.",
-            whyUnavailable: "No reputable source found for a self-guided facial massage technique, and the evidence for lasting changes in face shape, puffiness or skin isn't there. It could only be offered as a relaxation practice, with no aesthetic claims.",
+            whyUnavailable: "The only NHS facial massage routine found is a trust leaflet for people recovering from facial weakness or palsy. The NHS jaw-disorder page says only to massage painful jaw muscles, with no technique. Neither covers a general self-massage routine, and no reviewed source supports changes in face shape, puffiness or skin. It could only be offered as a relaxation practice, with no aesthetic claims.",
             reviewNeeded: [
-                "A clinician- or therapist-authored technique: hand placement, direction, pressure and duration.",
+                "A clinician-authored technique for general use: hand placement, direction, pressure and duration.",
                 "Cautions for broken or irritated skin, active acne, recent procedures or fillers.",
                 "Claims limited to how it feels, backed by a source."
             ]
@@ -442,7 +527,7 @@ enum CareSessionCatalogue {
             id: "face.lymphatic",
             title: "Lymphatic drainage",
             draftSource: "\"Lymphatic massage guidance\" draft: light sweeps under the jaw and down the neck.",
-            whyUnavailable: "The NHS describes manual lymphatic drainage as a lymphoedema treatment usually done by a specialist therapist, with self-techniques taught to patients individually. A general face massage isn't lymphatic treatment, and \"detox\" or de-puffing claims aren't supported, so this stays unavailable.",
+            whyUnavailable: "The only NHS technique found is a lymphoedema clinic's leaflet (West Suffolk NHS Foundation Trust, review date August 2023, now passed) for people with lymphoedema. It says the massage moves extra fluid out of areas that are swollen or at risk, warns against it with any infection in the area, and points to the clinic. It makes no claim about puffiness or \"detox\" in healthy faces, and the NHS lymphoedema page says manual lymphatic drainage is usually done by a specialist therapist. Stays unavailable.",
             reviewNeeded: [
                 "Not suitable as self-guided content. Anyone with swelling should see a GP or lymphoedema service."
             ]
@@ -451,19 +536,19 @@ enum CareSessionCatalogue {
             id: "neck.strength",
             title: "Neck strengthening",
             draftSource: "Drafts include a weighted neck curl (dumbbells or harness), neck extension against resistance and side neck raises, unlocked by week.",
-            whyUnavailable: "Loaded neck exercises need individual assessment and a justified progression model. The drafts have neither, and no source backs their loads or week-based unlocks.",
+            whyUnavailable: "The NHS neck-strengthening leaflets found are for patients under a physiotherapist: North Cheshire and Mersey's says you should have had instruction from your physiotherapist before starting and tells patients to expect pain in one exercise, which a stop-if-it-hurts session can't carry. Nothing found backs the drafts' weighted curls, harness loads or week-based unlocks. The unloaded chin tuck is published separately.",
             reviewNeeded: [
                 "A physiotherapist-reviewed programme with starting load, progression rules and screening questions.",
                 "Removal of automatic week-based increases."
             ]
         ),
         CareSessionReview(
-            id: "neck.posture",
-            title: "Posture practice (chin tucks, wall holds)",
-            draftSource: "\"Chin tuck\" and \"Wall posture hold\" drafts.",
-            whyUnavailable: "Chin tucks appear in NHS physiotherapy handouts for patients, but no public NHS page with reps and holds was found to check against, and the draft's claims about the side profile and jawline aren't supported.",
+            id: "neck.wall",
+            title: "Wall posture hold",
+            draftSource: "\"Wall posture hold\" draft.",
+            whyUnavailable: "No NHS or other reputable page opened in this review describes a wall hold with timings, so it isn't included. Claims about the side profile and jawline aren't supported either.",
             reviewNeeded: [
-                "A public, reviewed source for reps, holds and cautions.",
+                "A public, reviewed source for the position, holds and cautions.",
                 "Copy limited to posture practice, no appearance claims."
             ]
         )

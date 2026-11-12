@@ -106,14 +106,30 @@ struct GuidedRoutineTests {
 
     @Test func publishedSessionsAllCiteSources() {
         let published = [CareSessionCatalogue.brushing, CareSessionCatalogue.flossing, CareSessionCatalogue.waterFlossing,
-                         CareSessionCatalogue.whitening(productMinutes: nil), CareSessionCatalogue.neckMobility]
+                         CareSessionCatalogue.whitening(productMinutes: nil), CareSessionCatalogue.neckMobility,
+                         CareSessionCatalogue.chinTucks]
         for session in published {
             #expect(!session.sources.isEmpty, "\(session.id) has no sources")
             #expect(!session.stopConditions.isEmpty, "\(session.id) has no stop conditions")
         }
         #expect(CareSessionCatalogue.whitening(productMinutes: nil).steps.allSatisfy { $0.timerSeconds == nil })
         #expect(CareSessionCatalogue.session(id: "face.lymphatic", whiteningMinutes: nil) == nil)
-        #expect(CareSessionCatalogue.session(id: "neck.strength", whiteningMinutes: nil) == nil)
+        for held in ["face.massage", "face.lymphatic", "neck.strength", "neck.wall"] {
+            #expect(CareSessionCatalogue.session(id: held, whiteningMinutes: nil) == nil, "\(held) should stay unpublished")
+            #expect(CareSessionCatalogue.awaitingReview.contains { $0.id == held })
+        }
+    }
+
+    @Test func chinTucksMatchTheNHSSheets() {
+        let session = CareSessionCatalogue.session(id: "neck.posture", whiteningMinutes: nil)
+        #expect(session != nil)
+        let tuck = session?.steps.first { $0.id == "tuck" }
+        #expect(tuck?.timerSeconds == 5 && tuck?.repetitions == 10)
+        #expect(!CareSessionCatalogue.awaitingReview.contains { $0.id == "neck.posture" })
+        let text = (session?.steps.flatMap { $0.instructions + [$0.purpose] } ?? []) + [session?.purpose ?? ""]
+        for banned in ["jawline", "sharpen", "slim", "side profile"] {
+            #expect(!text.contains { $0.lowercased().contains(banned) && !$0.contains("no source here says") }, "appearance claim: \(banned)")
+        }
     }
 
     @Test func brushingPacesAboutTwoMinutes() {
