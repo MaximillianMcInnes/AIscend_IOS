@@ -64,32 +64,13 @@ struct RoutineDashboardView: View {
         scanTrendStore.phase
     }
 
-    private var firstName: String {
-        let sourceName = (session.user?.displayName ?? model.profile.displayName)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard !sourceName.isEmpty else {
-            return "Climber"
-        }
-
-        return sourceName.split(separator: " ").first.map(String.init) ?? sourceName
+    /// Onboarding name first, then the auth name; nil when neither reads like a real name.
+    private var firstName: String? {
+        GreetingName.resolve(model.profile.name, session.user?.displayName)
     }
 
     private var avatarInitials: String {
-        if let sessionInitials = session.user?.initials, !sessionInitials.isEmpty {
-            return sessionInitials
-        }
-
-        let parts = model.profile.displayName
-            .split(separator: " ")
-            .map(String.init)
-
-        if parts.count >= 2 {
-            return String(parts.prefix(2).compactMap(\.first)).uppercased()
-        }
-
-        let fallback = String(model.profile.displayName.prefix(2)).uppercased()
-        return fallback.isEmpty ? "AI" : fallback
+        firstName.map { String($0.prefix(1)) } ?? ""
     }
 
     private var liveTrendModel: DashboardScanTrendModel? {
@@ -221,11 +202,11 @@ struct RoutineDashboardView: View {
             .accessibilityLabel("Open profile")
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(model.greeting),")
+                Text(firstName == nil ? Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)) : "\(model.greeting),")
                     .font(.system(size: 15, weight: .medium, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textSecondary)
 
-                Text(firstName)
+                Text(firstName ?? model.greeting)
                     .font(.system(size: 30, weight: .black, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
                     .lineLimit(1)
@@ -259,7 +240,7 @@ struct RoutineDashboardView: View {
             HStack(alignment: .center, spacing: 10) {
                 CendiView(
                     mood: line.mood,
-                    size: 84,
+                    size: 96,
                     outfit: plan?.nextOutfit.flatMap(AIscendMascot.Outfit.init(rawValue:)) ?? .none,
                     event: cendiEvent,
                     onTap: replyToCendiTap
@@ -275,13 +256,25 @@ struct RoutineDashboardView: View {
             }
 
             if let plan, plan.totalCount > 0 {
-                RoutineGlowProgressBar(
-                    progress: Double(plan.doneCount) / Double(plan.totalCount),
-                    trailingLabel: "\(plan.doneCount)/\(plan.totalCount) done"
-                )
-                .accessibilityHidden(false)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("TODAY'S PLAN")
+                            .font(.system(size: 12, weight: .heavy, design: .rounded))
+                            .tracking(1.4)
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                        Spacer(minLength: 8)
+                        Text(plan.doneCount == plan.totalCount ? "All done" : "\(plan.totalCount - plan.doneCount) to go")
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                            .lineLimit(1)
+                    }
+                    RoutineGlowProgressBar(progress: Double(plan.doneCount) / Double(plan.totalCount))
+                }
+                .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(plan.doneCount) of \(plan.totalCount) steps done today")
             }
+
+            heroStats(plan: plan)
 
             Button {
                 GrowthAnalytics.log(.homeCardStarted, ["card": next.analyticsName])
@@ -315,6 +308,46 @@ struct RoutineDashboardView: View {
     private static func readTodayPlan() -> WidgetTodayPlanSnapshot? {
         let today = AIscendWidgetStore.readSnapshot().today
         return today?.dateKey == AIscendWidgetDateKey.today() ? today : nil
+    }
+
+    /// Today at a glance: real numbers only, whole numbers, one line each.
+    private func heroStats(plan: WidgetTodayPlanSnapshot?) -> some View {
+        HStack(spacing: 8) {
+            if let plan, plan.totalCount > 0 {
+                heroStat(value: "\(plan.doneCount)/\(plan.totalCount)", label: "Steps", symbol: "checkmark.circle.fill")
+            }
+            if let score = liveTrendModel?.latestScore {
+                heroStat(value: "\(Int(score.rounded()))", label: "Latest scan", symbol: "viewfinder")
+            }
+            if let full = cendiFullDaysThisWeek, full > 0 {
+                heroStat(value: "\(full)", label: full == 1 ? "Full day" : "Full days", symbol: "calendar")
+            }
+        }
+    }
+
+    private func heroStat(value: String, label: String, symbol: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                Text(value)
+                    .font(.system(size: 20, weight: .black, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            }
+            Text(label)
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AIscendTheme.Colors.accentGlow.opacity(0.16), lineWidth: 1))
+        .accessibilityElement(children: .combine)
     }
 
     private struct HomeNextAction {
@@ -351,7 +384,7 @@ struct RoutineDashboardView: View {
         return CendiDialogue.homeLine(
             memory: cendi.memory,
             context: .init(
-                firstName: firstName,
+                firstName: firstName ?? "",
                 totalSteps: plan?.totalCount ?? 0,
                 remainingSteps: plan.map { $0.totalCount - $0.doneCount } ?? 0,
                 currentStreak: dashboardStreakSnapshot.currentStreak,
@@ -601,7 +634,7 @@ struct RoutineDashboardView: View {
                     if let trend = liveTrendModel, trend.predictedScore > trend.latestScore {
                         HStack(spacing: 6) {
                             Image(systemName: "chart.line.uptrend.xyaxis")
-                            Text(String(format: "%.1f now → %.1f projected", trend.latestScore, trend.predictedScore))
+                            Text("\(Int(trend.latestScore.rounded())) now → \(Int(trend.predictedScore.rounded())) projected")
                                 .monospacedDigit()
                         }
                         .font(.system(size: 13, weight: .bold, design: .rounded))
@@ -795,18 +828,15 @@ struct RoutineDashboardView: View {
 private struct RoutineGlowProgressBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let progress: Double
-    let trailingLabel: String
 
     var body: some View {
         GeometryReader { proxy in
             let clamped = min(max(progress, 0), 1)
             let fillWidth = clamped == 0 ? 0 : max(proxy.size.height, proxy.size.width * clamped)
-            let labelFitsInTrack = proxy.size.width - fillWidth >= 84
 
             ZStack(alignment: .leading) {
                 Capsule(style: .continuous)
                     .fill(Color.white.opacity(0.09))
-                    .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 1))
 
                 Capsule(style: .continuous)
                     .fill(
@@ -821,22 +851,10 @@ private struct RoutineGlowProgressBar: View {
                         )
                     )
                     .frame(width: fillWidth)
-                    .shadow(color: AIscendTheme.Colors.accentSoft.opacity(0.85), radius: 12)
-                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.5), radius: 24)
-
-                Text(trailingLabel)
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(labelFitsInTrack ? AIscendTheme.Colors.textSecondary : Color.white)
-                    .lineLimit(1)
-                    .padding(.horizontal, AIscendTheme.Spacing.medium)
-                    .frame(
-                        width: labelFitsInTrack ? proxy.size.width - fillWidth : fillWidth,
-                        alignment: labelFitsInTrack ? .center : .trailing
-                    )
-                    .offset(x: labelFitsInTrack ? fillWidth : 0)
+                    .shadow(color: AIscendTheme.Colors.accentSoft.opacity(0.85), radius: 8)
             }
         }
-        .frame(height: 46)
+        .frame(height: 10)
         .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.85), value: progress)
         .accessibilityHidden(true)
     }
