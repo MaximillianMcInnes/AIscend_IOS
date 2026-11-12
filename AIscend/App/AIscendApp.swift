@@ -52,6 +52,8 @@ struct AIscendApp: App {
                 )
             } else if ProcessInfo.processInfo.arguments.contains("--post-scan-plan-preview") {
                 PostScanAscensionPreviewRoot()
+            } else if ProcessInfo.processInfo.arguments.contains("--skin-labs-preview") {
+                SkinLabsPreviewHarness()
             } else {
                 appRoot
             }
