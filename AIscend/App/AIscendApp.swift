@@ -28,6 +28,8 @@ struct AIscendApp: App {
                     .preferredColorScheme(.dark)
             } else if ProcessInfo.processInfo.arguments.contains("--skin-labs-push-preview") || ProcessInfo.processInfo.arguments.contains("--final-upsell-preview") {
                 PostScanClosingScreensPreview()
+            } else if ProcessInfo.processInfo.arguments.contains("--streak-playground") {
+                StreaksPlaygroundView()
                     .preferredColorScheme(.dark)
             } else if ProcessInfo.processInfo.arguments.contains("--cendi-rig-prototype") {
                 CendiRigPrototypeView()

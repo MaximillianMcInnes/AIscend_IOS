@@ -23,6 +23,7 @@ private enum StreakPalette {
     static let ink = Color(hex: "1A0C19")
 }
 
+
 struct StreaksView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -39,6 +40,8 @@ struct StreaksView: View {
     @State private var sparkBurstID = 0
     @State private var showsSparkBurst = false
     @State private var claimedGift: StreakOpenedGift?
+    @State private var freezePulse = false
+    @State private var cendiEvent: CendiEvent?
     @ObservedObject private var premiumAccess = PremiumAccessManager.shared
 
     private var snapshot: StreakSnapshot {
@@ -53,28 +56,35 @@ struct StreaksView: View {
         premiumAccess.isPremium
     }
 
-    private var weekMessage: String {
+    private var hasGiftReady: Bool {
+        isLit && snapshot.weeklyProgress.claimableReward != nil
+    }
+
+    /// Cendi's one line on the sheet; replaces the old week message.
+    private var cendiLine: String {
         let streak = snapshot.currentStreak
 
-        if snapshot.checkedInToday {
-            if snapshot.weeklyProgress.claimableReward != nil {
-                return "you earned a gift 🎁 – open it below"
-            }
-            if streak >= 3 {
-                return "you're on fire! 🔥 – today's action is locked in, see you tomorrow"
-            }
-            return "streak locked 🔒 – complete an action tomorrow to keep it burning"
+        if hasGiftReady {
+            return "You earned a gift. Open it!"
         }
-
+        if isLit {
+            return streak >= 3
+                ? "\(streak) days running. Today's locked in."
+                : "Today's locked in. See you tomorrow."
+        }
         if snapshot.usedFreezeRecently {
-            return "a freeze saved your streak 🧊 – complete an action today to keep it going"
+            return "A freeze saved your streak. Keep it going today."
         }
-
         if streak > 0 {
-            return "complete one action today to keep your \(streak)-day streak alive 🔥"
+            return "One action today keeps your \(streak)-day streak."
         }
+        return "One action today lights your first flame."
+    }
 
-        return "complete any action today to light your first flame 🔥"
+    private var cendiMood: AIscendMascot.Mood {
+        if hasGiftReady { return .celebrating }
+        if isLit { return .proud }
+        return snapshot.currentStreak > 0 ? .curious : .happy
     }
 
     var body: some View {
@@ -85,29 +95,23 @@ struct StreaksView: View {
                 VStack(spacing: 0) {
                     topBar
 
-                    StreakFlameHero(isLit: isLit, pulses: streakPulse)
-                        .frame(width: 220, height: 190)
-                        .padding(.top, AIscendTheme.Spacing.small)
+                    hero
+                        .padding(.top, AIscendTheme.Spacing.xSmall)
 
-                    streakCount
+                    cendiRow
+                        .padding(.top, AIscendTheme.Spacing.medium)
 
-                    StreakWeekCard(
-                        days: snapshot.weeklyProgress.days,
-                        message: weekMessage
-                    )
-                    .padding(.top, AIscendTheme.Spacing.large)
-
-                    primaryAction
+                    StreakWeekCard(days: snapshot.weeklyProgress.days)
                         .padding(.top, AIscendTheme.Spacing.large)
 
                     StreakGiftTrack(
                         progress: snapshot.weeklyProgress,
                         isPremium: isPremium
                     )
-                    .padding(.top, AIscendTheme.Spacing.large)
+                    .padding(.top, AIscendTheme.Spacing.medium)
 
-                    statsLine
-                        .padding(.top, AIscendTheme.Spacing.medium)
+                    primaryAction
+                        .padding(.top, AIscendTheme.Spacing.large)
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
                 .padding(.top, AIscendTheme.Spacing.large)
@@ -154,68 +158,78 @@ struct StreaksView: View {
                     .allowsHitTesting(false)
             }
         }
-        .overlay {
-            if let claimedGift {
-                StreakGiftReveal(
-                    gift: claimedGift,
-                    onDismiss: {
-                        withAnimation(.easeOut(duration: 0.2)) { self.claimedGift = nil }
-                    }
-                )
-                .transition(.opacity)
-            }
+        // Its own full-screen moment, so nothing on the sheet shows through.
+        .fullScreenCover(item: $claimedGift) { gift in
+            StreakGiftReveal(gift: gift, onDismiss: closeReveal)
+                .presentationBackground(.clear)
         }
         .preferredColorScheme(.dark)
     }
 
     private var background: some View {
         ZStack {
-            StreakPalette.background
+            AIscendBackdrop()
 
             RadialGradient(
                 colors: [
-                    StreakPalette.flameDeep.opacity(isLit ? 0.34 : 0.14),
-                    StreakPalette.flameDeep.opacity(isLit ? 0.08 : 0.03),
+                    StreakPalette.flameDeep.opacity(isLit ? 0.30 : 0.12),
+                    StreakPalette.flameDeep.opacity(isLit ? 0.07 : 0.03),
                     .clear
                 ],
-                center: UnitPoint(x: 0.5, y: 0.16),
+                center: UnitPoint(x: 0.5, y: 0.14),
                 startRadius: 0,
-                endRadius: 360
+                endRadius: 340
             )
         }
         .ignoresSafeArea()
         .animation(.easeInOut(duration: 0.6), value: isLit)
     }
 
+    /// Best and freezes live up here as chips, so the page below has fewer lines.
     private var topBar: some View {
-        HStack {
-            Spacer()
+        HStack(spacing: AIscendTheme.Spacing.xSmall) {
+            StreakStatChip(symbol: "trophy.fill", text: "Best \(snapshot.bestStreak)d", tint: StreakPalette.text)
+            StreakStatChip(
+                symbol: "snowflake",
+                text: snapshot.freezesRemaining == 1 ? "1 freeze" : "\(snapshot.freezesRemaining) freezes",
+                tint: AIscendTheme.Colors.accentCyan,
+                value: snapshot.freezesRemaining,
+                pulses: freezePulse
+            )
+
+            Spacer(minLength: 0)
 
             StreakCircleButton(symbol: "xmark", accessibilityLabel: "Close", action: onDismiss)
         }
     }
 
-    private var streakCount: some View {
-        VStack(spacing: 0) {
-            Text("\(snapshot.currentStreak)")
-                .font(.system(size: 96, weight: .heavy, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(
-                    LinearGradient(
-                        colors: [StreakPalette.flameTop, StreakPalette.flame],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                .contentTransition(.numericText(value: Double(snapshot.currentStreak)))
-                .scaleEffect(streakPulse && !reduceMotion ? 1.08 : 1)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+    /// Flame and number as one unit: the number sits on the flame's glow.
+    private var hero: some View {
+        VStack(spacing: -34) {
+            StreakFlameHero(isLit: isLit, pulses: streakPulse)
+                .frame(width: 200, height: 170)
 
-            Text(snapshot.currentStreak == 1 ? "day streak" : "days streak")
-                .font(.system(size: 30, weight: .bold, design: .rounded))
-                .foregroundStyle(StreakPalette.text)
-                .offset(y: -10)
+            VStack(spacing: -6) {
+                Text("\(snapshot.currentStreak)")
+                    .font(.system(size: 104, weight: .heavy, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [Color.white, StreakPalette.flameTop],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .shadow(color: StreakPalette.flame.opacity(isLit ? 0.65 : 0.2), radius: 18)
+                    .contentTransition(.numericText(value: Double(snapshot.currentStreak)))
+                    .scaleEffect(streakPulse && !reduceMotion ? 1.08 : 1)
+                    .lineLimit(1)
+                    .fixedSize()
+
+                Text("day streak")
+                    .font(.system(size: 22, weight: .bold, design: .rounded))
+                    .foregroundStyle(StreakPalette.text)
+            }
         }
         .opacity(isLit || snapshot.currentStreak > 0 ? 1 : 0.7)
         .accessibilityElement(children: .ignore)
@@ -226,9 +240,19 @@ struct StreaksView: View {
         )
     }
 
+    private var cendiRow: some View {
+        HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+            CendiView(mood: cendiMood, size: 64, event: cendiEvent)
+                .frame(width: 72, height: 72)
+
+            CendiBubble(text: cendiLine, tint: StreakPalette.flame, fontSize: 16)
+                .id(cendiLine)
+        }
+    }
+
     @ViewBuilder
     private var primaryAction: some View {
-        if isLit, snapshot.weeklyProgress.claimableReward != nil {
+        if hasGiftReady {
             StreakPrimaryButton(title: "Open your gift", symbol: "gift.fill", glows: true, action: openGifts)
         } else if !isLit {
             StreakPrimaryButton(title: "Complete an action", symbol: "bolt.fill", action: onCompleteAction)
@@ -237,19 +261,6 @@ struct StreaksView: View {
                 shareCoordinator.present(.streakMilestone(snapshot: snapshot))
             }
         }
-    }
-
-    private var statsLine: some View {
-        HStack(spacing: AIscendTheme.Spacing.medium) {
-            Label("Best \(snapshot.bestStreak)d", systemImage: "trophy.fill")
-            Label(
-                snapshot.freezesRemaining == 1 ? "1 freeze" : "\(snapshot.freezesRemaining) freezes",
-                systemImage: "snowflake"
-            )
-        }
-        .font(.system(size: 13, weight: .semibold, design: .rounded))
-        .foregroundStyle(StreakPalette.muted)
-        .labelStyle(StreakStatLabelStyle())
     }
 
     /// Opens every gift this week has unlocked at once, so there's only ever one reveal.
@@ -263,14 +274,31 @@ struct StreaksView: View {
 
         outcomes.forEach { badgeManager.recordWeeklyRewardClaim($0.claim) }
         AIscendHaptics.success()
-        withAnimation(.easeOut(duration: 0.2)) {
+        // The reveal fades itself in; skip the cover's slide-up.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
             claimedGift = StreakOpenedGift(
                 tier: top.claim.tier,
                 freezes: outcomes.reduce(0) { $0 + $1.grantedFreezes },
-                bonusScans: outcomes.reduce(0) { $0 + $1.grantedBonusScans }
+                bonusScans: outcomes.reduce(0) { $0 + $1.grantedBonusScans },
+                freezesAfter: top.snapshot.freezesRemaining
             )
         }
-        triggerSparkBurst()
+    }
+
+    /// Back on the sheet the new freeze lands in the chip and Cendi cheers once.
+    private func closeReveal() {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { claimedGift = nil }
+
+        cendiEvent = CendiEvent(.smallSuccess)
+        guard !reduceMotion else { return }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.5).delay(0.25)) { freezePulse = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
+            withAnimation(.easeOut(duration: 0.25)) { freezePulse = false }
+        }
     }
 
     private func triggerSparkBurst() {
@@ -285,6 +313,7 @@ struct StreaksView: View {
     }
 
     private func triggerMomentumMoment() {
+        cendiEvent = CendiEvent(.smallSuccess)
         guard !reduceMotion else { return }
 
         withAnimation(.spring(response: 0.24, dampingFraction: 0.62)) {
@@ -407,16 +436,16 @@ private struct StreakEmber: View {
     }
 }
 
+
 // MARK: - Week card
 
 private struct StreakWeekCard: View {
     let days: [StreakDayModel]
-    let message: String
 
     private let todayKey = DailyCheckInStore.ymd(for: .now)
 
     var body: some View {
-        VStack(spacing: AIscendTheme.Spacing.medium) {
+        VStack(spacing: AIscendTheme.Spacing.small) {
             HStack(spacing: 0) {
                 ForEach(days) { day in
                     Text(String(day.weekdayLabel.prefix(1)))
@@ -437,22 +466,9 @@ private struct StreakWeekCard: View {
                     .frame(maxWidth: .infinity)
                 }
             }
-
-            Rectangle()
-                .fill(StreakPalette.cardStroke)
-                .frame(height: 1)
-                .padding(.top, AIscendTheme.Spacing.xSmall)
-
-            Text(message)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.9))
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, AIscendTheme.Spacing.xxSmall)
         }
-        .padding(.horizontal, AIscendTheme.Spacing.medium)
-        .padding(.vertical, AIscendTheme.Spacing.mediumLarge)
+        .padding(.horizontal, AIscendTheme.Spacing.small)
+        .padding(.vertical, AIscendTheme.Spacing.medium)
         .streakCardBackground()
         .accessibilityElement(children: .combine)
     }
@@ -468,7 +484,7 @@ private struct StreakWeekDayCell: View {
     let joinsPrevious: Bool
     let joinsNext: Bool
 
-    private let diameter: CGFloat = 30
+    private let diameter: CGFloat = 34
 
     var body: some View {
         ZStack {
@@ -606,15 +622,6 @@ private struct StreakCircleButton: View {
     }
 }
 
-private struct StreakStatLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) {
-            configuration.icon.foregroundStyle(StreakPalette.text)
-            configuration.title
-        }
-    }
-}
-
 private extension View {
     func streakCardBackground() -> some View {
         background(
@@ -628,6 +635,35 @@ private extension View {
     }
 }
 
+private struct StreakStatChip: View {
+    let symbol: String
+    let text: String
+    let tint: Color
+    var value = 0
+    var pulses = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(tint)
+            Text(text)
+                .font(.system(size: 13, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(Color.white.opacity(0.88))
+                .contentTransition(.numericText(value: Double(value)))
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 32)
+        .background(Capsule().fill(pulses ? tint.opacity(0.3) : StreakPalette.card))
+        .overlay(Capsule().stroke(pulses ? tint : StreakPalette.cardStroke, lineWidth: 1))
+        .scaleEffect(pulses ? 1.12 : 1)
+        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: value)
+    }
+}
+
 // MARK: - Weekly gifts
 
 /// What one tap on "Open your gift" gave, across every tier it opened.
@@ -636,6 +672,10 @@ struct StreakOpenedGift: Identifiable, Equatable {
     let tier: WeeklyStreakRewardTier
     let freezes: Int
     let bonusScans: Int
+    /// Freeze count after the claim, so the reveal can tick it up from the old one.
+    var freezesAfter = 0
+
+    var freezesBefore: Int { max(freezesAfter - freezes, 0) }
 
     var prizes: [WeeklyRewardPrize] {
         var prizes: [WeeklyRewardPrize] = []
@@ -645,48 +685,109 @@ struct StreakOpenedGift: Identifiable, Equatable {
     }
 }
 
-/// The week as a track: one dot per action day, a gift at 3, 5 and 7.
+/// The week as a ladder: a bar that fills one notch per action day, with gifts at 3, 5 and 7.
 private struct StreakGiftTrack: View {
     let progress: WeeklyCompletionProgress
     let isPremium: Bool
+
+    private let inset: CGFloat = 26
+    private let nodeSize: CGFloat = 40
 
     private var nextLocked: WeeklyStreakRewardStatus? {
         progress.rewards.first { $0.state == .locked }
     }
 
+    private var hasReady: Bool {
+        progress.rewards.contains { $0.state == .available }
+    }
+
+    private var headline: (label: String, title: String, trailing: String?) {
+        if hasReady {
+            return ("Gift ready", "Open it below", nil)
+        }
+        if let nextLocked {
+            let left = max(nextLocked.tier.rawValue - progress.completedDays, 0)
+            let prize = nextLocked.tier.prizes(isPremium: isPremium).map(\.title).joined(separator: " + ")
+            return ("Next gift", prize, left == 1 ? "1 day" : "\(left) days")
+        }
+        return ("All opened", "New gifts on Monday", nil)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("This week's gifts")
-                    .font(.system(size: 17, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.white)
-                Spacer(minLength: AIscendTheme.Spacing.small)
-                Text("\(progress.completedDays)/7 days")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(StreakPalette.text)
-            }
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(headline.label.uppercased())
+                        .font(.system(size: 11, weight: .heavy, design: .rounded))
+                        .tracking(1.2)
+                        .foregroundStyle(StreakPalette.text)
+                    Text(headline.title)
+                        .font(.system(size: 17, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
 
-            HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-                ForEach(progress.rewards) { reward in
-                    StreakGiftNode(reward: reward, isPremium: isPremium)
+                Spacer(minLength: 0)
+
+                if let trailing = headline.trailing {
+                    Text(trailing)
+                        .font(.system(size: 13, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(StreakPalette.ink)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
+                        .background(Capsule().fill(StreakPalette.flameTop))
                 }
             }
 
-            if let nextLocked {
-                let left = max(nextLocked.tier.rawValue - progress.completedDays, 0)
-                Text("\(left) more \(left == 1 ? "day" : "days") to unlock \(nextLocked.tier.prizes(isPremium: isPremium).map(\.title).joined(separator: " + ").lowercased())")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(StreakPalette.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if progress.rewards.allSatisfy({ $0.state == .claimed }) {
-                Text("Every gift opened this week. New ones on Monday.")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(StreakPalette.muted)
+            GeometryReader { geo in
+                let usable = geo.size.width - inset * 2
+                let x = { (day: Int) in inset + usable * CGFloat(day) / 7 }
+                let filled = min(max(progress.completedDays, 0), 7)
+
+                ZStack(alignment: .topLeading) {
+                    Capsule()
+                        .fill(StreakPalette.idleCircle)
+                        .frame(width: usable, height: 8)
+                        .offset(x: inset, y: nodeSize / 2 - 4)
+
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [StreakPalette.flameDeep, StreakPalette.flameTop],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                        )
+                        .frame(width: max(x(filled) - inset, 8), height: 8)
+                        .offset(x: inset, y: nodeSize / 2 - 4)
+                        .shadow(color: StreakPalette.flame.opacity(filled > 0 ? 0.6 : 0), radius: 6)
+                        .opacity(filled > 0 ? 1 : 0)
+
+                    // A notch per day that isn't a gift.
+                    ForEach([1, 2, 4, 6], id: \.self) { day in
+                        Circle()
+                            .fill(day <= filled ? StreakPalette.flameCore : StreakPalette.muted.opacity(0.5))
+                            .frame(width: 6, height: 6)
+                            .position(x: x(day), y: nodeSize / 2)
+                    }
+
+                    ForEach(progress.rewards) { reward in
+                        StreakGiftNode(reward: reward, isPremium: isPremium, size: nodeSize)
+                            .frame(width: 84)
+                            .position(x: x(reward.tier.rawValue), y: nodeSize / 2 + 22)
+                    }
+                }
             }
+            .frame(height: nodeSize + 46)
         }
         .padding(AIscendTheme.Spacing.medium)
         .streakCardBackground()
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("This week's gifts, \(progress.completedDays) of 7 action days")
     }
 }
 
@@ -695,45 +796,42 @@ private struct StreakGiftNode: View {
 
     let reward: WeeklyStreakRewardStatus
     let isPremium: Bool
+    let size: CGFloat
 
     @State private var wiggles = false
 
     private var prizes: [WeeklyRewardPrize] { reward.tier.prizes(isPremium: isPremium) }
 
     var body: some View {
-        VStack(spacing: AIscendTheme.Spacing.xSmall) {
+        VStack(spacing: 5) {
             ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                Circle()
                     .fill(fill)
-                    .frame(height: 64)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(reward.state == .available ? StreakPalette.flameTop.opacity(0.9) : StreakPalette.cardStroke, lineWidth: 1)
+                        Circle().stroke(reward.state == .available ? StreakPalette.flameTop : StreakPalette.cardStroke, lineWidth: 1.5)
                     )
-                    .shadow(color: StreakPalette.flame.opacity(reward.state == .available ? 0.55 : 0), radius: 14)
+                    .shadow(color: StreakPalette.flame.opacity(reward.state == .available ? 0.7 : 0), radius: 12)
 
                 Image(systemName: icon)
-                    .font(.system(size: 24, weight: .bold))
+                    .font(.system(size: size * 0.42, weight: .bold))
                     .foregroundStyle(iconColor)
-                    .rotationEffect(.degrees(wiggles ? 8 : -8))
+                    .rotationEffect(.degrees(wiggles ? 9 : -9))
             }
+            .frame(width: size, height: size)
 
-            Text("\(reward.tier.rawValue) days")
-                .font(.system(size: 12, weight: .bold, design: .rounded))
-                .foregroundStyle(reward.state == .locked ? StreakPalette.muted : Color.white)
-
-            VStack(spacing: 2) {
+            HStack(spacing: 3) {
+                Text("\(reward.tier.rawValue)d")
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
+                    .foregroundStyle(reward.state == .locked ? StreakPalette.muted : Color.white)
                 ForEach(prizes, id: \.self) { prize in
-                    Label(prize.title, systemImage: prize.symbol)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(StreakPalette.muted)
-                        .labelStyle(StreakStatLabelStyle())
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                    Image(systemName: prize.symbol)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(prize.symbol == "snowflake" ? AIscendTheme.Colors.accentCyan : StreakPalette.flameTop)
                 }
             }
+            .lineLimit(1)
+            .fixedSize()
         }
-        .frame(maxWidth: .infinity)
         .onAppear {
             guard reward.state == .available, !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 0.18).repeatForever(autoreverses: true)) { wiggles = true }
@@ -744,7 +842,7 @@ private struct StreakGiftNode: View {
 
     private var fill: Color {
         switch reward.state {
-        case .available: StreakPalette.flameDeep.opacity(0.55)
+        case .available: StreakPalette.flameDeep
         case .claimed: StreakPalette.run
         case .locked: StreakPalette.idleCircle
         }
@@ -776,102 +874,250 @@ private struct StreakGiftNode: View {
     }
 }
 
-/// Full-screen reveal: the gift pops, then each prize slides in.
+/// Full-screen reward: the box shakes, the lid pops, the prize rises out, Cendi cheers,
+/// and the new freeze ticks into the count. Opaque, so nothing behind it shows through.
 private struct StreakGiftReveal: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let gift: StreakOpenedGift
     let onDismiss: () -> Void
 
-    @State private var opened = false
-    @State private var showsPrizes = false
+    /// 0 hidden, 1 backdrop + closed box shaking, 2 lid off + prize out, 3 cards in, 4 freeze lands.
+    @State private var stage = 0
+    @State private var shakes = false
+    @State private var cendiEvent: CendiEvent?
+    @State private var sparkID = 0
+
+    private var cendiLine: String {
+        switch gift.tier {
+        case .small: "Three days this week. That's a habit starting."
+        case .medium: "Five days! You're making this look easy."
+        case .full: "A perfect week. I'm so proud of you."
+        }
+    }
 
     var body: some View {
         ZStack {
-            Color.black.opacity(0.72)
-                .ignoresSafeArea()
-                .onTapGesture(perform: onDismiss)
+            backdrop
+                .opacity(stage >= 1 ? 1 : 0)
+
+            if stage >= 2 && !reduceMotion {
+                StreakSparkBurst()
+                    .id(sparkID)
+                    .offset(y: -150)
+                    .allowsHitTesting(false)
+            }
 
             VStack(spacing: AIscendTheme.Spacing.large) {
-                ZStack {
-                    Circle()
-                        .fill(StreakPalette.flame.opacity(0.35))
-                        .frame(width: 170, height: 170)
-                        .blur(radius: 30)
-                        .scaleEffect(opened ? 1.15 : 0.6)
+                Spacer(minLength: AIscendTheme.Spacing.large)
 
-                    Image(systemName: opened ? "gift.fill" : "gift")
-                        .font(.system(size: 84, weight: .bold))
-                        .foregroundStyle(
-                            LinearGradient(
-                                colors: [StreakPalette.flameCore, StreakPalette.flame],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .scaleEffect(opened ? 1 : 0.4)
-                        .rotationEffect(.degrees(opened ? 0 : -18))
-                }
-                .frame(height: 170)
+                StreakGiftBox(opened: stage >= 2, shakes: shakes && stage == 1, prizeSymbols: gift.prizes.map(\.symbol))
+                    .frame(height: 210)
+                    .scaleEffect(stage >= 1 ? 1 : 0.5)
+                    .opacity(stage >= 1 ? 1 : 0)
 
-                VStack(spacing: 6) {
-                    Text(gift.tier.title)
-                        .font(.system(size: 30, weight: .heavy, design: .rounded))
-                        .foregroundStyle(Color.white)
-                    Text("You earned this")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.7))
+                Text(gift.tier.title)
+                    .font(.system(size: 34, weight: .heavy, design: .rounded))
+                    .foregroundStyle(Color.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .opacity(stage >= 2 ? 1 : 0)
+                    .offset(y: stage >= 2 ? 0 : 12)
+
+                HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+                    CendiView(mood: .celebrating, size: 64, event: cendiEvent)
+                        .frame(width: 72, height: 72)
+                    if stage >= 2 {
+                        CendiBubble(text: cendiLine, tint: StreakPalette.flame, fontSize: 16)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
                 }
+                .frame(minHeight: 72)
+                .opacity(stage >= 1 ? 1 : 0)
 
                 VStack(spacing: AIscendTheme.Spacing.small) {
                     ForEach(Array(gift.prizes.enumerated()), id: \.offset) { index, prize in
-                        HStack(spacing: AIscendTheme.Spacing.medium) {
-                            Image(systemName: prize.symbol)
-                                .font(.system(size: 18, weight: .bold))
-                                .foregroundStyle(prize.symbol == "snowflake" ? AIscendTheme.Colors.accentCyan : StreakPalette.flameTop)
-                                .frame(width: 44, height: 44)
-                                .background(Circle().fill(Color.white.opacity(0.08)))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("+ \(prize.title)")
-                                    .font(.system(size: 17, weight: .bold, design: .rounded))
-                                    .foregroundStyle(Color.white)
-                                Text(prize.detail)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(StreakPalette.muted)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(AIscendTheme.Spacing.medium)
-                        .streakCardBackground()
-                        .opacity(showsPrizes ? 1 : 0)
-                        .offset(y: showsPrizes ? 0 : 18)
-                        .animation(
-                            reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8).delay(Double(index) * 0.12),
-                            value: showsPrizes
-                        )
+                        prizeCard(prize)
+                            .opacity(stage >= 3 ? 1 : 0)
+                            .offset(y: stage >= 3 ? 0 : 18)
+                            .animation(
+                                reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8).delay(Double(index) * 0.12),
+                                value: stage
+                            )
                     }
                 }
 
-                StreakPrimaryButton(title: "Nice", symbol: "checkmark", action: onDismiss)
-                    .opacity(showsPrizes ? 1 : 0)
+                Spacer(minLength: AIscendTheme.Spacing.medium)
+
+                StreakPrimaryButton(title: "Keep it going", symbol: "flame.fill", glows: true, action: close)
+                    .opacity(stage >= 3 ? 1 : 0)
+                    .disabled(stage < 3)
             }
-            .padding(.horizontal, AIscendTheme.Spacing.screenInset + 8)
-            .frame(maxWidth: 440)
+            .padding(.horizontal, AIscendTheme.Spacing.screenInset + 4)
+            .padding(.bottom, AIscendTheme.Spacing.large)
+            .frame(maxWidth: 460)
         }
-        .onAppear {
-            if reduceMotion {
-                opened = true
-                showsPrizes = true
-                return
-            }
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.55)) { opened = true }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                AIscendHaptics.success()
-                withAnimation(.easeOut(duration: 0.25)) { showsPrizes = true }
-            }
-        }
+        .task { await play() }
         .accessibilityAddTraits(.isModal)
+    }
+
+    private var backdrop: some View {
+        ZStack {
+            AIscendBackdrop()
+            RadialGradient(
+                colors: [StreakPalette.flameDeep.opacity(0.45), StreakPalette.flameDeep.opacity(0.1), .clear],
+                center: UnitPoint(x: 0.5, y: 0.26),
+                startRadius: 0,
+                endRadius: 380
+            )
+        }
+        .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private func prizeCard(_ prize: WeeklyRewardPrize) -> some View {
+        let isFreeze = prize.symbol == "snowflake"
+        HStack(spacing: AIscendTheme.Spacing.medium) {
+            Image(systemName: prize.symbol)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(isFreeze ? AIscendTheme.Colors.accentCyan : StreakPalette.flameTop)
+                .frame(width: 44, height: 44)
+                .background(Circle().fill(Color.white.opacity(0.08)))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("+ \(prize.title)")
+                    .font(.system(size: 17, weight: .bold, design: .rounded))
+                    .foregroundStyle(Color.white)
+                Text(prize.detail)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(StreakPalette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Spacer(minLength: 0)
+
+            if isFreeze {
+                // The freeze lands: the count ticks from the old total to the new one.
+                let shown = stage >= 4 ? gift.freezesAfter : gift.freezesBefore
+                VStack(spacing: 0) {
+                    Text("\(shown)")
+                        .font(.system(size: 26, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(AIscendTheme.Colors.accentCyan)
+                        .contentTransition(.numericText(value: Double(shown)))
+                        .scaleEffect(stage >= 4 && !reduceMotion ? 1.1 : 1)
+                    Text("saved")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(StreakPalette.muted)
+                }
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(gift.freezesAfter) freezes saved")
+            }
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .streakCardBackground()
+    }
+
+    private func play() async {
+        if reduceMotion {
+            stage = 4
+            return
+        }
+        withAnimation(.easeOut(duration: 0.25)) { stage = 1 }
+        withAnimation(.easeInOut(duration: 0.09).repeatForever(autoreverses: true)) { shakes = true }
+        try? await Task.sleep(for: .milliseconds(750))
+        guard !Task.isCancelled else { return }
+
+        AIscendHaptics.success()
+        sparkID += 1
+        cendiEvent = CendiEvent(.routineComplete)
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.6)) { stage = 2 }
+        try? await Task.sleep(for: .milliseconds(450))
+        guard !Task.isCancelled else { return }
+
+        withAnimation(.easeOut(duration: 0.25)) { stage = 3 }
+        try? await Task.sleep(for: .milliseconds(650))
+        guard !Task.isCancelled else { return }
+
+        AIscendHaptics.selection()
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.55)) { stage = 4 }
+    }
+
+    private func close() {
+        guard !reduceMotion else { return onDismiss() }
+        withAnimation(.easeIn(duration: 0.2)) { stage = 0 }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: onDismiss)
+    }
+}
+
+/// A drawn gift box: body, ribbon and a lid that pops off to let the prizes rise out.
+private struct StreakGiftBox: View {
+    let opened: Bool
+    let shakes: Bool
+    let prizeSymbols: [String]
+
+    private var boxFill: LinearGradient {
+        LinearGradient(colors: [StreakPalette.flameTop, StreakPalette.flameDeep], startPoint: .top, endPoint: .bottom)
+    }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(StreakPalette.flame.opacity(0.4))
+                .frame(width: 190, height: 190)
+                .blur(radius: 36)
+                .scaleEffect(opened ? 1.2 : 0.8)
+
+            // Prizes rise out of the box once the lid is off.
+            HStack(spacing: 14) {
+                ForEach(Array(prizeSymbols.enumerated()), id: \.offset) { _, symbol in
+                    Image(systemName: symbol)
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundStyle(symbol == "snowflake" ? AIscendTheme.Colors.accentCyan : StreakPalette.flameCore)
+                        .frame(width: 54, height: 54)
+                        .background(Circle().fill(Color(hex: "241640")))
+                        .overlay(Circle().stroke(Color.white.opacity(0.2), lineWidth: 1))
+                        .shadow(color: Color.white.opacity(0.25), radius: 10)
+                }
+            }
+            .offset(y: opened ? -62 : 20)
+            .scaleEffect(opened ? 1 : 0.3)
+            .opacity(opened ? 1 : 0)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(boxFill)
+                    .frame(width: 112, height: 82)
+                Rectangle()
+                    .fill(StreakPalette.flameCore.opacity(0.9))
+                    .frame(width: 18, height: 82)
+            }
+            .offset(y: 46)
+
+            // Lid with bow.
+            ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(boxFill)
+                    .frame(width: 128, height: 28)
+                Rectangle()
+                    .fill(StreakPalette.flameCore)
+                    .frame(width: 18, height: 28)
+                HStack(spacing: 4) {
+                    Capsule().stroke(StreakPalette.flameCore, lineWidth: 7).frame(width: 30, height: 22).rotationEffect(.degrees(-20))
+                    Capsule().stroke(StreakPalette.flameCore, lineWidth: 7).frame(width: 30, height: 22).rotationEffect(.degrees(20))
+                }
+                .offset(y: -22)
+            }
+            .offset(x: opened ? 70 : 0, y: opened ? -60 : -8)
+            .rotationEffect(.degrees(opened ? 28 : 0))
+            .opacity(opened ? 0 : 1)
+        }
+        .rotationEffect(.degrees(shakes ? 5 : (opened ? 0 : -5)))
+        .shadow(color: StreakPalette.flame.opacity(0.5), radius: 20)
+        .accessibilityHidden(true)
     }
 }
 
@@ -958,3 +1204,60 @@ private struct StreaksBadgeUnlockBanner: View {
         .shadow(color: Color.black.opacity(0.32), radius: 18, x: 0, y: 10)
     }
 }
+
+#if DEBUG
+/// `--streak-playground`: the streak sheet on throwaway data (3 action days this week,
+/// gift ready, 1 freeze) so the sheet and the reward can be checked without touching real streaks.
+struct StreaksPlaygroundView: View {
+    @StateObject private var store: DailyCheckInStore
+    @StateObject private var badges: BadgeManager
+    @StateObject private var notifications: NotificationManager
+    @State private var showsSheet = false
+
+    init() {
+        let suite = UserDefaults(suiteName: "aiscend.streakPlayground")!
+        suite.removePersistentDomain(forName: "aiscend.streakPlayground")
+
+        let calendar = Calendar(identifier: .iso8601)
+        let today = calendar.startOfDay(for: .now)
+        let monday = calendar.dateInterval(of: .weekOfYear, for: today)?.start ?? today
+        let days = (0...6).compactMap { calendar.date(byAdding: .day, value: $0, to: monday) }.filter { $0 <= today }
+        var records: [String: DailyCheckInRecord] = [:]
+        for day in days.suffix(3) {
+            let key = DailyCheckInStore.ymd(for: day)
+            records[key] = DailyCheckInRecord(ymd: key, mood: .lockedIn, note: "", routineCompleted: true, selfCareCompleted: false, createdAt: day)
+        }
+        let state = StreakState(streak: records.count, lastDate: DailyCheckInStore.ymd(for: today), longest: records.count, freezes: 1)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        suite.set(try? encoder.encode(records), forKey: "aiscend.dailyCheckIn.records")
+        suite.set(try? encoder.encode(state), forKey: "aiscend.dailyCheckIn.streakState")
+
+        _store = StateObject(wrappedValue: DailyCheckInStore(defaults: suite))
+        _badges = StateObject(wrappedValue: BadgeManager(defaults: suite))
+        _notifications = StateObject(wrappedValue: NotificationManager(defaults: suite))
+    }
+
+    var body: some View {
+        AIscendBackdrop()
+            .ignoresSafeArea()
+            .onTapGesture { showsSheet = true }
+            .task {
+                // A sheet asked for before the window is up never shows.
+                try? await Task.sleep(for: .milliseconds(400))
+                showsSheet = true
+            }
+            .sheet(isPresented: $showsSheet) {
+                StreaksView(
+                    dailyCheckInStore: store,
+                    badgeManager: badges,
+                    notificationManager: notifications,
+                    onCompleteAction: {},
+                    onDismiss: { showsSheet = false }
+                )
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+    }
+}
+#endif
