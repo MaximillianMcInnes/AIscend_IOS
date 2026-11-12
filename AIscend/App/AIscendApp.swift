@@ -32,6 +32,21 @@ struct AIscendApp: App {
             } else if ScanFlowDebugPreview.isRequested {
                 ScanFlowDebugPreview()
                     .preferredColorScheme(.dark)
+            } else if ProcessInfo.processInfo.arguments.contains("--value-moment-preview") {
+                // The scan "YOUR FULL REPORT" teaser with a sample 60 → 81 gap.
+                PremiumValueMomentView(
+                    context: PremiumValueContext(
+                        projection: PremiumScanProjection(baseline: 60, potential: 81),
+                        eyebrow: "", title: "", summary: "",
+                        sourceKind: .savedScan, hasRealData: true, signals: [],
+                        calibrationPrompt: nil, calibrationOptions: []
+                    ),
+                    surface: .contextual,
+                    selectedCalibration: [],
+                    onToggleCalibration: { _ in },
+                    onContinue: {},
+                    onDismiss: {}
+                )
             } else {
                 appRoot
             }

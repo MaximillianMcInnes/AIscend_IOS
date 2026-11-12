@@ -19,7 +19,9 @@ struct PremiumValueMomentView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
-    @State private var ringProgress: CGFloat = 0
+    @State private var climb: CGFloat = 0
+    @State private var climbPhase: ClimbPhase = .waiting
+    @State private var cendiEvent: CendiEvent?
     @State private var bestVersionURL: URL?
 
     private var isOnboarding: Bool { surface == .onboarding }
@@ -36,8 +38,11 @@ struct PremiumValueMomentView: View {
         isOnboarding ? PremiumOnboardingPalette.textSecondary : AIscendTheme.Colors.textSecondary
     }
 
+    private enum ClimbPhase { case waiting, climbing, arrived }
+    private typealias Gap = (now: Int, potential: Int, points: Int)
+
     /// Only a real, positive gap from the saved scan is shown as a number.
-    private var gap: (now: Int, potential: Int, points: Int)? {
+    private var gap: Gap? {
         guard let projection = context.projection else { return nil }
         let now = Int(projection.baseline.rounded())
         let potential = Int(projection.potential.rounded())
@@ -62,7 +67,7 @@ struct PremiumValueMomentView: View {
                     }
 
                     if context.sourceKind == .savedScan || context.sourceKind == .completedResult, gap != nil {
-                        lockedReportGrid
+                        lockedGainsCard
                     } else {
                         signalRows
                     }
@@ -90,15 +95,14 @@ struct PremiumValueMomentView: View {
                   let url = URL(string: raw), url.scheme == "https" else { return }
             bestVersionURL = url
         }
+        .task { await runClimb() }
         .accessibilityAction(.escape, onDismiss)
         .onAppear {
             guard !appeared else { return }
             if reduceMotion {
                 appeared = true
-                ringProgress = 1
             } else {
                 withAnimation(.easeOut(duration: 0.45)) { appeared = true }
-                withAnimation(.spring(response: 1.3, dampingFraction: 0.86).delay(0.25)) { ringProgress = 1 }
             }
         }
     }
@@ -173,64 +177,85 @@ struct PremiumValueMomentView: View {
 
     // MARK: Hero
 
-    private func gapHero(_ gap: (now: Int, potential: Int, points: Int)) -> some View {
-        VStack(spacing: 20) {
+    /// Cendi narrates one climb: a beat to look, the score counting up to potential, then a reaction.
+    private func gapHero(_ gap: Gap) -> some View {
+        VStack(spacing: 16) {
             HStack(alignment: .center, spacing: 6) {
                 ZStack {
                     Circle()
                         .fill(RadialGradient(colors: [accent.opacity(0.45), .clear], center: .center, startRadius: 4, endRadius: 70))
                         .frame(width: 140, height: 140)
-                    CendiView(mood: .curious, size: 96)
+                    CendiView(
+                        mood: .happy,
+                        size: 92,
+                        state: climbPhase == .climbing ? .curious : .idle,
+                        event: cendiEvent,
+                        // Watches the track below while the score climbs.
+                        lookAt: climbPhase == .climbing ? CGPoint(x: 0.5, y: 0.9) : nil
+                    )
                 }
-                .frame(width: 104, height: 112)
+                .frame(width: 100, height: 108)
 
-                CendiBubble(text: "I found \(gap.points) more points in your scan. Want to see where?", fontSize: 15)
+                CendiBubble(text: cendiLine(gap), fontSize: 15)
             }
             .padding(.top, 4)
 
-            VStack(spacing: 10) {
-                Text("You're \(gap.points) points from your potential")
-                    .font(.system(size: 29, weight: .black, design: .rounded))
-                    .foregroundStyle(textPrimary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
+            Text("Meet the +\(gap.points) you")
+                .font(.system(size: 29, weight: .black, design: .rounded))
+                .foregroundStyle(textPrimary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
 
-                Text("Your free report shows where you are. Premium shows exactly where those points are hiding, and the daily plan to go get them.")
-                    .font(.system(size: 15, weight: .medium, design: .rounded))
-                    .foregroundStyle(textSecondary)
-                    .multilineTextAlignment(.center)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            gapTrack(gap)
+            climbCard(gap)
         }
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier("premium-value-hero")
     }
 
-    /// Today and potential on one zoomed track, with the gap between them glowing as the locked part.
-    private func gapTrack(_ gap: (now: Int, potential: Int, points: Int)) -> some View {
+    private func cendiLine(_ gap: Gap) -> String {
+        switch climbPhase {
+        case .waiting: "Hold on. Look what I found in your scan."
+        case .climbing: "This is where your scan says you could land…"
+        case .arrived: "+\(gap.points) points. I'll show you exactly where they're hiding."
+        }
+    }
+
+    /// Today stays put; the potential number counts up while the bar fills the gap.
+    private func climbCard(_ gap: Gap) -> some View {
         let lower = Double(max(0, min(60, (gap.now - 20) / 10 * 10)))
         let span = max(100 - lower, 1)
         let nowFraction = CGFloat((Double(gap.now) - lower) / span)
         let potentialFraction = CGFloat((Double(gap.potential) - lower) / span)
+        let headFraction = nowFraction + (potentialFraction - nowFraction) * climb
 
         return VStack(spacing: 14) {
             HStack(alignment: .bottom) {
-                trackValue(label: "You today", value: gap.now, tint: AIscendTheme.Colors.accentGlow, alignment: .leading)
-                Spacer()
-                Text("+\(gap.points)")
-                    .font(.system(size: 15, weight: .black, design: .rounded))
-                    .foregroundStyle(secondaryAccent)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(secondaryAccent.opacity(0.14), in: Capsule())
-                    .overlay(Capsule().stroke(secondaryAccent.opacity(0.35), lineWidth: 1))
-                    .padding(.bottom, 4)
-                Spacer()
-                trackValue(label: "Your potential", value: gap.potential, tint: secondaryAccent, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 2) {
+                    trackLabel("Today")
+                    Text("\(gap.now)")
+                        .font(.system(size: 30, weight: .black, design: .rounded))
+                        .foregroundStyle(textSecondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 16, weight: .heavy))
+                    .foregroundStyle(secondaryAccent.opacity(0.7))
+                    .padding(.bottom, 12)
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 2) {
+                    trackLabel("Your potential")
+                    PremiumCountingScore(value: Double(gap.now) + Double(gap.points) * Double(climb))
+                        .font(.system(size: 52, weight: .black, design: .rounded))
+                        .foregroundStyle(secondaryAccent)
+                        .shadow(color: secondaryAccent.opacity(climbPhase == .arrived ? 0.55 : 0), radius: 14)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
+                }
             }
 
             GeometryReader { geo in
@@ -239,60 +264,66 @@ struct PremiumValueMomentView: View {
                     Capsule().fill(Color.white.opacity(0.07))
 
                     Capsule()
-                        .fill(LinearGradient(colors: [AIscendTheme.Colors.accentPrimary, AIscendTheme.Colors.accentGlow], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: max(14, width * nowFraction * ringProgress))
-                        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.5), radius: 8)
+                        .fill(LinearGradient(colors: [AIscendTheme.Colors.accentPrimary, secondaryAccent], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: max(14, width * headFraction))
+                        .shadow(color: secondaryAccent.opacity(0.45), radius: 8)
 
-                    // The locked gap: striped, starting where today ends.
+                    // Where today ends, kept visible once the bar passes it.
                     Capsule()
-                        .fill(secondaryAccent.opacity(0.22))
-                        .overlay(
-                            PremiumGapStripes()
-                                .stroke(secondaryAccent.opacity(0.75), lineWidth: 2)
-                                .clipShape(Capsule())
-                        )
-                        .overlay(Capsule().stroke(secondaryAccent.opacity(0.6), lineWidth: 1))
-                        .frame(width: max(10, width * (potentialFraction - nowFraction)))
-                        .offset(x: width * nowFraction)
-                        .opacity(Double(ringProgress))
+                        .fill(textPrimary.opacity(0.75))
+                        .frame(width: 3, height: 22)
+                        .offset(x: width * nowFraction - 1.5)
 
                     Circle()
                         .fill(textPrimary)
-                        .frame(width: 18, height: 18)
-                        .overlay(Circle().stroke(AIscendTheme.Colors.accentPrimary, lineWidth: 4))
-                        .offset(x: width * nowFraction * ringProgress - 9)
+                        .frame(width: 20, height: 20)
+                        .overlay(Circle().stroke(secondaryAccent, lineWidth: 4))
+                        .shadow(color: secondaryAccent.opacity(0.8), radius: climbPhase == .arrived ? 10 : 4)
+                        .offset(x: width * headFraction - 10)
                 }
             }
-            .frame(height: 16)
+            .frame(height: 22)
 
-            HStack {
-                Text("\(Int(lower))")
-                Spacer()
-                Text("Estimate from your scan, not a guarantee")
-                Spacer()
-                Text("100")
-            }
-            .font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(AIscendTheme.Colors.textMuted)
+            Text("Estimate from your scan, not a guarantee")
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                .frame(maxWidth: .infinity)
         }
         .padding(18)
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(secondaryAccent.opacity(climbPhase == .arrived ? 0.35 : 0.1), lineWidth: 1))
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.4), value: climbPhase)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Your score is \(gap.now). Your scan's estimated potential is \(gap.potential), \(gap.points) points higher. Potential is an estimate, not a guarantee.")
     }
 
-    private func trackValue(label: String, value: Int, tint: Color, alignment: HorizontalAlignment) -> some View {
-        VStack(alignment: alignment, spacing: 2) {
-            Text(label.uppercased())
-                .font(.system(size: 10, weight: .black, design: .rounded))
-                .tracking(1.1)
-                .foregroundStyle(textSecondary)
-            Text("\(value)")
-                .font(.system(size: 34, weight: .black, design: .rounded))
-                .foregroundStyle(tint)
-                .monospacedDigit()
+    private func trackLabel(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.system(size: 10, weight: .black, design: .rounded))
+            .tracking(1.1)
+            .foregroundStyle(textSecondary)
+            .lineLimit(1)
+    }
+
+    private func runClimb() async {
+        guard gap != nil, climbPhase != .arrived else { return }
+        // Reduce Motion or a cancelled climb lands on the end state, never stuck mid-way.
+        defer {
+            if climbPhase != .arrived {
+                climb = 1
+                climbPhase = .arrived
+            }
         }
+        guard !reduceMotion else { return }
+        try? await Task.sleep(for: .milliseconds(900))
+        guard !Task.isCancelled else { return }
+        climbPhase = .climbing
+        withAnimation(.easeInOut(duration: 1.8)) { climb = 1 }
+        try? await Task.sleep(for: .milliseconds(1850))
+        guard !Task.isCancelled else { return }
+        withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) { climbPhase = .arrived }
+        cendiEvent = CendiEvent(.smallSuccess)
+        AIscendHaptics.softImpact()
     }
 
     private var textHero: some View {
@@ -347,59 +378,63 @@ struct PremiumValueMomentView: View {
 
     // MARK: What's locked
 
-    private var lockedSections: [(symbol: String, title: String)] {
-        [
-        ("face.smiling", "Jaw & chin"),
-        ("person.crop.square", "Side profile"),
-        ("mouth", "Lips & mouth"),
-        ("chart.bar.fill", "All 4 pillars"),
-        ("swatchpalette.fill", "Colour season"),
-        ("checklist", "Daily glow-up plan")
-        ]
-    }
+    /// What the gain could look like, per locked section. Which areas actually hold the points is in the report.
+    private let lockedGains: [(symbol: String, title: String, gain: String)] = [
+        ("face.smiling", "Jaw & chin", "Definition and lower-face balance"),
+        ("person.crop.square", "Side profile", "Chin, nose and neck line"),
+        ("checklist", "Your daily plan", "Built around your weakest areas")
+    ]
 
-    private var lockedReportGrid: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var lockedGainsCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Still locked in your report")
-                    .font(.system(size: 18, weight: .heavy, design: .rounded))
-                    .foregroundStyle(textPrimary)
-                Spacer()
-                Text("\(lockedSections.count) sections")
+                Text("Your report shows where it's hiding")
+                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .foregroundStyle(textSecondary)
+                Spacer(minLength: 6)
+                // Lips, 4 pillars and colour season are locked too.
+                Text("+3 more")
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .foregroundStyle(accent)
+                    .accessibilityLabel("Plus lips, 4 pillars and colour season")
+            }
+            .lineLimit(1)
+            .padding(.bottom, 6)
+
+            ForEach(Array(lockedGains.enumerated()), id: \.offset) { index, item in
+                HStack(spacing: 12) {
+                    Image(systemName: item.symbol)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(accent)
+                        .frame(width: 34, height: 34)
+                        .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.title)
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .foregroundStyle(textPrimary)
+                        Text(item.gain)
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundStyle(textSecondary)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    Spacer(minLength: 0)
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                }
+                .padding(.vertical, 6)
+                .opacity(climbPhase == .arrived ? 1 : 0)
+                .offset(y: climbPhase == .arrived ? 0 : 8)
+                .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.85).delay(0.12 * Double(index)), value: climbPhase)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(item.title), locked. \(item.gain)")
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
-                ForEach(lockedSections, id: \.title) { section in
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Image(systemName: section.symbol)
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(accent)
-                                .frame(width: 34, height: 34)
-                                .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                            Spacer(minLength: 0)
-                            Image(systemName: "lock.fill")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(AIscendTheme.Colors.textMuted)
-                        }
-                        Text(section.title)
-                            .font(.system(size: 13, weight: .bold, design: .rounded))
-                            .foregroundStyle(textPrimary)
-                            .lineLimit(2, reservesSpace: true)
-                            .multilineTextAlignment(.leading)
-                            .minimumScaleFactor(0.85)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(section.title), locked")
-                }
-            }
         }
+        .padding(16)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
     }
 
     private var signalRows: some View {
@@ -487,7 +522,7 @@ struct PremiumValueMomentView: View {
         VStack(spacing: 6) {
             Button(action: onContinue) {
                 PremiumShimmerButtonLabel(
-                    title: isOnboarding ? "Build my Premium plan" : (gap != nil ? "Unlock my full results" : "See Premium options"),
+                    title: isOnboarding ? "Build my Premium plan" : (gap.map { "Show me my +\($0.points)" } ?? "See Premium options"),
                     symbol: "lock.open.fill",
                     style: isOnboarding ? .gold : .purple
                 )
@@ -519,16 +554,15 @@ struct PremiumValueMomentView: View {
     }
 }
 
-/// Diagonal hatching for the locked part of the gap track.
-private struct PremiumGapStripes: Shape {
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        var x = rect.minX - rect.height
-        while x < rect.maxX {
-            path.move(to: CGPoint(x: x, y: rect.maxY))
-            path.addLine(to: CGPoint(x: x + rect.height, y: rect.minY))
-            x += 7
-        }
-        return path
+/// Counts a score up while its value animates (e.g. 60 → 81 during the climb).
+private struct PremiumCountingScore: View, Animatable {
+    var value: Double
+    var animatableData: Double {
+        get { value }
+        set { value = newValue }
+    }
+
+    var body: some View {
+        Text("\(Int(value.rounded()))")
     }
 }
