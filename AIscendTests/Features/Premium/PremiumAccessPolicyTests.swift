@@ -94,12 +94,34 @@ struct PremiumAccessPolicyTests {
     }
 
     @Test func productPresentationUsesSubscriptionsOnlyInConversionOrder() {
-        #expect(StoreProductID.premiumSubscriptions == [.weekly, .yearly, .monthly])
+        #expect(StoreProductID.premiumSubscriptions == [.weekly, .yearly, .monthly, .yearly1499, .monthly199])
         #expect(StoreProductID.defaultPaywallSelection == .weekly)
         #expect(StoreProductID.weekly.paywallBadge == "Most Popular")
         #expect(StoreProductID.yearly.paywallBadge == "Best Value")
         #expect(StoreProductID.monthly.paywallBadge == nil)
         #expect(!StoreProductID.premiumSubscriptions.contains(.singleReport))
+        #expect(PaywallOffering.control.plans == [.weekly, .yearly, .monthly])
+        #expect(PaywallOffering.control.defaultSelection == .weekly)
+    }
+
+    @Test func paywallOfferingShowsOnlyTheOfferingsPlans() throws {
+        let variant = try #require(PaywallOffering(
+            identifier: "no_trial_199",
+            productIDs: ["AIscend_Pro_Monthly_199", "AIscend_Pro_Yearly_1499"]
+        ))
+        #expect(variant.plans == [.yearly1499, .monthly199])
+        #expect(variant.defaultSelection == .yearly1499)
+        #expect(variant.plans.map(\.plan) == [.yearly, .monthly])
+
+        let control = try #require(PaywallOffering(
+            identifier: "default",
+            productIDs: ["AIscend_Pro_Monthly", "AIscend_Pro_Yearly", "AIscend_Weekly_Yearly"]
+        ))
+        #expect(control.plans == PaywallOffering.control.plans)
+
+        // Test Store / unknown products fall back to the local control plans.
+        #expect(PaywallOffering(identifier: "default", productIDs: ["monthly", "yearly"]) == nil)
+        #expect(PaywallOffering(identifier: "default", productIDs: [StoreProductID.singleReport.rawValue]) == nil)
     }
 
     @Test func storeKitConfigurationContainsOnlyTruthfulRecurringOffers() throws {

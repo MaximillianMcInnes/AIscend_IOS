@@ -14,7 +14,7 @@ import SwiftUI
 @MainActor
 enum ActivationUpsellAnalytics {
     static func shown(_ placement: String) {
-        AnalyticsManager.logRaw("paywall_shown", parameters: ["placement": placement])
+        AnalyticsManager.logRaw("paywall_shown", parameters: ["placement": placement, "offering_id": offeringID])
     }
 
     static func step(_ placement: String, step: Int) {
@@ -28,9 +28,11 @@ enum ActivationUpsellAnalytics {
     static func purchase(_ placement: String, productID: String, success: Bool) {
         AnalyticsManager.logRaw(
             "paywall_purchase",
-            parameters: ["placement": placement, "product_id": productID, "success": success]
+            parameters: ["placement": placement, "product_id": productID, "success": success, "offering_id": offeringID]
         )
     }
+
+    private static var offeringID: String { PremiumAccessManager.shared.paywallOffering.identifier }
 }
 
 // MARK: - Purchasing
@@ -67,10 +69,8 @@ struct ActivationPlanOption: Identifiable, Equatable {
     let badge: String?
     let trialText: String?
 
-    static let order: [StoreProductID] = StoreProductID.premiumSubscriptions
-
-    static func options(from products: [Product]) -> [ActivationPlanOption] {
-        order.map { productID in
+    static func options(from products: [Product], offering: PaywallOffering) -> [ActivationPlanOption] {
+        offering.plans.map { productID in
             let product = products.first { $0.id == productID.rawValue }
             return ActivationPlanOption(productID: productID, product: product)
         }
@@ -80,7 +80,7 @@ struct ActivationPlanOption: Identifiable, Equatable {
         id = productID.rawValue
         badge = productID.paywallBadge?.uppercased()
 
-        switch productID {
+        switch productID.plan {
         case .yearly: title = "Yearly"
         case .monthly: title = "Monthly"
         default: title = "Weekly"
@@ -135,7 +135,7 @@ struct ActivationPlanPicker: View {
     var compact = false
 
     private var options: [ActivationPlanOption] {
-        ActivationPlanOption.options(from: premium.products)
+        ActivationPlanOption.options(from: premium.products, offering: premium.paywallOffering)
     }
 
     var body: some View {
@@ -145,6 +145,12 @@ struct ActivationPlanPicker: View {
             }
         }
         .task { await premium.ensureProductsLoaded() }
+        .onChange(of: premium.paywallOffering, initial: true) { _, offering in
+            // Screens start on weekly; an offering without it starts on its own default.
+            if !offering.plans.contains(where: { $0.rawValue == selection }) {
+                selection = offering.defaultSelection.rawValue
+            }
+        }
     }
 
     private func planRow(_ option: ActivationPlanOption) -> some View {

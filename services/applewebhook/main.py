@@ -60,11 +60,16 @@ ALLOW_SANDBOX = os.environ.get("ALLOW_SANDBOX", "true").lower() == "true"
 APPLE_WEEKLY_PRODUCT_ID = os.environ.get("APPLE_WEEKLY_PRODUCT_ID", "AIscend_Weekly_Yearly")
 APPLE_MONTHLY_PRODUCT_ID = os.environ.get("APPLE_MONTHLY_PRODUCT_ID", "AIscend_Pro_Monthly")
 APPLE_YEARLY_PRODUCT_ID = os.environ.get("APPLE_YEARLY_PRODUCT_ID", "AIscend_Pro_Yearly")
+# Price-test variant (RevenueCat offering no_trial_199): £1.99/month, £14.99/year.
+APPLE_MONTHLY_199_PRODUCT_ID = "AIscend_Pro_Monthly_199"
+APPLE_YEARLY_1499_PRODUCT_ID = "AIscend_Pro_Yearly_1499"
 
 VALID_APPLE_PRODUCTS = {
     APPLE_WEEKLY_PRODUCT_ID,
     APPLE_MONTHLY_PRODUCT_ID,
     APPLE_YEARLY_PRODUCT_ID,
+    APPLE_MONTHLY_199_PRODUCT_ID,
+    APPLE_YEARLY_1499_PRODUCT_ID,
 }
 
 GRANT_SCANS_ON_ACTIVATION = 10
@@ -188,6 +193,8 @@ def apple_plan(product_id: Optional[str]) -> Optional[str]:
         APPLE_WEEKLY_PRODUCT_ID: "weekly",
         APPLE_MONTHLY_PRODUCT_ID: "monthly",
         APPLE_YEARLY_PRODUCT_ID: "yearly",
+        APPLE_MONTHLY_199_PRODUCT_ID: "monthly",
+        APPLE_YEARLY_1499_PRODUCT_ID: "yearly",
     }.get(product_id or "")
 
 

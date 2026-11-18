@@ -39,6 +39,8 @@ final class PurchaseManager: ObservableObject {
 
         isLoadingProducts = true
         purchaseState = .loading
+        // Resolve the offering inside the loading window so plans don't flash control → variant.
+        await PremiumAccessManager.shared.refreshPaywallOffering()
         defer {
             isLoadingProducts = false
             if case .loading = purchaseState {
