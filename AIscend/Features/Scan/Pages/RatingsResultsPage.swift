@@ -48,6 +48,10 @@ struct RatingsResultsPage: View {
                     ResultsOverviewScoreGrid(items: overviewScores, onUpgrade: onUpgrade)
                 }
 
+                if !isPaid, let area = weakestLockedArea {
+                    ResultsWeakestAreaRow(area: area, onTap: onUpgrade)
+                }
+
                 if let insight = overviewInsight {
                     ResultsOverviewInsightPanel(insight: insight)
                 }
@@ -61,6 +65,12 @@ struct RatingsResultsPage: View {
     }
 
     private static let premiumLockedTitles: Set<String> = ["Jaw", "Side profile", "Skin"]
+
+    private var weakestLockedArea: String? {
+        guard let scores = result?.payload.result.scores else { return nil }
+        // Lips and colour come back as descriptive traits with no score, so only jaw and side profile can be ranked.
+        return ResultsWeakestLockedArea.pick([("jaw", scores.jaw), ("side profile", scores.sideProfile)])
+    }
 
     private var potentialItem: ResultsOverviewScoreItem? {
         result?.potentialScoreValue.map { ResultsOverviewScoreItem(title: "Potential", value: $0) }
@@ -101,6 +111,61 @@ struct RatingsResultsPage: View {
 private struct ResultsOverviewInsight {
     let strongestFeature: String?
     let summary: String?
+}
+
+enum ResultsWeakestLockedArea {
+    /// The lowest-scoring locked area. Areas without a score are skipped; a tie goes to the earlier candidate.
+    static func pick(_ candidates: [(name: String, score: Double?)]) -> String? {
+        candidates
+            .compactMap { candidate in candidate.score.flatMap { $0.isFinite ? (candidate.name, $0) : nil } }
+            .min { $0.1 < $1.1 }?
+            .0
+    }
+}
+
+/// Free-only teaser: names the weakest locked area without its number, and opens the locked-results paywall.
+private struct ResultsWeakestAreaRow: View {
+    let area: String
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            ResultsAuroraPanel(intensity: .quiet, cornerRadius: 26) {
+                HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
+                    CendiView(mood: .thinking, size: 46)
+
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+                        Text("LOWEST AREA")
+                            .font(.system(size: 10, weight: .black, design: .rounded))
+                            .tracking(1.3)
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                        Text("Your \(area) is your lowest area")
+                            .font(.system(size: 17, weight: .black, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("I'll show you why, and how to lift it.")
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    Image(systemName: "lock.open.fill")
+                        .font(.system(size: 12, weight: .black))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .frame(width: 32, height: 32)
+                        .background(
+                            LinearGradient(colors: [AIscendTheme.Colors.accentPrimary, AIscendTheme.Colors.accentGlow], startPoint: .leading, endPoint: .trailing),
+                            in: Circle()
+                        )
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Your \(area) is your lowest area")
+        .accessibilityHint("Opens Premium to see why and how to improve it.")
+    }
 }
 
 private struct ResultsOverviewInsightPanel: View {
