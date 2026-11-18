@@ -99,6 +99,28 @@ enum RevenueCatService {
         }
     }
 
+    /// The plans in the offering RevenueCat serves this user (an Experiment picks it).
+    /// Nil when RevenueCat is off or the offering has no product this build sells,
+    /// e.g. the Test Store's own product IDs in Debug.
+    static func currentPaywallOffering() async -> PaywallOffering? {
+        #if DEBUG
+        // Simulator test of the variant against the local .storekit file:
+        // launch with `-AIscendPaywallProducts AIscend_Pro_Yearly_1499,AIscend_Pro_Monthly_199`.
+        if let override = UserDefaults.standard.string(forKey: "AIscendPaywallProducts") {
+            return PaywallOffering(
+                identifier: "debug_override",
+                productIDs: override.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            )
+        }
+        #endif
+
+        guard isConfigured, let offering = try? await Purchases.shared.offerings().current else { return nil }
+        return PaywallOffering(
+            identifier: offering.identifier,
+            productIDs: offering.availablePackages.map(\.storeProduct.productIdentifier)
+        )
+    }
+
     static func restore() async throws -> RevenueCatPremiumState? {
         guard isConfigured else { return nil }
         return premiumState(from: try await Purchases.shared.restorePurchases())

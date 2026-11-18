@@ -7846,8 +7846,8 @@ struct AccountView: View {
 
         switch StoreProductID(rawValue: productID) {
         case .weekly: return "Premium Weekly"
-        case .monthly: return "Premium Monthly"
-        case .yearly: return "Premium Yearly"
+        case .monthly, .monthly199: return "Premium Monthly"
+        case .yearly, .yearly1499: return "Premium Yearly"
         case .singleReport, nil: break
         }
 

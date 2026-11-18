@@ -53,6 +53,8 @@ final class PremiumAccessManager: ObservableObject {
     @Published private(set) var freeScansUsedThisWeek = 0
     @Published private(set) var monthlyChatsLeft: Int?
     @Published private(set) var products: [Product] = []
+    /// Which plans paywalls show; RevenueCat Experiments swap the offering per user.
+    @Published private(set) var paywallOffering = PaywallOffering.control
     @Published private(set) var lastErrorMessage: String?
     @Published private(set) var isSyncing = false
     @Published private(set) var isPurchasing = false
@@ -117,6 +119,8 @@ final class PremiumAccessManager: ObservableObject {
         startListeningForRevenueCatIfNeeded()
         await loadProducts()
         revenueCatState = await RevenueCatService.identify(userID: syncedUserID)
+        // After identify: an Experiment assigns its offering per RevenueCat user.
+        await refreshPaywallOffering()
         await refreshPremiumStateFromFirestore()
         await migrateExistingSubscriberToRevenueCatIfNeeded()
     }
@@ -405,8 +409,16 @@ final class PremiumAccessManager: ObservableObject {
 
     /// Called by plan pickers on appear so a partial launch catalog heals itself.
     func ensureProductsLoaded() async {
+        await refreshPaywallOffering()
         guard !Set(productIDs).isSubset(of: products.map(\.id)) else { return }
         await loadProducts()
+    }
+
+    /// Keeps the last good offering when RevenueCat can't answer (RevenueCat caches offerings itself).
+    func refreshPaywallOffering() async {
+        if let offering = await RevenueCatService.currentPaywallOffering(), offering != paywallOffering {
+            paywallOffering = offering
+        }
     }
 
     private func loadProducts() async {
@@ -893,11 +905,7 @@ final class PremiumAccessManager: ObservableObject {
     }
 
     private static var configuredProductIDs: [String] {
-        let defaults = [
-            StoreProductID.weekly.rawValue,
-            StoreProductID.monthly.rawValue,
-            StoreProductID.yearly.rawValue
-        ]
+        let defaults = StoreProductID.premiumSubscriptions.map(\.rawValue)
 
         let configured = stringValue(for: "AISCEND_PREMIUM_PRODUCT_IDS")?
             .split(separator: ",")

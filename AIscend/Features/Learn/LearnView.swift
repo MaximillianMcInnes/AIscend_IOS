@@ -569,14 +569,14 @@ struct LearnPriceTerms: View {
     @ObservedObject private var premium = PremiumAccessManager.shared
 
     private var lines: [String] {
-        StoreProductID.premiumSubscriptions.compactMap { id in
+        premium.paywallOffering.plans.compactMap { id in
             guard let product = premium.products.first(where: { $0.id == id.rawValue }) else { return nil }
             let period: String
-            switch id {
+            switch id.plan {
             case .weekly: period = "week"
             case .monthly: period = "month"
             case .yearly: period = "year"
-            case .singleReport: return nil
+            case .singleReport, .none: return nil
             }
             return "\(product.displayPrice) / \(period)"
         }

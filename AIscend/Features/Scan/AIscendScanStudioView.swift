@@ -616,6 +616,15 @@ private struct AIscendNewScanTabView: View {
         premium.products.first { $0.id == StoreProductID.weekly.rawValue }?.displayPrice
     }
 
+    private var planLine: String {
+        let plans = premium.paywallOffering.plans
+        guard plans.contains(.weekly) else {
+            // Price-test offering without weekly: name only the plans it sells.
+            return plans.map { $0.plan.rawValue.capitalized }.joined(separator: " or ") + " · cancel anytime"
+        }
+        return weeklyPrice.map { "Most popular: Weekly, \($0)/week · cancel anytime" } ?? "Weekly, monthly or yearly · cancel anytime"
+    }
+
     private var remainingFreeScansThisWeek: Int {
         max(PremiumAccessManager.weeklyFreeScanLimit - freeScansUsedThisWeek, 0) + bonusScans
     }
@@ -816,7 +825,7 @@ private struct AIscendNewScanTabView: View {
             .buttonStyle(AIscendButtonStyle(variant: .primary))
             .accessibilityIdentifier("scan-studio-premium-push")
 
-            Text(weeklyPrice.map { "Most popular: Weekly, \($0)/week · cancel anytime" } ?? "Weekly, monthly or yearly · cancel anytime")
+            Text(planLine)
                 .font(.system(size: 12, weight: .bold, design: .rounded))
                 .foregroundStyle(AIscendTheme.Colors.textMuted)
                 .frame(maxWidth: .infinity, alignment: .center)

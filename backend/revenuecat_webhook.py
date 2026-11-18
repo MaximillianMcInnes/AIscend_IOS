@@ -35,7 +35,14 @@ ALLOWED_STORES = {None, "APP_STORE", "MAC_APP_STORE", "PROMOTIONAL"}
 APPLE_STORES = {None, "APP_STORE", "MAC_APP_STORE"}
 
 # Same values as services/applewebhook/main.py.
-PLAN_BY_PRODUCT = {"AIscend_Weekly_Yearly": "weekly", "AIscend_Pro_Monthly": "monthly", "AIscend_Pro_Yearly": "yearly"}
+PLAN_BY_PRODUCT = {
+    "AIscend_Weekly_Yearly": "weekly",
+    "AIscend_Pro_Monthly": "monthly",
+    "AIscend_Pro_Yearly": "yearly",
+    # Price-test variant (offering no_trial_199).
+    "AIscend_Pro_Monthly_199": "monthly",
+    "AIscend_Pro_Yearly_1499": "yearly",
+}
 GRANT_SCANS_ON_ACTIVATION = 10
 GRANT_CHATS_ON_ACTIVATION = 999
 
