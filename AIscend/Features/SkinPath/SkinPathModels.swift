@@ -37,6 +37,20 @@ enum AppPath: String, CaseIterable, Codable, Identifiable, Sendable {
 
     /// The skin path never shows a face rating, score or Mog Battle.
     var showsFaceScores: Bool { self == .face }
+
+    /// For screens seen before the choice (the launch loader): no scores until someone picks face.
+    static func faceScoresChosen(defaults: UserDefaults = .standard) -> Bool {
+        hasChosen(defaults: defaults) && current(defaults: defaults) == .face
+    }
+
+    /// DEBUG only: shows the Premium skin screens without a subscription, for simulator checks.
+    static var previewsSkinPremium: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("--uitest-skin-premium")
+        #else
+        false
+        #endif
+    }
 }
 
 // MARK: - Areas and types

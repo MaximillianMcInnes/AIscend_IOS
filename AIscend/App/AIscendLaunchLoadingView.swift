@@ -132,11 +132,14 @@ struct InitialAppLoader: View {
                         .opacity(taglineRevealed ? 1 : 0)
                         .offset(y: taglineRevealed || reduceMotion ? 0 : 8)
 
-                    LaunchSkinMetricsCard(progress: metricsProgress, isLocked: scoreLocked)
-                        .padding(.top, AIscendTheme.Spacing.medium)
-                        .opacity(metricsRevealed ? 1 : 0)
-                        .offset(y: metricsRevealed || reduceMotion ? 0 : 10)
-                        .blur(radius: metricsRevealed || reduceMotion ? 0 : 4)
+                    // The skin path never shows a score, not even a pretend one on the loader.
+                    if AppPath.faceScoresChosen() {
+                        LaunchSkinMetricsCard(progress: metricsProgress, isLocked: scoreLocked)
+                            .padding(.top, AIscendTheme.Spacing.medium)
+                            .opacity(metricsRevealed ? 1 : 0)
+                            .offset(y: metricsRevealed || reduceMotion ? 0 : 10)
+                            .blur(radius: metricsRevealed || reduceMotion ? 0 : 4)
+                    }
                 }
                 .padding(.top, AIscendTheme.Spacing.large)
                 .opacity(isFinishing ? 0 : 1)
@@ -696,10 +699,12 @@ private struct LaunchScanEmblem: View {
             .blur(radius: isRevealed && !isFinishing ? 0 : 14)
             .opacity(isRevealed && !isFinishing ? 1 : 0)
 
-            LaunchScorePill(score: skinScore, isLocked: scoreLocked)
-                .offset(y: ringSize / 2 + 4)
-                .scaleEffect(ringRevealed ? 1 : 0.7, anchor: .top)
-                .opacity(ringRevealed && !isFinishing ? 1 : 0)
+            if AppPath.faceScoresChosen() {
+                LaunchScorePill(score: skinScore, isLocked: scoreLocked)
+                    .offset(y: ringSize / 2 + 4)
+                    .scaleEffect(ringRevealed ? 1 : 0.7, anchor: .top)
+                    .opacity(ringRevealed && !isFinishing ? 1 : 0)
+            }
         }
         .frame(width: ringSize + 44, height: ringSize + 44)
         .background {

@@ -274,7 +274,9 @@ struct AuthView: View {
                     Image(systemName: "lock.shield.fill")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(AIscendTheme.Colors.accentMint)
-                    Text("No password, and we never sell your face data. Already have an account? Same buttons log you in.")
+                    Text(AppPath.current() == .skin
+                         ? "No password, and your skin photos never leave your phone. Already have an account? Same buttons log you in."
+                         : "No password, and we never sell your face data. Already have an account? Same buttons log you in.")
                         .font(.system(size: 12, weight: .medium, design: .rounded))
                         .foregroundStyle(AIscendTheme.Colors.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -304,7 +306,9 @@ struct AuthView: View {
         case .submitted:
             [("checkmark", "Plan", true), ("checkmark", "Scan", true), ("person.fill", "Account", false), ("sparkles", "Results", false)]
         case .notStarted:
-            [("checkmark", "Plan", true), ("person.fill", "Account", false), ("faceid", "Face scan", false)]
+            AppPath.current() == .skin
+                ? [("checkmark", "Path", true), ("person.fill", "Account", false), ("drop.fill", "Breakout map", false)]
+                : [("checkmark", "Plan", true), ("person.fill", "Account", false), ("faceid", "Face scan", false)]
         }
     }
 
@@ -458,7 +462,7 @@ private enum AuthScanHandoffStatus {
     var badgeTitle: String {
         switch self {
         case .submitted: "SCAN RECEIVED"
-        case .notStarted: "YOUR PLAN IS READY"
+        case .notStarted: AppPath.current() == .skin ? "SKIN PATH" : "YOUR PLAN IS READY"
         }
     }
 
@@ -473,14 +477,14 @@ private enum AuthScanHandoffStatus {
     var cendiLine: String {
         switch self {
         case .submitted: "Your results are ready and waiting. One tap and I’ll show you."
-        case .notStarted: "Your plan’s ready. Pick Apple or Google and let’s go."
+        case .notStarted: AppPath.current() == .skin ? "Make an account and I’ll keep your breakout maps safe." : "Your plan’s ready. Pick Apple or Google and let’s go."
         }
     }
 
     var headline: String {
         switch self {
         case .submitted: "Your results are ready"
-        case .notStarted: "Save your plan"
+        case .notStarted: AppPath.current() == .skin ? "Let’s start your map" : "Save your plan"
         }
     }
 
@@ -505,8 +509,10 @@ private enum AuthScanHandoffStatus {
         case .notStarted:
             Reason(
                 symbol: "lock.shield.fill",
-                title: "Your scan stays private",
-                detail: "Photos are processed securely and tied to your account only.",
+                title: AppPath.current() == .skin ? "Your photos stay on your phone" : "Your scan stays private",
+                detail: AppPath.current() == .skin
+                    ? "Breakouts are mapped on your phone. Nothing is uploaded."
+                    : "Photos are processed securely and tied to your account only.",
                 tint: AIscendTheme.Colors.accentMint
             )
         }

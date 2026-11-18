@@ -103,6 +103,8 @@ struct SkinPathHomeView: View {
                 .padding(.top, AIscendTheme.Spacing.large)
                 .padding(.bottom, AIscendTheme.Layout.floatingTabBarClearance)
             }
+            // Keeps scrolled content out from under the clock.
+            AIscendStatusBarScrim().allowsHitTesting(false)
         }
         .accessibilityIdentifier("skin-path-home")
     }
@@ -412,6 +414,8 @@ struct SkinMapCaptureView: View {
                 .padding(.top, AIscendTheme.Spacing.large)
                 .padding(.bottom, AIscendTheme.Layout.floatingTabBarClearance)
             }
+            // Keeps scrolled content out from under the clock.
+            AIscendStatusBarScrim().allowsHitTesting(false)
         }
         .fullScreenCover(isPresented: $showsCamera) {
             AIscendEditedCameraPicker(
@@ -695,7 +699,10 @@ struct AppPathSwitchRow: View {
     @AppStorage(AppPath.storageKey) private var pathRaw = AppPath.face.rawValue
     @State private var confirming = false
 
-    private var path: AppPath { AppPath(rawValue: pathRaw) ?? .face }
+    private var path: AppPath {
+        _ = pathRaw
+        return AppPath.current()
+    }
 
     var body: some View {
         Button {

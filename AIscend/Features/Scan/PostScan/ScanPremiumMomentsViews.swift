@@ -115,7 +115,7 @@ extension PremiumCarouselSlide {
             title: "See your breakouts calm down",
             detail: "Map the same area each week. Premium counts the spots per area so you notice changes you would miss.",
             bullets: ["A new map whenever you like", "Spot counts per area, every week", "Side-by-side photos of the same area"],
-            visual: .curve,
+            visual: .symbol("chart.line.downtrend.xyaxis"),
             tint: AIscendTheme.Colors.accentMint
         ),
         PremiumCarouselSlide(

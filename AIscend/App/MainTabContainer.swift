@@ -1018,7 +1018,7 @@ struct MainTabContainer: View {
             NavigationStack {
                 SkinPathHomeView(
                     store: skinMaps,
-                    isPremium: hasPremiumAccess,
+                    isPremium: hasPremiumAccess || AppPath.previewsSkinPremium,
                     onNewMap: { select(.scan) },
                     onUpgrade: { presentPremiumPaywall(for: .personalisedSkinRoutine, source: "skin-path-home") }
                 )
@@ -1219,7 +1219,7 @@ struct MainTabContainer: View {
             NavigationStack {
                 SkinMapCaptureView(
                     store: skinMaps,
-                    isPremium: hasPremiumAccess,
+                    isPremium: hasPremiumAccess || AppPath.previewsSkinPremium,
                     onDone: { select(.home) },
                     onUpgrade: { presentPremiumPaywall(for: .personalisedSkinRoutine, source: "skin-path-new-map") }
                 )

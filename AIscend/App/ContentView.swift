@@ -39,6 +39,10 @@ struct ContentView: View {
     init(model: AppModel, session: AuthSessionStore) {
         self.model = model
         self.session = session
+        // Installs from before the path choice have always been on the face path.
+        if !AppPath.hasChosen(), model.hasCompletedEntryOnboarding {
+            AppPath.choose(.face)
+        }
         _playsFirstOpen = State(initialValue: FirstOpenSequence.shouldPlay(
             hasStartedOnboarding: model.hasCompletedEntryIntro || model.hasCompletedEntryOnboarding || EntryOnboardingProgressStore.hasSavedProgress(),
             isStreamlined: EntryOnboardingVariant.peek == .streamlined
@@ -210,7 +214,9 @@ struct ContentView: View {
         case .signedOut:
             if model.hasCompletedEntryOnboarding {
                 AuthView(model: model, session: session)
-            } else if !AppPath.hasChosen() && !model.hasCompletedEntryIntro && !EntryOnboardingProgressStore.hasSavedProgress() {
+            } else if (!AppPath.hasChosen() || AppPath.current() == .skin)
+                        && !model.hasCompletedEntryIntro && !EntryOnboardingProgressStore.hasSavedProgress() {
+                // Sign-in's back button resets the intro; a skin user goes back to the choice, not the face intro.
                 pathChoice
             } else if model.hasCompletedEntryIntro || EntryOnboardingProgressStore.hasSavedProgress() {
                 EntryOnboardingFlowView(model: model, session: session)
