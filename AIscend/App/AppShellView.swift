@@ -7027,6 +7027,10 @@ struct AccountView: View {
     @State private var showingPersonalization = false
     @State private var showingScheduleSettings = false
     @State private var showingSubscriptionDetail = false
+    @State private var showingManageSubscriptions = false
+    @State private var showingRefundRequest = false
+    /// Apple subscription on this Apple ID; nil hides the refund button (web plan, or bought on another Apple ID).
+    @State private var appleSubscription: AppleSubscriptionSnapshot?
     @State private var showingHealthConnect = false
     @State private var showingMyFitnessPalGuide = false
     @State private var showingWidgetGallery = false
@@ -7098,6 +7102,11 @@ struct AccountView: View {
         }
         .sheet(isPresented: $showingSubscriptionDetail) {
             subscriptionDetailSheet
+                .task(id: showingManageSubscriptions) {
+                    // Re-read after Apple's sheet closes so the refund button follows the real subscription.
+                    guard !showingManageSubscriptions else { return }
+                    appleSubscription = await AppleSubscriptionSnapshot.current()
+                }
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
@@ -7654,12 +7663,41 @@ struct AccountView: View {
             }
             .buttonStyle(AIscendButtonStyle(variant: .primary))
 
-            Button {
-                premiumAccessManager.openManageSubscriptions()
-            } label: {
-                AIscendButtonLabel(title: "Manage Apple Plan", leadingSymbol: "person.crop.circle.badge.checkmark")
+            if hasPremiumAccess {
+                Button {
+                    AIScendPaywallAnalytics.track("settings_manage_subscription_tapped")
+                    showingManageSubscriptions = true
+                } label: {
+                    AIscendButtonLabel(title: "Manage or cancel subscription", leadingSymbol: "person.crop.circle.badge.checkmark")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                .manageSubscriptionsSheet(isPresented: $showingManageSubscriptions)
+                .accessibilityIdentifier("settings-manage-subscription")
+
+                if let transactionID = appleSubscription?.transactionID {
+                    Button {
+                        AIScendPaywallAnalytics.track("settings_refund_request_tapped")
+                        showingRefundRequest = true
+                    } label: {
+                        AIscendButtonLabel(title: "Request a refund from Apple", leadingSymbol: "arrow.uturn.backward.circle")
+                    }
+                    .buttonStyle(AIscendButtonStyle(variant: .ghost))
+                    .refundRequestSheet(for: transactionID, isPresented: $showingRefundRequest) { result in
+                        let outcome = switch result {
+                        case .success(.success): "submitted"
+                        case .success(.userCancelled): "cancelled"
+                        case .success: "unknown"
+                        case .failure: "failed"
+                        }
+                        AIScendPaywallAnalytics.track("settings_refund_request_closed", params: ["outcome": outcome])
+                    }
+                    .accessibilityIdentifier("settings-refund-request")
+
+                    Text("Apple decides refunds, not AIscend. They usually reply by email within 48 hours.")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .buttonStyle(AIscendButtonStyle(variant: .secondary))
             }
 
             if hasPremiumAccess {
