@@ -89,13 +89,22 @@ def seed():
         {"claimedByUid": ALICE, "storagePath": "preauth/device-1/best-version/face.jpg"}
     )
     put("preauth/device-1/best-version/face.jpg")
+    # Best Version outputs: signed-in (ownerUid), pre-login (claimed device), and Bob's.
+    for session, data in (
+        ("s-alice", {"ownerUid": ALICE, "deviceId": "device-9"}),
+        ("s-device", {"deviceId": "device-1"}),
+        ("s-bob", {"ownerUid": BOB, "deviceId": "device-1"}),
+    ):
+        db().document(f"preauthSessions/{session}").set(data)
+        db().document(f"preauthUsers/preauth_{session}/bestVersionScans/x").set({"x": 1})
+        put(f"users/preauth_{session}/scans/x/best_version.png")
     yield
 
 
 def test_dry_run_reports_without_deleting():
     report = main.delete_account(ALICE, "alice@example.com", dry_run=True)
     assert report.errors == []
-    assert report.documents >= 12 and report.storage_objects == 4
+    assert report.documents >= 12 and report.storage_objects == 6
     assert exists(f"Users/{ALICE}") and blobs(f"users/{ALICE}/")
     assert auth.get_user(ALICE)
 
@@ -114,6 +123,10 @@ def test_deletes_everything_owned_by_the_account_and_nothing_else():
         assert not exists(path), path
     assert blobs(f"users/{ALICE}/") == [] and blobs(f"ratings/{ALICE}/") == []
     assert blobs("preauth/device-1/") == []
+    for session in ("s-alice", "s-device"):
+        assert not exists(f"preauthSessions/{session}")
+        assert not exists(f"preauthUsers/preauth_{session}/bestVersionScans/x")
+        assert blobs(f"users/preauth_{session}/") == []
     with pytest.raises(auth.UserNotFoundError):
         auth.get_user(ALICE)
 
@@ -121,6 +134,7 @@ def test_deletes_everything_owned_by_the_account_and_nothing_else():
     assert exists(f"Users/{BOB}") and exists(f"Routines/{BOB}/routineDays/2026-10-06")
     assert exists("Scans/other-owner-same-email") and exists(f"ratingsProfiles/{BOB}")
     assert blobs(f"users/{BOB}/") and auth.get_user(BOB)
+    assert exists("preauthSessions/s-bob") and blobs("users/preauth_s-bob/")
 
 
 def test_is_idempotent_after_the_auth_user_is_already_gone():

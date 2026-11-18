@@ -411,7 +411,10 @@ async def improvement(
     request: Request
 ):
     require_app_check(request)
-    storage_object_path(str(payload.image_url))
+    source_path = storage_object_path(str(payload.image_url))
+    # Signed-in uploads live under users/{uid}/; the account deletion worker
+    # finds this request's outputs by this owner id.
+    owner_uid = source_path.split("/")[1] if source_path.startswith("users/") else None
     session_id = verify_and_consume_preauth_token(
         session_id=payload.session_id,
         preauth_token=payload.preauth_token,
@@ -482,7 +485,8 @@ async def improvement(
             "createdAt": firestore.SERVER_TIMESTAMP,
             "status": "completed",
             "type": "best_version",
-            "authType": "preauth"
+            "authType": "preauth",
+            "ownerUid": owner_uid
         }
 
         db.collection("preauthUsers") \
@@ -497,7 +501,8 @@ async def improvement(
                 "scanId": scan_id,
                 "completedAt": firestore.SERVER_TIMESTAMP,
                 "resultUrl": best_version_url,
-                "status": "completed"
+                "status": "completed",
+                "ownerUid": owner_uid
             })
 
         return {
