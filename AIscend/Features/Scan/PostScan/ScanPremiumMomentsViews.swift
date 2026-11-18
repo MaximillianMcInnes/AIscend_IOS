@@ -105,8 +105,35 @@ extension PremiumCarouselSlide {
     /// The short 3-slide lead-in every in-app paywall opens with: the feature the user
     /// tapped, everything else Premium includes, then the results payoff.
     static func teaser(for variant: AIScendPremiumPaywallVariant) -> [PremiumCarouselSlide] {
-        [featureSlide(for: variant), everythingSlide, resultsSlide]
+        AppPath.current() == .skin ? skinPath : [featureSlide(for: variant), everythingSlide, resultsSlide]
     }
+
+    /// The skin path's lead-in: no scores, no battles, no flaws.
+    static let skinPath: [PremiumCarouselSlide] = [
+        PremiumCarouselSlide(
+            eyebrow: "IS IT WORKING?",
+            title: "See your breakouts calm down",
+            detail: "Map the same area each week. Premium counts the spots per area so you notice changes you would miss.",
+            bullets: ["A new map whenever you like", "Spot counts per area, every week", "Side-by-side photos of the same area"],
+            visual: .curve,
+            tint: AIscendTheme.Colors.accentMint
+        ),
+        PremiumCarouselSlide(
+            eyebrow: "LIKELY TYPES",
+            title: "Know what kind of breakouts they are",
+            detail: "Hormonal pattern, clogged pores, inflamed spots or possible fungal-type bumps. Likely, not a medical diagnosis, with a note when a GP or pharmacist should take a look.",
+            bullets: ["Each spot sorted on your photo", "A kind explanation of each type", "When to see a GP or pharmacist"],
+            visual: .symbol("circle.hexagongrid.fill"),
+            tint: AIscendTheme.Colors.accentCyan
+        ),
+        PremiumCarouselSlide(
+            eyebrow: "YOUR PLAN",
+            title: "A day-by-day plan by product type",
+            detail: "Cleanser, treatment, moisturiser, SPF. Any brand you like; there is nothing to buy from us.",
+            bullets: ["Morning and evening steps", "Treatment nights that let skin settle", "Built from your likely type"],
+            visual: .mascot(.happy)
+        )
+    ]
 
     private static func featureSlide(for variant: AIScendPremiumPaywallVariant) -> PremiumCarouselSlide {
         switch variant {
