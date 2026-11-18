@@ -5765,6 +5765,17 @@ struct MoreHubView: View {
     let onOpenWidgets: () -> Void
     let onOpenLearn: () -> Void
     @State private var isVoiceMaxxingPresented = false
+    @AppStorage(AppPath.storageKey) private var appPathRaw = AppPath.face.rawValue
+
+    private var isSkinPath: Bool {
+        _ = appPathRaw
+        return AppPath.current() == .skin
+    }
+
+    /// The skin path keeps only sections with no face scores or ratings in them.
+    private var featureTabs: [MoreHubTab] {
+        isSkinPath ? MoreHubTab.availableTabs.filter { [.learn, .sleep].contains($0) } : MoreHubTab.availableTabs
+    }
 
     var body: some View {
         ZStack {
@@ -5781,19 +5792,22 @@ struct MoreHubView: View {
                         AIscendBadge(title: "Menu", symbol: "square.grid.2x2.fill", style: .neutral)
                     }
 
-                    if !isPremium {
+                    // Both mention scores, which the skin path never shows.
+                    if !isPremium, !isSkinPath {
                         ValueLeftOnTableBanner()
                     }
 
-                    Button(action: onStartFaceScan) {
-                        MoreFaceScanShortcut()
-                    }
-                    .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.985, pressedOpacity: 0.96))
-                    .accessibilityLabel("Start Face Scan")
-                    .accessibilityHint("Opens the camera and begins a new facial scan")
-                    .accessibilityIdentifier("more-start-face-scan")
+                    if !isSkinPath {
+                        Button(action: onStartFaceScan) {
+                            MoreFaceScanShortcut()
+                        }
+                        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.985, pressedOpacity: 0.96))
+                        .accessibilityLabel("Start Face Scan")
+                        .accessibilityHint("Opens the camera and begins a new facial scan")
+                        .accessibilityIdentifier("more-start-face-scan")
 
-                    ShareAIscendCard(source: "more")
+                        ShareAIscendCard(source: "more")
+                    }
 
                     VStack(spacing: AIscendTheme.Spacing.small) {
                         NavigationLink {
@@ -5807,6 +5821,8 @@ struct MoreHubView: View {
 
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                         MoreHubGroupLabel(title: "Your settings")
+
+                        AppPathSwitchRow()
 
                         ForEach(MoreHubTab.settingsTabs) { tab in
                             Button {
@@ -5823,7 +5839,7 @@ struct MoreHubView: View {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                         MoreHubGroupLabel(title: "Features")
 
-                        ForEach(MoreHubTab.availableTabs) { tab in
+                        ForEach(featureTabs) { tab in
                             if tab.isComingSoon {
                                 Button(action: {}) {
                                     MoreHubTabChip(tab: tab, isDisabled: true)

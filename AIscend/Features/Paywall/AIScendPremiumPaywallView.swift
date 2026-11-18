@@ -803,7 +803,14 @@ struct AIScendPremiumPaywallView: View {
 
     /// Free vs Premium at a glance — the clearest case for upgrading.
     private var comparisonTable: some View {
-        let rows: [(symbol: String, title: String, isFree: Bool)] = [
+        let rows: [(symbol: String, title: String, isFree: Bool)] = AppPath.current() == .skin ? [
+            ("mappin.and.ellipse", "One breakout map + one fix to try", true),
+            ("plus.viewfinder", "New breakout maps", false),
+            ("circle.hexagongrid.fill", "Breakouts sorted into likely types", false),
+            ("number", "Spot counts per area, every week", false),
+            ("square.split.2x1.fill", "Side-by-side weekly photos", false),
+            ("calendar", "Day-by-day plan by product type", false)
+        ] : [
             ("faceid", "Face scan + overall score", true),
             ("doc.text.magnifyingglass", "Full report: jaw, profile, lips", false),
             ("chart.bar.fill", "All 4 pillar scores", false),

@@ -81,6 +81,9 @@ struct MainTabContainer: View {
     @State private var activePremiumPaywall: AIScendPremiumPaywallPresentation?
     @State private var pendingPremiumAction: (() -> Void)?
     @State private var showingMogBattle = false
+    /// Face or skin path. The skin path never shows a face score, rating or Mog Battle.
+    @AppStorage(AppPath.storageKey) private var appPathRaw = AppPath.face.rawValue
+    @ObservedObject private var skinMaps = SkinMapStore.shared
     @State private var isProtocolTrackerPresented = false
     @State private var routineHydrationNavigationRequest = 0
     @State private var pendingChatPrompt: String?
@@ -123,6 +126,7 @@ struct MainTabContainer: View {
         let userID = session.user?.id
         let presentsActivation = userID.map {
             !$0.isEmpty
+                && AppPath.current() == .face
                 && model.hasCompletedEntryOnboarding
                 && PostSignInActivationProgressStore.requiresActivation(for: $0)
         } ?? false
@@ -304,6 +308,7 @@ struct MainTabContainer: View {
                 EntryCompoundUsePreferenceStore.claimPending(for: userID)
             }
             cendi.configure(userID: session.user?.id)
+            skinMaps.configure(userID: session.user?.id)
             CendiCheckInStore.shared.configure(userID: session.user?.id)
             dailyPhotoStore.applyAuthenticatedUserID(session.user?.id)
             hydrationStore.applyAuthenticatedUserID(session.user?.id)
@@ -494,9 +499,21 @@ struct MainTabContainer: View {
         }
     }
 
+    /// Belt and braces: the face scan and Mog Battle show scores, so on the skin path
+    /// any route into them lands on the close-up map or Skin home instead.
+    private func skinPathGuards<Content: View>(for content: Content) -> some View {
+        content
+            .onChange(of: showingMogBattle) { _, isShowing in
+                if isShowing, isSkinPath { showingMogBattle = false }
+            }
+            .onChange(of: showingScanCapture) { _, isShowing in
+                if isShowing, isSkinPath { showingScanCapture = false; select(.scan) }
+            }
+    }
+
     // Second half of the event handlers, split so the type checker stays fast.
     private func featureEventHandlers<Content: View>(for content: Content) -> some View {
-        content
+        skinPathGuards(for: content)
         .onReceive(NotificationCenter.default.publisher(for: .aiscendRoutineStateChanged)) { _ in
             Task {
                 await handleRoutineNotificationChange()
@@ -516,7 +533,7 @@ struct MainTabContainer: View {
             if isShowing { markPremiumPillarExplored(.skinLabs) }
         }
         .onChange(of: showingMogBattle) { _, isShowing in
-            if isShowing { markPremiumPillarExplored(.battlesAndRatings) }
+            if isShowing, !isSkinPath { markPremiumPillarExplored(.battlesAndRatings) }
         }
         .onChange(of: isProtocolTrackerPresented) { _, isShowing in
             if isShowing { markPremiumPillarExplored(.protocols) }
@@ -1005,7 +1022,29 @@ struct MainTabContainer: View {
         }
     }
 
+    private var isSkinPath: Bool {
+        _ = appPathRaw
+        return AppPath.current() == .skin
+    }
+
+    @ViewBuilder
     private var homeTab: some View {
+        if isSkinPath {
+            NavigationStack {
+                SkinPathHomeView(
+                    store: skinMaps,
+                    isPremium: hasPremiumAccess || AppPath.previewsSkinPremium,
+                    onNewMap: { select(.scan) },
+                    onUpgrade: { presentPremiumPaywall(for: .personalisedSkinRoutine, source: "skin-path-home") }
+                )
+                .toolbar(.hidden, for: .navigationBar)
+            }
+        } else {
+            faceHomeTab
+        }
+    }
+
+    private var faceHomeTab: some View {
         NavigationStack(path: $homePath) {
             RoutineDashboardView(
                 model: model,
@@ -1189,7 +1228,24 @@ struct MainTabContainer: View {
         }
     }
 
+    @ViewBuilder
     private var scanTab: some View {
+        if isSkinPath {
+            NavigationStack {
+                SkinMapCaptureView(
+                    store: skinMaps,
+                    isPremium: hasPremiumAccess || AppPath.previewsSkinPremium,
+                    onDone: { select(.home) },
+                    onUpgrade: { presentPremiumPaywall(for: .personalisedSkinRoutine, source: "skin-path-new-map") }
+                )
+                .toolbar(.hidden, for: .navigationBar)
+            }
+        } else {
+            faceScanTab
+        }
+    }
+
+    private var faceScanTab: some View {
         NavigationStack {
             AIscendScanStudioView(
                 model: model,
@@ -1383,6 +1439,10 @@ struct MainTabContainer: View {
 
     private func handleDeepLink(_ url: URL) {
         PendingNotificationDeepLink.markHandled(url)
+        if isSkinPath, RatioBattleDeepLink.parse(url) != nil || url.host?.lowercased() == "mog-battle" {
+            select(.home)
+            return
+        }
         if let route = RatioBattleDeepLink.parse(url) {
             showingMogBattle = false
             select(.home)
@@ -1983,6 +2043,8 @@ struct MainTabContainer: View {
     ) {
         _ = isDismissable
         print("Unlock Premium tapped")
+        // Every paywall on the skin path sells the skin product, never scores or battles.
+        let feature = isSkinPath ? .personalisedSkinRoutine : feature
 
         activePremiumPaywall = PaywallRouter.shared.makePresentation(
             feature: feature,
