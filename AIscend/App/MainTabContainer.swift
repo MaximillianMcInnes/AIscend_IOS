@@ -93,6 +93,8 @@ struct MainTabContainer: View {
     @State private var showingHealthConnect = false
     @State private var showingFitnessCendi = false
     @State private var showingWidgetGallery = false
+    @State private var showingDontRenewPrompt = false
+    @State private var showingManageSubscriptions = false
     @State private var showingPreferences = false
     @State private var showingSleepCoach = false
     @State private var showingSupplements = false
@@ -434,19 +436,22 @@ struct MainTabContainer: View {
         }
         .onChange(of: isPresentingBlockingModal) { _, isBlocked in
             guard !isBlocked else { return }
+            // Closing a paywall, Apple's manage sheet or onboarding can change the subscription.
+            Task { await syncRenewalReminder() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                if !maybePresentCendiIntro() {
+                if !maybePresentDontRenewPrompt(), !maybePresentCendiIntro() {
                     maybePresentStreakCelebrationIfNeeded()
                 }
             }
         }
         .onChange(of: isSettingUpAfterLaunch) { _, isSettingUp in
             guard !isSettingUp else { return }
-            maybePresentCendiIntro()
+            if !maybePresentDontRenewPrompt() { maybePresentCendiIntro() }
         }
         .onChange(of: hasPremiumAccess) { _, isPremium in
             AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: isPremium)
             WidgetBridge.shared.updatePremium(isPremium)
+            Task { await syncRenewalReminder() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .aiscendReminderSettingsChanged)) { _ in
             Task { await syncSleepSchedule() }
@@ -593,6 +598,16 @@ struct MainTabContainer: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showingDontRenewPrompt) {
+            ZStack {
+                AIscendBackdrop()
+                PremiumDontRenewCard()
+                    .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+            }
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+        }
+        .manageSubscriptionsSheet(isPresented: $showingManageSubscriptions)
         .sheet(isPresented: $showingWidgetGallery) {
             WidgetGalleryView(
                 isPremium: hasPremiumAccess,
@@ -1274,6 +1289,8 @@ struct MainTabContainer: View {
             || isProtocolTrackerPresented
             || showingCendiIntro
             || showingFitnessCendi
+            || showingDontRenewPrompt
+            || showingManageSubscriptions
     }
 
     private var hasPremiumAccess: Bool {
@@ -1446,6 +1463,13 @@ struct MainTabContainer: View {
         case ["sleep"]:
             // Wind-down and bedtime notifications open Cendi's sleep coach.
             showingSleepCoach = true
+        case ["subscription"]:
+            // Renewal reminder: straight to Apple's manage sheet, or the website for web plans.
+            if premiumAccessManager.isWebSubscriber {
+                premiumAccessManager.openWebBilling()
+            } else if hasPremiumAccess {
+                showingManageSubscriptions = true
+            }
         case ["supplements"]:
             // Supplement reminders open the user's own supplement log.
             showingSupplements = true
@@ -2024,6 +2048,25 @@ struct MainTabContainer: View {
     private func rescheduleNotificationsForCurrentContext() async {
         await notificationManager.rescheduleSmartNotifications(context: currentNotificationContext())
         await syncSleepSchedule()
+        await syncRenewalReminder()
+    }
+
+    private var isAppleSubscriber: Bool {
+        hasPremiumAccess && !premiumAccessManager.isWebSubscriber
+    }
+
+    private func syncRenewalReminder() async {
+        await notificationManager.syncRenewalReminder(isAppleSubscriber: isAppleSubscriber)
+    }
+
+    /// The one "Don't renew?" prompt for buyers who skipped the paywall's welcome tour
+    /// (onboarding, scan unlock). Waits until nothing else is on screen.
+    @discardableResult
+    private func maybePresentDontRenewPrompt() -> Bool {
+        guard DontRenewPrompt.isPending, isAppleSubscriber,
+              !isPresentingBlockingModal, !isSettingUpAfterLaunch else { return false }
+        showingDontRenewPrompt = true
+        return true
     }
 
     /// Publishes tonight's bedtime to widgets and re-applies the sleep coach's own

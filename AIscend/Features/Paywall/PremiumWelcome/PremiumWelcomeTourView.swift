@@ -186,6 +186,8 @@ struct PremiumWelcomeTourView: View {
                         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                 }
+
+                PremiumDontRenewCard()
             }
             .padding(.horizontal, AIscendTheme.Spacing.screenInset)
             .padding(.bottom, AIscendTheme.Spacing.large)

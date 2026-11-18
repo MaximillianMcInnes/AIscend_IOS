@@ -174,6 +174,7 @@ final class PremiumAccessManager: ObservableObject {
                 await verifyActiveStoreKitEntitlementWithBackendIfPossible()
                 await refreshPremiumStateFromFirestore()
                 lastPurchaseOutcome = isPremium ? .completed : .failed("entitlement_verification")
+                if isPremium { noteSubscriptionPurchased(normalizedProductID) }
                 if !isPremium {
                     lastErrorMessage = "Purchase received but Premium is not active yet. Please try Restore Purchases."
                 }
@@ -233,6 +234,7 @@ final class PremiumAccessManager: ObservableObject {
                     logPurchaseStage("purchase_success_verified", transaction: transaction)
                     let delivered = await verifyDeliverAndFinish(transaction, signedTransactionInfo: verification.jwsRepresentation)
                     lastPurchaseOutcome = delivered ? .completed : .failed("entitlement_verification")
+                    if delivered { noteSubscriptionPurchased(normalizedProductID) }
                     return delivered
                 case .unverified(_, let error):
                     lastPurchaseOutcome = .failed("unverified_transaction")
@@ -388,6 +390,12 @@ final class PremiumAccessManager: ObservableObject {
 
     func openWebBilling() {
         UIApplication.shared.open(Self.webBillingURL)
+    }
+
+    /// Every new Apple subscriber is owed one "Don't renew?" prompt (see DontRenewPrompt).
+    private func noteSubscriptionPurchased(_ productID: String) {
+        guard StoreProductID.premiumSubscriptions.contains(where: { $0.rawValue == productID }) else { return }
+        DontRenewPrompt.markPending()
     }
 
     func openManageSubscriptions() {
