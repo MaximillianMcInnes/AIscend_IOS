@@ -479,6 +479,20 @@ struct DoneResultsPage: View {
                 .buttonStyle(AIscendButtonStyle(variant: .ghost))
             }
 
+            if isPremium, let result {
+                Button {
+                    if let url = ReportPDFExport.makePDF(for: result) {
+                        AIscendShareLinks.presentShareSheet(items: [url])
+                    }
+                } label: {
+                    Label("Save report as PDF", systemImage: "doc.richtext")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("save-report-pdf")
+            }
+
             if allowsPostResultActions, badgeCount > 0 {
                 Button(action: onOpenStreakHub) {
                     Label("\(badgeCount) \(badgeCount == 1 ? "badge" : "badges") earned", systemImage: "rosette")

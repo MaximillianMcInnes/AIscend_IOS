@@ -194,6 +194,7 @@ struct ScanResultsFlowView: View {
         .task(id: initialResult?.meta.scanId ?? initialResult?.saveFingerprint ?? "latest-scan-result") {
             viewModel.configureAccess(isUserPremium: effectivePremiumAccess)
             await viewModel.load(initialResult: initialResult)
+            keepReportIfSubscribed()
             viewModel.configureAccess(isUserPremium: effectivePremiumAccess)
             if let initialPageIndex, initialPageIndex > 0, viewModel.pageCount > 0 {
                 viewModel.currentPageIndex = min(initialPageIndex, viewModel.pageCount - 1)
@@ -236,6 +237,7 @@ struct ScanResultsFlowView: View {
             }
         }
         .onChange(of: effectivePremiumAccess) { _, isPremium in
+            keepReportIfSubscribed()
             viewModel.configureAccess(isUserPremium: isPremium)
         }
         .overlay {
@@ -651,7 +653,17 @@ private struct ResultsShareSaveToast: View {
 
 private extension ScanResultsFlowView {
     var effectivePremiumAccess: Bool {
+        isAccountPremium || KeptReports.contains(viewModel.result?.meta.scanId ?? initialResult?.meta.scanId)
+    }
+
+    private var isAccountPremium: Bool {
         isUserPremium || premiumAccessManager.isPremium
+    }
+
+    /// A report opened while subscribed is kept unlocked for good (see KeptReports).
+    private func keepReportIfSubscribed() {
+        guard isAccountPremium else { return }
+        KeptReports.keep(viewModel.result?.meta.scanId)
     }
 
     func scheduleScanProgressReminder(for result: PersistedScanRecord) async {

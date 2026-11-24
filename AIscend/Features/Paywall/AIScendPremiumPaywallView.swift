@@ -940,6 +940,12 @@ struct AIScendPremiumPaywallView: View {
             .foregroundStyle(secondaryTextColor)
             .labelStyle(PremiumCompactLabelStyle(tint: secondaryAccentColor))
 
+            Text(Self.privacyAndKeepLine(for: AppPath.current()))
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(secondaryTextColor)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
             Text(selectedBillingDisclosure)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(AIscendTheme.Colors.textMuted)
@@ -974,6 +980,16 @@ struct AIScendPremiumPaywallView: View {
     private var ctaTitle: String {
         guard let product = selectedProduct else { return "Loading Apple pricing" }
         return "Unlock Premium · \(product.displayPrice)/\(periodLabel(selectedProductID))"
+    }
+
+    /// Privacy per path (matches SkinPathViews and the scan consent) plus the keep-what-you-unlock promise (KeptReports).
+    static func privacyAndKeepLine(for path: AppPath) -> String {
+        switch path {
+        case .skin:
+            "Your skin photos are checked on your phone and never uploaded. Reports you unlock stay yours if you cancel."
+        case .face:
+            "Face ratios are measured on your phone; the AI parts ask before uploading. Reports you unlock stay yours if you cancel."
+        }
     }
 
     private var selectedBillingDisclosure: String {
