@@ -285,7 +285,7 @@ struct CendiBubble: View {
         }
         .overlay(alignment: .topTrailing) {
             CendiMuteBadge()
-                .offset(x: 12, y: (tailEdge == .top ? CendiBubbleShape.tailWidth : 0) - 12)
+                .offset(x: 10, y: (tailEdge == .top ? CendiBubbleShape.tailWidth : 0) - 16)
         }
         .scaleEffect(pop || reduceMotion ? 1 : 0.86, anchor: tailEdge == .top ? .top : .leading)
         .opacity(pop || reduceMotion ? 1 : 0)
@@ -374,14 +374,21 @@ struct CendiMuteBadge: View {
             AIscendHaptics.selectionHapticOnly()
             voiceMuted = true
         } label: {
-            Image(systemName: "speaker.slash.fill")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(Color(hex: "3A2A6B")))
-                .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 1))
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
+            // A labelled pill, not a bare icon: people missed the old 26pt dot.
+            HStack(spacing: 5) {
+                Image(systemName: "speaker.slash.fill")
+                    .font(.system(size: 13, weight: .bold))
+                Text("Mute")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(Capsule().fill(AIscendTheme.Colors.accentPrimary))
+            .overlay(Capsule().stroke(Color.white.opacity(0.4), lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .opacity(voiceMuted ? 0 : 1)
