@@ -9,6 +9,8 @@ import SwiftUI
 /// Weekly/monthly → yearly savings pitch, priced from the live StoreKit catalog.
 struct PremiumPlanUpgradeOffer: Equatable {
     let currentPlan: StoreProductID
+    /// Same price tier as the current plan: the price-test monthly upgrades to the price-test yearly.
+    let yearlyProductID: StoreProductID
     let currentPrice: String
     let yearlyPrice: String
     let yearlyPerWeek: String
@@ -16,11 +18,11 @@ struct PremiumPlanUpgradeOffer: Equatable {
     let savingsPercent: Int
 
     var currentPlanTitle: String {
-        currentPlan == .weekly ? "weekly" : "monthly"
+        currentPlan.plan == .weekly ? "weekly" : "monthly"
     }
 
     var currentPriceLabel: String {
-        currentPlan == .weekly ? "\(currentPrice)/week" : "\(currentPrice)/month"
+        currentPlan.plan == .weekly ? "\(currentPrice)/week" : "\(currentPrice)/month"
     }
 
     /// Nil unless the user is on Apple weekly or monthly and yearly genuinely saves money.
@@ -30,12 +32,13 @@ struct PremiumPlanUpgradeOffer: Equatable {
               !PremiumPlanUpgradeStore.shared.hasUpgraded,
               let currentProductID,
               let currentPlan = StoreProductID(rawValue: currentProductID),
-              currentPlan == .weekly || currentPlan == .monthly,
-              let current = products.first(where: { $0.id == currentProductID }),
-              let yearly = products.first(where: { $0.id == StoreProductID.yearly.rawValue })
+              currentPlan.plan == .weekly || currentPlan.plan == .monthly,
+              let current = products.first(where: { $0.id == currentProductID })
         else { return nil }
+        let yearlyProductID: StoreProductID = currentPlan == .monthly199 ? .yearly1499 : .yearly
+        guard let yearly = products.first(where: { $0.id == yearlyProductID.rawValue }) else { return nil }
 
-        let periodsPerYear: Decimal = currentPlan == .weekly ? 52 : 12
+        let periodsPerYear: Decimal = currentPlan.plan == .weekly ? 52 : 12
         let currentAnnual = current.price * periodsPerYear
         guard currentAnnual > yearly.price, currentAnnual > 0 else { return nil }
 
@@ -46,6 +49,7 @@ struct PremiumPlanUpgradeOffer: Equatable {
         let style = yearly.priceFormatStyle
         return PremiumPlanUpgradeOffer(
             currentPlan: currentPlan,
+            yearlyProductID: yearlyProductID,
             currentPrice: current.displayPrice,
             yearlyPrice: yearly.displayPrice,
             yearlyPerWeek: (yearly.price / 52).formatted(style),
@@ -122,7 +126,7 @@ enum PremiumPlanUpgradePurchase {
             "savings_percent": "\(offer.savingsPercent)"
         ]
         AIScendPaywallAnalytics.track("plan_upgrade_tapped", params: params)
-        let success = await PremiumAccessManager.shared.purchase(productID: StoreProductID.yearly.rawValue)
+        let success = await PremiumAccessManager.shared.purchase(productID: offer.yearlyProductID.rawValue)
         AIScendPaywallAnalytics.track(success ? "plan_upgrade_completed" : "plan_upgrade_not_completed", params: params)
         if success {
             AIscendHaptics.success()

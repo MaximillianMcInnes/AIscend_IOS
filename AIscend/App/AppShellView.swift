@@ -5837,6 +5837,17 @@ struct MoreHubView: View {
     let onOpenWidgets: () -> Void
     let onOpenLearn: () -> Void
     @State private var isVoiceMaxxingPresented = false
+    @AppStorage(AppPath.storageKey) private var appPathRaw = AppPath.face.rawValue
+
+    private var isSkinPath: Bool {
+        _ = appPathRaw
+        return AppPath.current() == .skin
+    }
+
+    /// The skin path keeps only sections with no face scores or ratings in them.
+    private var featureTabs: [MoreHubTab] {
+        isSkinPath ? MoreHubTab.availableTabs.filter { [.learn, .sleep].contains($0) } : MoreHubTab.availableTabs
+    }
 
     var body: some View {
         ZStack {
@@ -5853,19 +5864,22 @@ struct MoreHubView: View {
                         AIscendBadge(title: "Menu", symbol: "square.grid.2x2.fill", style: .neutral)
                     }
 
-                    if !isPremium {
+                    // Both mention scores, which the skin path never shows.
+                    if !isPremium, !isSkinPath {
                         ValueLeftOnTableBanner()
                     }
 
-                    Button(action: onStartFaceScan) {
-                        MoreFaceScanShortcut()
-                    }
-                    .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.985, pressedOpacity: 0.96))
-                    .accessibilityLabel("Start Face Scan")
-                    .accessibilityHint("Opens the camera and begins a new facial scan")
-                    .accessibilityIdentifier("more-start-face-scan")
+                    if !isSkinPath {
+                        Button(action: onStartFaceScan) {
+                            MoreFaceScanShortcut()
+                        }
+                        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.985, pressedOpacity: 0.96))
+                        .accessibilityLabel("Start Face Scan")
+                        .accessibilityHint("Opens the camera and begins a new facial scan")
+                        .accessibilityIdentifier("more-start-face-scan")
 
-                    ShareAIscendCard(source: "more")
+                        ShareAIscendCard(source: "more")
+                    }
 
                     VStack(spacing: AIscendTheme.Spacing.small) {
                         NavigationLink {
@@ -5879,6 +5893,8 @@ struct MoreHubView: View {
 
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                         MoreHubGroupLabel(title: "Your settings")
+
+                        AppPathSwitchRow()
 
                         ForEach(MoreHubTab.settingsTabs) { tab in
                             Button {
@@ -5895,7 +5911,7 @@ struct MoreHubView: View {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                         MoreHubGroupLabel(title: "Features")
 
-                        ForEach(MoreHubTab.availableTabs) { tab in
+                        ForEach(featureTabs) { tab in
                             if tab.isComingSoon {
                                 Button(action: {}) {
                                     MoreHubTabChip(tab: tab, isDisabled: true)
@@ -7099,6 +7115,10 @@ struct AccountView: View {
     @State private var showingPersonalization = false
     @State private var showingScheduleSettings = false
     @State private var showingSubscriptionDetail = false
+    @State private var showingManageSubscriptions = false
+    @State private var showingRefundRequest = false
+    /// Apple subscription on this Apple ID; nil hides the refund button (web plan, or bought on another Apple ID).
+    @State private var appleSubscription: AppleSubscriptionSnapshot?
     @State private var showingHealthConnect = false
     @State private var showingMyFitnessPalGuide = false
     @State private var showingWidgetGallery = false
@@ -7170,6 +7190,11 @@ struct AccountView: View {
         }
         .sheet(isPresented: $showingSubscriptionDetail) {
             subscriptionDetailSheet
+                .task(id: showingManageSubscriptions) {
+                    // Re-read after Apple's sheet closes so the refund button follows the real subscription.
+                    guard !showingManageSubscriptions else { return }
+                    appleSubscription = await AppleSubscriptionSnapshot.current()
+                }
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
@@ -7726,12 +7751,41 @@ struct AccountView: View {
             }
             .buttonStyle(AIscendButtonStyle(variant: .primary))
 
-            Button {
-                premiumAccessManager.openManageSubscriptions()
-            } label: {
-                AIscendButtonLabel(title: "Manage Apple Plan", leadingSymbol: "person.crop.circle.badge.checkmark")
+            if hasPremiumAccess {
+                Button {
+                    AIScendPaywallAnalytics.track("settings_manage_subscription_tapped")
+                    showingManageSubscriptions = true
+                } label: {
+                    AIscendButtonLabel(title: "Manage or cancel subscription", leadingSymbol: "person.crop.circle.badge.checkmark")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                .manageSubscriptionsSheet(isPresented: $showingManageSubscriptions)
+                .accessibilityIdentifier("settings-manage-subscription")
+
+                if let transactionID = appleSubscription?.transactionID {
+                    Button {
+                        AIScendPaywallAnalytics.track("settings_refund_request_tapped")
+                        showingRefundRequest = true
+                    } label: {
+                        AIscendButtonLabel(title: "Request a refund from Apple", leadingSymbol: "arrow.uturn.backward.circle")
+                    }
+                    .buttonStyle(AIscendButtonStyle(variant: .ghost))
+                    .refundRequestSheet(for: transactionID, isPresented: $showingRefundRequest) { result in
+                        let outcome = switch result {
+                        case .success(.success): "submitted"
+                        case .success(.userCancelled): "cancelled"
+                        case .success: "unknown"
+                        case .failure: "failed"
+                        }
+                        AIScendPaywallAnalytics.track("settings_refund_request_closed", params: ["outcome": outcome])
+                    }
+                    .accessibilityIdentifier("settings-refund-request")
+
+                    Text("Apple decides refunds, not AIscend. They usually reply by email within 48 hours.")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .buttonStyle(AIscendButtonStyle(variant: .secondary))
             }
 
             if hasPremiumAccess {
@@ -7880,8 +7934,8 @@ struct AccountView: View {
 
         switch StoreProductID(rawValue: productID) {
         case .weekly: return "Premium Weekly"
-        case .monthly: return "Premium Monthly"
-        case .yearly: return "Premium Yearly"
+        case .monthly, .monthly199: return "Premium Monthly"
+        case .yearly, .yearly1499: return "Premium Yearly"
         case .singleReport, nil: break
         }
 

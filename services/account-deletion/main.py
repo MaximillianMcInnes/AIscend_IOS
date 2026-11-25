@@ -125,12 +125,24 @@ def delete_firestore(uid: str, email: Optional[str], report: DeletionReport) -> 
         for collection in ("Users", "Routines"):
             _delete_tree(client.collection(collection).document(email), report)
 
+    # Best Version results are stored under a per-request id (preauth_{session}):
+    # found by ownerUid, or by the device of a claimed pre-login upload.
+    sessions = {s.id: s for s in _matching("preauthSessions", "ownerUid", uid)}
+
     # Pre-login Best Version uploads claimed by this account.
     for snapshot in _matching("PreauthImageUploads", "claimedByUid", uid):
         path = (snapshot.to_dict() or {}).get("storagePath")
         if path:
             _delete_storage_prefix(path, report)
+        for session in _matching("preauthSessions", "deviceId", snapshot.id):
+            if (session.to_dict() or {}).get("ownerUid") in (None, "", uid):
+                sessions[session.id] = session
         _delete_tree(snapshot.reference, report)
+
+    for session_id, session in sessions.items():
+        _delete_storage_prefix(f"users/preauth_{session_id}/", report)
+        _delete_tree(client.collection("preauthUsers").document(f"preauth_{session_id}"), report)
+        _delete_tree(session.reference, report)
 
 
 def _delete_storage_prefix(prefix: str, report: DeletionReport) -> None:

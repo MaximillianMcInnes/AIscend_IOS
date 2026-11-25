@@ -143,6 +143,7 @@ enum ScanLocalAccountDataStore {
 
         ScanFaceDataConsentStore.clearLocalConsent(for: user)
         deleteScanCaptureDirectory()
+        SkinMapStore.clearStoredData(userID: user?.id)
     }
 
     private static func deleteScanCaptureDirectory() {

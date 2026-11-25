@@ -1067,6 +1067,19 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         await rescheduleSmartNotifications()
     }
 
+    /// Billing heads-up 2 days before an Apple renewal, only while auto-renew is on.
+    /// `.scheduled` kind: a promise we made, so quiet hours and the nudge cap don't drop it; pause still does.
+    func syncRenewalReminder(isAppleSubscriber: Bool) async {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [SubscriptionRenewalReminder.identifier])
+        guard isAppleSubscriber,
+              let snapshot = await AppleSubscriptionSnapshot.current(),
+              let renewal = snapshot.renewalDate,
+              let fire = SubscriptionRenewalReminder.fireDate(renewalDate: renewal, willAutoRenew: snapshot.willAutoRenew)
+        else { return }
+        await addReminder(SubscriptionRenewalReminder.request(renewalDate: renewal, fireDate: fire), kind: .scheduled, throwing: true)
+    }
+
     func setPreferredReminderTime(hour: Int, minute: Int) async {
         preferences.preferredReminderHour = min(max(hour, 0), 23)
         preferences.preferredReminderMinute = min(max(minute, 0), 59)

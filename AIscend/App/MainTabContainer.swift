@@ -83,6 +83,9 @@ struct MainTabContainer: View {
     @State private var activePremiumPaywall: AIScendPremiumPaywallPresentation?
     @State private var pendingPremiumAction: (() -> Void)?
     @State private var showingMogBattle = false
+    /// Face or skin path. The skin path never shows a face score, rating or Mog Battle.
+    @AppStorage(AppPath.storageKey) private var appPathRaw = AppPath.face.rawValue
+    @ObservedObject private var skinMaps = SkinMapStore.shared
     @State private var isProtocolTrackerPresented = false
     @State private var routineHydrationNavigationRequest = 0
     @State private var pendingChatPrompt: String?
@@ -95,6 +98,8 @@ struct MainTabContainer: View {
     @State private var showingHealthConnect = false
     @State private var showingFitnessCendi = false
     @State private var showingWidgetGallery = false
+    @State private var showingDontRenewPrompt = false
+    @State private var showingManageSubscriptions = false
     @State private var showingPreferences = false
     @State private var showingSleepCoach = false
     @State private var showingSupplements = false
@@ -127,6 +132,7 @@ struct MainTabContainer: View {
         let userID = session.user?.id
         let presentsActivation = userID.map {
             !$0.isEmpty
+                && AppPath.current() == .face
                 && model.hasCompletedEntryOnboarding
                 && PostSignInActivationProgressStore.requiresActivation(for: $0)
         } ?? false
@@ -316,6 +322,7 @@ struct MainTabContainer: View {
                 EntryCompoundUsePreferenceStore.claimPending(for: userID)
             }
             cendi.configure(userID: session.user?.id)
+            skinMaps.configure(userID: session.user?.id)
             CendiCheckInStore.shared.configure(userID: session.user?.id)
             dailyPhotoStore.applyAuthenticatedUserID(session.user?.id)
             hydrationStore.applyAuthenticatedUserID(session.user?.id)
@@ -448,19 +455,22 @@ struct MainTabContainer: View {
         }
         .onChange(of: isPresentingBlockingModal) { _, isBlocked in
             guard !isBlocked else { return }
+            // Closing a paywall, Apple's manage sheet or onboarding can change the subscription.
+            Task { await syncRenewalReminder() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                if !maybePresentCendiIntro(), !maybeStartAppTour() {
+                if !maybePresentDontRenewPrompt(), !maybePresentCendiIntro(), !maybeStartAppTour() {
                     maybePresentStreakCelebrationIfNeeded()
                 }
             }
         }
         .onChange(of: isSettingUpAfterLaunch) { _, isSettingUp in
             guard !isSettingUp else { return }
-            if !maybePresentCendiIntro() { maybeStartAppTour() }
+            if !maybePresentDontRenewPrompt(), !maybePresentCendiIntro() { maybeStartAppTour() }
         }
         .onChange(of: hasPremiumAccess) { _, isPremium in
             AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: isPremium)
             WidgetBridge.shared.updatePremium(isPremium)
+            Task { await syncRenewalReminder() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .aiscendReminderSettingsChanged)) { _ in
             Task { await syncSleepSchedule() }
@@ -503,9 +513,21 @@ struct MainTabContainer: View {
         }
     }
 
+    /// Belt and braces: the face scan and Mog Battle show scores, so on the skin path
+    /// any route into them lands on the close-up map or Skin home instead.
+    private func skinPathGuards<Content: View>(for content: Content) -> some View {
+        content
+            .onChange(of: showingMogBattle) { _, isShowing in
+                if isShowing, isSkinPath { showingMogBattle = false }
+            }
+            .onChange(of: showingScanCapture) { _, isShowing in
+                if isShowing, isSkinPath { showingScanCapture = false; select(.scan) }
+            }
+    }
+
     // Second half of the event handlers, split so the type checker stays fast.
     private func featureEventHandlers<Content: View>(for content: Content) -> some View {
-        content
+        skinPathGuards(for: content)
         .onReceive(NotificationCenter.default.publisher(for: .aiscendRoutineStateChanged)) { _ in
             Task {
                 await handleRoutineNotificationChange()
@@ -525,7 +547,7 @@ struct MainTabContainer: View {
             if isShowing { markPremiumPillarExplored(.skinLabs) }
         }
         .onChange(of: showingMogBattle) { _, isShowing in
-            if isShowing { markPremiumPillarExplored(.battlesAndRatings) }
+            if isShowing, !isSkinPath { markPremiumPillarExplored(.battlesAndRatings) }
         }
         .onChange(of: isProtocolTrackerPresented) { _, isShowing in
             if isShowing { markPremiumPillarExplored(.protocols) }
@@ -607,6 +629,16 @@ struct MainTabContainer: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showingDontRenewPrompt) {
+            ZStack {
+                AIscendBackdrop()
+                PremiumDontRenewCard()
+                    .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+            }
+            .presentationDetents([.medium])
+            .presentationDragIndicator(.visible)
+        }
+        .manageSubscriptionsSheet(isPresented: $showingManageSubscriptions)
         .sheet(isPresented: $showingWidgetGallery) {
             WidgetGalleryView(
                 isPremium: hasPremiumAccess,
@@ -1004,7 +1036,29 @@ struct MainTabContainer: View {
         }
     }
 
+    private var isSkinPath: Bool {
+        _ = appPathRaw
+        return AppPath.current() == .skin
+    }
+
+    @ViewBuilder
     private var homeTab: some View {
+        if isSkinPath {
+            NavigationStack {
+                SkinPathHomeView(
+                    store: skinMaps,
+                    isPremium: hasPremiumAccess || AppPath.previewsSkinPremium,
+                    onNewMap: { select(.scan) },
+                    onUpgrade: { presentPremiumPaywall(for: .personalisedSkinRoutine, source: "skin-path-home") }
+                )
+                .toolbar(.hidden, for: .navigationBar)
+            }
+        } else {
+            faceHomeTab
+        }
+    }
+
+    private var faceHomeTab: some View {
         NavigationStack(path: $homePath) {
             RoutineDashboardView(
                 model: model,
@@ -1188,7 +1242,24 @@ struct MainTabContainer: View {
         }
     }
 
+    @ViewBuilder
     private var scanTab: some View {
+        if isSkinPath {
+            NavigationStack {
+                SkinMapCaptureView(
+                    store: skinMaps,
+                    isPremium: hasPremiumAccess || AppPath.previewsSkinPremium,
+                    onDone: { select(.home) },
+                    onUpgrade: { presentPremiumPaywall(for: .personalisedSkinRoutine, source: "skin-path-new-map") }
+                )
+                .toolbar(.hidden, for: .navigationBar)
+            }
+        } else {
+            faceScanTab
+        }
+    }
+
+    private var faceScanTab: some View {
         NavigationStack {
             AIscendScanStudioView(
                 model: model,
@@ -1290,6 +1361,8 @@ struct MainTabContainer: View {
             || showingFitnessCendi
             || showingAppTour
             || showingPillarsExplainer
+            || showingDontRenewPrompt
+            || showingManageSubscriptions
     }
 
     private var hasPremiumAccess: Bool {
@@ -1382,6 +1455,10 @@ struct MainTabContainer: View {
 
     private func handleDeepLink(_ url: URL) {
         PendingNotificationDeepLink.markHandled(url)
+        if isSkinPath, RatioBattleDeepLink.parse(url) != nil || url.host?.lowercased() == "mog-battle" {
+            select(.home)
+            return
+        }
         if let route = RatioBattleDeepLink.parse(url) {
             showingMogBattle = false
             select(.home)
@@ -1462,6 +1539,13 @@ struct MainTabContainer: View {
         case ["sleep"]:
             // Wind-down and bedtime notifications open Cendi's sleep coach.
             showingSleepCoach = true
+        case ["subscription"]:
+            // Renewal reminder: straight to Apple's manage sheet, or the website for web plans.
+            if premiumAccessManager.isWebSubscriber {
+                premiumAccessManager.openWebBilling()
+            } else if hasPremiumAccess {
+                showingManageSubscriptions = true
+            }
         case ["supplements"]:
             // Supplement reminders open the user's own supplement log.
             showingSupplements = true
@@ -2000,6 +2084,8 @@ struct MainTabContainer: View {
     ) {
         _ = isDismissable
         print("Unlock Premium tapped")
+        // Every paywall on the skin path sells the skin product, never scores or battles.
+        let feature = isSkinPath ? .personalisedSkinRoutine : feature
 
         activePremiumPaywall = PaywallRouter.shared.makePresentation(
             feature: feature,
@@ -2065,6 +2151,25 @@ struct MainTabContainer: View {
     private func rescheduleNotificationsForCurrentContext() async {
         await notificationManager.rescheduleSmartNotifications(context: currentNotificationContext())
         await syncSleepSchedule()
+        await syncRenewalReminder()
+    }
+
+    private var isAppleSubscriber: Bool {
+        hasPremiumAccess && !premiumAccessManager.isWebSubscriber
+    }
+
+    private func syncRenewalReminder() async {
+        await notificationManager.syncRenewalReminder(isAppleSubscriber: isAppleSubscriber)
+    }
+
+    /// The one "Don't renew?" prompt for buyers who skipped the paywall's welcome tour
+    /// (onboarding, scan unlock). Waits until nothing else is on screen.
+    @discardableResult
+    private func maybePresentDontRenewPrompt() -> Bool {
+        guard DontRenewPrompt.isPending, isAppleSubscriber,
+              !isPresentingBlockingModal, !isSettingUpAfterLaunch else { return false }
+        showingDontRenewPrompt = true
+        return true
     }
 
     /// Publishes tonight's bedtime to widgets and re-applies the sleep coach's own

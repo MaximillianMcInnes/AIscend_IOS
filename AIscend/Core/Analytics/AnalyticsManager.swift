@@ -169,6 +169,8 @@ enum AnalyticsPropertyKey: String {
     case appArea = "app_area"
     case experimentVariant = "experiment_variant"
     case paywallVariant = "paywall_variant"
+    /// RevenueCat offering the paywall showed, so a price Experiment can be read in PostHog.
+    case offeringID = "offering_id"
     case trigger
     case method
     case trialEligible = "trial_eligible"
@@ -883,6 +885,7 @@ final class AnalyticsManager {
         return [
             AnalyticsPropertyKey.placement.rawValue: placement.rawValue,
             AnalyticsPropertyKey.paywallVariant.rawValue: RemoteConfigManager.shared.paywallVariant,
+            AnalyticsPropertyKey.offeringID.rawValue: PremiumAccessManager.shared.paywallOffering.identifier,
             AnalyticsPropertyKey.trigger.rawValue: placement.trigger,
             AnalyticsPropertyKey.trialEligible.rawValue: false,
             AnalyticsPropertyKey.productID.rawValue: product?.rawValue ?? "",
@@ -909,7 +912,8 @@ final class AnalyticsManager {
             AnalyticsPropertyKey.currency.rawValue: currency ?? "",
             AnalyticsPropertyKey.billingPeriod.rawValue: billingPeriod ?? "",
             AnalyticsPropertyKey.sourceScreen.rawValue: sourceScreen ?? "",
-            AnalyticsPropertyKey.experimentVariant.rawValue: experimentVariant ?? RemoteConfigManager.shared.paywallVariant
+            AnalyticsPropertyKey.experimentVariant.rawValue: experimentVariant ?? RemoteConfigManager.shared.paywallVariant,
+            AnalyticsPropertyKey.offeringID.rawValue: PremiumAccessManager.shared.paywallOffering.identifier
         ]
     }
 

@@ -482,14 +482,14 @@ struct AIScendPremiumPaywallView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { stickyCTA }
         .interactiveDismissDisabled(false)
-        .onChange(of: purchaseManager.products.map(\.id)) { _, productIDs in
-            // Weekly is the default; snap back to it once it loads unless the user chose.
-            if !userPickedPlan, productIDs.contains(StoreProductID.defaultPaywallSelection.rawValue) {
-                selectedProductID = .defaultPaywallSelection
+        .onChange(of: availableProductIDs, initial: true) { _, available in
+            // The offering's default (weekly in control) once it loads, unless the user chose.
+            let preferred = offering.defaultSelection
+            if !userPickedPlan, available.contains(preferred) {
+                selectedProductID = preferred
                 return
             }
-            guard !productIDs.contains(selectedProductID.rawValue),
-                  let firstAvailable = StoreProductID.premiumSubscriptions.first(where: { productIDs.contains($0.rawValue) }) else {
+            guard !available.contains(selectedProductID), let firstAvailable = available.first else {
                 return
             }
             selectedProductID = firstAvailable
@@ -647,7 +647,7 @@ struct AIScendPremiumPaywallView: View {
     private var planSelector: some View {
         VStack(alignment: .leading, spacing: 12) {
             if purchaseManager.isLoadingProducts {
-                ForEach(StoreProductID.premiumSubscriptions, id: \.self) { productID in
+                ForEach(offering.plans, id: \.self) { productID in
                     planRow(productID: productID, product: nil)
                 }
             } else {
@@ -660,8 +660,15 @@ struct AIScendPremiumPaywallView: View {
         .accessibilityIdentifier("premium-plan-selector")
     }
 
+    private var offering: PaywallOffering { premiumAccessManager.paywallOffering }
+
     private var availableProductIDs: [StoreProductID] {
-        StoreProductID.premiumSubscriptions.filter { purchaseManager.product(for: $0) != nil }
+        offering.plans.filter { purchaseManager.product(for: $0) != nil }
+    }
+
+    /// The offering's product for a billing period (e.g. the £14.99 yearly in the price test).
+    private func offeredProduct(_ plan: SubscriptionPlan) -> Product? {
+        offering.plans.first { $0.plan == plan }.flatMap { purchaseManager.product(for: $0) }
     }
 
     private func planRow(productID: StoreProductID, product: Product?) -> some View {
@@ -765,20 +772,27 @@ struct AIScendPremiumPaywallView: View {
 
     /// The plan's badge, with a real saving computed from Apple's prices for yearly.
     private func planBadgeText(_ productID: StoreProductID) -> String? {
-        if productID == .yearly, let saving = yearlySavingPercent, saving >= 10 {
+        if productID.plan == .yearly, let saving = yearlySavingPercent, saving >= 10 {
             return "Save \(saving)%"
         }
         return productID.paywallBadge
     }
 
-    /// How much cheaper yearly is per week than weekly, from the loaded prices.
+    /// How much cheaper the offering's yearly is than its weekly (or monthly, when there's
+    /// no weekly), from the loaded prices.
     private var yearlySavingPercent: Int? {
-        guard let yearly = purchaseManager.product(for: .yearly),
-              let weekly = purchaseManager.product(for: .weekly),
-              weekly.price > 0 else { return nil }
-        let yearlyPerWeek = NSDecimalNumber(decimal: yearly.price).doubleValue / 52
-        let weeklyPrice = NSDecimalNumber(decimal: weekly.price).doubleValue
-        let saving = (1 - yearlyPerWeek / weeklyPrice) * 100
+        guard let yearly = offeredProduct(.yearly) else { return nil }
+        let base: (product: Product, periodsPerYear: Double)
+        if let weekly = offeredProduct(.weekly) {
+            base = (weekly, 52)
+        } else if let monthly = offeredProduct(.monthly) {
+            base = (monthly, 12)
+        } else {
+            return nil
+        }
+        let basePerYear = NSDecimalNumber(decimal: base.product.price).doubleValue * base.periodsPerYear
+        guard basePerYear > 0 else { return nil }
+        let saving = (1 - NSDecimalNumber(decimal: yearly.price).doubleValue / basePerYear) * 100
         guard saving.isFinite, saving > 0 else { return nil }
         return Int(saving.rounded(.down))
     }
@@ -789,7 +803,14 @@ struct AIScendPremiumPaywallView: View {
 
     /// Free vs Premium at a glance — the clearest case for upgrading.
     private var comparisonTable: some View {
-        let rows: [(symbol: String, title: String, isFree: Bool)] = [
+        let rows: [(symbol: String, title: String, isFree: Bool)] = AppPath.current() == .skin ? [
+            ("mappin.and.ellipse", "One breakout map + one fix to try", true),
+            ("plus.viewfinder", "New breakout maps", false),
+            ("circle.hexagongrid.fill", "Breakouts sorted into likely types", false),
+            ("number", "Spot counts per area, every week", false),
+            ("square.split.2x1.fill", "Side-by-side weekly photos", false),
+            ("calendar", "Day-by-day plan by product type", false)
+        ] : [
             ("faceid", "Face scan + overall score", true),
             ("doc.text.magnifyingglass", "Full report: jaw, profile, lips", false),
             ("chart.bar.fill", "All 4 pillar scores", false),
@@ -922,6 +943,12 @@ struct AIScendPremiumPaywallView: View {
             .minimumScaleFactor(0.85)
             .lineLimit(1)
 
+            Text(Self.privacyAndKeepLine(for: AppPath.current()))
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(secondaryTextColor)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
             Text(selectedBillingDisclosure)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(AIscendTheme.Colors.textMuted)
@@ -958,16 +985,26 @@ struct AIScendPremiumPaywallView: View {
         return "Unlock Premium · \(product.displayPrice)/\(periodLabel(selectedProductID))"
     }
 
+    /// Privacy per path (matches SkinPathViews and the scan consent) plus the keep-what-you-unlock promise (KeptReports).
+    static func privacyAndKeepLine(for path: AppPath) -> String {
+        switch path {
+        case .skin:
+            "Your skin photos are checked on your phone and never uploaded. Reports you unlock stay yours if you cancel."
+        case .face:
+            "Face ratios are measured on your phone; the AI parts ask before uploading. Reports you unlock stay yours if you cancel."
+        }
+    }
+
     private var selectedBillingDisclosure: String {
         guard let product = selectedProduct else { return "Prices are loading securely from Apple." }
-        switch selectedProductID {
+        switch selectedProductID.plan {
         case .monthly:
             return "\(product.displayPrice) billed monthly through Apple. Cancel anytime in Apple account settings."
         case .yearly:
             return "\(monthlyEquivalentPrice(for: product))/month equivalent. \(product.displayPrice) billed yearly through Apple."
         case .weekly:
             return "\(product.displayPrice) billed weekly through Apple. Cancel anytime in Apple account settings."
-        case .singleReport:
+        case .singleReport, .none:
             return ""
         }
     }
@@ -1081,11 +1118,11 @@ struct AIScendPremiumPaywallView: View {
     }
 
     private func planTitle(_ productID: StoreProductID) -> String {
-        switch productID {
+        switch productID.plan {
         case .monthly: "Monthly"
         case .yearly: "Yearly"
         case .weekly: "Weekly"
-        case .singleReport: "One-time report"
+        case .singleReport, .none: "One-time report"
         }
     }
 
@@ -1094,24 +1131,24 @@ struct AIScendPremiumPaywallView: View {
     }
 
     private func planDetail(_ productID: StoreProductID, product: Product?) -> String {
-        switch productID {
+        switch productID.plan {
         case .monthly:
             product.map { "\(weeklyEquivalentPrice(for: $0, weeks: 52.0 / 12.0))/week · billed monthly" } ?? "Billed monthly"
         case .yearly:
             product.map { "Just \(weeklyEquivalentPrice(for: $0, weeks: 52))/week · billed yearly" } ?? "Lowest price per week"
         case .weekly:
             "Full access · cancel anytime"
-        case .singleReport:
+        case .singleReport, .none:
             ""
         }
     }
 
     private func periodLabel(_ productID: StoreProductID) -> String {
-        switch productID {
+        switch productID.plan {
         case .monthly: "month"
         case .yearly: "year"
         case .weekly: "week"
-        case .singleReport: "report"
+        case .singleReport, .none: "report"
         }
     }
 
@@ -1261,11 +1298,12 @@ struct AIScendPremiumPaywallView: View {
     private func trackImpressionIfNeeded() {
         guard !hasTrackedImpression else { return }
         hasTrackedImpression = true
-        let product = purchaseManager.product(for: .monthly)
+        let monthlyID = offering.plans.first { $0.plan == .monthly } ?? .monthly
+        let product = purchaseManager.product(for: monthlyID)
         AnalyticsManager.logPaywallEvent(
             .paywallViewed,
             placement: presentation.placement,
-            product: .monthly,
+            product: monthlyID,
             priceLocal: product?.displayPrice,
             currency: product.map(currencyCode),
             extra: analyticsProperties

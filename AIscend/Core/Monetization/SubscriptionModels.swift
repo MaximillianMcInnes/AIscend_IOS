@@ -10,22 +10,27 @@ enum StoreProductID: String, CaseIterable, Codable, Hashable, Sendable {
     case weekly = "AIscend_Weekly_Yearly"
     case monthly = "AIscend_Pro_Monthly"
     case yearly = "AIscend_Pro_Yearly"
+    // Price-test variant (RevenueCat offering `no_trial_199`): £1.99/month, £14.99/year.
+    case monthly199 = "AIscend_Pro_Monthly_199"
+    case yearly1499 = "AIscend_Pro_Yearly_1499"
     case singleReport = "aiscend_single_ai_report"
 
     /// Display order everywhere: yearly is the default and best-value plan; weekly
-    /// stays visible but deprioritized (no data backs weekly as "most popular").
+    /// stays visible but deprioritized. Which plans a user sees comes from the RevenueCat offering (`PaywallOffering`).
     static let premiumSubscriptions: [StoreProductID] = [
         .yearly,
         .monthly,
-        .weekly
+        .weekly,
+        .yearly1499,
+        .monthly199
     ]
 
     static let defaultPaywallSelection: StoreProductID = .yearly
 
     var paywallBadge: String? {
         switch self {
-        case .yearly: "Best Value"
-        case .weekly, .monthly, .singleReport: nil
+        case .yearly, .yearly1499: "Best Value"
+        case .weekly, .monthly, .monthly199, .singleReport: nil
         }
     }
 
@@ -33,14 +38,39 @@ enum StoreProductID: String, CaseIterable, Codable, Hashable, Sendable {
         switch self {
         case .weekly:
             .weekly
-        case .monthly:
+        case .monthly, .monthly199:
             .monthly
-        case .yearly:
+        case .yearly, .yearly1499:
             .yearly
         case .singleReport:
             .singleReport
         }
     }
+}
+
+/// The plans the current RevenueCat offering sells, so a price test can swap plans
+/// without an app update.
+struct PaywallOffering: Equatable, Sendable {
+    let identifier: String
+    let plans: [StoreProductID]
+
+    /// Today's plans, used when RevenueCat is off or its offering holds nothing this build sells.
+    static let control = PaywallOffering(identifier: "local_default", plans: [.yearly, .monthly, .weekly])
+
+    init(identifier: String, plans: [StoreProductID]) {
+        self.identifier = identifier
+        self.plans = plans
+    }
+
+    /// Nil when none of `productIDs` is a subscription this build knows.
+    init?(identifier: String, productIDs: [String]) {
+        let plans = StoreProductID.premiumSubscriptions.filter { productIDs.contains($0.rawValue) }
+        guard !plans.isEmpty else { return nil }
+        self.init(identifier: identifier, plans: plans)
+    }
+
+    /// Plans follow `premiumSubscriptions` order, so yearly leads whenever the offering has it.
+    var defaultSelection: StoreProductID { plans.first ?? StoreProductID.defaultPaywallSelection }
 }
 
 enum UserEntitlement: String, Codable, Hashable, Sendable {

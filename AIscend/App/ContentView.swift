@@ -26,6 +26,8 @@ struct ContentView: View {
     @State private var playsFirstOpen: Bool
     @State private var postSignInBestVersionRevision = 0
     @State private var hasDismissedConnectionNotice = false
+    /// Re-renders the signed-out root once a path is chosen (the choice lives in UserDefaults).
+    @State private var pathChoiceRevision = 0
     @State private var showsLimitedBanner = false
     /// The signed-in user whose local namespace is applied and whose server state is restored.
     /// Until it matches `session.user`, routing would read the previous account's (or an
@@ -35,6 +37,10 @@ struct ContentView: View {
     init(model: AppModel, session: AuthSessionStore) {
         self.model = model
         self.session = session
+        // Installs from before the path choice have always been on the face path.
+        if !AppPath.hasChosen(), model.hasCompletedEntryOnboarding {
+            AppPath.choose(.face)
+        }
         _playsFirstOpen = State(initialValue: FirstOpenSequence.shouldPlay(
             hasStartedOnboarding: model.hasCompletedEntryIntro || model.hasCompletedEntryOnboarding || EntryOnboardingProgressStore.hasSavedProgress(),
             isStreamlined: EntryOnboardingVariant.peek == .streamlined
@@ -179,6 +185,10 @@ struct ContentView: View {
         case .signedOut:
             if model.hasCompletedEntryOnboarding {
                 AuthView(model: model, session: session)
+            } else if (!AppPath.hasChosen() || AppPath.current() == .skin)
+                        && !model.hasCompletedEntryIntro && !EntryOnboardingProgressStore.hasSavedProgress() {
+                // Sign-in's back button resets the intro; a skin user goes back to the choice, not the face intro.
+                pathChoice
             } else if model.hasCompletedEntryIntro || EntryOnboardingProgressStore.hasSavedProgress() {
                 EntryOnboardingFlowView(model: model, session: session)
             } else {
@@ -200,9 +210,30 @@ struct ContentView: View {
         }
     }
 
+    /// Face or skin, asked before any onboarding. Skin skips the face journey (and its
+    /// scores) entirely and goes straight to account creation.
+    private var pathChoice: some View {
+        SkinPathChoiceView(
+            onChooseFace: {
+                AppPath.choose(.face)
+                pathChoiceRevision += 1
+            },
+            onChooseSkin: {
+                AppPath.choose(.skin)
+                withAnimation(.smooth(duration: 0.32)) {
+                    model.analysisGoals = [.skin]
+                    model.completeEntryOnboarding()
+                }
+            }
+        )
+        .id(pathChoiceRevision)
+    }
+
     @ViewBuilder
     private var signedInContent: some View {
-        if !model.hasCompletedEntryOnboarding {
+        if !model.hasCompletedEntryOnboarding, AppPath.current() == .skin {
+            pathChoice
+        } else if !model.hasCompletedEntryOnboarding {
             EntryOnboardingFlowView(model: model, session: session)
         } else if let user = session.user, shouldShowPostSignInBestVersion(for: user) {
             PostSignInBestVersionFlowView(model: model, session: session) { generatedPreview in
@@ -227,7 +258,7 @@ struct ContentView: View {
 
     private func shouldShowPostSignInBestVersion(for user: SessionUser) -> Bool {
         _ = postSignInBestVersionRevision
-        guard user.id != "ui-test-user" else { return false }
+        guard user.id != "ui-test-user", AppPath.current() == .face else { return false }
         guard !PostSignInBestVersionGateStore.isCompleted(for: user.id) else { return false }
         // The user already chose "Will do later" on the last onboarding step; the
         // one-time home reminder offers it again later instead of blocking sign-in.
