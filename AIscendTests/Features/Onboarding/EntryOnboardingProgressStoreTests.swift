@@ -125,14 +125,16 @@ struct EntryOnboardingProgressStoreTests {
         #expect(!pages.contains(.routineDayActivity))
         #expect(!pages.contains(.routineWorkout))
         #expect(!pages.contains(.routineMeals))
-        #expect(pages.last == .faceScan)
-        #expect(pages.count == 30)
+        #expect(pages.last == .bestVersion)
+        #expect(pages.count == 33)
         #expect(!pages.contains(.confidence))
         #expect(!pages.contains(.blindspots))
         #expect(!pages.contains(.journeyStartsNow))
         #expect(page(.haloEffect, follows: .celebrities, in: pages))
-        #expect(page(.dedication, follows: .haloEffect, in: pages))
-        #expect(page(.firstSteps, follows: .dedication, in: pages))
+        #expect(page(.fitnessCendi, follows: .haloEffect, in: pages))
+        #expect(page(.dedication, follows: .fitnessCendi, in: pages))
+        #expect(page(.pillars, follows: .dedication, in: pages))
+        #expect(page(.firstSteps, follows: .pillars, in: pages))
         #expect(page(.symmetry, follows: .firstSteps, in: pages))
         #expect(page(.everythingNeeded, follows: .routineWorkEnd, in: pages))
         #expect(page(.routineBuild, follows: .everythingNeeded, in: pages))
@@ -151,9 +153,9 @@ struct EntryOnboardingProgressStoreTests {
         let streamlined = EntryOnboardingFlowView.streamlinedPages
 
         // Gender/name/age and the goal pages are back to one question per page; only Your day stays merged.
-        #expect(streamlined.count == 28)
+        #expect(streamlined.count == 31)
         #expect(streamlined.first == .gender)
-        #expect(streamlined.last == .faceScan)
+        #expect(streamlined.last == .bestVersion)
         #expect(Set(streamlined).count == streamlined.count)
 
         // Every classic page is either kept or folded into a merged page.

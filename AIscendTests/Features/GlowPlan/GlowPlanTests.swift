@@ -126,13 +126,13 @@ private func freshDefaults() -> UserDefaults {
 // MARK: - Plan generation and calendar
 
 struct GlowPlanGenerationTests {
-    @Test func reliableScanProducesADated28DayCalendar() throws {
+    @Test func reliableScanProducesADated60DayCalendar() throws {
         let plan = try Fixture.plan(Fixture.hairAndBrows)
         let calendar = Fixture.calendar
 
         #expect(plan.mode == .personalised)
         #expect(plan.startDate == "2026-10-08")
-        for offset in [0, 9, 20, 27] {
+        for offset in [0, 9, 20, 29, 59] {
             let day = GlowPlanDates.adding(offset, to: plan.startDate, calendar: calendar)
             let items = GlowPlanCalendar.occurrences(in: plan, on: day, today: plan.startDate)
             #expect(items.contains { $0.actionID == "oral.morning" }, "day \(offset) has daily foundations")
@@ -140,7 +140,8 @@ struct GlowPlanGenerationTests {
         }
         // Day 1 is the setup step; project steps are spread across the following days.
         #expect(plan.action("review.setup")?.scheduledDate == "2026-10-08")
-        #expect(plan.action("review.programme")?.scheduledDate == "2026-11-04")
+        #expect(plan.action("review.reflection")?.scheduledDate == "2026-11-06")
+        #expect(plan.action("review.programme")?.scheduledDate == "2026-12-06")
         let datedSteps = plan.activeActions.filter { $0.recurrence.isOneOff && $0.scheduledDate != nil }
         let days = datedSteps.compactMap(\.scheduledDate)
         #expect(Set(days).count == days.count, "at most one dated step per day")
@@ -369,8 +370,8 @@ struct GlowPlanSchedulingTests {
             (0..<days).map { GlowPlanDates.adding($0, to: start, calendar: calendar) }
                 .filter { GlowPlanCalendar.isMonthlyOccurrence($0, anchorDay: 31, start: start, calendar: calendar) }
         }
-        #expect(monthly(start: "2027-01-31", days: 100) == ["2027-02-28", "2027-03-31", "2027-04-30"])
-        #expect(monthly(start: "2028-01-31", days: 40) == ["2028-02-29"])
+        #expect(monthly(start: "2027-01-31", days: 100) == ["2027-04-30"])
+        #expect(monthly(start: "2028-01-31", days: 70) == ["2028-03-31"])
     }
 
     @Test func completionAnchoredIntervalsFollowTheLastCompletion() throws {

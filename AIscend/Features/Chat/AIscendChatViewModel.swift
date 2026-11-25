@@ -7,8 +7,35 @@
 
 import Foundation
 import Observation
+import SwiftUI
 import UIKit
 import UserNotifications
+
+struct AIscendChatReplyPresentation {
+    enum Phase { case preparing, pending, received, revealing, completed, failed }
+
+    let id: String
+    let threadID: String?
+    private(set) var phase: Phase = .preparing
+
+    @discardableResult
+    mutating func move(from expected: Phase, to next: Phase, id: String) -> Bool {
+        guard self.id == id, phase == expected else { return false }
+        phase = next
+        return true
+    }
+
+    func activity(viewedThreadID: String?, isVisible: Bool) -> CendiActivity {
+        guard isVisible, let threadID, threadID == viewedThreadID else { return .idle }
+        switch phase {
+        case .preparing, .received: return .idle
+        case .pending: return .processing
+        case .revealing: return .speaking
+        case .completed: return .completion
+        case .failed: return .failure
+        }
+    }
+}
 
 @MainActor
 @Observable
@@ -19,13 +46,17 @@ final class AIscendChatViewModel {
     var quota: AIscendChatQuota = .unknown
     var isBootstrapping: Bool = false
     var isSending: Bool = false
-    var isAwaitingReply: Bool = false
-    /// When the current question was sent; drives the ~15s web search countdown.
-    var replyStartedAt: Date?
-    /// Set by the screen. While false (other tab, app in background) replies skip the
-    /// typing animation and a finished reply posts a notification instead.
-    var isScreenVisible: Bool = false
-    var isHistoryPresented: Bool = false
+    /// Client-observable stages of each reply this session, keyed by the reply's message ID.
+    var replySteps: [String: [AIscendChatStep]] = [:]
+    private var replyPresentation: AIscendChatReplyPresentation?
+    @ObservationIgnored private var fullRevealMessage: AIscendChatMessage?
+    /// Hidden surfaces finish displaying the full text without continuing the animation.
+    var isScreenVisible: Bool = false {
+        didSet { if !isScreenVisible { stopReplyReveal() } }
+    }
+    var isHistoryPresented: Bool = false {
+        didSet { if isHistoryPresented { stopReplyReveal() } }
+    }
     var isPremiumUpsellPresented: Bool = false
     /// Shown before the first message is sent; nothing is sent until the user allows it.
     var isAIDataConsentPresented: Bool = false
@@ -50,16 +81,23 @@ final class AIscendChatViewModel {
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private let localStore: AIscendChatLocalStore
     /// Document ID reserved for a new conversation before its first save.
-    @ObservationIgnored private var draftThreadID: String?
+    private var draftThreadID: String?
     @ObservationIgnored private var replyBackgroundTask: UIBackgroundTaskIdentifier = .invalid
 
     private static var sharedInstance: AIscendChatViewModel?
 
     /// One chat for the whole app, so switching tabs mid-reply keeps the request, the
-    /// "searching" state and the answer instead of starting a fresh screen.
+    /// pending state and the answer instead of starting a fresh screen.
     static func shared(session: AuthSessionStore) -> AIscendChatViewModel {
         if let sharedInstance { return sharedInstance }
+        #if DEBUG
+        // Lets the simulator show a full exchange without a real Firebase sign-in.
+        let model = ProcessInfo.processInfo.arguments.contains("--uitest-chat-stub")
+            ? AIscendChatViewModel(session: session, service: AIscendChatStubService())
+            : AIscendChatViewModel(session: session)
+        #else
         let model = AIscendChatViewModel(session: session)
+        #endif
         sharedInstance = model
         return model
     }
@@ -114,6 +152,25 @@ final class AIscendChatViewModel {
         session.phase == .signedIn && chatIdentity != nil
     }
 
+    var isAwaitingVisibleReply: Bool {
+        replyPresentation?.phase == .pending && viewingThread(replyPresentation?.threadID)
+    }
+
+    var pendingReplyID: String? {
+        replyPresentation?.phase == .pending ? replyPresentation?.id : nil
+    }
+
+    var cendiActivity: CendiActivity {
+        replyPresentation?.activity(
+            viewedThreadID: activeThreadID ?? draftThreadID,
+            isVisible: isScreenVisible && !isHistoryPresented
+        ) ?? .idle
+    }
+
+    func stopReplyReveal() {
+        finishReplyReveal(completed: false)
+    }
+
     var showQuotaBanner: Bool {
         quota.shouldShowUpsell
     }
@@ -158,8 +215,10 @@ final class AIscendChatViewModel {
             activeTitle = AIscendChatTitleBuilder.untitledFallback
             currentCreatedAt = nil
             isBootstrapping = false
-            isAwaitingReply = false
+            replyPresentation = nil
+            fullRevealMessage = nil
             isSending = false
+            endReplyBackgroundTask()
             return
         }
 
@@ -167,6 +226,12 @@ final class AIscendChatViewModel {
             return
         }
 
+        if let loadedIdentityKey, loadedIdentityKey != identityKey {
+            stopReplyReveal()
+            replyPresentation = nil
+            isSending = false
+            endReplyBackgroundTask()
+        }
         loadedIdentityKey = identityKey
         await loadWorkspace()
     }
@@ -224,6 +289,7 @@ final class AIscendChatViewModel {
     }
 
     func startNewConversation() {
+        stopReplyReveal()
         isDraftConversation = true
         activeThreadID = nil
         draftThreadID = nil
@@ -283,7 +349,7 @@ final class AIscendChatViewModel {
     func sendCurrentDraft() async {
         let trimmedDraft = draft.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        guard !trimmedDraft.isEmpty else {
+        guard !trimmedDraft.isEmpty, !isSending else {
             return
         }
 
@@ -299,6 +365,7 @@ final class AIscendChatViewModel {
 
         let isCreatingNewThread = activeThreadID == nil && messages.isEmpty
         let canCreateNewThread = isCreatingNewThread ? await ensureCanCreateNewChat() : true
+        guard !isSending, isAuthenticated, self.chatIdentity == chatIdentity else { return }
 
         if !canCreateNewThread {
             errorMessage = AIscendChatError.quotaExhausted.localizedDescription
@@ -311,12 +378,14 @@ final class AIscendChatViewModel {
         draft = ""
         errorMessage = nil
         isSending = true
-        isAwaitingReply = true
-        replyStartedAt = .now
+        let assistantID = UUID().uuidString
 
         // Keep the request alive for a while if the user leaves the app mid-reply.
         beginReplyBackgroundTask()
-        defer { endReplyBackgroundTask() }
+        let backgroundTask = replyBackgroundTask
+        defer {
+            if replyBackgroundTask == backgroundTask { endReplyBackgroundTask() }
+        }
 
         if currentCreatedAt == nil {
             currentCreatedAt = .now
@@ -326,6 +395,7 @@ final class AIscendChatViewModel {
             draftThreadID = AIscendChatThreadID.make()
         }
         let threadID = activeThreadID ?? draftThreadID
+        replyPresentation = AIscendChatReplyPresentation(id: assistantID, threadID: threadID)
 
         let userMessage = AIscendChatMessage.user(trimmedDraft)
         isDraftConversation = false
@@ -348,22 +418,30 @@ final class AIscendChatViewModel {
             sources: []
         )
         let previousLocalThread = threads.first { $0.id == threadID }
-        await saveLocally(pendingSnapshot, needsSync: true)
+        await localStore.upsert(pendingSnapshot, needsSync: true, for: chatIdentity.userID)
+        guard isCurrentReply(assistantID, for: chatIdentity) else { return }
+        upsert(pendingSnapshot)
 
         do {
+            let pendingStep = AIscendChatStep(kind: .search, detail: "Waiting for a reply to your question.")
+            guard replyPresentation?.move(from: .preparing, to: .pending, id: assistantID) == true else { return }
+            replySteps[assistantID] = [pendingStep]
+            try Task.checkCancellation()
             let result = try await sendWithRetry(
                 message: trimmedDraft,
                 identity: chatIdentity
             )
+            try Task.checkCancellation()
             let answer = AIscendChatAnswerCleaner.clean(result.answer)
+            guard !answer.isEmpty else { throw AIscendChatError.invalidResponse }
+            guard isCurrentReply(assistantID, for: chatIdentity),
+                  replyPresentation?.move(from: .pending, to: .received, id: assistantID) == true else { return }
             AnalyticsManager.log(.aiCoachMessageSent, parameters: [
                 "conversation_state": isCreatingNewThread ? "new" : "existing"
             ])
 
-            isAwaitingReply = false
-            replyStartedAt = nil
+            finishStep(.search, of: assistantID)
 
-            let assistantID = UUID().uuidString
             let assistantMessage = AIscendChatMessage(
                 id: assistantID,
                 sender: .bot,
@@ -376,26 +454,29 @@ final class AIscendChatViewModel {
             let snapshot = AIscendChatThread(
                 id: threadID,
                 email: chatIdentity.requestEmail,
-                title: activeTitle,
-                messages: messages.filter { $0.id != assistantID } + [assistantMessage],
+                title: pendingSnapshot.title,
+                messages: pendingSnapshot.messages + [assistantMessage],
                 updatedAt: .now,
-                createdAt: currentCreatedAt ?? .now,
+                createdAt: pendingSnapshot.createdAt,
                 sources: []
             )
-            await saveLocally(snapshot, needsSync: true)
+            await localStore.upsert(snapshot, needsSync: true, for: chatIdentity.userID)
+            guard isCurrentReply(assistantID, for: chatIdentity) else { return }
             upsert(snapshot)
-            let remoteSave = Task { [repository, userID] in
-                try await repository.save(thread: snapshot, userID: userID)
+            let remoteSave = Task { [repository] in
+                try await repository.save(thread: snapshot, userID: chatIdentity.userID)
             }
 
             // Only animate into the screen if it still shows this conversation.
             if viewingThread(threadID) {
-                let isForeground = UIApplication.shared.applicationState == .active
+                let shouldReveal = canAnimateReply && Self.revealLines(of: answer).filter {
+                    !$0.trimmingCharacters(in: .whitespaces).isEmpty
+                }.count > 1
                 messages.append(
                     AIscendChatMessage(
                         id: assistantID,
                         sender: .bot,
-                        text: isScreenVisible && isForeground ? "" : answer,
+                        text: shouldReveal ? "" : answer,
                         sources: []
                     )
                 )
@@ -405,25 +486,29 @@ final class AIscendChatViewModel {
                 }
                 scrollTrigger += 1
 
-                if isScreenVisible && isForeground {
-                    await revealAssistantMessage(
-                        answer: answer,
-                        sources: [],
-                        assistantMessageID: assistantID
+                if shouldReveal {
+                    replySteps[assistantID]?.append(
+                        AIscendChatStep(kind: .write, detail: "Showing the received answer in sections.")
                     )
+                    await revealAssistantMessage(assistantMessage)
+                } else if isScreenVisible && !isHistoryPresented && UIApplication.shared.applicationState == .active {
+                    replyPresentation?.move(from: .received, to: .completed, id: assistantID)
                 }
             }
+            guard isCurrentReply(assistantID, for: chatIdentity) else { return }
             notifyReplyIfAway(answer: answer, title: snapshot.displayTitle)
 
             do {
                 let savedThread = try await remoteSave.value
-                await saveLocally(savedThread, needsSync: false)
+                await localStore.upsert(savedThread, needsSync: false, for: chatIdentity.userID)
+                guard isCurrentReply(assistantID, for: chatIdentity) else { return }
                 upsert(savedThread)
                 if viewingThread(savedThread.id) {
                     activeThreadID = savedThread.id
                     activeTitle = savedThread.displayTitle
                 }
             } catch {
+                guard isCurrentReply(assistantID, for: chatIdentity) else { return }
                 showTransientNotice("Saved on this device · will sync")
             }
 
@@ -431,30 +516,36 @@ final class AIscendChatViewModel {
             let referralViewModel = ReferralViewModel()
             await referralViewModel.activateAfterFirstChatIfNeeded()
 
-            isSending = false
+            if isCurrentReply(assistantID, for: chatIdentity) { isSending = false }
         } catch {
-            isAwaitingReply = false
-            replyStartedAt = nil
-            isSending = false
+            let cancelled = Task.isCancelled || error is CancellationError
+            guard isCurrentReply(assistantID, for: chatIdentity),
+                  replyPresentation?.move(from: .pending, to: cancelled ? .received : .failed, id: assistantID) == true else { return }
+            replySteps[assistantID] = nil
             // Undo the early save of the unanswered question.
-            if let userID {
-                if let previousLocalThread {
-                    await localStore.restore(previousLocalThread, for: userID)
-                } else if let threadID {
-                    await localStore.remove(threadID: threadID, for: userID)
-                }
+            if let previousLocalThread {
+                upsert(previousLocalThread)
+            } else {
+                threads.removeAll { $0.id == threadID }
             }
+            if let previousLocalThread {
+                await localStore.restore(previousLocalThread, for: chatIdentity.userID)
+            } else if let threadID {
+                await localStore.remove(threadID: threadID, for: chatIdentity.userID)
+            }
+            guard isCurrentReply(assistantID, for: chatIdentity) else { return }
             // Nothing was answered: take the question back off screen and put it in the
             // composer, so one tap resends it instead of it being lost.
-            messages.removeAll { $0.id == userMessage.id }
-            if messages.isEmpty {
-                activeTitle = AIscendChatTitleBuilder.untitledFallback
-                isDraftConversation = true
+            if viewingThread(threadID) {
+                messages.removeAll { $0.id == userMessage.id }
+                if messages.isEmpty {
+                    activeTitle = AIscendChatTitleBuilder.untitledFallback
+                    isDraftConversation = true
+                }
+                if draft.isEmpty { draft = trimmedDraft }
+                if !cancelled { errorMessage = userFacingMessage(for: error) }
             }
-            if draft.isEmpty {
-                draft = trimmedDraft
-            }
-            errorMessage = userFacingMessage(for: error)
+            isSending = false
         }
     }
 
@@ -465,6 +556,7 @@ final class AIscendChatViewModel {
 
     func clearError() {
         errorMessage = nil
+        if replyPresentation?.phase == .failed { replyPresentation = nil }
     }
 
     func presentPremiumUpsell() {
@@ -545,9 +637,8 @@ private extension AIscendChatViewModel {
         return activeThreadID == id || (activeThreadID == nil && draftThreadID == id)
     }
 
-    func saveLocally(_ thread: AIscendChatThread, needsSync: Bool) async {
-        guard let userID else { return }
-        await localStore.upsert(thread, needsSync: needsSync, for: userID)
+    func isCurrentReply(_ id: String, for identity: AIscendChatIdentity) -> Bool {
+        replyPresentation?.id == id && isAuthenticated && userID == identity.userID
     }
 
     /// Re-sends threads whose last cloud save failed.
@@ -562,6 +653,7 @@ private extension AIscendChatViewModel {
     }
 
     func activate(_ thread: AIscendChatThread, closeHistory: Bool = true) {
+        stopReplyReveal()
         isDraftConversation = false
         draftThreadID = nil
         activeThreadID = thread.id
@@ -651,53 +743,53 @@ private extension AIscendChatViewModel {
         return true
     }
 
-    func revealAssistantMessage(
-        answer: String,
-        sources: [AIscendChatSource],
-        assistantMessageID: String
-    ) async {
-        let segments = revealSegments(for: answer)
-        var revealedText = ""
+    var canAnimateReply: Bool {
+        isScreenVisible && !isHistoryPresented && !UIAccessibility.isReduceMotionEnabled
+            && UIApplication.shared.applicationState == .active && !Task.isCancelled
+    }
 
-        for segment in segments {
-            revealedText.append(segment)
+    /// Reveals an already received answer. The final line and the completion state land together.
+    func revealAssistantMessage(_ answer: AIscendChatMessage) async {
+        guard replyPresentation?.move(from: .received, to: .revealing, id: answer.id) == true else { return }
+        fullRevealMessage = answer
+        let lines = Self.revealLines(of: answer.text)
+        let visible = lines.indices.filter { !lines[$0].trimmingCharacters(in: .whitespaces).isEmpty }
+        let budget = min(0.45, 4.0 / Double(max(1, visible.count)))
 
-            guard let messageIndex = messages.firstIndex(where: { $0.id == assistantMessageID }) else {
-                continue
+        for offset in visible.dropLast() {
+            guard fullRevealMessage?.id == answer.id else { return }
+            guard canAnimateReply, let index = messages.firstIndex(where: { $0.id == answer.id }) else {
+                stopReplyReveal()
+                return
             }
-
-            messages[messageIndex].text = revealedText
+            withAnimation(.easeOut(duration: 0.28)) {
+                messages[index].text = lines.prefix(offset + 1).joined(separator: "\n")
+            }
             scrollTrigger += 1
-
-            try? await Task.sleep(nanoseconds: 24_000_000)
+            try? await Task.sleep(for: .seconds(min(budget, 0.12 + Double(lines[offset].count) * 0.003)))
         }
 
-        if let messageIndex = messages.firstIndex(where: { $0.id == assistantMessageID }) {
-            messages[messageIndex].text = answer
-            messages[messageIndex].sources = sources
-        }
+        guard fullRevealMessage?.id == answer.id else { return }
+        finishReplyReveal(completed: canAnimateReply)
+    }
 
+    func finishReplyReveal(completed: Bool) {
+        guard let answer = fullRevealMessage else { return }
+        fullRevealMessage = nil
+        guard replyPresentation?.move(from: .revealing, to: completed ? .completed : .received, id: answer.id) == true else { return }
+        finishStep(.write, of: answer.id)
+        guard let index = messages.firstIndex(where: { $0.id == answer.id }) else { return }
+        messages[index] = answer
         scrollTrigger += 1
     }
 
-    func revealSegments(for answer: String) -> [String] {
-        let characters = Array(answer)
-        guard !characters.isEmpty else {
-            return []
-        }
+    static func revealLines(of answer: String) -> [String] {
+        answer.components(separatedBy: "\n")
+    }
 
-        var segments: [String] = []
-        var index = 0
-
-        while index < characters.count {
-            let chunkSize = index < 120 ? 12 : 24
-            let upperBound = min(index + chunkSize, characters.count)
-            let chunk = String(characters[index..<upperBound])
-            segments.append(chunk)
-            index = upperBound
-        }
-
-        return segments
+    func finishStep(_ kind: AIscendChatStep.Kind, of replyID: String) {
+        guard let index = replySteps[replyID]?.firstIndex(where: { $0.kind == kind }) else { return }
+        replySteps[replyID]?[index].finishedAt = .now
     }
 
     func showTransientNotice(_ notice: String) {
@@ -728,9 +820,11 @@ private extension AIscendChatViewModel {
         do {
             return try await service.sendQuery(message: message, email: identity.email, userID: identity.userID, filters: filters)
         } catch let error as URLError where [.networkConnectionLost, .timedOut, .notConnectedToInternet, .cancelled].contains(error.code) {
+            try Task.checkCancellation()
             if UIApplication.shared.applicationState != .active {
                 await waitUntilActive()
             }
+            try Task.checkCancellation()
             return try await service.sendQuery(message: message, email: identity.email, userID: identity.userID, filters: filters)
         }
     }

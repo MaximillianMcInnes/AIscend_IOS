@@ -298,3 +298,31 @@ private extension AIscendChatService {
     }
     #endif
 }
+
+#if DEBUG
+/// Simulator-only stand-in for `/rag/query` (`--uitest-chat-stub`): waits like a web
+/// search, then answers with typical markdown so the steps, streaming and chips can be seen.
+struct AIscendChatStubService: AIscendChatServiceProtocol {
+    func sendQuery(message: String, email: String?, userID: String?, filters: AIscendChatFilters?) async throws -> AIscendChatRAGResult {
+        try await Task.sleep(for: .seconds(6))
+        let answer = """
+        Here's a simple routine for clearer skin. Keep it to three steps so it actually sticks.
+
+        ### Morning
+        - **Gentle cleanser**: wash with lukewarm water, no scrubbing.
+        - **Light moisturiser**: even oily skin needs it.
+        - **SPF 30+**: every day, even when it's cloudy [1].
+
+        ### Evening
+        1. Cleanse again to take off sunscreen and oil.
+        2. Use a **niacinamide** or salicylic acid serum 3 nights a week.
+        3. Moisturise.
+
+        Give it 6–8 weeks before judging. Change one thing at a time so you know what's working.
+        """
+        return AIscendChatRAGResult(answer: answer, usedContext: nil, sources: [])
+    }
+
+    func loadAuthQuotaSnapshot() async -> AIscendChatQuota { .unknown }
+}
+#endif

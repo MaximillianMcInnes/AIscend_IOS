@@ -121,14 +121,7 @@ struct AIscendChatThread: Identifiable, Equatable {
         self.sources = sources
     }
 
-    var displayTitle: String {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty {
-            return trimmed
-        }
-
-        return AIscendChatTitleBuilder.untitledFallback
-    }
+    var displayTitle: String { historyTitle }
 
     var hasRenderableMessages: Bool {
         messages.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -484,5 +477,91 @@ enum AIscendChatGrouping {
         }
 
         return .previous
+    }
+}
+
+/// One honest stage of a reply. The backend answers in one response, so these are the
+/// stages the app can actually see: the question going out, the web search wait, and
+/// the answer being laid out.
+struct AIscendChatStep: Identifiable, Equatable {
+    enum Kind: String { case read, search, write }
+
+    let kind: Kind
+    var detail: String
+    var startedAt: Date = .now
+    var finishedAt: Date?
+
+    var id: String { kind.rawValue }
+    var isRunning: Bool { finishedAt == nil }
+
+    var title: String {
+        switch (kind, isRunning) {
+        case (.read, true): "Preparing your question"
+        case (.read, false): "Question ready"
+        case (.search, true): "Waiting for Cendi"
+        case (.search, false): "Reply received"
+        case (.write, true): "Showing your answer"
+        case (.write, false): "Answer ready"
+        }
+    }
+}
+
+/// 2–3 next questions that fit the answer just given, so the user can keep going in one tap.
+enum AIscendChatFollowUps {
+    private static let rules: [(keywords: [String], prompt: String)] = [
+        (["cleanser", "moisturi", "spf", "sunscreen", "serum", "retinol", "niacinamide", "acid"], "Which products fit a small budget?"),
+        (["morning", "evening", "night", "routine", "daily"], "Turn this into a daily plan"),
+        (["sleep", "bedtime", "winddown", "melatonin"], "Make me a wind-down routine"),
+        (["workout", "gym", "training", "lift", "cardio", "exercise"], "Make it a weekly workout plan"),
+        (["protein", "calorie", "diet", "meal", "eat", "food"], "What should I eat tomorrow?"),
+        (["hair", "haircut", "beard", "hairstyle"], "What style suits my face shape?"),
+        (["jaw", "posture", "mewing", "neck"], "How long until I see a difference?"),
+        (["acne", "breakout", "spot", "pimple", "redness"], "What if it gets worse?")
+    ]
+
+    static func suggestions(question: String, answer: String, limit: Int = 3) -> [String] {
+        let words = (question + " " + answer).lowercased().split { !$0.isLetter && !$0.isNumber }
+        var picks: [String] = []
+        for rule in rules where rule.keywords.contains(where: { keyword in words.contains(where: { $0.hasPrefix(keyword) }) }) {
+            picks.append(rule.prompt)
+        }
+        // A long answer earns a short version; otherwise ask what to do first.
+        picks.append(answer.count > 700 ? "Give me the short version" : "What should I do first?")
+        picks.append("Explain it simpler")
+        var seen = Set<String>()
+        return Array(picks.filter { seen.insert($0).inserted }.prefix(limit))
+    }
+}
+
+extension AIscendChatThread {
+    /// Title for the history list: the saved one, else the first question.
+    var historyTitle: String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, trimmed != AIscendChatTitleBuilder.untitledFallback { return trimmed }
+        if let first = messages.first(where: { $0.sender == .user })?.text { return AIscendChatTitleBuilder.title(from: first) }
+        return AIscendChatTitleBuilder.untitledFallback
+    }
+
+    /// One plain line for the history list: Cendi's latest reply without markdown, or the
+    /// question still waiting for one.
+    var historySnippet: String? {
+        guard let message = messages.last(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return nil }
+        let plain = AIscendChatAnswerCleaner.clean(message.text)
+            .replacingOccurrences(of: #"(?m)^\s*(#+|[-*•–]|\d+[.)])\s+"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"[*_`>#]"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !plain.isEmpty else { return nil }
+        return message.sender == .user ? "You: \(plain)" : plain
+    }
+
+    /// Time for today, then "Yesterday", the weekday, or the date.
+    func historyDateLabel(now: Date = .now, calendar: Calendar = .current) -> String {
+        switch AIscendChatGrouping.key(for: updatedAt, now: now, calendar: calendar) {
+        case .today: updatedAt.formatted(date: .omitted, time: .shortened)
+        case .yesterday: "Yesterday"
+        case .thisWeek: updatedAt.formatted(.dateTime.weekday(.abbreviated))
+        case .previous: updatedAt.formatted(.dateTime.day().month(.abbreviated))
+        }
     }
 }

@@ -12,20 +12,20 @@ enum StoreProductID: String, CaseIterable, Codable, Hashable, Sendable {
     case yearly = "AIscend_Pro_Yearly"
     case singleReport = "aiscend_single_ai_report"
 
-    /// Display order everywhere: weekly is the default and "Most Popular" plan.
+    /// Display order everywhere: yearly is the default and best-value plan; weekly
+    /// stays visible but deprioritized (no data backs weekly as "most popular").
     static let premiumSubscriptions: [StoreProductID] = [
-        .weekly,
         .yearly,
-        .monthly
+        .monthly,
+        .weekly
     ]
 
-    static let defaultPaywallSelection: StoreProductID = .weekly
+    static let defaultPaywallSelection: StoreProductID = .yearly
 
     var paywallBadge: String? {
         switch self {
-        case .weekly: "Most Popular"
         case .yearly: "Best Value"
-        case .monthly, .singleReport: nil
+        case .weekly, .monthly, .singleReport: nil
         }
     }
 

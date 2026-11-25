@@ -26,6 +26,9 @@ struct EntrySymmetryOnboardingPage: View {
     /// After the scan returns: Cendi "does the maths" for a beat before results.
     @State private var isCrunching = false
     @State private var scanStart = Date()
+    /// Matches the 5 s minimum the onboarding flow's own "moment" pages use before
+    /// their Next unlocks, so this score can't be tapped past before it's read.
+    @State private var canContinue = false
 
     private let analysisStages = [
         "Finding your face",
@@ -383,10 +386,11 @@ struct EntrySymmetryOnboardingPage: View {
                     .multilineTextAlignment(.center)
 
                 Button {
+                    guard canContinue else { return }
                     EntryOnboardingHaptics.advance()
                     onContinue()
                 } label: {
-                    EntryOnboardingPrimaryButtonLabel(title: "Continue", isActive: true, progress: 1)
+                    EntryOnboardingPrimaryButtonLabel(title: canContinue ? "Continue" : "Keep reading…", isActive: canContinue, progress: 1)
                 }
                 .buttonStyle(EntryOnboardingTactileButtonStyle())
                 .accessibilityIdentifier("symmetry-onboarding-continue")
@@ -400,12 +404,16 @@ struct EntrySymmetryOnboardingPage: View {
             revealedScore = 0
             displayedScore = 0
             featureBarsVisible = false
+            canContinue = false
             withAnimation(reduceMotion ? nil : .spring(response: 1.2, dampingFraction: 0.9).delay(0.15)) {
                 revealedScore = result.score
                 featureBarsVisible = true
             }
             guard !reduceMotion else {
                 displayedScore = result.score
+                try? await Task.sleep(for: .seconds(1.2))
+                guard !Task.isCancelled else { return }
+                canContinue = true
                 return
             }
             // Count the number up alongside the ring instead of popping it in.
@@ -416,6 +424,9 @@ struct EntrySymmetryOnboardingPage: View {
                 let eased = 1 - pow(1 - Double(frame) / Double(frames), 3)
                 displayedScore = result.score * eased
             }
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { canContinue = true }
         }
     }
 

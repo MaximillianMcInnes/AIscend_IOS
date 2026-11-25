@@ -563,7 +563,7 @@ private struct SkinLabsFreeEntryCard: View {
         DashboardGlassCard(tone: .hero) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
                 HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
-                    AIscendMascot(mood: .scanning, size: 84, tint: AIscendTheme.Colors.accentCyan)
+                    CendiView(mood: .scanning, size: 84, outfit: .skincare)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("SKIN LABS")
                             .font(.system(size: 11, weight: .black, design: .rounded))

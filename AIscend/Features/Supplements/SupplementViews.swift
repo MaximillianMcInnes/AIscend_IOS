@@ -192,7 +192,7 @@ struct SupplementTrackerView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                         HStack(alignment: .center, spacing: 10) {
-                            CendiView(mood: .curious, size: 64, event: cendiEvent)
+                            CendiView(mood: .curious, size: 64, role: .peptide, event: cendiEvent)
                             CendiBubble(text: store.active.isEmpty
                                         ? "Save what you take and I’ll keep the record tidy. The amounts are yours; I don’t suggest doses."
                                         : "Here’s your log for today. Missed one? Just leave it. Never double up because of me.")

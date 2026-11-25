@@ -30,11 +30,13 @@ final class CendiVoice: NSObject {
         var pauseAfter: Double = 0
     }
 
-    var isMuted: Bool = UserDefaults.standard.bool(forKey: CendiVoice.mutedKey) {
-        didSet {
-            UserDefaults.standard.set(isMuted, forKey: Self.mutedKey)
+    private var voiceMuted = UserDefaults.standard.bool(forKey: CendiVoice.mutedKey)
+    var isMuted: Bool {
+        get { voiceMuted }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.mutedKey)
             // The line keeps going at reading pace, so the script never stalls on a silenced clip.
-            if isMuted { endClip() }
+            refreshSoundPreference()
         }
     }
 
@@ -48,14 +50,20 @@ final class CendiVoice: NSObject {
     @ObservationIgnored private var envelope: [Float] = []
     @ObservationIgnored private var lineTask: Task<Void, Never>?
     @ObservationIgnored private var clipEnded: CheckedContinuation<Void, Never>?
-    @ObservationIgnored private static var isSessionReady = false
+    @ObservationIgnored private var allowsAudioForLine = false
+    @ObservationIgnored private var isInterrupted = false
+    @ObservationIgnored private var volume: Float = 1
 
-    override init() {
+    override convenience init() {
+        self.init(notificationCenter: .default)
+    }
+
+    init(notificationCenter center: NotificationCenter) {
         super.init()
-        let center = NotificationCenter.default
         for name in [AVAudioSession.interruptionNotification, AVAudioSession.mediaServicesWereResetNotification, UIApplication.didEnterBackgroundNotification] {
             center.addObserver(self, selector: #selector(audioWasCut), name: name, object: nil)
         }
+        center.addObserver(self, selector: #selector(soundPreferenceChanged), name: UserDefaults.didChangeNotification, object: nil)
     }
 
     /// Says `parts` in order and shows `caption` for the whole line. Cancels anything
@@ -63,13 +71,15 @@ final class CendiVoice: NSObject {
     func say(_ parts: [Part], caption: String, onPartStart: ((Int) -> Void)? = nil, onFinish: (() -> Void)? = nil) {
         stop(clearCaption: false)
         self.caption = caption
+        allowsAudioForLine = soundAllowed
         lineTask = Task { [weak self] in
             for (index, part) in parts.enumerated() {
                 guard let self, !Task.isCancelled else { return }
                 onPartStart?(index)
-                if !self.isMuted, !Self.isRunningTests,
+                guard !Task.isCancelled else { return }
+                if self.allowsAudioForLine, self.soundAllowed,
                    let clip = await self.renderClip(part.text),
-                   !Task.isCancelled, !self.isMuted {
+                   !Task.isCancelled, self.allowsAudioForLine, self.soundAllowed {
                     await self.play(clip)
                 } else {
                     let words = Double(part.text.split(separator: " ").count)
@@ -79,6 +89,7 @@ final class CendiVoice: NSObject {
                 if part.pauseAfter > 0 { try? await Task.sleep(for: .seconds(part.pauseAfter)) }
             }
             guard !Task.isCancelled else { return }
+            self?.lineTask = nil
             onFinish?()
         }
     }
@@ -86,16 +97,27 @@ final class CendiVoice: NSObject {
     func stop(clearCaption: Bool = true) {
         lineTask?.cancel()
         lineTask = nil
+        allowsAudioForLine = false
         endClip()
         if clearCaption { caption = "" }
     }
 
-    /// Jaw opening right now, from the playing clip's loudness. `time` is the caller's frame clock.
-    func mouth(at time: Double) -> CGFloat {
-        guard isSpeaking, let player, !envelope.isEmpty else { return 0 }
-        let index = min(max(Int(player.currentTime / CendiVoiceClip.envelopeStep), 0), envelope.count - 1)
-        let level = CGFloat(envelope[index])
+    /// Jaw opening right now, sampled from the playback clock.
+    func mouth(at _: Double) -> CGFloat {
+        guard let amplitude = playbackAmplitude else { return 0 }
+        let level = CGFloat(amplitude)
         return level < 0.08 ? 0.03 : 0.06 + 0.2 * level
+    }
+
+    /// Shapes follow the amplitude of the actual clip. Nil leaves the rig's expression alone.
+    func mouthShape() -> CendiSpeakingMouthShape? {
+        playbackAmplitude.map(CendiVoiceAudio.mouthShape(forAmplitude:))
+    }
+
+    private var playbackAmplitude: Float? {
+        guard isSpeaking, let player, !envelope.isEmpty else { return nil }
+        let index = min(max(Int(player.currentTime / CendiVoiceClip.envelopeStep), 0), envelope.count - 1)
+        return envelope[index]
     }
 
     // MARK: Rendering and playback
@@ -110,25 +132,26 @@ final class CendiVoice: NSObject {
     /// A short "hi!" babble for taps, outside any scripted line. Respects the sound
     /// switch and Cendi's mute; a new chirp cuts the previous one.
     static func chirp(_ tone: CendiTone, text: String = "hey-ya!") {
-        guard AIscendSound.isEnabled, !UserDefaults.standard.bool(forKey: mutedKey), !isRunningTests else { return }
-        guard let clip = CendiVoiceAudio.clip(channels: [CendiBabble.render(text, tone: tone)], sampleRate: CendiBabble.sampleRate) else { return }
-        configureSessionOnce()
-        chirpPlayer?.stop()
-        chirpPlayer = try? AVAudioPlayer(data: clip.wav)
-        chirpPlayer?.volume = 0.7
-        chirpPlayer?.play()
+        guard chirpVoice.soundAllowed else { return }
+        chirpVoice.tone = tone
+        chirpVoice.say([Part(text: text)], caption: "")
     }
 
-    @ObservationIgnored private static var chirpPlayer: AVAudioPlayer?
+    private static let chirpVoice: CendiVoice = {
+        let voice = CendiVoice()
+        voice.volume = 0.7
+        return voice
+    }()
 
     private func play(_ clip: CendiVoiceClip) async {
-        Self.configureSessionOnce()
-        guard let player = try? AVAudioPlayer(data: clip.wav) else { return }
+        guard Self.prepareAmbientSession(),
+              let player = try? AVAudioPlayer(data: clip.wav) else { return }
         player.delegate = self
+        player.volume = volume
         envelope = clip.envelope
         self.player = player
         guard player.play() else {
-            self.player = nil
+            endClip()
             return
         }
         isSpeaking = true
@@ -145,26 +168,47 @@ final class CendiVoice: NSObject {
         clipEnded = nil
     }
 
-    /// An interruption, a media-services reset or backgrounding stops our player without a
-    /// finish callback, so end the clip ourselves and let the line move on.
+    private var soundAllowed: Bool {
+        !Self.isRunningTests && !isMuted && !UserDefaults.standard.bool(forKey: Self.mutedKey)
+            && AIscendSound.isEnabled && !isInterrupted && UIApplication.shared.applicationState == .active
+    }
+
+    @objc private nonisolated func soundPreferenceChanged(_ notification: Notification) {
+        Task { @MainActor [weak self] in self?.refreshSoundPreference() }
+    }
+
+    private func refreshSoundPreference() {
+        let persistedMute = UserDefaults.standard.bool(forKey: Self.mutedKey)
+        if voiceMuted != persistedMute { voiceMuted = persistedMute }
+        guard persistedMute || !AIscendSound.isEnabled else { return }
+        allowsAudioForLine = false
+        endClip()
+    }
+
+    /// An interruption invalidates the whole line, including later parts and renders in flight.
     @objc private nonisolated func audioWasCut(_ notification: Notification) {
-        let reset = notification.name == AVAudioSession.mediaServicesWereResetNotification
-        Task { @MainActor in
-            if reset { Self.isSessionReady = false }
-            self.endClip()
+        let interruption = notification.name == AVAudioSession.interruptionNotification
+        let raw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+        let ended = interruption && raw == AVAudioSession.InterruptionType.ended.rawValue
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if interruption { self.isInterrupted = !ended }
+            if !ended { self.stop(clearCaption: false) }
         }
     }
 
     // Ambient like the app's sound cues (same category and mode, so the two never flip
     // the session back and forth): respects the silent switch and mixes with music.
-    // Set once, not per line: `setCategory` is a synchronous call into the media server.
-    private static func configureSessionOnce() {
-        guard !isSessionReady else { return }
+    private static func prepareAmbientSession() -> Bool {
         let session = AVAudioSession.sharedInstance()
-        if session.category != .ambient, session.category != .playAndRecord, session.category != .record {
-            try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+        guard session.category != .playAndRecord, session.category != .record else { return false }
+        if session.category == .ambient { return true }
+        do {
+            try session.setCategory(.ambient, mode: .default)
+            return true
+        } catch {
+            return false
         }
-        isSessionReady = true
     }
 
     private static let isRunningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -198,6 +242,16 @@ struct CendiVoiceClip {
 }
 
 enum CendiVoiceAudio {
+    /// Stylized animation bands for a normalized loudness envelope.
+    static func mouthShape(forAmplitude level: Float) -> CendiSpeakingMouthShape {
+        switch level {
+        case ..<0.08: .closed
+        case ..<0.35: .narrow
+        case ..<0.65: .rounded
+        default: .open
+        }
+    }
+
     /// Averages the channels into one, so a voice that is only on one side still reaches both
     /// and nothing is louder than its source. Clamped to -1...1.
     static func downmix(_ channels: [[Float]]) -> [Float] {

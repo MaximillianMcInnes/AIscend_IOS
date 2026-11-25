@@ -24,6 +24,10 @@ enum TrackerKind: String, CaseIterable, Identifiable, Codable {
 
     var id: String { rawValue }
 
+    /// Gym logging isn't built; it stays decodable but is never shown or offered.
+    var isAvailable: Bool { self != .gym }
+    static var available: [TrackerKind] { allCases.filter(\.isAvailable) }
+
     var title: String {
         switch self {
         case .water: "Water"
@@ -53,7 +57,7 @@ enum TrackerKind: String, CaseIterable, Identifiable, Codable {
         case .electrolytes: "Sodium, potassium, magnesium."
         case .calories: "From Apple Health. Food logging is coming soon."
         case .steps: "From Apple Health."
-        case .gym: "Coming soon."
+        case .gym: "Not available yet."
         }
     }
 }
@@ -62,13 +66,13 @@ enum TrackerKind: String, CaseIterable, Identifiable, Codable {
 /// comma-separated string so it fits in `@AppStorage`.
 struct TrackerLayout: Equatable {
     static let storageKey = "aiscend.tracking.layout.v1"
-    static let `default` = TrackerLayout(visible: [.water, .supplements, .electrolytes, .calories, .steps, .gym])
+    static let `default` = TrackerLayout(visible: [.water, .supplements])
 
     private(set) var visible: [TrackerKind]
 
     init(visible: [TrackerKind]) {
         var seen = Set<TrackerKind>()
-        self.visible = visible.filter { seen.insert($0).inserted }
+        self.visible = visible.filter { $0.isAvailable && seen.insert($0).inserted }
     }
 
     /// Unknown names (from a newer build) are dropped; an empty string means the default.
@@ -86,7 +90,7 @@ struct TrackerLayout: Equatable {
     }
 
     var hidden: [TrackerKind] {
-        TrackerKind.allCases.filter { !visible.contains($0) }
+        TrackerKind.available.filter { !visible.contains($0) }
     }
 
     func isVisible(_ kind: TrackerKind) -> Bool { visible.contains(kind) }
@@ -150,6 +154,16 @@ struct TrackingMilestoneInput: Equatable {
 struct TrackingMilestone: Identifiable, Equatable {
     enum Area: String {
         case sleep, water, supplements, routine
+
+        /// The Cendi role that celebrates this area's milestones. nil = everyday Cendi.
+        var cendiRole: CendiOutfit? {
+            switch self {
+            case .sleep: .sleep
+            case .water: .water
+            case .supplements: .peptide
+            case .routine: nil
+            }
+        }
     }
 
     let area: Area
@@ -190,6 +204,24 @@ enum TrackingMilestones {
         }
     }
 
+    /// Reached now, plus anything already earned on this device. Past water days are
+    /// rechecked against today's target, so a raised target or a deleted log must
+    /// never take an earned milestone back.
+    static func earned(_ input: TrackingMilestoneInput, celebrated: Set<String>) -> [TrackingMilestone] {
+        let now = reached(input)
+        let kept = celebrated.subtracting(now.map(\.id)).compactMap { id -> TrackingMilestone? in
+            let parts = id.split(separator: ".")
+            guard parts.count == 2, let area = TrackingMilestone.Area(rawValue: String(parts[0])),
+                  let threshold = Int(parts[1]), thresholds[area]?.contains(threshold) == true
+            else { return nil }
+            return milestone(area, threshold)
+        }
+        return (now + kept).sorted {
+            let lhs = areas.firstIndex(of: $0.area) ?? 0, rhs = areas.firstIndex(of: $1.area) ?? 0
+            return lhs != rhs ? lhs < rhs : $0.threshold < $1.threshold
+        }
+    }
+
     /// The closest unreached milestone per area that has started, for "next up" hints.
     struct Upcoming: Identifiable, Equatable {
         let milestone: TrackingMilestone
@@ -220,7 +252,7 @@ enum TrackingMilestones {
             TrackingMilestone(
                 area: .water, threshold: threshold,
                 title: threshold == 1 ? "First water target reached" : "Water target on \(threshold) days",
-                detail: "Days you logged up to the target you set.",
+                detail: "Days you logged up to your target, counted over time. Today’s bottle is separate.",
                 symbol: "drop.fill",
                 mood: threshold >= 30 ? .proud : .happy,
                 reaction: threshold >= 7 ? .routineComplete : .smallSuccess

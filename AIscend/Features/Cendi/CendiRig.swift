@@ -53,6 +53,7 @@ struct CendiRigPose: Equatable {
     var eyeWide: CGFloat = 0
     var smile: CGFloat = 0.3
     var mouthOpen: CGFloat = 0
+    var mouthWidth: CGFloat = 1
     /// Positive lifts the right corner more than the left.
     var mouthSkew: CGFloat = 0
     var cheek: CGFloat = 0.2
@@ -93,7 +94,7 @@ struct CendiRigPose: Equatable {
     static let channels: [WritableKeyPath<CendiRigPose, CGFloat>] = [
         \.bodyX, \.hop, \.lean, \.squash, \.gazeX, \.gazeY, \.headFollow, \.headYaw, \.headPitch, \.headRoll,
         \.lidL, \.lidR, \.squintL, \.squintR, \.browL, \.browR, \.browWorry, \.eyeWide,
-        \.smile, \.mouthOpen, \.mouthSkew, \.cheek,
+        \.smile, \.mouthOpen, \.mouthWidth, \.mouthSkew, \.cheek,
         \.armLAngle, \.armRAngle, \.armLReach, \.armRReach, \.handL, \.handR, \.sparkle, \.chinHand,
         \.faceHandR, \.faceHandLift, \.glassesOff, \.propTurn, \.zzz,
         \.faceHandCover, \.specs, \.glassesSlip, \.sweat
@@ -111,6 +112,8 @@ enum CendiExpression: Equatable, CaseIterable {
     case listening
     /// Heavy lids, chin down, soft smile and drifting Zzzs: sleep coach and wind-down.
     case sleepy
+    case asleep
+    case confused
     /// Chin up, smiling eyes, a settled lopsided smile: you did the thing.
     case proud
     /// Knitted brows, lids a touch low, a set half-smile: "let's do this".
@@ -205,6 +208,21 @@ enum CendiExpression: Equatable, CaseIterable {
             p.cheek = 0.18
             p.squash = 0.985
             p.zzz = 1
+        case .asleep:
+            p.lidL = 1
+            p.lidR = 1
+            p.headRoll = 7
+            p.headPitch = 0.18
+            p.squash = 0.98
+            p.smile = 0.18
+            p.zzz = 1
+        case .confused:
+            p.headRoll = -6
+            p.browL = 0.40
+            p.browR = -0.04
+            p.browWorry = 0.15
+            p.smile = 0.12
+            p.mouthSkew = -0.20
         case .proud:
             p.headPitch = -0.14
             p.lean = -2
@@ -436,6 +454,11 @@ struct CendiLook: Equatable {
     var acne: CGFloat = 0
     var doubleChin: CGFloat = 0
     var jawline: CGFloat = 0
+    /// The person's chosen focus areas, marked on Cendi's own face (rings round the eyes,
+    /// a midline for symmetry…) so their goals show up on him, not only as chips.
+    var focus: [CendiFocusMark] = []
+    /// Tired, puffy under-eyes (the "Here's how you do it" demo), 0…1.
+    var eyeBags: CGFloat = 0
 
     /// Spots as (longitude, latitude, size) on the head sphere.
     static let acneSpots: [(lon: Double, lat: Double, size: CGFloat)] = [
@@ -455,6 +478,37 @@ struct CendiLook: Equatable {
     static func spotVisibility(lat: Double, acne: CGFloat) -> CGFloat {
         let swept = 1 - acne
         return 1 - min(max((swept - depth(ofLatitude: lat)) / 0.08, 0), 1)
+    }
+}
+
+/// Where a focus area sits on Cendi's face. Mirrors `AnalysisGoal`.
+enum CendiFocusMark: Hashable, CaseIterable {
+    case eyes, symmetry, jaw, skin, hair, overall
+
+    init(_ goal: AnalysisGoal) {
+        switch goal {
+        case .eyes: self = .eyes
+        case .symmetry: self = .symmetry
+        case .jawline: self = .jaw
+        case .skin: self = .skin
+        case .hair: self = .hair
+        case .overallAttractiveness: self = .overall
+        }
+    }
+
+    /// Marks for goal names as the screens show them ("Eyes", "Overall attractiveness"…),
+    /// in their order. Anything that isn't a focus area (e.g. "30 min a day") is ignored.
+    static func marks(forTitles titles: [String]) -> [CendiFocusMark] {
+        var marks: [CendiFocusMark] = []
+        for title in titles {
+            let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let goal = AnalysisGoal.allCases.first(where: {
+                $0.title.caseInsensitiveCompare(name) == .orderedSame || $0.shortTitle.caseInsensitiveCompare(name) == .orderedSame
+            }) else { continue }
+            let mark = CendiFocusMark(goal)
+            if !marks.contains(mark) { marks.append(mark) }
+        }
+        return marks
     }
 }
 
@@ -481,10 +535,10 @@ struct CendiRigPlayback {
     }
 
     /// The acted pose plus idle glances, without breathing or blinks.
-    func basePose(at time: Double) -> CendiRigPose {
+    func basePose(at time: Double, gaze: CendiGazeTarget? = nil) -> CendiRigPose {
         var pose = performance.pose(at: time - startTime, start: start)
         let weight = idleWeight(at: time)
-        if weight > 0 {
+        if weight > 0, performance.settle != .asleep {
             // Calmer glances while thinking or focused, so the gaze stays where it is.
             let range: CGFloat = switch performance.settle {
             case .thoughtfulness: 0.35
@@ -497,12 +551,13 @@ struct CendiRigPlayback {
             pose.smile += weight * AIscendMascot.irregularHold(time: time, unit: 4.1, seed: 47, restChance: 0.6) * 0.05
             Self.addMoodIdle(&pose, settle: performance.settle, time: time, weight: weight)
             Self.addIdleBeat(&pose, settle: performance.settle, time: time, weight: weight)
+            gaze?.apply(to: &pose, at: time, weight: weight)
         }
         return pose
     }
 
-    func frame(at time: Double, animated: Bool) -> CendiRigFrame {
-        let pose = basePose(at: time)
+    func frame(at time: Double, animated: Bool, gaze: CendiGazeTarget? = nil) -> CendiRigFrame {
+        let pose = basePose(at: time, gaze: gaze)
         guard animated else {
             // Settled state of the head-follow below: head turned toward the gaze, eyes the rest of the way.
             var still = pose
@@ -516,7 +571,7 @@ struct CendiRigPlayback {
         var pitch: CGFloat = 0
         let samples = 6
         for index in 1...samples {
-            let past = basePose(at: time - 0.05 * Double(index))
+            let past = basePose(at: time - 0.05 * Double(index), gaze: gaze)
             yaw += past.gazeX * past.headFollow
             pitch += past.gazeY * past.headFollow * 0.6
         }
@@ -682,6 +737,9 @@ enum CendiRigRenderer {
             drawGarment(outfit, frame, in: &body, center: center, radius: radius, size: size)
         }
         drawFace(frame, in: &body, center: center, radius: radius, size: size)
+        if !frame.look.focus.isEmpty {
+            drawFocus(frame, in: &body, center: center, radius: radius, size: size, time: time)
+        }
         if p.specs > 0.01, outfit.glasses == nil {
             // Reading glasses for a nerdy beat, faded in so they never pop.
             var specs = body
@@ -909,7 +967,7 @@ enum CendiRigRenderer {
         let smile = max(p.smile, -0.3)
         let positive = max(smile, 0)
         let spot = project(eyeX * 0.04 + Double(p.mouthSkew) * 0.015, 0.285 - Double(positive) * 0.015)
-        let half = size * (0.072 + 0.072 * positive) * spot.fx
+        let half = size * (0.072 + 0.072 * positive) * spot.fx * p.mouthWidth
         let lift = size * 0.032 * smile
         let depth = size * (0.012 + 0.08 * positive) * spot.fy
         let left = CGPoint(x: spot.point.x - half, y: spot.point.y - lift * (1 - p.mouthSkew))
@@ -935,6 +993,76 @@ enum CendiRigRenderer {
     }
 
     /// Double chin, jaw definition and acne, projected on the head so they turn with it.
+    static let focusTint = Color(hex: "6EE7C8")
+
+    /// Mint scan marks over the face for each chosen focus area. Projected on the head
+    /// like the eyes, so they turn and tilt with him.
+    private static func drawFocus(_ frame: CendiRigFrame, in context: inout GraphicsContext, center: CGPoint, radius: CGFloat, size: CGFloat, time: Double) {
+        let p = frame.pose
+        var face = context
+        face.translateBy(x: center.x, y: center.y)
+        face.rotate(by: .degrees(Double(p.headRoll)))
+        face.translateBy(x: -center.x, y: -center.y)
+        let project = Projector(center: center, radius: radius, yaw: Double(p.headYaw) * 0.8, pitch: Double(p.headPitch) * 0.42)
+        let pulse = 0.75 + 0.25 * sin(time * 2.6)
+        let line = max(1, size * 0.012)
+        var glow = face
+        glow.addFilter(.blur(radius: size * 0.02))
+
+        func mark(_ path: Path, dashed: Bool = false) {
+            let style = StrokeStyle(lineWidth: line, lineCap: .round, dash: dashed ? [size * 0.03, size * 0.025] : [])
+            glow.stroke(path, with: .color(focusTint.opacity(0.7 * pulse)), style: StrokeStyle(lineWidth: line * 3, lineCap: .round))
+            face.stroke(path, with: .color(focusTint.opacity(0.95)), style: style)
+        }
+        func dot(_ point: CGPoint, _ r: CGFloat) {
+            glow.fill(Path(ellipseIn: CGRect(x: point.x - r * 2, y: point.y - r * 2, width: r * 4, height: r * 4)), with: .color(focusTint.opacity(0.5 * pulse)))
+            face.fill(Path(ellipseIn: CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2)), with: .color(.white))
+        }
+        func curve(_ lons: StrideThrough<Double>, lat: (Double) -> Double) -> Path {
+            var path = Path()
+            for (index, lon) in lons.enumerated() {
+                let point = project(lon, lat(lon)).point
+                index == 0 ? path.move(to: point) : path.addLine(to: point)
+            }
+            return path
+        }
+
+        for focus in frame.look.focus {
+            switch focus {
+            case .eyes:
+                for side in [-1.0, 1.0] {
+                    let spot = project(side * 0.37 + Double(frame.eyeX) * 0.15, -0.16 + Double(frame.eyeY) * 0.11)
+                    let w = size * 0.2 * spot.fx, h = size * 0.3 * spot.fy
+                    mark(Path(ellipseIn: CGRect(x: spot.point.x - w / 2, y: spot.point.y - h / 2, width: w, height: h)))
+                }
+            case .symmetry:
+                var midline = Path()
+                midline.move(to: project(0, -0.98).point)
+                midline.addLine(to: project(0, 0.98).point)
+                mark(midline, dashed: true)
+                for (lon, lat) in [(0.55, -0.12), (0.62, 0.36)] {
+                    dot(project(-lon, lat).point, size * 0.014)
+                    dot(project(lon, lat).point, size * 0.014)
+                }
+            case .jaw:
+                mark(curve(stride(from: -1.0, through: 1.0, by: 0.1)) { lon in 0.74 - 0.2 * pow(abs(lon), 1.6) }, dashed: true)
+            case .skin:
+                for (lon, lat) in [(-0.6, 0.18), (0.6, 0.18), (0.0, -0.66)] {
+                    let c = project(lon, lat).point
+                    let r = size * 0.05 * CGFloat(pulse)
+                    var star = Path()
+                    star.move(to: CGPoint(x: c.x, y: c.y - r)); star.addLine(to: CGPoint(x: c.x, y: c.y + r))
+                    star.move(to: CGPoint(x: c.x - r, y: c.y)); star.addLine(to: CGPoint(x: c.x + r, y: c.y))
+                    mark(star)
+                }
+            case .hair:
+                mark(Path { $0.addArc(center: center, radius: radius * 1.1, startAngle: .degrees(-155), endAngle: .degrees(-25), clockwise: false) }, dashed: true)
+            case .overall:
+                mark(Path(ellipseIn: CGRect(x: center.x - radius * 1.14, y: center.y - radius * 1.14, width: radius * 2.28, height: radius * 2.28)), dashed: true)
+            }
+        }
+    }
+
     private static func drawLook(_ frame: CendiRigFrame, in context: inout GraphicsContext, center: CGPoint, radius: CGFloat, size: CGFloat, time: Double) {
         let p = frame.pose
         let look = frame.look
@@ -963,6 +1091,20 @@ enum CendiRigRenderer {
             shade.addFilter(.blur(radius: size * 0.012))
             shade.stroke(crease, with: .color(contour.opacity(0.8 * c)), style: StrokeStyle(lineWidth: size * 0.022, lineCap: .round))
             face.stroke(crease, with: .color(rim.opacity(0.18 * c)), style: StrokeStyle(lineWidth: size * 0.006, lineCap: .round))
+        }
+
+        if look.eyeBags > 0.01 {
+            // Soft plum crescents under each eye; drawn before the face so the eyes sit on top.
+            let e = Double(look.eyeBags)
+            var bags = face
+            bags.clip(to: head)
+            bags.addFilter(.blur(radius: size * 0.018))
+            for side in [-1.0, 1.0] {
+                let spot = project(side * 0.37, 0.12)
+                let w = size * 0.2 * spot.fx, h = size * 0.09 * spot.fy
+                bags.fill(Path(ellipseIn: CGRect(x: spot.point.x - w / 2, y: spot.point.y - h / 2, width: w, height: h)),
+                          with: .color(Color(hex: "1A0B2E").opacity(0.9 * e)))
+            }
         }
 
         if look.jawline > 0.01 {

@@ -16,6 +16,7 @@ struct PreferencesView: View {
 
     @AppStorage(AIscendSound.enabledDefaultsKey) private var appSoundsEnabled = true
     @AppStorage(CendiChatter.enabledKey) private var cendiChatterEnabled = true
+    @AppStorage(CendiVoice.mutedKey) private var cendiVoiceMuted = false
     @AppStorage("aiscend.preferences.usesMetric") private var usesMetric = Locale.current.measurementSystem == .metric
     @State private var showingNotifications = false
     @State private var initialLifestyle: RoutineLifestyleProfile?
@@ -25,7 +26,7 @@ struct PreferencesView: View {
             AIscendBackdrop()
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xLarge) {
                     SettingsSheetHeader(
                         eyebrow: "Preferences",
                         title: "Make it yours",
@@ -387,6 +388,14 @@ struct PreferencesView: View {
                 isOn: $cendiChatterEnabled
             )
             .accessibilityIdentifier("preferences-cendi-chatter")
+
+            SettingsToggleRow(
+                title: "Cendi’s voice",
+                subtitle: "The little hum while Cendi’s lines type. Off keeps his words, silently.",
+                symbol: "waveform",
+                isOn: Binding(get: { !cendiVoiceMuted }, set: { cendiVoiceMuted = !$0 })
+            )
+            .accessibilityIdentifier("preferences-cendi-voice")
 
             Button {
                 showingNotifications = true

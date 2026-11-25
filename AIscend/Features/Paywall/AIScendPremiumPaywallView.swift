@@ -572,7 +572,7 @@ struct AIScendPremiumPaywallView: View {
                 Circle()
                     .fill(RadialGradient(colors: [accentColor.opacity(0.42), .clear], center: .center, startRadius: 6, endRadius: 90))
                     .frame(width: 180, height: 180)
-                AIscendMascot(mood: .celebrating, size: 84, tint: accentColor)
+                CendiView(mood: .celebrating, size: 84, isInteractive: false)
                 Image(systemName: "crown.fill")
                     .font(.system(size: 26, weight: .black))
                     .foregroundStyle(
@@ -914,10 +914,13 @@ struct AIScendPremiumPaywallView: View {
             HStack(spacing: 14) {
                 Label("Cancel anytime", systemImage: "checkmark.shield.fill")
                 Label("Secured by Apple", systemImage: "lock.fill")
+                Label("Photos never sold", systemImage: "faceid")
             }
             .font(.system(size: 12, weight: .bold, design: .rounded))
             .foregroundStyle(secondaryTextColor)
             .labelStyle(PremiumCompactLabelStyle(tint: secondaryAccentColor))
+            .minimumScaleFactor(0.85)
+            .lineLimit(1)
 
             Text(selectedBillingDisclosure)
                 .font(.system(size: 10, weight: .medium))

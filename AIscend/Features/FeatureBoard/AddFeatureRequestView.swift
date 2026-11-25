@@ -13,9 +13,29 @@ struct AddFeatureRequestView: View {
             && (10...1000).contains(description.trimmingCharacters(in: .whitespacesAndNewlines).count)
     }
 
+    /// Reviewer Cendi: a calmer, slower persona for feedback and complaints, distinct
+    /// from the rest of the app's upbeat Cendi (and from the App Store review ask).
+    private var reviewerLine: String {
+        switch category {
+        case .bug: "Sorry about that. Tell me exactly what went wrong."
+        case .improvement: "Tell me what's clunky. I'll pass it to the team."
+        case .feature: "I like big ideas. What would make this better?"
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+                        CendiView(mood: .waiting, size: 56, role: .feedback, isInteractive: false)
+                        CendiBubble(text: reviewerLine)
+                    }
+                    .listRowInsets(EdgeInsets())
+                    .padding(.vertical, AIscendTheme.Spacing.small)
+                    .listRowBackground(Color.clear)
+                }
+
                 Section("What would you like to see?") {
                     TextField("Short, descriptive title", text: $title)
                         .textInputAutocapitalization(.sentences)
@@ -48,7 +68,7 @@ struct AddFeatureRequestView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Suggest an idea")
+            .navigationTitle("Feedback")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

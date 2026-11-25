@@ -11,6 +11,41 @@ import Testing
 
 struct AIscendChatLogicTests {
 
+    @Test func cendiSpeaksOnlyDuringTheVisibleReplyReveal() {
+        var reply = AIscendChatReplyPresentation(id: "reply", threadID: "chat")
+        #expect(reply.activity(viewedThreadID: "chat", isVisible: true) == .idle)
+        do { let moved = reply.move(from: .preparing, to: .pending, id: "reply"); #expect(moved) }
+        #expect(reply.activity(viewedThreadID: "chat", isVisible: true) == .processing)
+        #expect(reply.activity(viewedThreadID: "history", isVisible: true) == .idle)
+        do { let moved = reply.move(from: .pending, to: .received, id: "reply"); #expect(moved) }
+        #expect(reply.activity(viewedThreadID: "chat", isVisible: true) == .idle)
+        do { let moved = reply.move(from: .received, to: .revealing, id: "reply"); #expect(moved) }
+        #expect(reply.activity(viewedThreadID: "chat", isVisible: true) == .speaking)
+        #expect(reply.activity(viewedThreadID: "chat", isVisible: false) == .idle)
+        do { let moved = reply.move(from: .revealing, to: .completed, id: "reply"); #expect(moved) }
+        #expect(reply.activity(viewedThreadID: "chat", isVisible: true) == .completion)
+    }
+
+    @Test func failedRequestCannotLookLikeACompletedReveal() {
+        var reply = AIscendChatReplyPresentation(id: "reply", threadID: "chat")
+        do { let moved = reply.move(from: .preparing, to: .pending, id: "reply"); #expect(moved) }
+        do { let moved = reply.move(from: .pending, to: .failed, id: "reply"); #expect(moved) }
+        do { let moved = reply.move(from: .revealing, to: .completed, id: "reply"); #expect(!moved) }
+        #expect(reply.activity(viewedThreadID: "chat", isVisible: true) == .failure)
+        #expect(reply.activity(viewedThreadID: "history", isVisible: true) == .idle)
+    }
+
+    @Test func interruptedRevealRejectsItsLateCompletionAndAnotherTurnsCallback() {
+        var reply = AIscendChatReplyPresentation(id: "new", threadID: "chat")
+        do { let moved = reply.move(from: .preparing, to: .pending, id: "new"); #expect(moved) }
+        do { let moved = reply.move(from: .pending, to: .received, id: "new"); #expect(moved) }
+        do { let moved = reply.move(from: .received, to: .revealing, id: "new"); #expect(moved) }
+        do { let moved = reply.move(from: .revealing, to: .completed, id: "old"); #expect(!moved) }
+        do { let moved = reply.move(from: .revealing, to: .received, id: "new"); #expect(moved) }
+        do { let moved = reply.move(from: .revealing, to: .completed, id: "new"); #expect(!moved) }
+        #expect(reply.activity(viewedThreadID: "chat", isVisible: true) == .idle)
+    }
+
     @Test func titleBuilderCollapsesWhitespaceAndTruncatesGracefully() {
         let title = AIscendChatTitleBuilder.title(
             from: "   I need   a cleaner weekly strategy for fitness, presentation, and work focus   "

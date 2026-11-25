@@ -804,9 +804,10 @@ final class GlowPlanStore: ObservableObject {
         persistAndSync()
     }
 
-    /// Sends any unsynced plan changes again.
-    func retrySync() {
-        pushIfNeeded()
+    /// Sends any unsynced plan changes again. True when nothing is left to send.
+    @discardableResult
+    func retrySync() async -> Bool {
+        await push()
     }
 
     func dismissValueCard() {
@@ -897,25 +898,31 @@ final class GlowPlanStore: ObservableObject {
     }
 
     private func pushIfNeeded() {
-        guard let userID, state.pendingSync, let plan = state.plan else { return }
+        Task { await push() }
+    }
+
+    @discardableResult
+    private func push() async -> Bool {
+        guard let userID, state.pendingSync, let plan = state.plan else { return !hasSyncProblem }
         let preferences = state.preferences
         let revision = plan.revision
-        let cloud = cloud
-        Task { [weak self] in
-            do {
-                try await cloud.push(plan: plan, preferences: preferences, userID: userID)
-                self?.hasSyncProblem = false
-                guard let self, self.userID == userID, self.state.plan?.revision == revision else { return }
-                self.state.pendingSync = false
-                self.persist()
-            } catch {
-                if (error as? GlowPlanCloudSyncError) == .staleRevision {
-                    await self?.pullRemote()
-                } else {
-                    // Local state stays pending; the next change, launch or retry sends it.
-                    self?.hasSyncProblem = true
-                }
+        do {
+            try await cloud.push(plan: plan, preferences: preferences, userID: userID)
+            hasSyncProblem = false
+            guard self.userID == userID, state.plan?.revision == revision else { return true }
+            state.pendingSync = false
+            persist()
+            return true
+        } catch {
+            if (error as? GlowPlanCloudSyncError) == .staleRevision {
+                // The account has a newer plan: merge it in, never overwrite it.
+                await pullRemote()
+                if !state.pendingSync { hasSyncProblem = false }
+                return !state.pendingSync
             }
+            // Local state stays pending; the next change, launch or retry sends it.
+            hasSyncProblem = true
+            return false
         }
     }
 

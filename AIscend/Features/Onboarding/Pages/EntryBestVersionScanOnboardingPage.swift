@@ -100,10 +100,24 @@ enum PendingBestVersionOnboardingStore {
     /// post-sign-in flow does not immediately re-ask for the same photo.
     static func markSkippedDuringOnboarding(_ skipped: Bool, defaults: UserDefaults = .standard) {
         defaults.set(skipped, forKey: skippedKey)
+        if skipped { defaults.removeObject(forKey: generatedKey) }
     }
 
     static func wasSkippedDuringOnboarding(defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: skippedKey)
+    }
+
+    private static let generatedKey = "aiscend.bestVersion.generatedDuringOnboarding.v1"
+
+    /// Records that the preview was already generated and shown on the restored
+    /// onboarding stage, so the post-sign-in gate doesn't ask again or nag about it.
+    static func markGeneratedDuringOnboarding(_ generated: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(generated, forKey: generatedKey)
+        if generated { defaults.removeObject(forKey: skippedKey) }
+    }
+
+    static func wasGeneratedDuringOnboarding(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: generatedKey)
     }
 
     private static var directoryURL: URL? {
@@ -551,7 +565,7 @@ struct EntryBestVersionScanOnboardingPage: View {
     private var subtitle: String {
         switch phase {
         case .idle:
-            "Your account is ready. Generate your optional Best Version preview now, or continue with AIscend Free—no purchase required."
+            "Generate your optional Best Version preview now, or continue with AIscend Free."
         case .success:
             successIsLocked
                 ? "Unlock AIscend Premium to reveal it, or continue with AIscend Free below."
@@ -636,12 +650,9 @@ struct EntryBestVersionScanOnboardingPage: View {
 
         return VStack(spacing: 16) {
             BestVersionComparison(
-                originalImage: capture.map { Self.bestVersionPreviewImage(from: $0) },
-                originalImageURL: result.response.originalImageURL,
                 generatedImageURL: result.response.generatedImageURL,
                 locked: locked,
                 teaserVisible: teaserVisible,
-                onUpgradeClick: handleUpgradeClick,
                 onContinue: {
                     handleContinue(result.response, locked: locked)
                 }
@@ -1149,16 +1160,6 @@ struct EntryBestVersionScanOnboardingPage: View {
         return .freeTeaser
     }
 
-    private func handleUpgradeClick() {
-        EntryOnboardingHaptics.advance()
-        AnalyticsManager.logRaw(
-            "best_version_upgrade_clicked",
-            parameters: safeAnalyticsParameters(for: currentTeaserDecision)
-        )
-        guard case .success(let result) = phase else { return }
-        onComplete(result.response)
-    }
-
     private func handleContinue(_ response: BestVersionScanResponse, locked: Bool) {
         EntryOnboardingHaptics.success()
         AnalyticsManager.logRaw(
@@ -1357,29 +1358,24 @@ private enum BestVersionFailureState: Equatable {
 private struct BestVersionComparison: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    let originalImage: UIImage?
-    let originalImageURL: String?
     let generatedImageURL: String
     let locked: Bool
     let teaserVisible: Bool
-    let onUpgradeClick: () -> Void
     let onContinue: () -> Void
-
-    @State private var revealFraction = 0.5
-    @State private var isDraggingComparison = false
-    @State private var comparisonAnimationRevision = 0
 
     var body: some View {
         VStack(spacing: 14) {
-            interactiveComparison
-            .aspectRatio(3.0 / 4.0, contentMode: .fit)
-            .frame(maxWidth: 320)
-            .frame(maxWidth: .infinity)
-            .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 30, style: .continuous)
-                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
-            )
+            generatedImageView
+                .opacity(locked && !teaserVisible ? 0.62 : 1)
+                .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                .frame(maxWidth: 320)
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 30, style: .continuous)
+                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                )
+                .accessibilityLabel("Your Best Version preview")
 
             VStack(spacing: 8) {
                 Text(primaryCopy)
@@ -1406,217 +1402,15 @@ private struct BestVersionComparison: View {
                     .stroke(EntryOnboardingStyle.purpleSoft.opacity(0.20), lineWidth: 1)
             )
 
-            VStack(spacing: 10) {
-                Button(action: onUpgradeClick) {
-                    EntryOnboardingPrimaryButtonLabel(
-                        title: "Continue",
-                        isActive: true,
-                        progress: 0.98
-                    )
-                }
-                .buttonStyle(EntryOnboardingTactileButtonStyle())
-
-                Button(action: onContinue) {
-                    Text("Will do later")
-                        .font(.system(size: 16, weight: .black, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.74))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 52)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(Color.white.opacity(0.08))
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .stroke(Color.white.opacity(0.10), lineWidth: 1)
-                        )
-                }
-                .buttonStyle(EntryOnboardingTactileButtonStyle())
-                .accessibilityHint("Continues onboarding without purchasing Premium")
-            }
-        }
-        .task(id: comparisonAnimationRevision) {
-            await runAutomaticComparison()
-        }
-        .onChange(of: generatedImageURL) { _, _ in
-            comparisonAnimationRevision += 1
-        }
-    }
-
-    @MainActor
-    private func runAutomaticComparison() async {
-        guard !reduceMotion else {
-            revealFraction = 0.5
-            return
-        }
-        guard !isDraggingComparison else { return }
-
-        var movesRight = revealFraction <= 0.5
-
-        while !Task.isCancelled {
-            let target: CGFloat = movesRight ? 0.86 : 0.14
-            let duration = max(1.2, Double(abs(target - revealFraction)) * 4.4)
-
-            withAnimation(.easeInOut(duration: duration)) {
-                revealFraction = target
-            }
-            try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
-            guard !Task.isCancelled else { return }
-            movesRight.toggle()
-        }
-    }
-
-    private var interactiveComparison: some View {
-        GeometryReader { geometry in
-            let width = max(geometry.size.width, 1)
-            let handleX = min(max(width * revealFraction, 18), width - 18)
-
-            ZStack(alignment: .leading) {
-                generatedImageView
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .opacity(locked && !teaserVisible ? 0.62 : 1)
-
-                originalImageView
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .mask(alignment: .leading) {
-                        Rectangle()
-                            .frame(width: width * revealFraction)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                LinearGradient(
-                    colors: [
-                        Color.black.opacity(0.02),
-                        .clear,
-                        Color.black.opacity(0.60)
-                    ],
-                    startPoint: .center,
-                    endPoint: .bottom
+            Button(action: onContinue) {
+                EntryOnboardingPrimaryButtonLabel(
+                    title: "Tune and craft my plan!",
+                    isActive: true,
+                    progress: 0.98
                 )
-
-                VStack {
-                    HStack {
-                        comparisonPill(title: "Before", symbol: "person.crop.square")
-                        Spacer()
-                        comparisonPill(title: "After", symbol: "sparkles")
-                    }
-
-                    Spacer()
-
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.left.and.right")
-                            .font(.system(size: 13, weight: .bold))
-                        Text("Drag to compare")
-                            .font(.system(size: 13, weight: .black, design: .rounded))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 13)
-                    .frame(height: 36)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(Color.black.opacity(0.48))
-                            .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
-                    )
-                }
-                .padding(16)
-
-                Rectangle()
-                    .fill(Color.white.opacity(0.92))
-                    .frame(width: 3, height: geometry.size.height)
-                    .shadow(color: Color.black.opacity(0.36), radius: 4)
-                    .position(x: handleX, y: geometry.size.height / 2)
-
-                Circle()
-                    .fill(EntryOnboardingStyle.primaryGradient)
-                    .frame(width: 46, height: 46)
-                    .overlay(
-                        Image(systemName: "arrow.left.and.right")
-                            .font(.system(size: 16, weight: .black))
-                            .foregroundStyle(.white)
-                    )
-                    .overlay(Circle().stroke(Color.white.opacity(0.76), lineWidth: 2))
-                    .shadow(color: Color.black.opacity(0.38), radius: 10, x: 0, y: 5)
-                    .position(x: handleX, y: geometry.size.height / 2)
             }
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        if !isDraggingComparison {
-                            isDraggingComparison = true
-                            comparisonAnimationRevision += 1
-                        }
-                        revealFraction = min(max(value.location.x / width, 0.04), 0.96)
-                    }
-                    .onEnded { value in
-                        revealFraction = min(max(value.location.x / width, 0.04), 0.96)
-                        isDraggingComparison = false
-                        comparisonAnimationRevision += 1
-                    }
-            )
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Before and after Best Version comparison")
-            .accessibilityValue(
-                "Before (Int(revealFraction * 100)) percent, after (Int((1 - revealFraction) * 100)) percent"
-            )
-            .accessibilityHint("Swipe up or down to move the comparison bar")
-            .accessibilityAdjustableAction { direction in
-                switch direction {
-                case .increment:
-                    revealFraction = min(revealFraction + 0.1, 0.96)
-                case .decrement:
-                    revealFraction = max(revealFraction - 0.1, 0.04)
-                @unknown default:
-                    break
-                }
-            }
+            .buttonStyle(EntryOnboardingTactileButtonStyle())
         }
-    }
-
-    private func comparisonPill(title: String, symbol: String) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .bold))
-            Text(title)
-                .font(.system(size: 12, weight: .black, design: .rounded))
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 10)
-        .frame(height: 30)
-        .background(
-            Capsule(style: .continuous)
-                .fill(Color.black.opacity(0.42))
-                .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
-        )
-    }
-
-    private var originalImageView: some View {
-        ZStack {
-            if let originalImage {
-                Image(uiImage: originalImage)
-                    .resizable()
-                    .scaledToFill()
-            } else if let originalImageURL,
-                      let url = Self.previewURL(from: originalImageURL) {
-                AsyncImage(url: url) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFill()
-                    case .failure:
-                        placeholderImage
-                    default:
-                        loadingImage
-                    }
-                }
-            } else {
-                placeholderImage
-            }
-        }
-        .aspectRatio(3.0 / 4.0, contentMode: .fill)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
     }
 
     private var generatedImageView: some View {

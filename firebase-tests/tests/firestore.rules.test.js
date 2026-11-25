@@ -84,7 +84,13 @@ describe('Users/{uid} account document', () => {
     ['monthlyChatsLeft', 999],
     ['role', 'admin'],
     ['isAdmin', true],
-    ['referralsCount', 50]
+    ['referralsCount', 50],
+    // Aliases the scan backend / app read as premium or quota.
+    ['entitlement', 'premium'],
+    ['ScansLeft', 100],
+    ['MonthlyChatsLeft', 999],
+    ['remainingChats', 999],
+    ['planType', 'pro']
   ]) {
     it(`owner cannot set server-owned field ${field}`, async () => {
       await seed(`Users/${ALICE}`, freeUser);
@@ -230,12 +236,51 @@ describe('ReferralDirectory', () => {
   it('an owner can query their own codes', async () => {
     await assertSucceeds(alice().collection('ReferralDirectory').where('ownerUid', '==', ALICE).get());
   });
+
+  it('new codes cannot store an email in the publicly gettable doc', async () => {
+    await assertFails(alice().doc('ReferralDirectory/ALICE2').set({ ownerUid: ALICE, code: 'ALICE2', email_lower: 'alice@example.com' }));
+    await assertSucceeds(alice().doc('ReferralDirectory/ALICE2').set({ ownerUid: ALICE, code: 'ALICE2', displayName: 'Alice' }));
+  });
+});
+
+describe('CHATBOT_CHATS', () => {
+  const chat = (uid, email) => ({
+    ownerUid: uid, ownerUID: uid, email, ownerEmail: email, email_lower: email,
+    title: 't', json: '[]', messageCount: 0, userMessageCount: 0, createdAt: ts(), updatedAt: ts()
+  });
+
+  it('owner can save and reload their chat (AIscendChatRepository.save flow)', async () => {
+    await assertSucceeds(alice().doc('CHATBOT_CHATS/c1').set(chat(ALICE, 'alice@example.com'), { merge: true }));
+    await assertSucceeds(alice().collection('CHATBOT_CHATS').where('ownerUid', '==', ALICE).get());
+    await assertSucceeds(alice().doc('CHATBOT_CHATS/c1').set({ title: 'renamed', updatedAt: ts() }, { merge: true }));
+  });
+
+  it('a user cannot plant a chat in someone else\'s history', async () => {
+    await assertFails(bob().doc('CHATBOT_CHATS/x1').set(chat(ALICE, 'alice@example.com')));
+    await assertFails(bob().doc('CHATBOT_CHATS/x2').set(chat(BOB, 'alice@example.com')));
+    await assertFails(bob().doc('CHATBOT_CHATS/x3').set({ ...chat(BOB, 'bob@example.com'), participantUids: [BOB, ALICE] }));
+    await assertFails(bob().doc('CHATBOT_CHATS/x4').set({ ...chat(BOB, 'bob@example.com'), ownerUID: ALICE }));
+  });
+
+  it('legacy email-only chats load by an email list query (verified email only)', async () => {
+    await seed('CHATBOT_CHATS/old', { email: 'alice@example.com', json: '[]' });
+    const verified = env.authenticatedContext(ALICE, { email: 'alice@example.com', email_verified: true }).firestore();
+    await assertSucceeds(verified.collection('CHATBOT_CHATS').where('email', '==', 'alice@example.com').get());
+    await assertFails(bob().collection('CHATBOT_CHATS').where('email', '==', 'alice@example.com').get());
+  });
+
+  it('other users cannot read, edit or delete a chat', async () => {
+    await seed('CHATBOT_CHATS/c1', { ownerUid: ALICE, email: 'alice@example.com', json: '[]' });
+    await assertFails(bob().doc('CHATBOT_CHATS/c1').get());
+    await assertFails(bob().doc('CHATBOT_CHATS/c1').set({ title: 'x' }, { merge: true }));
+    await assertFails(bob().doc('CHATBOT_CHATS/c1').delete());
+  });
 });
 
 describe('Ratings public profiles, reports and blocks', () => {
   const activation = (uid, photoId) => ({
     userId: uid, activePhotoId: photoId, activePhotoStoragePath: `ratings/${uid}/${photoId}.jpg`,
-    activePhotoURL: 'https://example.invalid/x', activePhotoContentHash: 'h',
+    activePhotoURL: `https://firebasestorage.googleapis.com/v0/b/demo.appspot.com/o/ratings%2F${uid}%2F${photoId}.jpg?alt=media&token=t`, activePhotoContentHash: 'h',
     photoValidationStatus: 'valid', photoValidation: {}, photoUpdatedAt: ts(),
     nextPhotoChangeAt: new Date(Date.now() + 86400000), eligibleForRatings: true, isActive: true,
     updatedAt: ts(), elo: 1000, league: 'silver', comparisonsReceivedCount: 0, receivedRatingCount: 0,
@@ -258,6 +303,26 @@ describe('Ratings public profiles, reports and blocks', () => {
     await assertFails(alice().doc(`ratingsProfiles/${ALICE}`).set(activation(ALICE, 'p1')));
     await assertFails(alice().doc(`ratingsProfiles/${ALICE}`).set({ userId: ALICE, winsCount: 999 }));
     await assertFails(bob().doc(`ratingsProfiles/${ALICE}`).set({ userId: ALICE }));
+  });
+
+  it('activation must point at the owner\'s own Storage photo', async () => {
+    await seed(`ratingsProfiles/${ALICE}`, { userId: ALICE });
+    await assertFails(alice().doc(`ratingsProfiles/${ALICE}`).set({ ...activation(ALICE, 'p1'), activePhotoURL: 'https://attacker.example/x.jpg' }));
+    await assertFails(alice().doc(`ratingsProfiles/${ALICE}`).set({ ...activation(ALICE, 'p1'), activePhotoStoragePath: `ratings/${BOB}/p1.jpg` }));
+  });
+
+  it('a vote\'s winner/loser must match the side picked', async () => {
+    for (const uid of [BOB, 'carol-uid']) {
+      await seed(`ratingsProfiles/${uid}`, { userId: uid, eligibleForRatings: true, isActive: true, activePhotoId: `p-${uid}` });
+    }
+    const vote = (extra) => ({
+      comparisonId: 'c1', raterUserId: ALICE, leftUserId: BOB, rightUserId: 'carol-uid',
+      leftPhotoId: `p-${BOB}`, rightPhotoId: 'p-carol-uid', selectedUserId: BOB, selectedSide: 'left',
+      responseDurationMilliseconds: 900, status: 'accepted', affectedElo: true, abuseFlags: [], ...extra
+    });
+    await assertFails(alice().doc('ratingsComparisons/c1').set(vote({ winnerUserId: 'carol-uid', loserUserId: BOB })));
+    await assertFails(alice().doc('ratingsComparisons/c1').set(vote({ winnerUserId: BOB, loserUserId: 'mallory' })));
+    await assertSucceeds(alice().doc('ratingsComparisons/c1').set(vote({ winnerUserId: BOB, loserUserId: 'carol-uid' })));
   });
 
   it('owner cannot clear a moderation hold or re-enable a held profile', async () => {
@@ -329,6 +394,10 @@ describe('accountDeletionRequests', () => {
     await assertFails(alice().doc(`accountDeletionRequests/${ALICE}`).set({ status: 'completed' }, { merge: true }));
     await assertFails(alice().doc(`accountDeletionRequests/${ALICE}`).delete());
     await assertFails(alice().doc(`accountDeletionRequests/${ALICE}`).set({ ...request(), completedAt: ts() }, { merge: true }));
+  });
+
+  it('a request cannot name another user\'s email (worker deletes email-keyed data)', async () => {
+    await assertFails(alice().doc(`accountDeletionRequests/${ALICE}`).set({ ...request(), email: 'bob@example.com' }));
   });
 
   it('nobody can file or read a request for someone else', async () => {

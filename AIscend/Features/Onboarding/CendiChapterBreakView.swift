@@ -33,6 +33,10 @@ struct CendiChapterBreakView: View {
     @State private var landed = false
     @State private var canTap = false
     @State private var script: Task<Void, Never>?
+    /// How many of their focus areas are marked on Cendi so far (they land with their chips).
+    @State private var focusShown = 0
+
+    private var focusMarks: [CendiFocusMark] { CendiFocusMark.marks(forTitles: learned) }
 
     var body: some View {
         ZStack {
@@ -121,6 +125,20 @@ struct CendiChapterBreakView: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("entry-milestone-\(id)")
         .onAppear(perform: perform)
+        .task(id: showsLine) {
+            // Each focus area lights up on Cendi's face as its chip pops in below.
+            guard showsLine, !focusMarks.isEmpty else { return }
+            guard !reduceMotion else {
+                focusShown = focusMarks.count
+                return
+            }
+            for index in focusMarks.indices {
+                try? await Task.sleep(for: .seconds(index == 0 ? 0.5 : 0.12))
+                guard !Task.isCancelled else { return }
+                focusShown = index + 1
+                AIscendHaptics.selectionHapticOnly()
+            }
+        }
         .onDisappear {
             script?.cancel()
             script = nil
@@ -140,8 +158,15 @@ struct CendiChapterBreakView: View {
                 .rotationEffect(.degrees(-90))
                 .shadow(color: tint.opacity(landed ? 0.75 : 0.4), radius: landed ? 24 : 14)
 
-            CendiCharacter(size: 128, cue: cue, expression: .happiness, showsHalo: false, isTalking: isTalking)
-                .offset(y: 4)
+            CendiCharacter(
+                size: 128,
+                cue: cue,
+                expression: .happiness,
+                showsHalo: false,
+                look: CendiLook(focus: Array(focusMarks.prefix(focusShown))),
+                isTalking: isTalking
+            )
+            .offset(y: 4)
 
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .black))
@@ -170,7 +195,7 @@ struct CendiChapterBreakView: View {
             progress = 1
             landed = true
             canTap = true
-            cue = CendiCue(.journey(.chapterCheer), id: "\(id).still")
+            cue = CendiCue(.acknowledge, id: "\(id).still")
             return
         }
 
@@ -185,7 +210,6 @@ struct CendiChapterBreakView: View {
             isTalking = true
             canTap = true
 
-            // Typewriter speed is 48 characters a second.
             let talk = Double(line.count) / CendiTypewriterText.defaultSpeed
             try? await Task.sleep(for: .seconds(min(talk, 2.2)))
             guard !Task.isCancelled else { return }
@@ -198,7 +222,7 @@ struct CendiChapterBreakView: View {
                 guard !Task.isCancelled else { return }
             }
             withAnimation(.spring(response: 0.4, dampingFraction: 0.55)) { landed = true }
-            cue = CendiCue(.journey(.chapterCheer), id: "\(id).cheer")
+            cue = CendiCue(.acknowledge, id: "\(id).cheer")
             AIscendHaptics.success()
             script = nil
         }

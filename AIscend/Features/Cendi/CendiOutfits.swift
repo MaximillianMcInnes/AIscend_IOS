@@ -26,6 +26,9 @@ enum CendiOutfit: String, CaseIterable, Identifiable {
     case voice
     /// Fitness coach: sweatband, sport tank and a dumbbell. Pairs with Apple Health moments.
     case fitness
+    /// Reviewer Cendi: a calm, attentive listener for in-app feedback and complaints.
+    /// No prop or headwear, just a distinct garment and a slower, lower voice.
+    case feedback
 
     var id: String { rawValue }
 
@@ -43,6 +46,7 @@ enum CendiOutfit: String, CaseIterable, Identifiable {
     var leftProp: CendiProp? {
         switch self {
         case .nutrition: .bowl
+        case .skin: .serum
         case .sleep: .pillow
         case .style: .swatchWarm
         default: nil
@@ -72,6 +76,7 @@ enum CendiOutfit: String, CaseIterable, Identifiable {
         case .style: Color(hex: "7A4BE0")
         case .voice: Color(hex: "37343F")
         case .fitness: Color(hex: "FF5A6E")
+        case .feedback: Color(hex: "C97B4A")
         }
     }
 
@@ -86,13 +91,14 @@ enum CendiOutfit: String, CaseIterable, Identifiable {
         case .style: Color(hex: "F2C766")
         case .voice: Color(hex: "8E8A9A")
         case .fitness: .white
+        case .feedback: Color(hex: "FBF6EA")
         case .none: .clear
         }
     }
 }
 
 enum CendiProp {
-    case bottle, bowl, pillow, notebook, swatchWarm, swatchCool, mic, dumbbell
+    case bottle, bowl, pillow, notebook, swatchWarm, swatchCool, mic, dumbbell, serum
 
     /// Pillows sit behind the mitten and turn with the arm; the rest stay upright in the hand.
     var turnsWithArm: Bool { self == .pillow }
@@ -316,7 +322,7 @@ extension CendiRigRenderer {
             bolt.addLine(to: CGPoint(x: b.x + r * 0.02, y: b.y + r * 0.11))
             bolt.closeSubpath()
             layer.fill(bolt, with: .color(Color(hex: "F6D96B")))
-        case .nutrition, .none:
+        case .nutrition, .none, .feedback:
             break
         }
     }
@@ -564,7 +570,28 @@ struct CendiPropView: View {
         case .swatchCool: swatch(Color(hex: "3BA7A0"))
         case .mic: mic
         case .dumbbell: dumbbell
+        case .serum: serum
         }
+    }
+
+    /// Skincare Cendi's dropper bottle: rose glass, half full, black bulb. `turn` tips it toward you.
+    private var serum: some View {
+        let w = size * 0.1, h = size * 0.15
+        return VStack(spacing: 0) {
+            Capsule().fill(Color(hex: "2B2238"))
+                .frame(width: w * 0.42, height: h * 0.34)
+            RoundedRectangle(cornerRadius: w * 0.12).fill(Color(hex: "E9E3F5"))
+                .frame(width: w * 0.62, height: h * 0.1)
+            ZStack(alignment: .bottom) {
+                RoundedRectangle(cornerRadius: w * 0.26, style: .continuous).fill(Color(hex: "F59BD0").opacity(0.35))
+                RoundedRectangle(cornerRadius: w * 0.26, style: .continuous).fill(Color(hex: "F59BD0").opacity(0.85)).frame(height: h * 0.4)
+                RoundedRectangle(cornerRadius: w * 0.26, style: .continuous).stroke(Color.white.opacity(0.8), lineWidth: max(1, size * 0.01))
+                Capsule().fill(Color.white.opacity(0.6)).frame(width: w * 0.14, height: h * 0.4).offset(x: -w * 0.24, y: -h * 0.18)
+            }
+            .frame(width: w, height: h)
+        }
+        .rotationEffect(.degrees(Double(turn) * 14))
+        .offset(y: -size * 0.1)
     }
 
     /// Held by the bar; `turn` tips it as it curls.

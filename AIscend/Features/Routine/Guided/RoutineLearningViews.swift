@@ -2,75 +2,13 @@
 //  RoutineLearningViews.swift
 //  AIscend
 //
-//  The Today page's two quiet rows and what they open: the Learning area
+//  What the Plan tab's tool rows open: the Learning area
 //  (guides, why each session is in the routine, sources, and what's still under
 //  review) and the activity picker that decides what appears in the day.
 //
 
 import SwiftUI
 import UserNotifications
-
-// MARK: - Rows under the plan
-
-struct RoutineLearnAndActivitiesRows: View {
-    let activityCount: Int
-    let onOpenLearning: () -> Void
-    let onOpenActivities: () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            row(
-                symbol: "book.pages.fill",
-                title: "Guides and sources",
-                detail: "Why each step is here, lessons and sources",
-                action: onOpenLearning,
-                identifier: "routine-learning-open"
-            )
-            Rectangle().fill(AIscendTheme.Colors.divider).frame(height: 1).padding(.leading, 56)
-            row(
-                symbol: "slider.horizontal.3",
-                title: "Activities",
-                detail: activityCount == 0 ? "Add oral care, neck mobility or a morning wake-up" : "\(activityCount) added. Change what's in your day",
-                action: onOpenActivities,
-                identifier: "routine-activities-open"
-            )
-        }
-        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous).stroke(Color.white.opacity(0.055), lineWidth: 1))
-    }
-
-    private func row(symbol: String, title: String, detail: String, action: @escaping () -> Void, identifier: String) -> some View {
-        Button(action: action) {
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    .frame(width: 32, height: 32)
-                    .background(Circle().fill(AIscendTheme.Colors.accentGlow.opacity(0.12)))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    Text(detail)
-                        .font(.system(size: 12))
-                        .foregroundStyle(AIscendTheme.Colors.textMuted)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-            }
-            .padding(.horizontal, AIscendTheme.Spacing.small)
-            .padding(.vertical, 10)
-            .frame(minHeight: 52)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(identifier)
-    }
-}
 
 // MARK: - Learning
 

@@ -61,7 +61,7 @@ private struct AIscendChatScreen: View {
     let onPremiumUpsell: () -> Void
     @FocusState private var composerFocused: Bool
     @StateObject private var paywallRouter = PaywallRouter.shared
-    @State private var cendiEvent: CendiEvent?
+    @Environment(\.scenePhase) private var scenePhase
 
     /// Raise this if your custom tab bar is taller.
     private let tabBarClearance: CGFloat = 86
@@ -70,7 +70,11 @@ private struct AIscendChatScreen: View {
     /// While a reply types itself out the scroll follows every chunk; animating each of
     /// those stacked dozens of overlapping scroll animations.
     private var isRevealingReply: Bool {
-        viewModel.isSending && !viewModel.isAwaitingReply
+        cendiActivity == .speaking
+    }
+
+    private var cendiActivity: CendiActivity {
+        scenePhase == .active ? viewModel.cendiActivity : .idle
     }
 
     var body: some View {
@@ -118,11 +122,8 @@ private struct AIscendChatScreen: View {
             viewModel.dismissPremiumUpsell()
             onPremiumUpsell()
         }
-        .onChange(of: viewModel.isAwaitingReply) { wasWaiting, isWaiting in
-            // A reply landed: Cendi gives a little hop. Failures stay quiet.
-            if wasWaiting, !isWaiting, viewModel.errorMessage == nil {
-                cendiEvent = CendiEvent(.smallSuccess)
-            }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { viewModel.stopReplyReveal() }
         }
         .fullScreenCover(item: $paywallRouter.activePaywall) { route in
             PaywallView(presentation: route.presentation) {
@@ -178,27 +179,22 @@ private struct AIscendChatScreen: View {
             .accessibilityLabel("Chat history")
 
             HStack(spacing: 10) {
-                CendiView(
-                    mood: .happy,
-                    size: 42,
-                    state: viewModel.isAwaitingReply ? .thinking : .idle,
-                    event: cendiEvent
-                )
+                AIscendChatMentorAvatar(activity: cendiActivity)
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Cendi")
+                    Text("Mentor Cendi")
                         .font(.system(size: 18, weight: .heavy, design: .rounded))
                         .foregroundStyle(AIscendTheme.Colors.textPrimary)
                     Text(statusLine)
                         .font(.system(size: 12, weight: .medium, design: .rounded))
-                        .foregroundStyle(viewModel.isAwaitingReply ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted)
+                        .foregroundStyle(viewModel.isAwaitingVisibleReply ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted)
                         .lineLimit(1)
                         .contentTransition(.opacity)
                 }
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity)
-            .animation(.easeInOut(duration: 0.2), value: viewModel.isAwaitingReply)
+            .animation(.easeInOut(duration: 0.2), value: viewModel.isAwaitingVisibleReply)
 
             chromeButton(symbol: "square.and.pencil") {
                 dismissComposer()
@@ -214,42 +210,53 @@ private struct AIscendChatScreen: View {
     }
 
     private var statusLine: String {
-        if viewModel.isAwaitingReply { return "Thinking…" }
+        if cendiActivity == .processing { return "Waiting for a reply…" }
+        if cendiActivity == .speaking { return "Showing your answer…" }
         if viewModel.messages.isEmpty { return "Your glow-up buddy" }
         return viewModel.currentTitle
     }
 
-    private static let followUps = [
-        "Turn this into a daily plan",
-        "Explain it simpler",
-        "What should I do today?",
-        "What products do I need?"
-    ]
+    /// Picked from the last exchange, so the chips fit what Cendi just said.
+    private var followUps: [String] {
+        let answer = viewModel.messages.last { $0.sender == .bot }?.text ?? ""
+        let question = viewModel.messages.last { $0.sender == .user }?.text ?? ""
+        return AIscendChatFollowUps.suggestions(question: question, answer: answer)
+    }
 
     private var followUpChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                ForEach(Self.followUps, id: \.self) { prompt in
-                    Button {
-                        AIscendHaptics.selection()
-                        viewModel.draft = prompt
-                        Task { await viewModel.sendCurrentDraft() }
-                    } label: {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
+            Text("Ask next")
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+                .textCase(.uppercase)
+                .tracking(0.6)
+            ForEach(followUps, id: \.self) { prompt in
+                Button {
+                    AIscendHaptics.selection()
+                    viewModel.draft = prompt
+                    Task { await viewModel.sendCurrentDraft() }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.turn.down.right")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
                         Text(prompt)
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .font(.system(size: 14, weight: .semibold, design: .rounded))
                             .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(AIscendTheme.Colors.accentPrimary.opacity(0.18)))
-                            .overlay(Capsule().stroke(AIscendTheme.Colors.accentGlow.opacity(0.3), lineWidth: 1))
+                            .multilineTextAlignment(.leading)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!viewModel.canSend)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Capsule().fill(AIscendTheme.Colors.accentPrimary.opacity(0.18)))
+                    .overlay(Capsule().stroke(AIscendTheme.Colors.accentGlow.opacity(0.3), lineWidth: 1))
+                    .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
+                .disabled(!viewModel.isAuthenticated || viewModel.isSending)
+                .accessibilityHint("Sends this to Cendi")
             }
-            .padding(.leading, 38)
         }
-        .scrollClipDisabled()
+        .padding(.leading, 38)
         .transition(.opacity)
     }
 
@@ -270,23 +277,33 @@ private struct AIscendChatScreen: View {
                     } else if viewModel.showEmptyState {
                         AIscendChatEmptyState { prompt in
                             Task {
-                                await viewModel.requestNewConversation()
                                 viewModel.draft = prompt
                                 await viewModel.sendCurrentDraft()
                             }
                         }
                     } else {
                         ForEach(viewModel.messages) { message in
+                            if let steps = viewModel.replySteps[message.id] {
+                                AIscendChatStepsView(steps: steps)
+                                    .padding(.leading, 38)
+                            }
                             AIscendChatMessageBubble(
                                 message: message,
+                                visibleBlockCount: nil,
                                 onCopy: viewModel.copiedAssistantMessage
                             )
                             .equatable()
                         }
 
-                        if viewModel.isAwaitingReply {
-                            AIscendChatSearchingIndicator(startedAt: viewModel.replyStartedAt ?? .now)
-                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        if viewModel.isAwaitingVisibleReply,
+                           let replyID = viewModel.pendingReplyID,
+                           let steps = viewModel.replySteps[replyID] {
+                            HStack(alignment: .top, spacing: 10) {
+                                AIscendChatCendiAvatar()
+                                    .padding(.top, 6)
+                                AIscendChatStepsView(steps: steps)
+                            }
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
                         } else if viewModel.messages.last?.sender == .bot, !viewModel.isSending {
                             followUpChips
                         }
@@ -332,7 +349,7 @@ private struct AIscendChatScreen: View {
 
     private var authRequiredState: some View {
         VStack(spacing: AIscendTheme.Spacing.medium) {
-            CendiView(mood: .waiting, size: 96, isInteractive: false)
+            CendiView(mood: .waiting, size: 96, role: .chat, isInteractive: false)
             Text("Sign in to chat with Cendi")
                 .font(.system(size: 20, weight: .heavy, design: .rounded))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
@@ -414,6 +431,25 @@ private struct AIscendChatScreen: View {
             .padding(.horizontal, AIscendTheme.Spacing.small)
             .padding(.bottom, AIscendTheme.Spacing.small)
             .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+private struct AIscendChatMentorAvatar: View {
+    let activity: CendiActivity
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let animatesMouth = activity == .speaking && !reduceMotion
+        TimelineView(.animation(minimumInterval: 1.0 / 24, paused: !animatesMouth)) { _ in
+            CendiView(
+                size: 42,
+                role: .chat,
+                activity: activity,
+                mouthShape: animatesMouth
+                    ? .speakingCycle(at: ProcessInfo.processInfo.systemUptime)
+                    : nil
+            )
         }
     }
 }

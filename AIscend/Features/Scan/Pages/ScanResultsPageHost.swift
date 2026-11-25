@@ -391,7 +391,11 @@ private struct LockedSectionTeaserCard: View {
         .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.16), radius: 26, y: 12)
         .onAppear {
             guard !reduceMotion else { return }
-            withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) { glow = true }
+            // Bounded, not `.repeatForever`: once built this card is never torn
+            // down (results pages stay mounted after a swipe away), so a forever
+            // loop behind a `.blur()` kept recomputing every frame for the rest
+            // of the results session on every locked page visited.
+            withAnimation(.easeInOut(duration: 1.8).repeatCount(3, autoreverses: true)) { glow = true }
         }
     }
 

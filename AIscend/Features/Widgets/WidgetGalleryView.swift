@@ -85,16 +85,16 @@ struct WidgetGalleryView: View {
             AIscendBackdrop()
                 .ignoresSafeArea()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xLarge) {
                     header
                     howToAdd
                     section(title: "Free", items: items.filter { !$0.isPremium })
                     section(title: "Premium", items: items.filter(\.isPremium))
                     privacyOption
                 }
-                .padding(.horizontal, AIscendTheme.Spacing.medium)
-                .padding(.top, AIscendTheme.Spacing.medium)
+                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                .padding(.top, AIscendTheme.Spacing.large)
                 .padding(.bottom, isPremium ? AIscendTheme.Spacing.xxLarge : 120)
             }
 
@@ -119,85 +119,71 @@ struct WidgetGalleryView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-            HStack {
-                Spacer()
-                Button(action: onDismiss) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(Color.white.opacity(0.08)))
-                }
-                .accessibilityLabel("Close")
-            }
-            Text("Home Screen widgets")
-                .aiscendTextStyle(.screenTitle)
-            Text("Keep your scan progress, streak and health on your Home Screen and Lock Screen.")
-                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-        }
-        .padding(.horizontal, AIscendTheme.Spacing.xSmall)
+        SettingsSheetHeader(
+            eyebrow: "Widgets",
+            title: "Home Screen widgets",
+            subtitle: "Keep your scan progress, streak and health on your Home Screen and Lock Screen. I'll keep them up to date.",
+            onDone: onDismiss
+        )
     }
 
     private var howToAdd: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            Text("HOW TO ADD")
-                .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
+        SettingsSection(title: "How to add") {
             step(1, "Touch and hold an empty spot on your Home Screen until the apps jiggle.")
             step(2, "Tap Edit in the top corner, then Add Widget.")
             step(3, "Search for AIscend, choose a widget and size, then tap Add Widget.")
         }
-        .padding(AIscendTheme.Spacing.medium)
-        .aiscendPanel()
     }
 
     /// Widgets sit on the Home and Lock Screen where others can see them.
     private var privacyOption: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-            Toggle(isOn: Binding(
-                get: { hidesPersonalDetails },
-                set: { value in
-                    hidesPersonalDetails = value
-                    WidgetBridge.shared.setHidesPersonalDetails(value)
-                }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Hide details on widgets")
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    Text("Shows “Your next step” and “Evening plan” instead of step names and bedtimes. iOS can also hide them on the Lock Screen while your iPhone is locked.")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .tint(AIscendTheme.Colors.accentGlow)
+        SettingsSection(
+            title: "Privacy",
+            footer: "Widgets refresh about every 30 minutes and whenever you use the app. If today’s plan hasn’t loaded yet, Cendi says so instead of guessing."
+        ) {
+            SettingsToggleRow(
+                title: "Hide details on widgets",
+                subtitle: "Shows “Your next step” and “Evening plan” instead of step names and bedtimes. iOS can also hide them on the Lock Screen while your iPhone is locked.",
+                symbol: "eye.slash.fill",
+                isOn: Binding(
+                    get: { hidesPersonalDetails },
+                    set: { value in
+                        hidesPersonalDetails = value
+                        WidgetBridge.shared.setHidesPersonalDetails(value)
+                    }
+                )
+            )
             .accessibilityIdentifier("widgets-hide-details")
-
-            Text("Widgets refresh about every 30 minutes and whenever you use the app. If today’s plan hasn’t loaded yet, Cendi says so instead of guessing.")
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(AIscendTheme.Spacing.medium)
-        .aiscendPanel()
     }
 
     private func step(_ number: Int, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+        HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
             Text("\(number)")
-                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .font(.system(size: 14, weight: .heavy, design: .rounded))
                 .foregroundStyle(.black)
-                .frame(width: 22, height: 22)
+                .frame(width: SettingsIconTile.side, height: SettingsIconTile.side)
                 .background(Circle().fill(WidgetPalette.glowGradient))
+                .accessibilityHidden(true)
             Text(text)
-                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                .font(.system(size: 15, weight: .medium, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Step \(number). \(text)")
     }
 
     private func section(title: String, items: [GalleryItem]) -> some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             Text(title.uppercased())
-                .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
-                .padding(.horizontal, AIscendTheme.Spacing.xSmall)
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .tracking(0.9)
+                .foregroundStyle(AIscendTheme.Colors.accentGlow.opacity(0.85))
+                .padding(.leading, AIscendTheme.Spacing.medium)
+                .accessibilityAddTraits(.isHeader)
 
             let wide = items.filter { $0.family != .systemSmall }
             let small = items.filter { $0.family == .systemSmall }

@@ -383,7 +383,7 @@ struct SkinCareSessionView: View {
 
     private var allDoneCard: some View {
         VStack(spacing: AIscendTheme.Spacing.small) {
-            AIscendMascot(mood: .celebrating, size: 120, tint: period.tint, outfit: .skincare)
+            CendiView(mood: .celebrating, size: 120, outfit: .skincare)
             Text("Every step done")
                 .font(.system(size: 24, weight: .black, design: .rounded))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
@@ -938,7 +938,7 @@ private struct SkinCareStepHeroCard: View {
                     CendiView(mood: .celebrating, size: 110, showsHalo: false, outfit: .skincare)
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
                 } else if !timer.hasStarted {
-                    AIscendMascot(mood: .happy, size: 84, showsHalo: false, tint: tint)
+                    CendiView(mood: .happy, size: 84, showsHalo: false, outfit: .skincare)
                     Text(Self.clock(timer.plan?.totalSeconds ?? 0))
                         .font(.system(size: 30, weight: .black, design: .rounded))
                         .monospacedDigit()
@@ -1197,7 +1197,7 @@ private struct SkinCareSessionCompleteView: View {
                     .fill(period.tint.opacity(0.16))
                     .frame(width: 190, height: 190)
                     .scaleEffect(appeared ? 1 : 0.6)
-                AIscendMascot(mood: .celebrating, size: 150, tint: period.tint, outfit: .skincare)
+                CendiView(mood: .celebrating, size: 150, outfit: .skincare)
                     .scaleEffect(appeared || reduceMotion ? 1 : 0.5)
             }
 

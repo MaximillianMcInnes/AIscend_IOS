@@ -8,45 +8,77 @@
 
 import SwiftUI
 
-/// A titled group of rows separated by hairlines.
+/// A titled group of rows separated by inset hairlines, iOS Settings style.
 struct SettingsSection<Content: View>: View {
     let title: String
     var footer: String?
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
             Text(title.uppercased())
-                .font(.system(size: 11, weight: .bold, design: .rounded))
-                .tracking(1.1)
-                .foregroundStyle(AIscendTheme.Colors.textMuted)
-                .padding(.leading, AIscendTheme.Spacing.xSmall)
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .tracking(0.9)
+                .foregroundStyle(AIscendTheme.Colors.accentGlow.opacity(0.85))
+                .padding(.leading, AIscendTheme.Spacing.medium)
+                .accessibilityAddTraits(.isHeader)
 
             VStack(spacing: 0) {
                 Group(subviews: content) { rows in
                     ForEach(rows) { row in
                         row
                         if row.id != rows.last?.id {
-                            Divider().overlay(Color.white.opacity(0.08))
+                            // Inset past the icon tile so rows read as one list.
+                            Rectangle()
+                                .fill(Color.white.opacity(0.07))
+                                .frame(height: 1)
+                                .padding(.leading, SettingsIconTile.side + AIscendTheme.Spacing.small)
                         }
                     }
                 }
             }
             .padding(.horizontal, AIscendTheme.Spacing.medium)
+            .padding(.vertical, AIscendTheme.Spacing.xxSmall)
             .background(
-                Color.white.opacity(0.035),
+                LinearGradient(
+                    colors: [Color(hex: "1C1336"), Color(hex: "150E2A")],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
                 in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                    .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+                    .strokeBorder(Color.white.opacity(0.07), lineWidth: 1)
             )
 
             if let footer {
                 Text(footer)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .font(.system(size: 13, weight: .regular, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, AIscendTheme.Spacing.xSmall)
+                    .padding(.horizontal, AIscendTheme.Spacing.medium)
+            }
+        }
+    }
+}
+
+/// Title + optional subtitle used by every settings row.
+private struct SettingsRowText: View {
+    let title: String
+    var subtitle: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let subtitle {
+                Text(subtitle)
+                    .font(.system(size: 13, weight: .regular, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -54,15 +86,18 @@ struct SettingsSection<Content: View>: View {
 
 /// Rounded tinted tile holding a row's SF Symbol.
 struct SettingsIconTile: View {
+    static let side: CGFloat = 32
+
     let symbol: String
     let tint: Color
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 14, weight: .semibold))
+            .font(.system(size: 15, weight: .semibold))
             .foregroundStyle(tint)
-            .frame(width: 32, height: 32)
-            .background(tint.opacity(0.16), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .frame(width: Self.side, height: Self.side)
+            .background(tint.opacity(0.18), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .accessibilityHidden(true)
     }
 }
 
@@ -75,23 +110,14 @@ struct SettingsToggleRow: View {
 
     var body: some View {
         Toggle(isOn: $isOn) {
-            HStack(spacing: AIscendTheme.Spacing.medium) {
+            HStack(spacing: AIscendTheme.Spacing.small) {
                 SettingsIconTile(symbol: symbol, tint: tint)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    if let subtitle {
-                        Text(subtitle)
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+                SettingsRowText(title: title, subtitle: subtitle)
             }
         }
         .tint(AIscendTheme.Colors.accentPrimary)
-        .padding(.vertical, 11)
+        .padding(.vertical, 12)
     }
 }
 
@@ -104,26 +130,16 @@ struct SettingsValueRow<Trailing: View>: View {
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.medium) {
+        HStack(spacing: AIscendTheme.Spacing.small) {
             SettingsIconTile(symbol: symbol, tint: tint)
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .lineLimit(1)
-                if let subtitle {
-                    Text(subtitle)
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            SettingsRowText(title: title, subtitle: subtitle)
 
             Spacer(minLength: AIscendTheme.Spacing.small)
 
             trailing
         }
-        .padding(.vertical, 11)
+        .padding(.vertical, 12)
     }
 }
 
@@ -141,19 +157,10 @@ struct SettingsChoiceRow: View {
             AIscendHaptics.selection()
             action()
         } label: {
-            HStack(spacing: AIscendTheme.Spacing.medium) {
+            HStack(spacing: AIscendTheme.Spacing.small) {
                 SettingsIconTile(symbol: symbol, tint: isSelected ? tint : AIscendTheme.Colors.textMuted)
 
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    if let subtitle {
-                        Text(subtitle)
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+                SettingsRowText(title: title, subtitle: subtitle)
 
                 Spacer(minLength: AIscendTheme.Spacing.small)
 
@@ -161,7 +168,7 @@ struct SettingsChoiceRow: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(isSelected ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted.opacity(0.6))
             }
-            .padding(.vertical, 11)
+            .padding(.vertical, 12)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -189,6 +196,7 @@ struct SettingsChipRow<Option: Hashable>: View {
                         .foregroundStyle(selected ? Color.white : AIscendTheme.Colors.textSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
+                        .padding(.horizontal, 6)
                         .frame(maxWidth: .infinity)
                         .frame(height: 36)
                         .background(
@@ -205,22 +213,23 @@ struct SettingsChipRow<Option: Hashable>: View {
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .padding(.vertical, 11)
+        .padding(.vertical, 12)
     }
 }
 
-/// Sheet header with a title, short description and Done button.
+/// Sheet header: eyebrow + Done, a big title, then Cendi saying what the page is for.
 struct SettingsSheetHeader: View {
     let eyebrow: String
     let title: String
     let subtitle: String
+    var cendiMood: AIscendMascot.Mood = .happy
     let onDone: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             HStack {
                 Text(eyebrow.uppercased())
-                    .font(.system(size: 11, weight: .heavy, design: .rounded))
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
                     .tracking(1.2)
                     .foregroundStyle(AIscendTheme.Colors.accentGlow)
 
@@ -229,19 +238,27 @@ struct SettingsSheetHeader: View {
                 Button("Done", action: onDone)
                     .font(.system(size: 15, weight: .bold, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .padding(.horizontal, 14)
-                    .frame(height: 34)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 36)
                     .background(Capsule().fill(Color.white.opacity(0.08)))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 1))
+                    .contentShape(Capsule())
                     .accessibilityIdentifier("settings-done")
             }
 
             Text(title)
-                .font(.system(size: 28, weight: .heavy, design: .rounded))
+                .font(.system(size: 30, weight: .heavy, design: .rounded))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
-
-            Text(subtitle)
-                .aiscendTextStyle(.secondaryBody)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.xSmall) {
+                CendiView(mood: cendiMood, size: 58, showsHalo: false, isInteractive: false)
+                    .frame(width: 64, height: 64)
+                    .accessibilityHidden(true)
+
+                CendiBubble(text: subtitle, fontSize: 14)
+            }
         }
     }
 }

@@ -405,7 +405,7 @@ struct FollowAlongSessionView: View {
     private var finishedView: some View {
         VStack(spacing: AIscendTheme.Spacing.large) {
             Spacer()
-            CendiView(mood: .celebrating, size: 120, isInteractive: false)
+            CendiView(mood: .celebrating, size: 120, outfit: session.category == .mobility ? .training : .none, isInteractive: false)
                 .accessibilityHidden(true)
             Text("\(session.title): done")
                 .font(.system(size: 26, weight: .bold, design: .rounded))

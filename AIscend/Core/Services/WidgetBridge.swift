@@ -101,7 +101,7 @@ final class WidgetBridge {
         let today = WidgetTodayPlanSnapshot(
             dateKey: AIscendWidgetDateKey.value(for: now),
             doneCount: summary.doneCount,
-            totalCount: summary.totalCount,
+            totalCount: summary.countedCount,
             nextTitle: next?.title,
             nextKind: next?.kind.rawValue,
             nextIsEvening: next.map { $0.period == .evening },

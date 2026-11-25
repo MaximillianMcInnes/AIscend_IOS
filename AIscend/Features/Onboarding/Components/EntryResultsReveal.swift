@@ -18,6 +18,7 @@ struct EntryResultsReveal<Content: View>: View {
     let title: String
     let steps: [String]
     var duration: Double = 3.6
+    var onRevealed: () -> Void = {}
     @ViewBuilder let content: Content
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -50,14 +51,24 @@ struct EntryResultsReveal<Content: View>: View {
     }
 
     private func run() async {
-        guard !reduceMotion, !isRevealed else { return }
-        // Eases out and holds at 99 until the "done" beat ticks it over.
-        withAnimation(.timingCurve(0.22, 0.6, 0.36, 1, duration: duration)) { progress = 0.99 }
-
+        guard !reduceMotion else {
+            onRevealed()
+            return
+        }
+        guard !isRevealed else { return }
         let perStep = duration / Double(max(steps.count, 1))
+        // The ring moves one step's share at a time, so each row ticks off as its slice lands
+        // (an eased ring ran ahead: 90% with two rows still open). Holds at 99 for "done".
+        func advanceRing(to step: Int) {
+            let target = min(Double(step) / Double(max(steps.count, 1)), 0.99)
+            withAnimation(.easeInOut(duration: perStep)) { progress = target }
+        }
+        advanceRing(to: 1)
+
         for index in steps.indices.dropFirst() {
             try? await Task.sleep(for: .seconds(perStep))
             guard !Task.isCancelled, !isRevealed else { return }
+            advanceRing(to: index + 1)
             withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) { stepIndex = index }
             EntryOnboardingHaptics.selection()
             // Glances down at the list it just ticked, then back to work.
@@ -86,6 +97,8 @@ struct EntryResultsReveal<Content: View>: View {
         withAnimation(.easeInOut(duration: 0.3)) {
             isRevealed = true
         }
+        // After the content's delayed fade-in, so Next never unlocks over the loader.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { onRevealed() }
     }
 
     private var loader: some View {

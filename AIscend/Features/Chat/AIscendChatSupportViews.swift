@@ -128,15 +128,17 @@ enum AIscendChatAnswerCleaner {
 struct AIscendChatMarkdownText: View {
     let text: String
     let color: Color
+    let visibleBlockCount: Int
 
-    init(text: String, color: Color = AIscendTheme.Colors.textPrimary) {
+    init(text: String, color: Color = AIscendTheme.Colors.textPrimary, visibleBlockCount: Int = .max) {
         self.text = text
         self.color = color
+        self.visibleBlockCount = visibleBlockCount
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(AIscendChatBlock.cachedBlocks(for: text).enumerated()), id: \.offset) { _, block in
+            ForEach(Array(AIscendChatBlock.cachedBlocks(for: text).prefix(visibleBlockCount).enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
         }
@@ -310,56 +312,130 @@ enum AIscendChatBlock: Equatable {
     }
 }
 
-/// Shown while a reply is coming: Cendi searches the web first, which takes ~15s.
-struct AIscendChatSearchingIndicator: View {
-    let startedAt: Date
-    static let expectedSeconds: Double = 15
+/// The client-observed stages of one reply: open while awaiting the response, folded
+/// into a one-line summary once the answer starts landing. Each stage opens on its own.
+struct AIscendChatStepsView: View {
+    let steps: [AIscendChatStep]
+
+    /// nil follows the reply (open while waiting); a tap pins it open or shut.
+    @State private var pinnedOpen: Bool?
+    @State private var expandedSteps: [String: Bool] = [:]
+
+    private var isWaiting: Bool { steps.contains { $0.kind == .search && $0.isRunning } }
+    private var isOpen: Bool { pinnedOpen ?? isWaiting }
+    private var runningStep: AIscendChatStep? { steps.last(where: \.isRunning) }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            CendiView(mood: .thinking, size: 34, state: .thinking, isInteractive: false)
-
-            // 4 updates a second is plenty for a label and a bar.
-            TimelineView(.periodic(from: .now, by: 0.25)) { timeline in
-                let elapsed = max(0, timeline.date.timeIntervalSince(startedAt))
-                // Eases towards 95% so the bar never sits "full" while still waiting.
-                let progress = min(0.95, 1 - exp(-elapsed / (Self.expectedSeconds * 0.6)))
-                let remaining = Int((Self.expectedSeconds - elapsed).rounded(.up))
-
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Text(elapsed < 4 ? "Looking it up for you…" : elapsed < 10 ? "Reading what I found…" : "Writing your answer…")
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                            .contentTransition(.opacity)
-                        Spacer(minLength: 8)
-                        Text(remaining > 0 ? "~\(remaining)s" : "Almost done")
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .foregroundStyle(AIscendTheme.Colors.textMuted)
-                            .monospacedDigit()
-                    }
-
-                    SwiftUI.ProgressView(value: progress)
-                        .progressViewStyle(.linear)
-                        .tint(AIscendTheme.Colors.accentGlow)
-
-                    Text("I check the web so the answer is up to date. You can leave, I'll save the reply.")
-                        .font(.system(size: 12, weight: .medium, design: .rounded))
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                AIscendHaptics.selection()
+                withAnimation(.snappy(duration: 0.25)) { pinnedOpen = !isOpen }
+            } label: {
+                HStack(spacing: 8) {
+                    statusIcon(running: runningStep != nil)
+                    summary
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(runningStep != nil ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textMuted)
+                        .contentTransition(.opacity)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .bold))
                         .foregroundStyle(AIscendTheme.Colors.textMuted)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .rotationEffect(.degrees(isOpen ? 180 : 0))
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .background(
-                    UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 20, bottomTrailingRadius: 20, topTrailingRadius: 20, style: .continuous)
-                        .fill(AIscendChatPalette.assistantBubble)
-                )
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: 290, alignment: .leading)
+            .buttonStyle(.plain)
+            .accessibilityLabel(isOpen ? "Hide Cendi's steps" : "Show Cendi's steps")
+
+            if isOpen {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(steps) { step in
+                        stepRow(step)
+                    }
+                }
+                .padding(.leading, 4)
+                .padding(.bottom, 6)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Cendi is searching the web. This usually takes about 15 seconds.")
+        .padding(.horizontal, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(AIscendChatPalette.assistantBubble.opacity(isOpen ? 0.7 : 0.35))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.12), lineWidth: 1)
+        )
+        .frame(maxWidth: 300, alignment: .leading)
+        .animation(.snappy(duration: 0.25), value: steps)
+    }
+
+    @ViewBuilder
+    private var summary: some View {
+        if let runningStep {
+            Text("\(runningStep.title)…")
+        } else {
+            Text("Reply activity · \(Int(totalSeconds.rounded()))s · \(steps.count) steps")
+        }
+    }
+
+    private var totalSeconds: Double {
+        guard let start = steps.first?.startedAt, let end = steps.compactMap(\.finishedAt).max() else { return 0 }
+        return max(0, end.timeIntervalSince(start))
+    }
+
+    private func stepRow(_ step: AIscendChatStep) -> some View {
+        let showsDetail = expandedSteps[step.id] ?? step.isRunning
+        return Button {
+            AIscendHaptics.selection()
+            withAnimation(.snappy(duration: 0.22)) {
+                expandedSteps[step.id] = !showsDetail
+            }
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                statusIcon(running: step.isRunning)
+                    .padding(.top, 1)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(step.title)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(step.isRunning ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textSecondary)
+                        Image(systemName: showsDetail ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    }
+                    if showsDetail {
+                        Text(step.detail)
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .transition(.opacity)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func statusIcon(running: Bool) -> some View {
+        if running {
+            SwiftUI.ProgressView()
+                .controlSize(.mini)
+                .tint(AIscendTheme.Colors.accentGlow)
+                .frame(width: 14, height: 14)
+        } else {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                .frame(width: 14, height: 14)
+        }
     }
 }
 
@@ -370,7 +446,7 @@ struct AIscendChatBootOverlay: View {
                 .ignoresSafeArea()
 
             VStack(spacing: AIscendTheme.Spacing.medium) {
-                CendiView(mood: .thinking, size: 96, state: .thinking, isInteractive: false)
+                CendiView(size: 96, role: .chat, isInteractive: false, activity: .waiting)
                 Text("Grabbing your chats…")
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
@@ -423,13 +499,13 @@ struct AIscendChatEmptyState: View {
     var body: some View {
         VStack(spacing: AIscendTheme.Spacing.large) {
             VStack(spacing: AIscendTheme.Spacing.small) {
-                CendiView(mood: .happy, size: 112, wavesOnAppear: true)
+                CendiView(mood: .happy, size: 112, wavesOnAppear: true, role: .chat)
 
                 Text("Hey, I'm Cendi")
                     .font(.system(size: 26, weight: .black, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
-                Text("Ask me anything about your skin, face, hair or routine.")
+                Text("Your mentor on the line. Ask me anything about your skin, face, hair or routine.")
                     .font(.system(size: 15, weight: .medium, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textSecondary)
                     .multilineTextAlignment(.center)

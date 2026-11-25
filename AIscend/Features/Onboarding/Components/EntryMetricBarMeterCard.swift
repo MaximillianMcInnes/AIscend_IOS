@@ -87,8 +87,8 @@ struct EntryMetricBarMeterCard: View {
             .frame(height: 50)
 
             VStack(spacing: 12) {
-                ForEach(rows) { row in
-                    metricRow(row)
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    metricRow(row, delay: 0.12 + 0.15 * Double(index + 1))
                 }
             }
         }
@@ -114,7 +114,9 @@ struct EntryMetricBarMeterCard: View {
         }
     }
 
-    private func metricRow(_ row: MetricBarRow) -> some View {
+    /// `delay` staggers each row's number and bar in one after another, instead of every
+    /// row (and the headline above them) snapping to their final value in one shared spring.
+    private func metricRow(_ row: MetricBarRow, delay: Double) -> some View {
         HStack(spacing: 12) {
             Image(systemName: row.symbol)
                 .font(.system(size: 16, weight: .bold))
@@ -136,6 +138,7 @@ struct EntryMetricBarMeterCard: View {
                         .monospacedDigit()
                         .lineLimit(1)
                         .fixedSize()
+                        .opacity(animate ? 1 : 0)
                 }
 
                 GeometryReader { geometry in
@@ -152,6 +155,7 @@ struct EntryMetricBarMeterCard: View {
                 .frame(height: 8)
             }
         }
+        .animation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.8).delay(delay), value: animate)
     }
 }
 

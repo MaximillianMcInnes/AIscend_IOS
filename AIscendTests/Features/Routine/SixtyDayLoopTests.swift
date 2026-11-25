@@ -11,20 +11,21 @@ struct SixtyDayLoopTests {
         return calendar
     }
 
-    @Test func dayNumberWrapsAfterSixtyDays() {
+    @Test func dayNumberStaysCompleteUntilANewPlanStarts() {
         let anchor = date(2026, 1, 1)
 
         let day1 = SixtyDayLoop(anchor: anchor, today: anchor, lastScanDate: nil, calendar: utcCalendar)
         let day30 = SixtyDayLoop(anchor: anchor, today: date(2026, 1, 30), lastScanDate: nil, calendar: utcCalendar)
         let day60 = SixtyDayLoop(anchor: anchor, today: date(2026, 3, 1), lastScanDate: nil, calendar: utcCalendar)
-        let nextCycle = SixtyDayLoop(anchor: anchor, today: date(2026, 3, 2), lastScanDate: nil, calendar: utcCalendar)
+        let afterPlan = SixtyDayLoop(anchor: anchor, today: date(2026, 3, 12), lastScanDate: nil, calendar: utcCalendar)
 
         #expect(day1.day == 1)
         #expect(day1.cycle == 0)
         #expect(day30.day == 30)
         #expect(day60.day == 60)
-        #expect(nextCycle.day == 1)
-        #expect(nextCycle.cycle == 1)
+        #expect(afterPlan.day == 60)
+        #expect(afterPlan.cycle == 0)
+        #expect(afterPlan.isPastEnd)
     }
 
     @Test func rescanCountdownDescribesDayOneAndDayTwentyNine() {
@@ -47,6 +48,17 @@ struct SixtyDayLoopTests {
         #expect(!SixtyDayLoop(anchor: anchor, today: day30, lastScanDate: day30, calendar: utcCalendar).isRescanDue)
         #expect(SixtyDayLoop(anchor: anchor, today: date(2026, 2, 4), lastScanDate: nil, calendar: utcCalendar).isRescanDue)
         #expect(SixtyDayLoop(anchor: anchor, today: date(2026, 3, 1), lastScanDate: day30, calendar: utcCalendar).isRescanDue)
+        #expect(SixtyDayLoop(anchor: anchor, today: date(2026, 3, 12), lastScanDate: day30, calendar: utcCalendar).isRescanDue)
+    }
+
+    @Test func progressPhotosAreWeeklyAndAtCheckpointsButNeverBacklogAfterThePlan() {
+        let anchor = date(2026, 1, 1)
+
+        #expect(SixtyDayLoop(anchor: anchor, today: anchor, lastScanDate: nil, calendar: utcCalendar).isProgressPhotoDue)
+        #expect(!SixtyDayLoop(anchor: anchor, today: date(2026, 1, 2), lastScanDate: nil, calendar: utcCalendar).isProgressPhotoDue)
+        #expect(SixtyDayLoop(anchor: anchor, today: date(2026, 1, 8), lastScanDate: nil, calendar: utcCalendar).isProgressPhotoDue)
+        #expect(SixtyDayLoop(anchor: anchor, today: date(2026, 1, 30), lastScanDate: nil, calendar: utcCalendar).isProgressPhotoDue)
+        #expect(!SixtyDayLoop(anchor: anchor, today: date(2026, 3, 12), lastScanDate: nil, calendar: utcCalendar).isProgressPhotoDue)
     }
 
     @Test func checkpointKeyIncludesCycleAndReachedDay() {

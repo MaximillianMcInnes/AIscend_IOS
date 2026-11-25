@@ -161,6 +161,13 @@ enum EntryOnboardingPage: Int, CaseIterable, Identifiable {
     case faceMesh = 1013
     /// Optional free-text notes for Cendi, right before the plan is built.
     case cendiNotes = 1014
+    /// The Best Self preview: right after `faceScan`, reusing the photo it just
+    /// captured, before the final account hand-off.
+    case bestVersion = 1015
+    /// Fitness Cendi: how body fat, training and sleep show in the face, plus starting goals.
+    case fitnessCendi = 1016
+    /// The five pillars Cendi reads a scan through, taught before the first photo.
+    case pillars = 1017
 
     var id: Int { rawValue }
 
@@ -202,6 +209,10 @@ struct EntryOnboardingFlowView: View {
     /// Skipping unlocks 5 s into a moment page, so nobody taps straight past it.
     @State private var momentSkipUnlocked = false
     @State private var momentSkipLockTask: Task<Void, Never>?
+    /// 0→1 over the timed lock, drawn as a fill on the locked Next button.
+    @State private var lockFill: Double = 0
+    /// Set by the score reveals once the number is on screen; Next waits for it.
+    @State private var revealedPage: EntryOnboardingPage?
     /// Answer chip flying from a tapped row into the plan card.
     @State private var planFlight: EntryOnboardingPlanFlight?
     @State private var nextPlanSlotFrame: CGRect = .zero
@@ -226,7 +237,9 @@ struct EntryOnboardingFlowView: View {
         .goals,
         .celebrities,
         .haloEffect,
+        .fitnessCendi,
         .dedication,
+        .pillars,
         // Celebrate the start right before the first photo upload.
         .firstSteps,
         .symmetry,
@@ -246,9 +259,11 @@ struct EntryOnboardingFlowView: View {
         .routineBuild,
         .referral,
         .valueReveal,
-        // Final step: the face photo for the Best Self preview. It is pre-filled
-        // with the symmetry baseline photo so the user never picks it twice.
-        .faceScan
+        // The face photo for the Best Self preview. It is pre-filled with the
+        // symmetry baseline photo so the user never picks it twice.
+        .faceScan,
+        // Final step: the Best Self preview itself, right before account hand-off.
+        .bestVersion
     ]
 
     /// Same questions and order as `classicPages`; only Your day stays merged.
@@ -265,9 +280,11 @@ struct EntryOnboardingFlowView: View {
         .outcomePlan,
         .celebrities,
         .haloEffect,
+        .fitnessCendi,
         .dedication,
         // Chapter 3: Your face. Why AIscend reads faces differently, right before the first photo.
         .analysisAdvantage,
+        .pillars,
         .firstSteps,
         .symmetry,
         .yourScore,
@@ -285,7 +302,9 @@ struct EntryOnboardingFlowView: View {
         .routineBuild,
         .referral,
         .valueReveal,
-        .faceScan
+        .faceScan,
+        // Final step: the Best Self preview itself, right before account hand-off.
+        .bestVersion
     ]
 
     static func pages(for variant: EntryOnboardingVariant) -> [EntryOnboardingPage] {
@@ -368,13 +387,18 @@ struct EntryOnboardingFlowView: View {
             return
         }
 
-        // Face capture now follows account creation. The former six-page
-        // first-action ending has also become a single value reveal, so saved
-        // journeys from either retired path resume without restarting.
+        // Restore by stable page ID, including journeys saved before the current page order.
         let restoredPage = Self.resumePage(for: snapshot.page, in: variant)
         let restoredIndex = restoredPage
             .flatMap { pages.firstIndex(of: $0) } ?? 0
         _pageIndex = State(initialValue: restoredIndex)
+        if restoredPage == .faceScan || restoredPage == .bestVersion {
+            _faceScanCapture = State(initialValue: PendingBestVersionOnboardingStore.load()?.capture)
+            _showsAccountHandoff = State(initialValue: restoredPage == .bestVersion && (
+                PendingBestVersionOnboardingStore.wasSkippedDuringOnboarding()
+                    || PendingBestVersionOnboardingStore.wasGeneratedDuringOnboarding()
+            ))
+        }
         _draft = State(initialValue: snapshot.restoringDraft())
         _starterAction = State(initialValue: snapshot.starterAction)
         _starterActionCompleted = State(initialValue: snapshot.starterActionCompleted)
@@ -386,7 +410,8 @@ struct EntryOnboardingFlowView: View {
     /// page that asks the same question here.
     static func resumePage(
         for savedPage: EntryOnboardingPage?,
-        in variant: EntryOnboardingVariant = .classic
+        in variant: EntryOnboardingVariant = .classic,
+        supportsFaceMesh: Bool = FaceMeshScan.isSupported
     ) -> EntryOnboardingPage? {
         let page = retiredPageReplacement(for: savedPage)
         switch (variant, page) {
@@ -397,6 +422,12 @@ struct EntryOnboardingFlowView: View {
         case (.streamlined, .routineWakeTime), (.streamlined, .routineBedTime),
              (.streamlined, .routineWorkStart), (.streamlined, .routineWorkEnd):
             return .yourDay
+        case (.classic, .faceMesh):
+            return .starterAction
+        case (.streamlined, .faceMesh) where !supportsFaceMesh:
+            return .starterAction
+        case (.classic, .cendiNotes):
+            return .everythingNeeded
         case (.classic, .yourDay):
             return .routineWakeTime
         default:
@@ -447,7 +478,8 @@ struct EntryOnboardingFlowView: View {
         case .outcomeGoals:
             !draft.outcomeGoals.isEmpty
         case .outcomePlan:
-            !draft.outcomeGoals.isEmpty
+            // A short watch of Cendi's demo first; the button fills as the lock runs down.
+            !draft.outcomeGoals.isEmpty && momentSkipUnlocked
         case .gender:
             draft.gender != nil
         case .name:
@@ -492,6 +524,10 @@ struct EntryOnboardingFlowView: View {
             routineBuildIsComplete
         case .firstSteps, .haloEffect, .everythingNeeded:
             momentAnimationFinished
+        case .yourScore, .yourPotential:
+            // Locked until the loader hands over and the result is on screen. Tagged by page,
+            // so a late callback from the page being left can't unlock this one.
+            revealedPage == page
         default:
             true
         }
@@ -562,12 +598,9 @@ struct EntryOnboardingFlowView: View {
                 if showsTuningResults {
                     EntryTuningResultsOnboardingView(isFinished: tuningFinished) {
                         guard currentPage == .faceScan, showsTuningResults else { return }
-                        // Pause on "your plan is tuned" so sign-in reads as the next step, not a wall.
-                        // Fade the hand-off in over the still-opaque tuning screen, then drop tuning,
-                        // so the face-scan page underneath never shows through mid-crossfade.
-                        withAnimation(.smooth(duration: 0.28)) {
-                            showsAccountHandoff = true
-                        }
+                        // Pause on "your plan is tuned", then straight to the Best Self preview
+                        // (the next stage), with the account hand-off waiting after that.
+                        moveForward()
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) {
                             var transaction = Transaction()
                             transaction.disablesAnimations = true
@@ -587,6 +620,7 @@ struct EntryOnboardingFlowView: View {
                             withAnimation(.smooth(duration: 0.24)) {
                                 showsAccountHandoff = false
                             }
+                            retakeBestVersionPhoto()
                         }
                     )
                     .transition(.opacity.combined(with: .scale(scale: 1.02)))
@@ -628,7 +662,7 @@ struct EntryOnboardingFlowView: View {
         .onChange(of: canAdvance) { wasReady, isReady in
             // The step just became complete: a nod for progress. Never a reaction to
             // which answer it was, and not on moment pages, which unlock themselves.
-            guard !wasReady, isReady, !currentPage.showsMomentGlow, currentPage != .routineBuild else { return }
+            guard !wasReady, isReady, isAnswerMilestone(currentPage), !currentPage.showsMomentGlow else { return }
             companionCue = CendiCue(.acknowledge)
         }
         .onChange(of: routineBuildIsComplete) { _, done in
@@ -663,23 +697,30 @@ struct EntryOnboardingFlowView: View {
         }
     }
 
-    /// Each step's opening beat for the footer companion. Question pages rotate
-    /// between three takes so the same gesture never plays twice in a row.
+    /// The footer companion stays settled on ordinary pages; only named moments act.
     private func companionAct(for page: EntryOnboardingPage) -> CendiAct {
-        let question = CGPoint(x: 0.45, y: -0.85)
         switch page {
         case .routineBuild:
             return .settle(.thoughtfulness)
         case .yourScore, .yourPotential, .potentialProjection, .valueReveal, .journeyStartsNow:
-            // Results: warm and attentive, never pleased or let down by the number.
-            return .acknowledge
+            return .settle(.attention)
         default:
-            if page.showsMomentGlow { return .thinkThenHappy }
-            switch pageIndex % 3 {
-            case 0: return .introduce(toward: question)
-            case 1: return .lookToward(question)
-            default: return .settle(.curiosity)
-            }
+            if page.showsMomentGlow { return .settle(.curiosity) }
+            return .settle(.attention)
+        }
+    }
+
+    /// React only when a real answer unlocks a question page. Optional choices,
+    /// result reveals and timed story pages do not get a generic completion cheer.
+    private func isAnswerMilestone(_ page: EntryOnboardingPage) -> Bool {
+        switch page {
+        case .gender, .name, .age, .heightWeight, .aboutYou,
+             .outcomeGoals, .goals, .focusGoals, .yourDay,
+             .routineWakeTime, .routineBedTime, .routineWorkStart, .routineWorkEnd,
+             .routineActiveDays, .routineDayActivity, .routineWorkout, .routineMeals:
+            true
+        default:
+            false
         }
     }
 
@@ -694,6 +735,8 @@ struct EntryOnboardingFlowView: View {
             && currentPage != .symmetry
             && currentPage != .faceMesh
             && currentPage != .starterProgress
+            && currentPage != .bestVersion
+            && currentPage != .fitnessCendi
     }
 
     /// Progress row (30), plus gap (10) and plan card (82) when the card shows.
@@ -946,9 +989,9 @@ struct EntryOnboardingFlowView: View {
                 onSkip: { skipSymmetryBaseline() }
             )
         case .yourScore:
-            EntryYourScoreOnboardingPage(result: draft.symmetryResult)
+            EntryYourScoreOnboardingPage(result: draft.symmetryResult) { revealedPage = .yourScore }
         case .yourPotential:
-            EntryYourPotentialOnboardingPage(result: draft.symmetryResult)
+            EntryYourPotentialOnboardingPage(result: draft.symmetryResult) { revealedPage = .yourPotential }
         case .potentialProjection:
             EntryPotentialProjectionOnboardingPage(result: draft.symmetryResult)
         case .faceMesh:
@@ -1062,6 +1105,17 @@ struct EntryOnboardingFlowView: View {
             EntryAIAdvantageOnboardingPage(skipRequest: momentSkipRequest) {
                 analysisAdvantageReady = true
             }
+        case .pillars:
+            EntryPillarsOnboardingPage()
+        case .fitnessCendi:
+            FitnessCendiIntroView(isEmbedded: true) {
+                if let userID = session.user?.id {
+                    FitnessGoalsStore.markSeen(for: userID)
+                } else {
+                    FitnessCendiIntroView.markShownInOnboarding()
+                }
+                moveForward()
+            }
         case .results:
             EntryLongTermResultsPage()
         case .confidence:
@@ -1076,7 +1130,7 @@ struct EntryOnboardingFlowView: View {
             EntryReferralOnboardingPage(draft: $draft)
         case .faceScan:
             EntryFaceScanOnboardingPage(
-                initialCapture: faceScanCapture ?? baselineCapture,
+                initialCapture: faceScanCapture ?? (replacingPhoto ? nil : baselineCapture),
                 backRequest: faceScanBackRequest,
                 onInternalBackAvailabilityChanged: { isAvailable in
                     faceScanCanNavigateBackInternally = isAvailable
@@ -1087,10 +1141,11 @@ struct EntryOnboardingFlowView: View {
                 onSubmissionFailed: {
                     cancelFaceScanSubmission()
                 },
-                reusedCaptureNote: faceScanCapture == nil && baselineCapture != nil
+                reusedCaptureNote: !replacingPhoto && faceScanCapture == nil && baselineCapture != nil
                     ? "We saved the photo from your symmetry scan. Submit it for your Best Self preview, or pick a different one."
                     : nil,
                 onComplete: { capture in
+                    replacingPhoto = false
                     faceScanCapture = capture
                     PendingBestVersionOnboardingStore.markSkippedDuringOnboarding(false)
                     PreauthImageUploadStore.beginNewUploadAttempt()
@@ -1103,6 +1158,24 @@ struct EntryOnboardingFlowView: View {
                     // No sound here: the tuning screen plays its finish when it really finishes.
                     finishFaceScanSubmission()
                 }
+            )
+        case .bestVersion:
+            EntryBestVersionScanOnboardingPage(
+                capture: faceScanCapture ?? baselineCapture,
+                userImprovements: bestVersionImprovements,
+                userGoals: bestVersionGoals,
+                userLookmodels: bestVersionLookmodels,
+                session: session,
+                onComplete: { _ in
+                    PendingBestVersionOnboardingStore.markGeneratedDuringOnboarding(true)
+                    withAnimation(.smooth(duration: 0.28)) { showsAccountHandoff = true }
+                },
+                onSkip: {
+                    PendingBestVersionOnboardingStore.markSkippedDuringOnboarding(true)
+                    withAnimation(.smooth(duration: 0.28)) { showsAccountHandoff = true }
+                },
+                onRetakePhoto: retakeBestVersionPhoto,
+                onUploadDifferentImage: retakeBestVersionPhoto
             )
         case .routineWakeTime:
             EntryRoutineTimeOnboardingPage(
@@ -1196,16 +1269,24 @@ struct EntryOnboardingFlowView: View {
 
     /// Streamlined moment pages can be tapped through instead of waited out, 5 s in.
     private var canSkipMoment: Bool {
-        guard isStreamlined, momentSkipUnlocked else { return false }
+        guard isStreamlined else { return false }
+        // The skit is short already; it can be tapped through straight away.
         if currentPage == .analysisAdvantage { return !analysisAdvantageReady }
+        guard momentSkipUnlocked else { return false }
         return currentPage.showsMomentGlow && !momentAnimationFinished
     }
 
     private func restartMomentSkipLock() {
         momentSkipLockTask?.cancel()
         momentSkipUnlocked = false
+        revealedPage = nil
+        let seconds: Double = currentPage == .outcomePlan ? 4 : 5
+        var reset = Transaction()
+        reset.disablesAnimations = true
+        withTransaction(reset) { lockFill = 0 }
+        withAnimation(.linear(duration: seconds)) { lockFill = 1 }
         momentSkipLockTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { momentSkipUnlocked = true }
         }
@@ -1247,12 +1328,26 @@ struct EntryOnboardingFlowView: View {
         EntrySymmetryOnboardingPage.savedBaselineCapture()
     }
 
+    @State private var replacingPhoto = false
+
+    private func retakeBestVersionPhoto() {
+        guard !isPageTransitioning else { return }
+        replacingPhoto = true
+        faceScanCapture = nil
+        PendingBestVersionOnboardingStore.clear()
+        PendingBestVersionOnboardingStore.markGeneratedDuringOnboarding(false)
+        PendingBestVersionOnboardingStore.markSkippedDuringOnboarding(false)
+        moveBack()
+    }
+
     private func skipFaceScan() {
         guard currentPage == .faceScan, !isPageTransitioning else { return }
         EntryOnboardingHaptics.tap()
         PendingBestVersionOnboardingStore.markSkippedDuringOnboarding(true)
+        PendingBestVersionOnboardingStore.clear()
         AnalyticsManager.logRaw("best_version_upload_skipped", parameters: ["app_area": "onboarding"])
-        moveForward()
+        logOnboardingStep(.onboardingStepCompleted, page: currentPage)
+        completeJourney()
     }
 
     private var bestVersionImprovements: [String] {
@@ -1311,7 +1406,8 @@ struct EntryOnboardingFlowView: View {
                     EntryOnboardingPrimaryButtonLabel(
                         title: primaryButtonTitle,
                         isActive: canAdvance || canSkipMoment,
-                        progress: flowProgress
+                        progress: flowProgress,
+                        lockFill: isTimerLocked ? lockFill : nil
                     )
                 }
             }
@@ -1320,6 +1416,11 @@ struct EntryOnboardingFlowView: View {
             .accessibilityHint(primaryButtonAccessibilityHint)
             .accessibilityIdentifier("growth-onboarding-next")
         }
+    }
+
+    /// Next is waiting only on the clock (its answers are in), so the fill shows the wait.
+    private var isTimerLocked: Bool {
+        currentPage == .outcomePlan && !draft.outcomeGoals.isEmpty && !momentSkipUnlocked
     }
 
     private var primaryButtonAccessibilityHint: String {
@@ -1369,6 +1470,8 @@ struct EntryOnboardingFlowView: View {
             routineBuildIsComplete ? "Continue" : "Building your plan"
         case .referral:
             "Plan my first action"
+        case .yourScore, .yourPotential:
+            revealedPage == currentPage ? "Next" : "Calculating…"
         default:
             "Next"
         }
@@ -1439,7 +1542,7 @@ struct EntryOnboardingFlowView: View {
         case .analysisAdvantage:
             analysisAdvantageReady
                 ? "Now you know how I read faces."
-                : "Cendi’s testing the other apps. Tap to skip after a few seconds."
+                : "Cendi’s testing the other apps. Tap to skip."
         case .faceScan:
             "One scan gives AIscend a starting point."
         case .routineBuild:
@@ -1448,6 +1551,8 @@ struct EntryOnboardingFlowView: View {
             "Next up: one private photo, so I know your starting point."
         case .haloEffect:
             "Based on published research on first impressions."
+        case .pillars:
+            "Your scan scores each pillar from 0 to 100."
         case .everythingNeeded:
             "Everything here comes from what you told me."
         default:
@@ -1481,14 +1586,7 @@ struct EntryOnboardingFlowView: View {
         logOnboardingStep(.onboardingStepCompleted, page: currentPage)
 
         guard currentPage != pages.last else {
-            AnalyticsManager.trackOnboardingCompleted(totalSteps: pages.count)
-            // Cendi's intro reuses this answer instead of asking again.
-            CendiCompanionStore.rememberOnboardingFocus(draft.outcomeGoals.primary)
-            CendiCompanionStore.rememberOnboardingGoals(draft.outcomeGoals.ordered)
-            withAnimation(.smooth(duration: 0.32)) {
-                applyDraft()
-                model.completeEntryOnboarding()
-            }
+            completeJourney()
             return
         }
 
@@ -1504,6 +1602,16 @@ struct EntryOnboardingFlowView: View {
         }
 
         EntryOnboardingHaptics.stage()
+    }
+
+    private func completeJourney() {
+        AnalyticsManager.trackOnboardingCompleted(totalSteps: pages.count)
+        CendiCompanionStore.rememberOnboardingFocus(draft.outcomeGoals.primary)
+        CendiCompanionStore.rememberOnboardingGoals(draft.outcomeGoals.ordered)
+        withAnimation(.smooth(duration: 0.32)) {
+            applyDraft()
+            model.completeEntryOnboarding()
+        }
     }
 
     private func logOnboardingStep(_ event: AnalyticsEventName, page: EntryOnboardingPage) {
@@ -1781,6 +1889,7 @@ private extension EntryOnboardingPage {
     var featuresCendi: Bool {
         switch self {
         case .meetCendi, .firstSteps, .everythingNeeded, .analysisAdvantage, .yourDay, .notifications, .cendiNotes,
+             .pillars, .fitnessCendi,
              .yourScore, .yourPotential: // The loader on these pages has its own Cendi.
             true
         default:

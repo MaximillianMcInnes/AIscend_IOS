@@ -59,6 +59,11 @@ struct EntryAccountHandoffView: View {
                     .frame(maxWidth: .infinity, minHeight: 130, alignment: .topLeading)
                     .accessibilityElement(children: .combine)
 
+                    if shownMessages == Self.messages.count {
+                        savedCard
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
                     progressStrip
                         .entrance(appeared, index: 2, reduceMotion: reduceMotion)
                 }
@@ -212,6 +217,60 @@ struct EntryAccountHandoffView: View {
         nudgeCount += 1
         withAnimation(.smooth(duration: 0.25)) { nudge = line }
         UIAccessibility.post(notification: .announcement, argument: line)
+    }
+
+    /// What the account keeps. Only stores that really sync (scans, AccountBackup's
+    /// Today plan / routine / sleep kinds, chat threads); Cendi's check-ins and
+    /// memory stay on the iPhone, so don't promise those here.
+    private var savedCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.icloud.fill")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(EntryOnboardingStyle.mint)
+                Text("Your account saves all of it")
+                    .font(.system(size: 15, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+            }
+
+            savedRow(title: "Your scan and results", detail: "Every scan kept, so you can see the change") {
+                Image(systemName: "faceid")
+            }
+            savedRow(title: "Your plan’s progress", detail: "Today plan, routines and sleep log") {
+                Image(systemName: "calendar.badge.checkmark")
+            }
+            savedRow(title: "Your chats with Cendi", detail: "Pick up where you left off, on any iPhone") {
+                CendiCharacter(size: 30, expression: .happiness, showsHalo: false)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(EntryOnboardingStyle.purple.opacity(0.14)))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(EntryOnboardingStyle.purpleSoft.opacity(0.35), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func savedRow<Icon: View>(title: String, detail: String, @ViewBuilder icon: () -> Icon) -> some View {
+        HStack(spacing: 12) {
+            icon()
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(Color.white.opacity(0.07)))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                Text(detail)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(EntryOnboardingStyle.mutedText)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+
+            Spacer(minLength: 0)
+        }
     }
 
     private var progressStrip: some View {

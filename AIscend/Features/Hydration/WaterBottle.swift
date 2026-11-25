@@ -284,6 +284,7 @@ struct WaterBottleHero: View {
                     CendiView(
                         mood: line.mood,
                         size: 66,
+                        role: .water,
                         event: cendiEvent,
                         lookAt: reduceMotion ? CGPoint(x: -0.8, y: 0.2) : Self.glancePoints[glance % Self.glancePoints.count]
                     )

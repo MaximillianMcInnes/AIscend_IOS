@@ -16,10 +16,20 @@ struct WeeklyRecap: Equatable {
         let answered: Int
     }
 
+    /// First scan ever vs the latest one: a longer span than the recap's 7 days.
     struct ScanChange: Equatable {
         let from: Int
         let to: Int
+        var fromDate: Date?
+        var toDate: Date?
         var delta: Int { to - from }
+
+        /// "3 Oct → 14 Nov", so the score is never read as this week's result.
+        var spanText: String? {
+            guard let fromDate, let toDate else { return nil }
+            let style = Date.FormatStyle().day().month(.abbreviated)
+            return "\(fromDate.formatted(style)) → \(toDate.formatted(style))"
+        }
     }
 
     let weekKey: String
@@ -49,7 +59,7 @@ struct WeeklyRecap: Equatable {
     /// Cendi's closing line, from the strongest real signal this week.
     var closingLine: String {
         if let scanChange, scanChange.delta > 0 {
-            return "Your score went up \(scanChange.delta). That’s the work showing."
+            return "Your scan score is up \(scanChange.delta) since your first scan."
         }
         if daysShownUp >= 6 {
             return "\(daysShownUp) out of 7 days. That’s real consistency."
@@ -149,7 +159,7 @@ enum WeeklyRecapBuilder {
             }
             .sorted { $0.0 < $1.0 }
         guard scored.count >= 2, let first = scored.first, let last = scored.last else { return nil }
-        return WeeklyRecap.ScanChange(from: Int(first.1.rounded()), to: Int(last.1.rounded()))
+        return WeeklyRecap.ScanChange(from: Int(first.1.rounded()), to: Int(last.1.rounded()), fromDate: first.0, toDate: last.0)
     }
 }
 

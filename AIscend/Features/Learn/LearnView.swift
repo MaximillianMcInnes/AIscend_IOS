@@ -111,12 +111,15 @@ struct LearnView: View {
         if done == readyLessons.count {
             return "You've finished every lesson so far. I'll add more once they're checked."
         }
+        if done == 0 {
+            return "Mentor Cendi here. Short lessons, real sources. Start with whichever one you're curious about."
+        }
         return "\(done) of \(readyLessons.count) done. No rush: one at a time is plenty."
     }
 
     private var cendiRow: some View {
         HStack(alignment: .center, spacing: 10) {
-            CendiView(mood: .happy, size: 76)
+            CendiView(mood: .happy, size: 76, role: .chat)
             CendiBubble(text: cendiLine)
                 .accessibilityLabel("Cendi: \(cendiLine)")
         }
@@ -447,7 +450,7 @@ struct LearnLessonView: View {
     private var completion: some View {
         if let date = store.progress.completed[lesson.id] {
             HStack(spacing: AIscendTheme.Spacing.small) {
-                CendiView(mood: .celebrating, size: 52, event: cendiEvent)
+                CendiView(mood: .celebrating, size: 52, role: .chat, event: cendiEvent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Lesson done")
                         .aiscendTextStyle(.cardTitle)
@@ -516,7 +519,7 @@ struct LearnOfferCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
             HStack(alignment: .top, spacing: 8) {
-                CendiView(mood: .happy, size: 52, isInteractive: false)
+                CendiView(mood: .happy, size: 52, role: .chat, isInteractive: false)
                 CendiBubble(text: offer.cendiLine, fontSize: 14)
                 CendiDismissButton(onDismiss: onDismiss)
                     .accessibilityLabel("Not now")

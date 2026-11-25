@@ -2,26 +2,44 @@
 //  FitnessCendiIntroView.swift
 //  AIscend
 //
-//  Fitness Cendi, once per account on the first Routine visit: how body fat, training and
-//  sleep change how the face reads, an Apple Health ask, then 2-3 starting goals picked
-//  from the user's own numbers. DEBUG preview: `--fitness-cendi-preview`.
+//  Fitness Cendi: how body fat, training and sleep change how the face reads, an Apple
+//  Health ask, then 2-3 starting goals picked from the user's own numbers. Runs as a page
+//  of the pre-scan onboarding (`isEmbedded`); accounts that skipped it get it once on the
+//  first Routine visit. DEBUG preview: `--fitness-cendi-preview`.
 //
 
 import SwiftUI
 
-/// shortcut: flat mascot in the sweatband until the rig's `.fitness` outfit (cendi-expressions)
-/// lands on main; then make this `CendiCharacter(size: size, cue: CendiCue(.role(.fitness)), outfit: .fitness)`.
+/// The `.fitness` rig role (sweatband, tank, dumbbell, trainer voice) landed on main;
+/// `role:` wins over `outfit:` in `CendiView`, so this always draws the real rig costume.
 struct FitnessCendi: View {
     var size: CGFloat
+    var mood: AIscendMascot.Mood = .happy
     var event: CendiEvent?
 
     var body: some View {
-        CendiView(mood: .happy, size: size, outfit: .training, event: event)
+        CendiView(mood: mood, size: size, role: .fitness, event: event)
     }
 }
 
 struct FitnessCendiIntroView: View {
+    /// Inside the onboarding flow: no backdrop or close button (the flow has its own).
+    var isEmbedded = false
     let onFinish: () -> Void
+
+    private static let shownInOnboardingKey = "aiscend.fitnessCendi.shownInOnboarding.v1"
+
+    /// Set when onboarding ran this page, so the signed-in Routine visit doesn't repeat it.
+    static func markShownInOnboarding() {
+        UserDefaults.standard.set(true, forKey: shownInOnboardingKey)
+    }
+
+    /// Hands the onboarding run over to the account once there is one (post sign-in).
+    static func adoptOnboardingRun(for userID: String) {
+        guard !userID.isEmpty, UserDefaults.standard.bool(forKey: shownInOnboardingKey) else { return }
+        FitnessGoalsStore.markSeen(for: userID)
+        UserDefaults.standard.removeObject(forKey: shownInOnboardingKey)
+    }
 
     @ObservedObject private var health = HealthDataManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -36,11 +54,13 @@ struct FitnessCendiIntroView: View {
 
     var body: some View {
         ZStack {
-            AIscendBackdrop()
-                .ignoresSafeArea()
+            if !isEmbedded {
+                AIscendBackdrop()
+                    .ignoresSafeArea()
+            }
 
             VStack(spacing: 0) {
-                topBar
+                if !isEmbedded { topBar }
                 ScrollView {
                     Group {
                         switch step {
@@ -82,51 +102,92 @@ struct FitnessCendiIntroView: View {
     }
 
     private var intro: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
-                FitnessCendi(size: 104, event: cendiEvent)
-                CendiBubble(text: "I'm Fitness Cendi. Your face sits on your body, so how you move, train and sleep shows up in it.")
+        VStack(spacing: AIscendTheme.Spacing.medium) {
+            hero(size: 132, mood: isConnecting ? .thinking : .happy)
+
+            VStack(spacing: 6) {
+                Text("FITNESS CENDI")
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
+                    .tracking(1.6)
+                    .foregroundStyle(Self.coral)
+                Text("Your body shows in your face")
+                    .font(.system(size: 26, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
             }
 
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                lever("flame.fill", "Less body fat", "Your jaw and cheekbones show more clearly.", AIscendTheme.Colors.error)
-                lever("dumbbell.fill", "Training", "Shoulders and neck frame your face, and you stand taller.", AIscendTheme.Colors.accentGlow)
-                lever("moon.zzz.fill", "Sleep", "Less puffiness and fewer dark circles in the morning.", AIscendTheme.Colors.accentCyan)
+            CendiBubble(text: "How you move, train and sleep shows up in your face. Three levers:", tint: Self.coral, fontSize: 16, tailEdge: .top, alignment: .center)
+                .frame(maxWidth: .infinity)
+
+            VStack(spacing: 8) {
+                lever("flame.fill", "Less body fat", "Jaw and cheekbones show more clearly.", Self.coral)
+                lever("dumbbell.fill", "Training", "Shoulders and neck frame your face; you stand taller.", AIscendTheme.Colors.accentGlow)
+                lever("moon.zzz.fill", "Sleep", "Less puffiness, fewer dark circles.", AIscendTheme.Colors.accentCyan)
             }
-            .padding(AIscendTheme.Spacing.medium)
-            .aiscendPanel()
 
             Text("This works over weeks, not days. It shows the structure you have; it doesn't change bone.")
                 .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.top, AIscendTheme.Spacing.small)
+    }
+
+    private static let coral = Color(hex: "FF7A90")
+
+    /// Fitness Cendi on a soft spotlight, so he reads as the page's subject, not an avatar.
+    private func hero(size: CGFloat, mood: AIscendMascot.Mood) -> some View {
+        ZStack {
+            Circle()
+                .fill(RadialGradient(colors: [Self.coral.opacity(0.32), AIscendTheme.Colors.accentGlow.opacity(0.12), .clear], center: .center, startRadius: 4, endRadius: size * 0.85))
+                .frame(width: size * 1.7, height: size * 1.7)
+            Ellipse()
+                .fill(Color.black.opacity(0.35))
+                .frame(width: size * 0.7, height: size * 0.12)
+                .blur(radius: 6)
+                .offset(y: size * 0.52)
+            FitnessCendi(size: size, mood: mood, event: cendiEvent)
+        }
+        .frame(height: size * 1.25)
+        .accessibilityHidden(true)
     }
 
     private func lever(_ symbol: String, _ title: String, _ detail: String, _ tint: Color) -> some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+        HStack(spacing: 12) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 18, weight: .bold))
                 .foregroundStyle(tint)
-                .frame(width: 28)
+                .frame(width: 44, height: 44)
+                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(tint.opacity(0.16)))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .font(.system(size: 16, weight: .heavy, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
                 Text(detail)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .font(.system(size: 13.5, weight: .medium, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(LinearGradient(colors: [tint.opacity(0.13), Color.white.opacity(0.04)], startPoint: .leading, endPoint: .trailing))
+        )
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(tint.opacity(0.24), lineWidth: 1))
         .accessibilityElement(children: .combine)
     }
 
     private var goals: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
-                FitnessCendi(size: 104, event: cendiEvent)
-                CendiBubble(text: goalsLine)
-            }
+        VStack(spacing: AIscendTheme.Spacing.medium) {
+            hero(size: 104, mood: usedHealthData ? .celebrating : .happy)
+            CendiBubble(text: goalsLine, tint: Self.coral, fontSize: 16, tailEdge: .top, alignment: .center)
+                .frame(maxWidth: .infinity)
 
             if !picks.isEmpty {
                 VStack(spacing: AIscendTheme.Spacing.small) {
@@ -201,10 +262,9 @@ struct FitnessCendiIntroView: View {
             }
         case .goals:
             Button(action: start) {
-                AIscendButtonLabel(title: picks.isEmpty ? "Done" : "Start", trailingSymbol: "arrow.right")
+                AIscendButtonLabel(title: selected.isEmpty ? "Done" : "Start", trailingSymbol: "arrow.right")
             }
             .buttonStyle(AIscendButtonStyle(variant: .primary))
-            .disabled(!picks.isEmpty && selected.isEmpty)
         }
     }
 

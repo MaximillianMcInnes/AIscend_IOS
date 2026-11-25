@@ -243,7 +243,7 @@ struct EntryOutcomePlanOnboardingPage: View {
 
     private let issues = [
         Issue(id: 0, title: "Puffy eyes", fixed: "Sleep fixed", anchor: UnitPoint(x: 0.44, y: 0.50), labelOnLeft: true, labelY: 0.30),
-        Issue(id: 1, title: "Dull skin", fixed: "Routine fixed", anchor: UnitPoint(x: 0.61, y: 0.56), labelOnLeft: false, labelY: 0.86),
+        Issue(id: 1, title: "Breakouts", fixed: "Routine fixed", anchor: UnitPoint(x: 0.61, y: 0.56), labelOnLeft: false, labelY: 0.86),
         Issue(id: 2, title: "Head posture", fixed: "Posture fixed", anchor: UnitPoint(x: 0.48, y: 0.71), labelOnLeft: true, labelY: 0.86)
     ]
 
@@ -257,6 +257,8 @@ struct EntryOutcomePlanOnboardingPage: View {
     @State private var beamProgress: CGFloat = 0
     @State private var cue = CendiCue(.wave, then: .attention, id: "plan-intro")
     @State private var story: Task<Void, Never>?
+    /// When each issue was fixed, so it visibly clears on Cendi (eyes, skin, posture).
+    @State private var fixedAt: [Int: Date] = [:]
 
     private var selectedGoals: [EntryOutcomeGoal] { selection.ordered }
 
@@ -311,8 +313,18 @@ struct EntryOutcomePlanOnboardingPage: View {
                     .frame(width: 300, height: 300)
                     .position(x: size.width / 2, y: size.height * 0.52)
 
-                CendiCharacter(size: 140, cue: cue, expression: beat >= .flagged && beat < .rescanning ? .thoughtfulness : .attention, showsHalo: false)
-                    .position(x: size.width / 2, y: size.height * 0.53)
+                // The issues are on Cendi himself (tired eyes, breakouts, a soft jaw from
+                // head posture) and clear as each one is fixed.
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: beat != .fixing && beat != .rescanning)) { timeline in
+                    CendiCharacter(
+                        size: 140,
+                        cue: cue,
+                        expression: beat >= .flagged && beat < .rescanning ? .thoughtfulness : .attention,
+                        showsHalo: false,
+                        look: demoLook(at: timeline.date)
+                    )
+                }
+                .position(x: size.width / 2, y: size.height * 0.53)
 
                 landmarks(in: size)
 
@@ -541,12 +553,23 @@ struct EntryOutcomePlanOnboardingPage: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// 0 = the issue is on Cendi, 1 = cleared; each fades over its own beat after the fix.
+    private func demoLook(at now: Date) -> CendiLook {
+        func cleared(_ id: Int, over seconds: Double) -> CGFloat {
+            guard let fixed = fixedAt[id] else { return 0 }
+            return CGFloat(min(max(now.timeIntervalSince(fixed) / seconds, 0), 1))
+        }
+        let posture = cleared(2, over: 0.7)
+        return CendiLook(acne: 1 - cleared(1, over: 0.9), doubleChin: 1 - posture, jawline: posture, eyeBags: 1 - cleared(0, over: 0.6))
+    }
+
     // MARK: Story
 
     private func play() {
         story?.cancel()
         if reduceMotion {
             beat = .done
+            fixedAt = Dictionary(uniqueKeysWithValues: issues.map { ($0.id, Date.distantPast) })
             fixedCount = issues.count
             demoScore = demoEnd
             cue = CendiCue(.settle(.happiness), id: "plan-still")
@@ -555,6 +578,7 @@ struct EntryOutcomePlanOnboardingPage: View {
 
         beat = .intro
         fixedCount = 0
+        fixedAt = [:]
         demoScore = demoStart
         beamProgress = 0
         story = Task { @MainActor in
@@ -563,24 +587,25 @@ struct EntryOutcomePlanOnboardingPage: View {
                 return !Task.isCancelled
             }
 
-            guard await wait(0.7) else { return }
+            guard await wait(0.5) else { return }
             cue = CendiCue(.demonstrateScan, then: .attention, id: UUID().uuidString)
             beat = .scanning
-            withAnimation(.easeInOut(duration: 1.5)) { beamProgress = 1 }
+            withAnimation(.easeInOut(duration: 1.3)) { beamProgress = 1 }
             EntryOnboardingHaptics.stage()
 
-            guard await wait(1.6) else { return }
+            guard await wait(1.4) else { return }
             withAnimation(.easeOut(duration: 0.3)) { beat = .mapped }
 
-            guard await wait(1.1) else { return }
+            guard await wait(0.8) else { return }
             withAnimation(.easeOut(duration: 0.3)) { beat = .flagged }
             EntryOnboardingHaptics.selection()
 
-            guard await wait(1.5) else { return }
+            guard await wait(1.1) else { return }
             beat = .fixing
             let step = (demoEnd - demoStart) / Double(issues.count)
             for index in issues.indices {
-                guard await wait(0.85) else { return }
+                guard await wait(0.8) else { return }
+                fixedAt[issues[index].id] = .now
                 withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
                     fixedCount = index + 1
                     demoScore = (demoStart + step * Double(index + 1)).rounded()
@@ -588,7 +613,7 @@ struct EntryOutcomePlanOnboardingPage: View {
                 EntryOnboardingHaptics.selection()
             }
 
-            guard await wait(0.6) else { return }
+            guard await wait(0.9) else { return }
             cue = CendiCue(.demonstrateScan, then: .attention, id: UUID().uuidString)
             beamProgress = 0
             beat = .rescanning

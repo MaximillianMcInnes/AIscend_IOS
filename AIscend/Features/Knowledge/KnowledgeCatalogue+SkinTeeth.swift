@@ -245,6 +245,25 @@ extension KnowledgeCatalogue {
             caution: nil
         ),
         KnowledgeTask(
+            id: "skin.balanced-skin-foods",
+            group: .skinTeeth,
+            title: "Build a skin-supporting meal",
+            cendiLine: "Regular balanced meals give your skin the building blocks it needs.",
+            steps: [
+                "Include a protein food and a fruit or vegetable rich in vitamin C.",
+                "Add a varied source of healthy fats, grains or other carbohydrates that suits you.",
+                "Choose food first instead of high-dose collagen or vitamin supplements."
+            ],
+            minutes: 5, cadence: .daily, slot: .daytime,
+            pillars: [.miscellaneous],
+            metricKeys: ["acne", "texture"],
+            goals: [.clearSkin],
+            changeability: .trainable, evidence: .mixed, isSafety: false,
+            source: "topics/16-skincare.md#diet-for-skin",
+            reviewIDs: ["R-28", "R-33", "R-34"],
+            caution: "Food supports general skin health but does not treat acne or replace medical care. Avoid megadosing vitamin A or other supplements."
+        ),
+        KnowledgeTask(
             id: "skin.weekly-photo",
             group: .skinTeeth,
             title: "Take your skin photo",
@@ -382,22 +401,22 @@ extension KnowledgeCatalogue {
         KnowledgeTask(
             id: "teeth.whitening-strips",
             group: .skinTeeth,
-            title: "Run a whitening strip cycle",
-            cendiLine: "A brighter smile is one of the quickest changes people notice.",
+            title: "Check before whitening",
+            cendiLine: "A dental check helps you whiten without gambling with your enamel or gums.",
             steps: [
-                "Pick peroxide strips from a pharmacy. Check they contain no chlorine dioxide.",
-                "Follow the box exactly for the full course.",
-                "Aim for natural white that matches the whites of your eyes.",
-                "Leave at least 6 months before another cycle."
+                "Ask a dentist whether whitening is appropriate for your teeth, gums and dental work.",
+                "If they agree, use only a regulated peroxide product and follow its label exactly.",
+                "Never use chlorine-dioxide strips or stronger and longer sessions than directed.",
+                "Stop and contact your dentist if you develop pain or gum irritation."
             ],
-            minutes: 30, cadence: .daily, slot: .evening,
+            minutes: 5, cadence: .oneOff, slot: .anytime,
             pillars: [.miscellaneous],
             metricKeys: [],
             goals: [.teeth],
-            changeability: .trainable, evidence: .established, isSafety: false,
+            changeability: .trainable, evidence: .established, isSafety: true,
             source: "topics/17-teeth-oral-care.md#4-whitening-strips-eg-crest-3d",
             reviewIDs: [],
-            caution: "Stop if teeth or gums hurt. Fillings and crowns won't whiten. Have a dental check first if you have sensitivity or cavities; a dentist can also supply whitening trays."
+            caution: "Bleaching can cause sensitivity, irritate gums and damage enamel when misused. Fillings, crowns and veneers will not whiten."
         ),
         KnowledgeTask(
             id: "teeth.skip-charcoal",

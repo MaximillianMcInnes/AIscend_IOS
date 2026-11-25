@@ -332,7 +332,7 @@ struct PremiumValueMomentView: View {
                 Circle()
                     .fill(RadialGradient(colors: [accent.opacity(0.4), .clear], center: .center, startRadius: 4, endRadius: 80))
                     .frame(width: 160, height: 160)
-                AIscendMascot(mood: .proud, size: 88, tint: accent)
+                CendiView(mood: .proud, size: 88, isInteractive: false)
             }
             .frame(height: 130)
             .accessibilityHidden(true)

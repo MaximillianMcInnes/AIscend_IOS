@@ -26,7 +26,7 @@ struct TrackingTests {
     @Test func layoutRoundTripsAndDropsUnknownTrackers() {
         #expect(TrackerLayout(stored: "") == .default)
         let layout = TrackerLayout(stored: "gym,water,teleport,water")
-        #expect(layout.visible == [.gym, .water])
+        #expect(layout.visible == [.water])
         #expect(TrackerLayout(stored: layout.stored) == layout)
     }
 
@@ -35,13 +35,31 @@ struct TrackingTests {
         for kind in TrackerKind.allCases { layout.setVisible(kind, false) }
         #expect(layout.visible.isEmpty)
         #expect(TrackerLayout(stored: layout.stored).visible.isEmpty)
-        #expect(layout.hidden == TrackerKind.allCases)
+        #expect(layout.hidden == TrackerKind.available)
     }
 
     @Test func reorderingMovesATracker() {
-        var layout = TrackerLayout(visible: [.water, .supplements, .gym])
+        var layout = TrackerLayout(visible: [.water, .supplements, .steps])
         layout.move(fromOffsets: IndexSet(integer: 2), toOffset: 0)
-        #expect(layout.visible == [.gym, .water, .supplements])
+        #expect(layout.visible == [.steps, .water, .supplements])
+    }
+
+    @Test func gymIsNeverShownOrOffered() {
+        #expect(!TrackerLayout.default.visible.contains(.gym))
+        #expect(!TrackerLayout.default.hidden.contains(.gym))
+        let allTrackers = TrackerLayout(visible: TrackerKind.allCases)
+        #expect(!allTrackers.visible.contains(.gym))
+        #expect(!allTrackers.hidden.contains(.gym))
+        let storedGym = TrackerLayout(stored: "gym")
+        #expect(storedGym.visible.isEmpty)
+        #expect(!storedGym.visible.contains(.gym))
+        #expect(!storedGym.hidden.contains(.gym))
+    }
+
+    @Test func defaultShowsWaterAndSupplementsOnly() {
+        let layout = TrackerLayout(stored: "")
+        #expect(layout.visible == [.water, .supplements])
+        #expect(layout.hidden == [.electrolytes, .calories, .steps])
     }
 
     // MARK: Consistency and milestones
@@ -70,6 +88,15 @@ struct TrackingTests {
         let first = TrackingMilestones.toCelebrate(reached: reached, celebrated: [])
         #expect(first?.threshold == 100)
         #expect(TrackingMilestones.toCelebrate(reached: reached, celebrated: Set(reached.map(\.id))) == nil)
+    }
+
+    @Test func earnedMilestonesSurviveARaisedTargetOrDeletedLog() {
+        // Water target was met on 7 days, then the target went up: only 2 days qualify now.
+        let celebrated: Set<String> = ["water.1", "water.7", "routine.1", "bogus.3", "water.9"]
+        let earned = TrackingMilestones.earned(TrackingMilestoneInput(waterTargetDays: 2, routineActions: 1), celebrated: celebrated)
+        #expect(earned.map(\.id) == ["routine.1", "water.1", "water.7"])
+        // Today's progress toward the next one still uses today's count.
+        #expect(TrackingMilestones.upcoming(TrackingMilestoneInput(waterTargetDays: 2)).first?.current == 2)
     }
 
     @Test func milestoneLedgerIsPerAccount() {

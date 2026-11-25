@@ -19,7 +19,8 @@ struct GlassTabBarItem: View {
         }
         .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
-        .accessibilityLabel(tab == .scan ? "Scan" : label(for: tab))
+        .accessibilityLabel(label(for: tab))
+        .accessibilityHint(tab == .scan ? "Start a face scan or look back at past scans" : "")
     }
 
     private var standardItem: some View {
@@ -124,7 +125,7 @@ struct GlassTabBarItem: View {
     private func label(for tab: MainTabDestination) -> String {
         switch tab {
         case .home:
-            return "Today"
+            return "Home"
         case .routine:
             return "Routine"
         case .scan:
@@ -143,7 +144,7 @@ struct GlassTabBarItem: View {
         case .routine:
             return isSelected ? "square.grid.2x2.fill" : "square.grid.2x2"
         case .scan:
-            return "plus"
+            return "viewfinder"
         case .chat:
             return isSelected ? "bubble.left.fill" : "bubble.left"
         case .more:

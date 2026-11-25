@@ -77,6 +77,7 @@ enum CendiAct: Equatable {
     case bounceBack
     /// First-open glow-up: glum, watches a scan beam sweep down, chin lifts, happy. Pair with `CendiGlowUp.look(at:)`.
     case glowUp
+    case wake
 
     var performance: CendiPerformance {
         switch self {
@@ -110,6 +111,7 @@ enum CendiAct: Equatable {
         case .jumpCelebrate: .jumpCelebrate
         case .bounceBack: .bounceBack
         case .glowUp: .glowUp
+        case .wake: .wake
         }
     }
 }
@@ -120,11 +122,18 @@ struct CendiCue: Equatable {
     let act: CendiAct
     /// Mood to settle into afterwards, instead of the act's own.
     var then: CendiExpression?
+    /// Screen reactions share the tap priority gate. Unmarked cues are explicit script direction.
+    private(set) var reaction: CendiReaction?
 
     init(_ act: CendiAct, then: CendiExpression? = nil, id: String = UUID().uuidString) {
         self.act = act
         self.then = then
         self.id = id
+    }
+
+    init(reaction: CendiReaction, then expression: CendiExpression, id: String = UUID().uuidString) {
+        self.init(reaction.rigAct, then: expression, id: id)
+        self.reaction = reaction
     }
 
     var performance: CendiPerformance {
@@ -135,6 +144,17 @@ struct CendiCue: Equatable {
 }
 
 extension CendiPerformance {
+    static let wake = CendiPerformance(
+        name: "wake", duration: 1.45, settle: .attention, from: CendiExpression.asleep.pose,
+        tracks: [
+            CendiTrack(\.lidL, k(0.18, 1), k(0.48, 0.38), k(0.92, 0.08)),
+            CendiTrack(\.lidR, k(0.34, 1), k(0.68, 0.4), k(1.00, 0.06)),
+            CendiTrack(\.headPitch, k(0.38, 0.18), k(0.9, -0.03), k(1.18, 0)),
+            CendiTrack(\.headRoll, k(0.36, 7), k(1.08, 1)),
+            CendiTrack(\.zzz, k(0.14, 1), k(0.4, 0))
+        ]
+    )
+
     /// Right-hand wave from `start`: up with a small overshoot, three wrist flicks
     /// that slow down, a beat held up, then down. ~2s.
     fileprivate static func waveTracks(start s: Double, lean: CGFloat = -3) -> [CendiTrack] {
@@ -507,6 +527,7 @@ extension CendiPerformance {
         case .style: 2.3
         case .voice: 1.8
         case .fitness: 2.4
+        case .feedback: 1.0
         case .none: 0.6
         }
     }
@@ -571,7 +592,11 @@ extension CendiPerformance {
                 CendiTrack(\.lidR, k(1.73, 0), k(1.81, 1, .out), k(1.96, 0)),
                 CendiTrack(\.browL, k(1.95, 0.1), k(2.15, 0.3), k(2.7, 0.14)),
                 CendiTrack(\.browR, k(1.95, 0.14), k(2.15, 0.46), k(2.7, 0.5)),
-                CendiTrack(\.smile, k(1.4, 0.3), k(1.7, 0.5), k(2.6, 0.32))
+                CendiTrack(\.smile, k(1.4, 0.3), k(1.7, 0.5), k(2.6, 0.32)),
+                // Then lifts the serum in the other mitten, a small show-and-tell.
+                CendiTrack(\.armLAngle, k(1.85, armRest), k(2.2, 66, .back), k(2.85, 68), k(3.2, armRest)),
+                CendiTrack(\.armLReach, k(1.85, reachRest), k(2.2, 0.86, .back), k(2.85, 0.86), k(3.2, reachRest)),
+                CendiTrack(\.handL, k(2.1, 0), k(2.3, 10, .out), k(2.85, 8), k(3.2, 0))
             ]
         case .sleep:
             // Signature move: hugs the pillow up, rests a cheek on it and dozes (the hat
@@ -682,6 +707,17 @@ extension CendiPerformance {
                 CendiTrack(\.browR, k(1.45, 0.14), k(1.65, 0.4), k(2.6, 0.26)),
                 CendiTrack(\.smile, k(1.5, 0.38), k(1.8, 0.62))
             ]
+        case .feedback:
+            // Looks down like he's taking something in, nods slowly twice, settles to listen.
+            settle = .listening
+            duration = 2.6
+            tracks = [
+                CendiTrack(\.gazeX, k(0.05, down.x, .out), k(0.5, down.x), k(0.6, 0, .out)),
+                CendiTrack(\.gazeY, k(0.05, down.y, .out), k(0.5, down.y), k(0.6, 0.18, .out), k(2.2, 0.12)),
+                CendiTrack(\.headPitch, k(0.6, 0), k(0.95, 0.14, .out), k(1.25, 0.02), k(1.6, 0.14, .out), k(1.9, 0.04)),
+                CendiTrack(\.browL, k(0.7, 0.08), k(1.0, 0.2), k(2.2, 0.12)),
+                CendiTrack(\.smile, k(0.7, 0.2), k(1.2, 0.3))
+            ]
         }
         return CendiPerformance(name: "role.\(outfit.rawValue)", duration: duration, settle: settle, tracks: merge(opener + tracks))
     }
@@ -698,6 +734,7 @@ extension CendiPerformance {
         case .style: 1.2
         case .voice: 1.75
         case .fitness: 2.35
+        case .feedback: 1.6
         case .none: 0
         }
     }

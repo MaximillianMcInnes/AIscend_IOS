@@ -39,7 +39,7 @@ enum MainTabDestination: String, CaseIterable, Identifiable {
         case .routine:
             "square.grid.2x2.fill"
         case .scan:
-            "plus"
+            "viewfinder"
         case .chat:
             "message.fill"
         case .more:
@@ -57,6 +57,8 @@ struct MainTabContainer: View {
     @Bindable var session: AuthSessionStore
 
     @State private var selectedTab: MainTabDestination = Self.resolveInitialSelectedTab()
+    @AppStorage(CendiAppTour.doneKey) private var appTourDone = false
+    @State private var showingAppTour = false
     @State private var homePath: [HomeDestination] = []
     @State private var showingDailyPhotoCapture = false
     @State private var showingDailyPhotoArchive = false
@@ -102,6 +104,10 @@ struct MainTabContainer: View {
     /// Covers the shell after launch until home has rendered and the main thread settles.
     @State private var isSettingUpAfterLaunch = AppLaunchSetupGate.shouldShowOverlay
     @State private var showingCendiIntro = false
+    /// True while the five-pillars explainer's full-screen cover is up. Tracked here (not just
+    /// inside its own modifier) so it joins `isPresentingBlockingModal` and can't race the app
+    /// tour: whichever one claims the shell first blocks the other from starting underneath it.
+    @State private var showingPillarsExplainer = false
     @ObservedObject private var cendi = CendiCompanionStore.shared
     @StateObject private var premiumAccessManager = PremiumAccessManager.shared
     @StateObject private var badgeManager = BadgeManager()
@@ -147,7 +153,7 @@ struct MainTabContainer: View {
 
     var body: some View {
         presentations(for: bodyCore)
-            .reviewMomentHost(isPaused: !canShowCendiToast || cendi.pendingToast() != nil || showingCendiIntro)
+            .reviewMomentHost(isPaused: !canShowCendiToast || cendi.pendingToast() != nil || showingCendiIntro || showingAppTour || showingPillarsExplainer)
     }
 
     @ViewBuilder
@@ -198,6 +204,14 @@ struct MainTabContainer: View {
                                 onSelect: select
                             )
                             .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
+                    .overlayPreferenceValue(CendiAppTour.TabAnchors.self) { anchors in
+                        if showingAppTour {
+                            GeometryReader { proxy in
+                                CendiAppTourView(tabFrames: anchors.mapValues { proxy[$0] }, onFinish: finishAppTour)
+                            }
+                            .transition(.opacity)
                         }
                     }
                 }
@@ -379,7 +393,7 @@ struct MainTabContainer: View {
             WidgetBridge.shared.updatePremium(hasPremiumAccess)
             await refreshSubscriptionStatus()
             if !beginPostSignInActivationIfNeeded() {
-                if !maybePresentCendiIntro() {
+                if !maybePresentCendiIntro(), !maybeStartAppTour() {
                     maybePresentDailyPhotoPrompt(.firstOpen)
                 }
                 maybePresentStreakCelebrationIfNeeded()
@@ -435,14 +449,14 @@ struct MainTabContainer: View {
         .onChange(of: isPresentingBlockingModal) { _, isBlocked in
             guard !isBlocked else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                if !maybePresentCendiIntro() {
+                if !maybePresentCendiIntro(), !maybeStartAppTour() {
                     maybePresentStreakCelebrationIfNeeded()
                 }
             }
         }
         .onChange(of: isSettingUpAfterLaunch) { _, isSettingUp in
             guard !isSettingUp else { return }
-            maybePresentCendiIntro()
+            if !maybePresentCendiIntro() { maybeStartAppTour() }
         }
         .onChange(of: hasPremiumAccess) { _, isPremium in
             AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: isPremium)
@@ -711,7 +725,7 @@ struct MainTabContainer: View {
                 onDismiss: { showingSkinAnalysis = false }
             )
         }
-        .pillarsExplainerAfterFirstScan(userID: session.user?.id, isBlocked: isPresentingBlockingModal)
+        .pillarsExplainerAfterFirstScan(userID: session.user?.id, isBlocked: isPresentingBlockingModal, isPresenting: $showingPillarsExplainer)
         .fullScreenCover(isPresented: $showingScanResults, onDismiss: runPendingPostScanRoutineHandoff) {
             ScanResultsFlowView(
                 session: session,
@@ -1274,6 +1288,8 @@ struct MainTabContainer: View {
             || isProtocolTrackerPresented
             || showingCendiIntro
             || showingFitnessCendi
+            || showingAppTour
+            || showingPillarsExplainer
     }
 
     private var hasPremiumAccess: Bool {
@@ -1741,6 +1757,31 @@ struct MainTabContainer: View {
         }
         if firstAction != nil { _ = CendiWelcomeRole.takePendingRoute() }
         withAnimation(.easeInOut(duration: 0.3)) { showingCendiIntro = false }
+    }
+
+    @MainActor private static var forcedAppTourShown = false
+
+    /// The guided tour of the tabs, once per install, after Cendi's intro and with nothing else open.
+    @discardableResult
+    private func maybeStartAppTour() -> Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        let isUITest = arguments.contains { $0.hasPrefix("--uitest") }
+        let forced = arguments.contains("--uitest-app-tour") && !Self.forcedAppTourShown
+        guard !isUITest || forced else { return false }
+        // UI tests skip the intro, so a forced tour (once per launch) doesn't wait for it.
+        guard forced || !appTourDone, forced || !cendi.needsIntro, shouldShowTabBar,
+              !isSettingUpAfterLaunch, !isPresentingBlockingModal else { return false }
+        if forced { Self.forcedAppTourShown = true }
+        AnalyticsManager.logEvent("app_tour_started", parameters: [:])
+        withAnimation(.easeInOut(duration: 0.3)) { showingAppTour = true }
+        return true
+    }
+
+    private func finishAppTour(_ destination: MainTabDestination?) {
+        appTourDone = true
+        AnalyticsManager.logEvent("app_tour_finished", parameters: ["skipped": destination == nil])
+        withAnimation(.easeInOut(duration: 0.3)) { showingAppTour = false }
+        if let destination { select(destination) }
     }
 
     @discardableResult

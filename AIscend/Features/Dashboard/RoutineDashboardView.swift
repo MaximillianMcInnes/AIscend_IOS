@@ -170,13 +170,14 @@ struct RoutineDashboardView: View {
                             )
 
                             dailyPhotoCard
+                            if isPremium { glowUpPlanRow }
+                            quickActionsSection
+                            // Upgrades stay findable but never sit between the user and their shortcuts.
                             if isPremium {
-                                glowUpPlanRow
                                 PremiumPlanUpgradeCard()
                             } else {
                                 premiumUpgradeCard
                             }
-                            quickActionsSection
                         }
                 }
                 .frame(maxWidth: centeredMaxWidth, alignment: .leading)
@@ -741,38 +742,26 @@ struct RoutineDashboardView: View {
                 .font(.system(size: 20, weight: .bold, design: .rounded))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
 
+            // Scan and AI coach are already the Scan and Chat tabs, so no tiles repeat them.
+            // Every tool is one tap away; the old "More tools" menu hid two of them.
             LazyVGrid(
-                columns: Array(repeating: GridItem(.flexible(), spacing: AIscendTheme.Spacing.small), count: 3),
+                columns: Array(repeating: GridItem(.flexible(), spacing: AIscendTheme.Spacing.small), count: 2),
                 spacing: AIscendTheme.Spacing.small
             ) {
-                QuickActionTile(title: "New scan", symbol: "camera.aperture", tint: AIscendTheme.Colors.accentGlow, action: onOpenScan)
-                QuickActionTile(title: "Mog battle", symbol: "person.2.fill", tint: AIscendTheme.Colors.accentAmber, action: onOpenMogBattle)
-                QuickActionTile(title: "Hydration", symbol: "drop.fill", tint: AIscendTheme.Colors.accentCyan, action: onOpenHydration)
-                QuickActionTile(title: "AI coach", symbol: "bubble.left.and.text.bubble.right.fill", tint: AIscendTheme.Colors.accentSoft, action: onOpenAdvisor)
-                QuickActionTile(title: "Skin labs", symbol: "face.smiling.inverse", tint: AIscendTheme.Colors.accentMint, action: onOpenSkinLabs)
-                QuickActionTile(title: "Style", symbol: "tshirt.fill", tint: AIscendTheme.Colors.error, action: onOpenStyle)
+                QuickActionTile(title: "Hydration", subtitle: "Log a drink", symbol: "drop.fill", tint: AIscendTheme.Colors.accentCyan, action: onOpenHydration)
+                QuickActionTile(title: "Skin labs", subtitle: "Read your skin", symbol: "face.smiling.inverse", tint: AIscendTheme.Colors.accentMint, action: onOpenSkinLabs)
+                QuickActionTile(title: "Mog battle", subtitle: "Face off a friend", symbol: "person.2.fill", tint: AIscendTheme.Colors.accentAmber, action: onOpenMogBattle)
+                QuickActionTile(title: "Style", subtitle: "Colours & outfits", symbol: "tshirt.fill", tint: Color(hex: "F27EA9"), action: onOpenStyle)
             }
 
-            Menu {
-                Button(action: onOpenLookalike) {
-                    Label("Celebrity lookalike", systemImage: "star.circle.fill")
-                }
-            } label: {
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    Image(systemName: "square.grid.2x2.fill")
-                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    Text("More tools")
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(AIscendTheme.Colors.textMuted)
-                }
-                .font(.system(size: 15, weight: .semibold, design: .rounded))
-                .padding(.horizontal, AIscendTheme.Spacing.medium)
-                .frame(height: 50)
-                .background(elevatedCardBackground(cornerRadius: 18))
-            }
+            QuickActionTile(
+                title: "Celebrity lookalike",
+                subtitle: "Find your famous twin",
+                symbol: "star.circle.fill",
+                tint: AIscendTheme.Colors.accentGlow,
+                isWide: true,
+                action: onOpenLookalike
+            )
         }
     }
 
@@ -922,56 +911,121 @@ private struct DailyPhotoStripSlot: View {
 
 private struct QuickActionTile: View {
     let title: String
+    let subtitle: String
     let symbol: String
     let tint: Color
+    var isWide = false
     let action: () -> Void
+
+    private let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
 
     var body: some View {
         Button {
             AIscendHaptics.softImpact()
             action()
         } label: {
-            VStack(spacing: AIscendTheme.Spacing.xSmall) {
-                Image(systemName: symbol)
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundStyle(tint)
-                    .frame(width: 46, height: 46)
-                    .background(Circle().fill(tint.opacity(0.16)))
-                    .overlay(Circle().stroke(tint.opacity(0.35), lineWidth: 1))
-                    .shadow(color: tint.opacity(0.45), radius: 10)
-
-                Text(title)
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+            Group {
+                if isWide {
+                    HStack(spacing: AIscendTheme.Spacing.small) {
+                        icon
+                        labels
+                        Spacer(minLength: 0)
+                        arrow
+                    }
+                    .frame(minHeight: 64)
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(alignment: .top) {
+                            icon
+                            Spacer(minLength: 0)
+                            arrow
+                        }
+                        Spacer(minLength: AIscendTheme.Spacing.small)
+                        labels
+                    }
+                    .frame(minHeight: 90)
+                }
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 108)
-            .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(hex: "2B2640"), Color(hex: "17131F")],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            .stroke(
-                                LinearGradient(
-                                    colors: [Color.white.opacity(0.22), Color.white.opacity(0.04)],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 1
-                            )
-                    )
-                    .shadow(color: Color.black.opacity(0.5), radius: 16, x: 0, y: 12)
-            )
+            .padding(.horizontal, 14)
+            .padding(.vertical, isWide ? 0 : 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(background)
+            .contentShape(shape)
         }
-        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.94))
+        .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.95))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityHint(subtitle)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var icon: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 18, weight: .bold))
+            .foregroundStyle(tint)
+            .frame(width: 42, height: 42)
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(tint.opacity(0.16))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(tint.opacity(0.4), lineWidth: 1)
+            )
+            .shadow(color: tint.opacity(0.4), radius: 10)
+    }
+
+    private var labels: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.system(size: 16, weight: .bold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            Text(subtitle)
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var arrow: some View {
+        Image(systemName: "arrow.up.right")
+            .font(.system(size: 12, weight: .heavy))
+            .foregroundStyle(tint.opacity(0.9))
+            .frame(width: 26, height: 26)
+            .background(Circle().fill(Color.white.opacity(0.06)))
+    }
+
+    private var background: some View {
+        shape
+            .fill(
+                LinearGradient(
+                    colors: [Color(hex: "241C3D"), Color(hex: "150F24")],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .overlay(
+                // A soft wash of the tool's colour from the icon corner.
+                shape.fill(
+                    RadialGradient(
+                        colors: [tint.opacity(0.22), .clear],
+                        center: isWide ? .leading : .topLeading,
+                        startRadius: 0,
+                        endRadius: isWide ? 180 : 150
+                    )
+                )
+            )
+            .overlay(
+                shape.stroke(
+                    LinearGradient(
+                        colors: [tint.opacity(0.35), Color.white.opacity(0.04)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1
+                )
+            )
+            .shadow(color: Color.black.opacity(0.45), radius: 14, x: 0, y: 10)
     }
 }
 

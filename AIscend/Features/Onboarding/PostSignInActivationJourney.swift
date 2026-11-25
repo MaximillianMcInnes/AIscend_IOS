@@ -200,6 +200,8 @@ struct PostSignInFeatureTourView: View {
                         cue: CendiCue(activePage.act, id: "feature-tour-\(pageIndex)"),
                         expression: .happiness,
                         outfit: activePage.outfit,
+                        // Their focus areas marked on Cendi's face, not only listed as chips.
+                        look: CendiLook(focus: activePage.focus),
                         isTalking: isTalking
                     )
 
@@ -586,6 +588,8 @@ private struct PostSignInFeatureTourPage {
     let act: CendiAct
     var outfit: CendiOutfit = .none
     var chips: [Chip] = []
+    /// Focus areas drawn on Cendi's face for this beat.
+    var focus: [CendiFocusMark] = []
     /// One picture of the feature this beat is about.
     var visual: PostSignInFeatureVisual?
 
@@ -632,7 +636,8 @@ private struct PostSignInFeatureTourPage {
                 cendiLine: introLine,
                 act: .wave,
                 chips: (areas.prefix(3).map { Chip(symbol: "scope", title: $0) })
-                    + (memory.dailyMinutes.map { [Chip(symbol: "clock", title: "\($0) min a day")] } ?? [])
+                    + (memory.dailyMinutes.map { [Chip(symbol: "clock", title: "\($0) min a day")] } ?? []),
+                focus: CendiFocusMark.marks(forTitles: Array(areas.prefix(3)))
             ),
             PostSignInFeatureTourPage(
                 title: "Your face report",
@@ -644,6 +649,7 @@ private struct PostSignInFeatureTourPage {
                 title: "Scores by area",
                 cendiLine: "Then I score you area by area: jaw, eyes, skin, side profile and harmony. You’ll see what’s already strong and where the most room is.",
                 act: .journey(.studyFace),
+                focus: CendiFocusMark.marks(forTitles: areas),
                 visual: .areas
             ),
             PostSignInFeatureTourPage(

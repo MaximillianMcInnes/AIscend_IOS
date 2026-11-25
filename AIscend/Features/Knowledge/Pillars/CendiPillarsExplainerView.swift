@@ -3,7 +3,7 @@
 //  AIscend
 //
 //  "Cendi explains your five pillars": intro → one page per pillar (focus pillar last)
-//  → "Start here". Shown once after the first scan post sign-in, re-openable from Learn.
+//  → "Start here". Opened from Learn (onboarding teaches the pillars before the scan).
 //
 
 import SwiftUI
@@ -282,37 +282,14 @@ struct CendiPillarsExplainerView: View {
     }
 }
 
-// MARK: - Once after the first scan
+// MARK: - Once after the first scan (retired)
 
 extension View {
-    /// Presents the explainer once per user after the first scan post sign-in, as soon as
-    /// nothing else is on screen. Pending is set by `PillarsExplainerGate.markPending`.
-    func pillarsExplainerAfterFirstScan(userID: String?, isBlocked: Bool) -> some View {
-        modifier(PillarsExplainerAfterFirstScan(userID: userID, isBlocked: isBlocked))
-    }
-}
-
-private struct PillarsExplainerAfterFirstScan: ViewModifier {
-    let userID: String?
-    let isBlocked: Bool
-    @State private var insights: PillarInsights?
-
-    func body(content: Content) -> some View {
-        content
-            .task(id: "\(userID ?? "")|\(isBlocked)") {
-                guard !isBlocked, insights == nil, PillarsExplainerGate.isPending(for: userID) else { return }
-                await AIscendPresentationGate.waitUntilIdle()
-                // No scan yet (first scan dismissed): stay pending until one exists.
-                guard !Task.isCancelled,
-                      let record = await ScanResultsRepository().loadLatestPersistedResult(),
-                      !Task.isCancelled
-                else { return }
-                PillarsExplainerGate.markSeen(for: userID)
-                insights = PillarInsights(scan: record.payload.result)
-            }
-            .fullScreenCover(isPresented: Binding(get: { insights != nil }, set: { if !$0 { insights = nil } })) {
-                CendiPillarsExplainerView(insights: insights, onDone: { insights = nil })
-            }
+    /// Retired: the five pillars are now taught before the first photo
+    /// (`EntryPillarsOnboardingPage`), so nothing stacks on the first scan any more.
+    /// Kept as a no-op so the shell's call site stays put; Learn still opens the explainer.
+    func pillarsExplainerAfterFirstScan(userID: String?, isBlocked: Bool, isPresenting: Binding<Bool>) -> some View {
+        self
     }
 }
 

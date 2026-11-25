@@ -43,7 +43,6 @@ struct AIscendStyleDashboardView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                    AIscendLabCloseButton(label: "Close Style Profile")
                     header
                     if premiumAccessManager.isPremium {
                         stateContent
@@ -57,10 +56,21 @@ struct AIscendStyleDashboardView: View {
                     }
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                .padding(.top, AIscendTheme.Spacing.large)
+                .padding(.top, AIscendTheme.Spacing.xSmall)
                 .padding(.bottom, AIscendTheme.Layout.floatingTabBarClearance)
             }
             .refreshable { recalculate() }
+            // Pinned bar with an opaque canvas behind the status bar, so the
+            // close button and scrolled cards never sit under the clock.
+            .safeAreaInset(edge: .top, spacing: 0) {
+                AIscendLabCloseButton(label: "Close Style Profile")
+                    .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                    .padding(.vertical, AIscendTheme.Spacing.xSmall)
+                    .background(
+                        AIscendTheme.Colors.canvasTop.opacity(0.96)
+                            .ignoresSafeArea(edges: .top)
+                    )
+            }
         }
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(for: StyleDashboardDestination.self) { destination in
@@ -139,13 +149,19 @@ struct AIscendStyleDashboardView: View {
                             style: .accent
                         )
                         Text("Your Colour Profile")
-                            .font(.system(size: 34, weight: .bold))
+                            .font(.system(size: 30, weight: .bold, design: .rounded))
                             .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.8)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityAddTraits(.isHeader)
 
                         if let recommendations = viewModel.recommendations {
                             Text(recommendations.season.primary)
-                                .font(.system(size: 25, weight: .bold))
+                                .font(.system(size: 24, weight: .bold, design: .rounded))
                                 .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
                             HStack(spacing: 6) {
                                 Image(systemName: "checkmark.seal.fill")
                                 Text("\(Int((recommendations.season.confidence * 100).rounded()))% match")

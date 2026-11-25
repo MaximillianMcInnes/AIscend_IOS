@@ -168,7 +168,7 @@ extension NotificationManager {
                 for (index, minutes) in plan.preferences.waterSlotMinutes.enumerated() {
                     let fireDate = RoutineReminderClock.date(minutes: minutes, on: day, calendar: calendar)
                     guard fireDate > now else { continue }
-                    let target = HydrationTrackingEngine.formatWater(plan.waterTargetMl, prefersCompact: true)
+                    let target = HydrationTrackingEngine.formatWater(plan.waterTargetMl)
                     let copy = CendiReminderVoice.waterSlot(target: target, on: fireDate, slot: index)
                     requests.append(routineRequest(
                         id: "water.\(dayKey).\(index)",

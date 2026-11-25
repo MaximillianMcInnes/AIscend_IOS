@@ -359,13 +359,9 @@ struct HydrationTrackingEngine {
         }
     }
 
-    static func formatWater(_ amountMl: Int, prefersCompact: Bool = false) -> String {
-        if prefersCompact || amountMl >= 1_000 {
-            let liters = Double(amountMl) / 1_000
-            return String(format: liters >= 10 ? "%.0fL" : "%.1fL", liters)
-        }
-
-        return "\(amountMl)ml"
+    /// One format app-wide, in the unit the user picked: "250 ml", "3.22 L", "8.5 oz".
+    static func formatWater(_ amountMl: Int) -> String {
+        WaterUnitFormatter.format(ml: amountMl, unit: WaterDisplayPreferences.load().unit)
     }
 }
 

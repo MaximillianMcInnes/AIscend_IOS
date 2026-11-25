@@ -57,10 +57,10 @@ extension PremiumCarouselSlide {
             tint: AIscendTheme.Colors.accentMint
         ),
         PremiumCarouselSlide(
-            eyebrow: "TRACK THE GLOW-UP",
-            title: "Close the gap to your potential",
-            detail: "Rescan, compare and watch the curve move. Every scan is saved so you can see real change over time.",
-            bullets: ["Progress graphs", "Skin Labs face map", "Before / after comparisons"],
+            eyebrow: "THE 60-DAY PLAN",
+            title: "Prove it worked, don't just hope it did",
+            detail: "Premium keeps you on the plan and rescans you on day 30, so the change shows up as a real score move, not a feeling.",
+            bullets: ["Day-30 rescan reminder", "Skin Labs face map", "Before / after comparisons"],
             visual: .curve,
             tint: AIscendTheme.Colors.accentAmber
         )
@@ -92,9 +92,9 @@ extension PremiumCarouselSlide {
         ),
         PremiumCarouselSlide(
             eyebrow: "RESULTS",
-            title: "Measure the improvement",
-            detail: "Premium rescans show which scores moved and why, so every week of effort shows up on the graph.",
-            bullets: ["Score history", "Feature-level change", "Your projected potential"],
+            title: "Day 30: see if it actually worked",
+            detail: "Premium rescans show which scores moved and why, so the 60-day plan proves itself instead of asking you to trust it.",
+            bullets: ["Day-30 rescan reminder", "Feature-level change", "Your projected potential"],
             visual: .curve,
             tint: AIscendTheme.Colors.accentAmber
         )
@@ -210,10 +210,10 @@ extension PremiumCarouselSlide {
     )
 
     private static let resultsSlide = PremiumCarouselSlide(
-        eyebrow: "THE PAYOFF",
-        title: "Close the gap to your potential",
-        detail: "Follow the plan, rescan, and watch the curve move. Every scan is saved so the change is visible.",
-        bullets: ["Progress graphs", "Rescan comparisons", "Reminders that keep you consistent"],
+        eyebrow: "THE 60-DAY PLAN",
+        title: "Prove it worked, don't just hope it did",
+        detail: "Follow the plan and Premium rescans you on day 30, so the change is a real score move you can see, not a guess.",
+        bullets: ["Day-30 rescan reminder", "Rescan comparisons", "Reminders that keep you consistent"],
         visual: .curve,
         tint: AIscendTheme.Colors.accentAmber
     )

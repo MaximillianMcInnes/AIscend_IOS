@@ -38,6 +38,8 @@ struct CendiTone: Equatable {
     static let stylist = CendiTone(pitch: 392, spread: 9, rate: 11, brightness: 0.55, glide: 0.16)
     static let singer = CendiTone(pitch: 247, spread: 6, rate: 10, brightness: 0.5, vibrato: 0.45)
     static let trainer = CendiTone(pitch: 311, spread: 4, rate: 14, brightness: 0.6, glide: 0.1)
+    /// Reviewer Cendi: slow and even, nothing bright or rushed. Taking it seriously.
+    static let listener = CendiTone(pitch: 280, spread: 3, rate: 8, brightness: 0.25, glide: -0.08)
 }
 
 extension CendiOutfit {
@@ -53,6 +55,7 @@ extension CendiOutfit {
         case .style: .stylist
         case .voice: .singer
         case .fitness: .trainer
+        case .feedback: .listener
         }
     }
 
@@ -116,6 +119,10 @@ extension CendiOutfit {
             p.squash += w * 0.012 * max(0, wave(0.75, 0.375))
             p.browWorry += w * -0.12
             p.sweat = max(p.sweat, w * CGFloat(max(0, sin(t * 2 * .pi / 7.2))))
+        case .feedback:
+            // Still and attentive: a slow head tilt, taking it in.
+            p.headRoll += w * 4 * wave(6)
+            p.browL += w * 0.1
         }
     }
 }
@@ -127,6 +134,20 @@ extension AIscendMascot.Outfit {
         case .sleep: .sleep
         case .skincare: .skin
         case .training: .trainer
+        }
+    }
+}
+
+extension CendiSpeakingMouthShape {
+    /// Repeating shapes for a silent caption reveal. The clock drives rhythm, not phonemes.
+    static func speakingCycle(at time: TimeInterval) -> Self {
+        let phase = max(0, time).truncatingRemainder(dividingBy: 0.6)
+        return switch phase {
+        case ..<0.10: .closed
+        case ..<0.20, 0.46..<0.54: .narrow
+        case ..<0.33: .open
+        case ..<0.46: .rounded
+        default: .closed
         }
     }
 }

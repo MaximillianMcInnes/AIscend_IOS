@@ -327,7 +327,7 @@ struct DrinkResultRow: View {
                     Spacer(minLength: AIscendTheme.Spacing.small)
 
                     VStack(alignment: .trailing, spacing: 4) {
-                        Text(HydrationTrackingEngine.formatWater(drink.hydrationCreditMl, prefersCompact: true))
+                        Text(HydrationTrackingEngine.formatWater(drink.hydrationCreditMl))
                             .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentCyan)
                             .monospacedDigit()
 
@@ -545,7 +545,7 @@ struct DrinkLogConfirmationCard: View {
             DrinkAmountPicker(amountMl: $amountMl, presetAmounts: waterPresetAmounts)
 
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: AIscendTheme.Spacing.small) {
-                metric(title: "Hydration", value: HydrationTrackingEngine.formatWater(entryPreview.hydrationCreditMl, prefersCompact: true), tint: AIscendTheme.Colors.accentCyan)
+                metric(title: "Hydration", value: HydrationTrackingEngine.formatWater(entryPreview.hydrationCreditMl), tint: AIscendTheme.Colors.accentCyan)
                 metric(title: "Sodium", value: "\(entryPreview.sodiumMg)mg", tint: AIscendTheme.Colors.accentMint)
                 metric(title: "Potassium", value: "\(entryPreview.potassiumMg)mg", tint: AIscendTheme.Colors.success)
                 metric(title: "Magnesium", value: "\(entryPreview.magnesiumMg)mg", tint: AIscendTheme.Colors.accentGlow)

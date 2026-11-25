@@ -26,7 +26,7 @@ enum RoutineHomePalette {
 
 private struct RoutineHomeCardModifier: ViewModifier {
     var padding: CGFloat = AIscendTheme.Spacing.medium
-    var radius: CGFloat = 26
+    var radius: CGFloat = RoutineStyle.cardRadius
 
     func body(content: Content) -> some View {
         content
@@ -40,7 +40,8 @@ private struct RoutineHomeCardModifier: ViewModifier {
 }
 
 extension View {
-    func routineHomeCard(padding: CGFloat = AIscendTheme.Spacing.medium, radius: CGFloat = 26) -> some View {
+    /// The one Routine card surface; see RoutineStyle.swift for the shared rules.
+    func routineHomeCard(padding: CGFloat = AIscendTheme.Spacing.medium, radius: CGFloat = RoutineStyle.cardRadius) -> some View {
         modifier(RoutineHomeCardModifier(padding: padding, radius: radius))
     }
 }
@@ -52,16 +53,11 @@ struct RoutineHomeSectionTitle: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.xSmall) {
             Text(title)
-                .font(.system(size: 20, weight: .bold, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .routineText(.section)
             if let detail {
+                // Metadata, not a chip: no extra filled shape inside the section.
                 Text(detail)
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                    .monospacedDigit()
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .routineText(.value)
             }
             Spacer(minLength: 0)
         }

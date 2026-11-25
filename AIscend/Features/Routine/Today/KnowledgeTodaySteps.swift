@@ -132,8 +132,26 @@ enum KnowledgeTodaySteps {
             analyticsCategory: "knowledge_\(task.group.rawValue)",
             isEssential: task.isSafety || (task.cadence == .daily && task.minutes <= 3),
             safetyNote: task.caution,
+            focusAreas: focusAreas(for: task),
             section: section
         )
+    }
+
+    private static func focusAreas(for task: KnowledgeTask) -> [AnalysisGoal] {
+        var areas: [AnalysisGoal] = []
+        func add(_ area: AnalysisGoal) {
+            if !areas.contains(area) { areas.append(area) }
+        }
+        for goal in task.goals {
+            switch goal {
+            case .clearSkin, .debloat: add(.skin)
+            case .eyeArea, .sleep: add(.eyes)
+            case .hair: add(.hair)
+            case .leanerFace, .sharperJaw, .posture, .fitness: add(.jawline)
+            case .grooming, .teeth, .confidence: add(.overallAttractiveness)
+            }
+        }
+        return areas
     }
 }
 

@@ -18,7 +18,7 @@ struct ShareAIscendCard: View {
             AIscendShareLinks.presentShareSheet(items: [AIscendShareLinks.inviteText])
         } label: {
             HStack(spacing: AIscendTheme.Spacing.medium) {
-                AIscendMascot(mood: .celebrating, size: 66)
+                CendiView(mood: .celebrating, size: 66, isInteractive: false)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Scan with a friend")

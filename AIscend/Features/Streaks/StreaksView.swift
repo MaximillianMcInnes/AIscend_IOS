@@ -350,6 +350,13 @@ private struct StreakFlameHero: View {
 
     var body: some View {
         ZStack {
+            if isLit {
+                StreakSunburst()
+                    .frame(width: 340, height: 340)
+                    .offset(y: 6)
+                    .transition(.opacity.combined(with: .scale(scale: 0.6)))
+            }
+
             Ellipse()
                 .fill(
                     RadialGradient(
@@ -417,8 +424,8 @@ private struct StreakEmber: View {
     @State private var rises = false
 
     var body: some View {
-        Image(systemName: "drop.fill")
-            .font(.system(size: size, weight: .bold))
+        Image(systemName: "sparkle")
+            .font(.system(size: size + 3, weight: .bold))
             .foregroundStyle(StreakPalette.flame)
             .shadow(color: StreakPalette.flame.opacity(0.8), radius: 4)
             .offset(y: rises ? -14 : 4)
@@ -436,6 +443,38 @@ private struct StreakEmber: View {
     }
 }
 
+
+/// Slow-turning rays behind a lit flame, so a locked-in day feels like a win.
+private struct StreakSunburst: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var turns = false
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<12, id: \.self) { index in
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [StreakPalette.flameTop.opacity(0.45), .clear],
+                            startPoint: .bottom,
+                            endPoint: .top
+                        )
+                    )
+                    .frame(width: 20, height: 150)
+                    .offset(y: -82)
+                    .rotationEffect(.degrees(Double(index) * 30))
+            }
+        }
+        .mask(RadialGradient(colors: [.white, .white.opacity(0.4), .clear], center: .center, startRadius: 30, endRadius: 170))
+        .rotationEffect(.degrees(turns ? 30 : 0))
+        .blur(radius: 1.5)
+        .onAppear {
+            guard !reduceMotion else { return }
+            withAnimation(.linear(duration: 14).repeatForever(autoreverses: false)) { turns = true }
+        }
+        .accessibilityHidden(true)
+    }
+}
 
 // MARK: - Week card
 
@@ -625,12 +664,25 @@ private struct StreakCircleButton: View {
 private extension View {
     func streakCardBackground() -> some View {
         background(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(StreakPalette.card.opacity(0.92))
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [Color(hex: "2A1A44"), StreakPalette.card.opacity(0.95)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(StreakPalette.cardStroke, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [StreakPalette.flameTop.opacity(0.28), StreakPalette.cardStroke],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
         )
     }
 }
@@ -687,10 +739,10 @@ struct StreakOpenedGift: Identifiable, Equatable {
 
 /// The week as a ladder: a bar that fills one notch per action day, with gifts at 3, 5 and 7.
 private struct StreakGiftTrack: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let progress: WeeklyCompletionProgress
     let isPremium: Bool
 
-    private let inset: CGFloat = 26
     private let nodeSize: CGFloat = 40
 
     private var nextLocked: WeeklyStreakRewardStatus? {
@@ -711,6 +763,23 @@ private struct StreakGiftTrack: View {
             return ("Next gift", prize, left == 1 ? "1 day" : "\(left) days")
         }
         return ("All opened", "New gifts on Monday", nil)
+    }
+
+    /// A plain day on the track: lit once that day's action is done.
+    private func dayPip(_ day: Int) -> some View {
+        let done = day <= progress.completedDays
+        return VStack(spacing: 5) {
+            Circle()
+                .fill(done ? StreakPalette.flameCore : StreakPalette.card)
+                .overlay(Circle().stroke(done ? StreakPalette.flameTop : StreakPalette.muted.opacity(0.5), lineWidth: 1.5))
+                .shadow(color: StreakPalette.flame.opacity(done ? 0.7 : 0), radius: 5)
+                .frame(width: 12, height: 12)
+                .frame(height: nodeSize)
+            Text("\(day)")
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(done ? StreakPalette.text : StreakPalette.muted.opacity(0.7))
+        }
+        .accessibilityHidden(true)
     }
 
     var body: some View {
@@ -743,46 +812,48 @@ private struct StreakGiftTrack: View {
                 }
             }
 
-            GeometryReader { geo in
-                let usable = geo.size.width - inset * 2
-                let x = { (day: Int) in inset + usable * CGFloat(day) / 7 }
-                let filled = min(max(progress.completedDays, 0), 7)
-
-                ZStack(alignment: .topLeading) {
-                    Capsule()
-                        .fill(StreakPalette.idleCircle)
-                        .frame(width: usable, height: 8)
-                        .offset(x: inset, y: nodeSize / 2 - 4)
-
-                    Capsule()
-                        .fill(
-                            LinearGradient(
-                                colors: [StreakPalette.flameDeep, StreakPalette.flameTop],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .frame(width: max(x(filled) - inset, 8), height: 8)
-                        .offset(x: inset, y: nodeSize / 2 - 4)
-                        .shadow(color: StreakPalette.flame.opacity(filled > 0 ? 0.6 : 0), radius: 6)
-                        .opacity(filled > 0 ? 1 : 0)
-
-                    // A notch per day that isn't a gift.
-                    ForEach([1, 2, 4, 6], id: \.self) { day in
-                        Circle()
-                            .fill(day <= filled ? StreakPalette.flameCore : StreakPalette.muted.opacity(0.5))
-                            .frame(width: 6, height: 6)
-                            .position(x: x(day), y: nodeSize / 2)
+            // Seven equal columns, one per action day, so pips and gifts share one grid.
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(1...7, id: \.self) { day in
+                    Group {
+                        if let reward = progress.rewards.first(where: { $0.tier.rawValue == day }) {
+                            StreakGiftNode(reward: reward, isPremium: isPremium, size: nodeSize)
+                        } else {
+                            dayPip(day)
+                        }
                     }
-
-                    ForEach(progress.rewards) { reward in
-                        StreakGiftNode(reward: reward, isPremium: isPremium, size: nodeSize)
-                            .frame(width: 84)
-                            .position(x: x(reward.tier.rawValue), y: nodeSize / 2 + 22)
-                    }
+                    .frame(maxWidth: .infinity)
                 }
             }
-            .frame(height: nodeSize + 46)
+            .background(alignment: .top) {
+                GeometryReader { geo in
+                    let column = geo.size.width / 7
+                    let center = { (day: Int) in column * (CGFloat(day) - 0.5) }
+                    let filled = min(max(progress.completedDays, 0), 7)
+
+                    ZStack(alignment: .leading) {
+                        Capsule()
+                            .fill(StreakPalette.idleCircle)
+                            .frame(width: center(7) - center(1), height: 6)
+
+                        if filled > 0 {
+                            Capsule()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [StreakPalette.flameDeep, StreakPalette.flameTop],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .frame(width: max(center(filled) - center(1), 6), height: 6)
+                                .shadow(color: StreakPalette.flame.opacity(0.6), radius: 6)
+                        }
+                    }
+                    .offset(x: center(1), y: nodeSize / 2 - 3)
+                }
+                .frame(height: nodeSize)
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.8), value: progress.completedDays)
         }
         .padding(AIscendTheme.Spacing.medium)
         .streakCardBackground()
@@ -815,7 +886,7 @@ private struct StreakGiftNode: View {
                 Image(systemName: icon)
                     .font(.system(size: size * 0.42, weight: .bold))
                     .foregroundStyle(iconColor)
-                    .rotationEffect(.degrees(wiggles ? 9 : -9))
+                    .rotationEffect(.degrees(reward.state == .available && !reduceMotion ? (wiggles ? 9 : -9) : 0))
             }
             .frame(width: size, height: size)
 

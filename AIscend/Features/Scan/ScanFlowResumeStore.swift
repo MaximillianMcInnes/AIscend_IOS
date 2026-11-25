@@ -27,6 +27,11 @@ struct SkinLabsResumeState: Codable, Equatable, Sendable {
     var unseenScanID: String?
     /// The flow was on screen when the app went away, so a relaunch reopens it.
     var isOnScreen: Bool
+    /// When the server accepted the running analysis. The view model only keeps
+    /// this in memory; if iOS fully terminates the suspended app mid-analysis,
+    /// this is the only durable record of it, so the step schedule and ETA can
+    /// be recovered instead of silently restarting from "now".
+    var acceptedAt: Date?
 }
 
 @MainActor

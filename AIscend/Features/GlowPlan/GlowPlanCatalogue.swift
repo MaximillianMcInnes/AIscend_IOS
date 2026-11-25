@@ -220,7 +220,7 @@ struct GlowPlanProject: Hashable, Sendable {
 }
 
 enum GlowPlanCatalogue {
-    static let version = 1
+    static let version = 2
 
     static let projects: [GlowPlanProject] = [
         GlowPlanProject(id: "hair", title: "Find a hairstyle that suits your goals", category: .hair, reversible: true),
@@ -387,29 +387,30 @@ enum GlowPlanCatalogue {
         ),
         GlowPlanTemplate(
             "review.reflection", kind: .oneOff, category: .review, slot: .daytime,
-            title: "Optional progress reflection",
+            title: "Day 30 progress review",
             steps: [
-                "Note how satisfied you are and which changes were practical.",
-                "Take a photo only if you want one: face a window, phone at eye level, arm's length away, same spot as before."
+                "Use the guided re-scan if it is due, then compare only like-for-like photos.",
+                "Note which actions were practical and worth keeping. Remove anything that was not.",
+                "A progress photo is optional: face a window, keep the phone at eye level and use the same distance as before."
             ],
-            done: "Satisfaction and practicality noted.",
-            outcome: "A fair way to compare without lighting or lens tricks.",
-            limits: "Photos are optional. Close-up phone photos distort features, so compare like with like.",
+            done: "Day 30 review completed and the next 30 days kept realistic.",
+            outcome: "A consistent halfway check without turning one score into proof.",
+            limits: "Photos are optional. Lighting, angle and close-up lens distortion can change a comparison.",
             evidence: .styleExperiment, sources: ["ward_photo_distortion"], minutes: 5,
-            review: "Was it useful?"
+            review: "Which actions are worth carrying to day 60?"
         ),
         GlowPlanTemplate(
             "review.programme", kind: .oneOff, category: .review, slot: .daytime,
-            title: "Review your first 28 days",
+            title: "Complete your 60-day plan",
             steps: [
                 "Keep the habits that worked; remove ones that didn't.",
-                "Pick next month's one or two priorities.",
-                "Update your answers if your goals, time or budget changed."
+                "Use the day 60 re-scan and like-for-like photos as context, not a guarantee that one action caused a change.",
+                "Choose whether to finish here or explicitly start a new plan with updated goals, time and budget."
             ],
-            done: "Next month's priorities chosen.",
-            outcome: "Your plan carries forward what worked.",
-            limits: "Nothing restarts automatically; one-off projects aren't repeated.",
-            evidence: .styleExperiment, minutes: 10, review: "What's next?"
+            done: "The 60-day plan is reviewed and closed.",
+            outcome: "The useful parts can carry forward only if you choose another plan.",
+            limits: "Nothing restarts automatically; one-off projects are not repeated without a new decision.",
+            evidence: .styleExperiment, minutes: 10, review: "Finish here or start another plan?"
         )
     ]
 

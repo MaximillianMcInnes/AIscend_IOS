@@ -96,7 +96,7 @@ struct FaceMeshScanGuide {
         case findFace, turnFirst, turnBack, center, capture
     }
 
-    static let turnThreshold: Float = 20 * .pi / 180
+    static let turnThreshold: Float = 16 * .pi / 180
     static let frontalLimit: Float = 10 * .pi / 180
     static let noFaceTimeout: TimeInterval = 20
 
@@ -223,6 +223,11 @@ final class FaceMeshScanController: NSObject, ObservableObject, ARSCNViewDelegat
 
     @Published private(set) var phase: Phase = .scanning
     @Published private(set) var guide = FaceMeshScanGuide()
+    /// The hint Cendi shows: a new hint must last `hintSettle` before it replaces the
+    /// current one (step changes swap at once), so borderline poses don't flicker it.
+    @Published private(set) var hint = FaceMeshScanGuide().hint
+    private var pendingHint: (text: String, since: TimeInterval)?
+    private static let hintSettle: TimeInterval = 0.4
     private(set) var capture: FaceMeshCapture?
 
     private weak var view: ARSCNView?
@@ -263,6 +268,8 @@ final class FaceMeshScanController: NSObject, ObservableObject, ARSCNViewDelegat
     func retry() {
         capture = nil
         guide = FaceMeshScanGuide()
+        hint = guide.hint
+        pendingHint = nil
         phase = .scanning
         faceNode?.isHidden = false
         start()
@@ -354,7 +361,7 @@ final class FaceMeshScanController: NSObject, ObservableObject, ARSCNViewDelegat
                 var updated = guide
                 updated.update(FaceMeshPose(distance: 0.35, centerOffset: 0.05, rotationA: 0, rotationB: yaw, eyesOpen: true, isDim: false), now: t)
                 if updated.step != guide.step { AIscendHaptics.selection() }
-                guide = updated
+                publish(updated, now: t)
                 if updated.step == .capture {
                     capture = .demo
                     phase = .captured
@@ -382,12 +389,27 @@ final class FaceMeshScanController: NSObject, ObservableObject, ARSCNViewDelegat
             AIscendHaptics.selection()
             AccessibilityNotification.Announcement(updated.hint).post()
         }
-        guide = updated
+        publish(updated, now: now)
 
         if updated.hasTimedOut(now: now) {
             fail("We couldn’t find your face. Try brighter, even light, then scan again.")
         } else if updated.step == .capture, let face {
             finishCapture(face: face, view: view)
+        }
+    }
+
+    private func publish(_ updated: FaceMeshScanGuide, now: TimeInterval) {
+        defer { guide = updated }
+        if updated.step != guide.step || updated.hint == hint {
+            pendingHint = nil
+            hint = updated.hint
+        } else if let pendingHint, pendingHint.text == updated.hint {
+            if now - pendingHint.since >= Self.hintSettle {
+                self.pendingHint = nil
+                hint = updated.hint
+            }
+        } else {
+            pendingHint = (updated.hint, now)
         }
     }
 
@@ -397,7 +419,8 @@ final class FaceMeshScanController: NSObject, ObservableObject, ARSCNViewDelegat
         let forward = simd_normalize(SIMD3(faceInCamera.columns.2.x, faceInCamera.columns.2.y, faceInCamera.columns.2.z))
         let worldPosition = SIMD3(face.transform.columns.3.x, face.transform.columns.3.y, face.transform.columns.3.z)
         let screen = frame.camera.projectPoint(worldPosition, orientation: .portrait, viewportSize: viewSize)
-        let offset = hypot(screen.x - viewSize.width / 2, screen.y - viewSize.height * 0.42) / max(viewSize.width, 1)
+        // The AR view is the oval itself, so "centred" is the middle of the view.
+        let offset = hypot(screen.x - viewSize.width / 2, screen.y - viewSize.height / 2) / max(viewSize.width, 1)
         let blinkLeft = face.blendShapes[.eyeBlinkLeft]?.floatValue ?? 0
         let blinkRight = face.blendShapes[.eyeBlinkRight]?.floatValue ?? 0
         return FaceMeshPose(
@@ -501,7 +524,7 @@ struct FaceMeshScanFlowView: View {
             // A short "got it" beat so the finish reads before the map takes over.
             handOffTask?.cancel()
             handOffTask = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(reduceMotion ? 0.6 : 1.3))
+                try? await Task.sleep(for: .seconds(reduceMotion ? 0.5 : 0.8))
                 guard !Task.isCancelled else { return }
                 onCaptured(capture)
             }
@@ -520,40 +543,32 @@ struct FaceMeshScanFlowView: View {
     private var isDone: Bool { controller.phase == .captured }
 
     private var scanningView: some View {
-        GeometryReader { geometry in
-            let ovalWidth = min(geometry.size.width * 0.68, 300)
-            let ovalRect = CGRect(
-                x: (geometry.size.width - ovalWidth) / 2,
-                y: geometry.size.height * 0.42 - ovalWidth * 0.66,
-                width: ovalWidth,
-                height: ovalWidth * 1.32
-            )
-
-            ZStack {
-                FaceMeshARView(controller: controller)
-                    .ignoresSafeArea()
-                    .accessibilityHidden(true)
-
-                // The canvas covers everything but the oval, so the camera reads as part of the app.
-                Path { path in
-                    path.addRect(CGRect(origin: .zero, size: geometry.size).insetBy(dx: -200, dy: -200))
-                    path.addEllipse(in: ovalRect)
-                }
-                .fill(EntryOnboardingStyle.canvasMid, style: FillStyle(eoFill: true))
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-
-                ring(in: ovalRect)
-
-                VStack(spacing: 0) {
-                    stepChips
-                        .padding(.top, 58)
-                    Spacer(minLength: 0)
-                    coach
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 16)
+        VStack(spacing: 0) {
+            stepHeader
+                .padding(.top, 6)
+            GeometryReader { geometry in
+                // 3:4, the front camera's own portrait shape, so the whole frame fits the oval
+                // instead of a full-screen aspect-fill that zoomed in on the nose.
+                // The 30 pt margin leaves room for the ring and its glow.
+                let ovalWidth = min(geometry.size.width - 60, 340, (geometry.size.height - 30) * 3 / 4)
+                let ovalRect = CGRect(
+                    x: (geometry.size.width - ovalWidth) / 2,
+                    y: (geometry.size.height - ovalWidth * 4 / 3) / 2,
+                    width: ovalWidth,
+                    height: ovalWidth * 4 / 3
+                )
+                ZStack {
+                    FaceMeshARView(controller: controller)
+                        .frame(width: ovalRect.width, height: ovalRect.height)
+                        .clipShape(Ellipse())
+                        .position(x: ovalRect.midX, y: ovalRect.midY)
+                        .accessibilityHidden(true)
+                    ring(in: ovalRect)
                 }
             }
+            coach
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
         }
     }
 
@@ -567,13 +582,12 @@ struct FaceMeshScanFlowView: View {
             Ellipse()
                 .stroke(Color.white.opacity(0.10), lineWidth: 6)
                 .frame(width: rect.width + 18, height: rect.height + 18)
-            Ellipse()
+            TopStartEllipse()
                 .trim(from: 0, to: progress)
                 .stroke(
                     AngularGradient(colors: [EntryOnboardingStyle.purpleSoft, EntryOnboardingStyle.mint, EntryOnboardingStyle.purpleSoft], center: .center),
                     style: StrokeStyle(lineWidth: 6, lineCap: .round)
                 )
-                .rotationEffect(.degrees(-90))
                 .shadow(color: EntryOnboardingStyle.mint.opacity(0.55), radius: 8)
                 .frame(width: rect.width + 18, height: rect.height + 18)
                 .animation(reduceMotion ? nil : .linear(duration: 0.12), value: progress)
@@ -601,31 +615,43 @@ struct FaceMeshScanFlowView: View {
         .accessibilityValue("\(Int(progress * 100)) percent")
     }
 
-    private var stepChips: some View {
+    /// Same language as the onboarding header: segment bars over a tracked caption.
+    /// Room is left on the leading edge for the close button.
+    private var stepHeader: some View {
         let current = isDone ? Step.capture : controller.guide.step
         let order: [Step] = [.findFace, .turnFirst, .turnBack, .center, .capture]
         let currentIndex = order.firstIndex(of: current) ?? 0
-        return HStack(spacing: 6) {
-            ForEach(Array(Self.chips.enumerated()), id: \.offset) { index, chip in
-                let done = index < currentIndex
-                let active = index == currentIndex
-                HStack(spacing: 5) {
-                    Image(systemName: done ? "checkmark" : "\(index + 1).circle.fill")
-                        .font(.system(size: 10, weight: .black))
-                    Text(chip.title)
-                        .font(.system(size: 12, weight: .heavy, design: .rounded))
-                        .lineLimit(1)
+        let stepNumber = min(currentIndex + 1, Self.chips.count)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                ForEach(Self.chips.indices, id: \.self) { index in
+                    let fill: Double = index < currentIndex ? 1 : (index == currentIndex ? max(controller.guide.stepFraction, 0.08) : 0)
+                    Capsule()
+                        .fill(Color.white.opacity(0.14))
+                        .overlay(alignment: .leading) {
+                            GeometryReader { bar in
+                                Capsule()
+                                    .fill(index < currentIndex ? EntryOnboardingStyle.mint : .white)
+                                    .frame(width: bar.size.width * min(fill, 1))
+                            }
+                        }
+                        .frame(height: 4)
                 }
-                .foregroundStyle(done ? EntryOnboardingStyle.mint : (active ? .white : .white.opacity(0.4)))
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(Capsule().fill(active ? EntryOnboardingStyle.purple.opacity(0.32) : EntryOnboardingStyle.panelStrong))
-                .overlay(Capsule().stroke(active ? EntryOnboardingStyle.purpleSoft.opacity(0.6) : EntryOnboardingStyle.panelStroke, lineWidth: 1))
             }
+            .animation(reduceMotion ? nil : .linear(duration: 0.12), value: controller.guide.progress)
+
+            Text(isDone ? "3D SCAN · DONE" : "3D SCAN · \(stepNumber) OF \(Self.chips.count) · \(Self.chips[stepNumber - 1].title.uppercased())")
+                .font(.system(size: 12, weight: .heavy, design: .rounded))
+                .tracking(1.6)
+                .foregroundStyle(isDone ? EntryOnboardingStyle.mint : EntryOnboardingStyle.purpleSoft)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
-        .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: currentIndex)
+        .padding(.leading, 70)
+        .padding(.trailing, 22)
+        .frame(minHeight: 44)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Step \(min(currentIndex + 1, Self.chips.count)) of \(Self.chips.count)")
+        .accessibilityLabel(isDone ? "Scan done" : "Step \(stepNumber) of \(Self.chips.count), \(Self.chips[stepNumber - 1].title)")
     }
 
     /// Cendi coaching from the bottom, the live hint in its speech bubble.
@@ -637,12 +663,13 @@ struct FaceMeshScanFlowView: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(isDone ? "Got it! Mapping you now…" : controller.guide.hint)
+                    Text(isDone ? "Got it! Mapping you now…" : controller.hint)
                         .font(.system(size: 19, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .contentTransition(.opacity)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: controller.guide.hint)
+                        // Two lines always reserved, so the bubble never jumps as hints change length.
+                        .lineLimit(2, reservesSpace: true)
+                        // Swapped, not cross-faded: a fade drew the old and new hint on top of each other.
+                        .transaction { $0.animation = nil }
                         .accessibilityAddTraits(.updatesFrequently)
                     Text(subHint)
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
@@ -716,6 +743,17 @@ struct FaceMeshScanFlowView: View {
         .padding(28)
         .frame(maxWidth: 520)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// An ellipse whose path starts at 12 o'clock and runs clockwise, so a trimmed ring fills
+/// from the top. (Rotating an `Ellipse` -90° instead turns a tall oval sideways.)
+private struct TopStartEllipse: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.addRelativeArc(center: .zero, radius: 1, startAngle: .degrees(-90), delta: .degrees(360))
+        }
+        .applying(CGAffineTransform(translationX: rect.midX, y: rect.midY).scaledBy(x: rect.width / 2, y: rect.height / 2))
     }
 }
 

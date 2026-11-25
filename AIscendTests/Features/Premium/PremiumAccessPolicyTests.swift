@@ -94,9 +94,9 @@ struct PremiumAccessPolicyTests {
     }
 
     @Test func productPresentationUsesSubscriptionsOnlyInConversionOrder() {
-        #expect(StoreProductID.premiumSubscriptions == [.weekly, .yearly, .monthly])
-        #expect(StoreProductID.defaultPaywallSelection == .weekly)
-        #expect(StoreProductID.weekly.paywallBadge == "Most Popular")
+        #expect(StoreProductID.premiumSubscriptions == [.yearly, .monthly, .weekly])
+        #expect(StoreProductID.defaultPaywallSelection == .yearly)
+        #expect(StoreProductID.weekly.paywallBadge == nil)
         #expect(StoreProductID.yearly.paywallBadge == "Best Value")
         #expect(StoreProductID.monthly.paywallBadge == nil)
         #expect(!StoreProductID.premiumSubscriptions.contains(.singleReport))

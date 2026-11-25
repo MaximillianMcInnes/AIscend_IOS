@@ -617,9 +617,11 @@ struct RoutineLifestyleProfile: Codable, Equatable {
         return Self.timeFormatter.string(from: date)
     }
 
+    /// Follows the device's 12/24-hour setting, like every other time in the app.
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.dateFormat = "h:mm a"
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
         return formatter
     }()
 }
@@ -669,9 +671,11 @@ struct RoutineProfile: Codable, Equatable {
         weightKg = try container.decodeIfPresent(Double.self, forKey: .weightKg)
     }
 
+    /// Follows the device's 12/24-hour setting, like every other time in the app.
     private static let wakeFormatter: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.dateFormat = "h:mm a"
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
         return formatter
     }()
 

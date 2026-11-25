@@ -175,7 +175,14 @@ enum ScanFaceDataConsentCopy {
     static let consentLabel = "I agree to AIscend processing my photos and scan data to produce my results, including the OpenAI check on face scan photos and OpenAI generating my Best Version image."
     static let promptTitle = "Allow AIscend to analyse your photos?"
     static let whatIsSent = "The photos you choose for a face scan, Skin Labs, Best Version or a Mog Battle, the measurements taken from them (landmarks, ratios, symmetry, skin and style signals), and for Best Version the goals and improvements you pick."
-    static let whoReceivesIt = "AIscend's own servers on Google Cloud process and store them. Face scan photos are also sent to OpenAI, a third-party AI provider, only to check they are real and not AI-generated or spam. Your Best Version photo and chosen goals are sent to OpenAI to generate your Best Version image. Skin Labs and Mog Battle photos are not sent to OpenAI."
+    /// "Who receives it", one recipient per line so it scans. Together these say exactly what the
+    /// old paragraph said: AIscend on Google Cloud, OpenAI's two uses, and what OpenAI never gets.
+    static let whoReceivesIt: [(symbol: String, title: String, text: String)] = [
+        ("server.rack", "AIscend, on Google Cloud", "AIscend's own servers on Google Cloud process and store them."),
+        ("checkmark.seal", "OpenAI · face scan photos", "OpenAI is a third-party AI provider. Face scan photos are sent to it only to check they are real and not AI-generated or spam."),
+        ("wand.and.stars", "OpenAI · Best Version", "Your Best Version photo and chosen goals are sent to OpenAI to generate your Best Version image."),
+        ("nosign", "Never sent to OpenAI", "Skin Labs and Mog Battle photos are not sent to OpenAI.")
+    ]
     static let whyItIsSent = "Only to create the results you ask for and keep your scan history. Never sold, and never used for advertising or identity checks."
     static let declineNote = "If you choose Don't Allow, no photo is uploaded. You can change this any time in Profile › Privacy & reset › AI data sharing."
 }
@@ -189,86 +196,120 @@ struct ScanFaceDataConsentView: View {
     private let termsURL = URL(string: "https://aiscend.co.uk/privacy/terms")
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                AIscendBackdrop()
+        ZStack {
+            AIscendBackdrop()
 
+            // The whole page scrolls and the buttons stay pinned, so no copy is ever clipped.
+            ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
                     header
-                    consentCopy(maxHeight: consentCopyHeight(for: proxy.size.height))
-                    actionButtons
+                    promises
+                    ConsentSection(symbol: "paperplane.fill", title: "What is sent") {
+                        ConsentBody(text: ScanFaceDataConsentCopy.whatIsSent)
+                    }
+                    ConsentSection(symbol: "person.2.fill", title: "Who receives it") {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(ScanFaceDataConsentCopy.whoReceivesIt, id: \.title) { item in
+                                ConsentRecipientRow(symbol: item.symbol, title: item.title, text: item.text)
+                            }
+                        }
+                    }
+                    ConsentSection(symbol: "target", title: "Why") {
+                        ConsentBody(text: ScanFaceDataConsentCopy.whyItIsSent)
+                    }
+                    declineCallout
+                    ConsentSection(symbol: "doc.text.magnifyingglass", title: "Storage, limits and deletion") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ConsentBullet(symbol: "externaldrive.fill", text: ScanFaceDataConsentCopy.storageDisclosure)
+                            ConsentBullet(symbol: "hand.raised.fill", text: ScanFaceDataConsentCopy.limitsDisclosure)
+                            ConsentBullet(symbol: "trash.fill", text: ScanFaceDataConsentCopy.deletionDisclosure)
+                        }
+                    }
+                    links
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                .padding(.top, AIscendTheme.Spacing.mediumLarge)
+                .padding(.top, AIscendTheme.Spacing.large)
                 .padding(.bottom, AIscendTheme.Spacing.medium)
-                .frame(maxWidth: 540, maxHeight: .infinity, alignment: .top)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .frame(maxWidth: 540)
+                .frame(maxWidth: .infinity)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                actionButtons
             }
         }
         .preferredColorScheme(.dark)
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
-            HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
-                AIscendIconOrb(symbol: "faceid", accent: .mint, size: 36)
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            HStack(alignment: .top) {
+                CendiView(mood: .curious, size: 64, isInteractive: false)
+                    .frame(width: 72, height: 72)
+                    .accessibilityHidden(true)
 
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                    Text(ScanFaceDataConsentCopy.promptTitle)
-                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
 
-                    Text("Permission needed before any photo is uploaded.")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                Button(action: onCancel) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .frame(width: 36, height: 36)
+                        .background(Circle().fill(AIscendTheme.Colors.surfaceGlass.opacity(0.82)))
+                        .overlay(Circle().stroke(AIscendTheme.Colors.borderSubtle, lineWidth: AIscendTheme.Stroke.thin))
                 }
+                .buttonStyle(PressableScaleButtonStyle())
+                .disabled(isWorking)
+                .accessibilityLabel("Close face scan consent")
+                .accessibilityIdentifier("scan-face-data-consent-close")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button(action: onCancel) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .frame(width: 36, height: 36)
-                    .background(
-                        Circle()
-                            .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.82))
-                    )
-                    .overlay(
-                        Circle()
-                            .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: AIscendTheme.Stroke.thin)
-                    )
-            }
-            .buttonStyle(PressableScaleButtonStyle())
-            .disabled(isWorking)
-            .accessibilityLabel("Close face scan consent")
-            .accessibilityIdentifier("scan-face-data-consent-close")
+            Text(ScanFaceDataConsentCopy.promptTitle)
+                .font(.system(size: 28, weight: .heavy, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+
+            Text("Permission needed before any photo is uploaded.")
+                .font(.system(size: 15, weight: .medium, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func consentCopy(maxHeight: CGFloat) -> some View {
-        ScrollView(showsIndicators: true) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                AIDataConsentRow(symbol: "paperplane.fill", title: "What is sent", text: ScanFaceDataConsentCopy.whatIsSent)
-                AIDataConsentRow(symbol: "building.2.fill", title: "Who receives it", text: ScanFaceDataConsentCopy.whoReceivesIt)
-                AIDataConsentRow(symbol: "target", title: "Why", text: ScanFaceDataConsentCopy.whyItIsSent)
-
-                Text(ScanFaceDataConsentCopy.declineNote)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    ConsentBullet(text: ScanFaceDataConsentCopy.storageDisclosure)
-                    ConsentBullet(text: ScanFaceDataConsentCopy.limitsDisclosure)
-                    ConsentBullet(text: ScanFaceDataConsentCopy.deletionDisclosure)
-                }
-
-                links
-            }
-            .padding(AIscendTheme.Spacing.medium)
+    /// The three promises people look for first, pulled from the disclosures below.
+    private var promises: some View {
+        HStack(spacing: AIscendTheme.Spacing.xSmall) {
+            ConsentPromiseChip(symbol: "tag.slash.fill", text: "Never sold")
+            ConsentPromiseChip(symbol: "megaphone.fill", text: "No ads")
+            ConsentPromiseChip(symbol: "trash.fill", text: "Delete on request")
         }
-        .frame(maxHeight: maxHeight)
-        .aiscendPanel(.standard)
+    }
+
+    private var declineCallout: some View {
+        HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+            Image(systemName: "xmark.shield.fill")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentMint)
+                .frame(width: 22)
+                .padding(.top, 1)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Your choice")
+                    .font(.system(size: 15, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                ConsentBody(text: ScanFaceDataConsentCopy.declineNote)
+            }
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(AIscendTheme.Colors.accentMint.opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(AIscendTheme.Colors.accentMint.opacity(0.3), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
     }
 
     private var actionButtons: some View {
@@ -290,6 +331,24 @@ struct ScanFaceDataConsentView: View {
             .disabled(isWorking)
             .accessibilityIdentifier("scan-face-data-consent-confirm")
         }
+        .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+        .padding(.top, AIscendTheme.Spacing.large)
+        .padding(.bottom, AIscendTheme.Spacing.small)
+        .frame(maxWidth: 540)
+        .frame(maxWidth: .infinity)
+        .background(alignment: .top) {
+            // Fades the scrolling copy out under the buttons instead of cutting it.
+            LinearGradient(
+                stops: [
+                    .init(color: AIscendTheme.Colors.appBackground.opacity(0), location: 0),
+                    .init(color: AIscendTheme.Colors.appBackground.opacity(0.94), location: 0.35),
+                    .init(color: AIscendTheme.Colors.appBackground, location: 1)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .bottom)
+        }
     }
 
     private var links: some View {
@@ -304,27 +363,107 @@ struct ScanFaceDataConsentView: View {
         }
         .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(AIscendTheme.Colors.accentGlow)
-    }
-
-    private func consentCopyHeight(for availableHeight: CGFloat) -> CGFloat {
-        let reservedHeight: CGFloat = 220
-        return min(420, max(160, availableHeight - reservedHeight))
+        .padding(.horizontal, 4)
     }
 }
 
-private struct ConsentBullet: View {
+private struct ConsentSection<Content: View>: View {
+    let symbol: String
+    let title: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .frame(width: 30, height: 30)
+                    .background(Circle().fill(AIscendTheme.Colors.accentPrimary.opacity(0.22)))
+                Text(title)
+                    .font(.system(size: 17, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            content
+        }
+        .padding(AIscendTheme.Spacing.medium)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .aiscendPanel(.standard)
+    }
+}
+
+private struct ConsentBody: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 14, weight: .regular))
+            .lineSpacing(2)
+            .foregroundStyle(AIscendTheme.Colors.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct ConsentRecipientRow: View {
+    let symbol: String
+    let title: String
     let text: String
 
     var body: some View {
         HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-            Image(systemName: "checkmark.circle.fill")
+            Image(systemName: symbol)
                 .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                .frame(width: 22)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                ConsentBody(text: text)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct ConsentPromiseChip: View {
+    let symbol: String
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentMint)
+            Text(text)
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity)
+        .frame(height: 32)
+        .background(Capsule().fill(AIscendTheme.Colors.accentMint.opacity(0.1)))
+        .overlay(Capsule().stroke(AIscendTheme.Colors.accentMint.opacity(0.28), lineWidth: 1))
+    }
+}
+
+private struct ConsentBullet: View {
+    let symbol: String
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                .frame(width: 22)
                 .padding(.top, 2)
 
-            Text(text)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
+            ConsentBody(text: text)
         }
     }
 }

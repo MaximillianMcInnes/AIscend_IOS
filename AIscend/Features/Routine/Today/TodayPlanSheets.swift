@@ -413,7 +413,7 @@ enum TodayCoachPrompt {
         var lines = [
             "Help me adjust my AIscend plan so it's easier to keep up.",
             "",
-            "Today: \(summary.doneCount) of \(summary.totalCount) steps done, \(TodayPlanSummary.durationText(seconds: summary.remainingSeconds)) left."
+            "Today: \(summary.doneCount) of \(summary.countedCount) steps done, \(TodayPlanSummary.durationText(seconds: summary.remainingSeconds)) left."
         ]
         if let preferences {
             lines.append("Time I have: about \(preferences.dailyMinutes) min a day.")

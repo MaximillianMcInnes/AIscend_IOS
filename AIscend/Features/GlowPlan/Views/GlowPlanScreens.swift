@@ -152,6 +152,7 @@ struct GlowPlanHeader: View {
 
 struct GlowPlanTodaySection: View {
     @ObservedObject var store: GlowPlanStore
+    @State private var showsUpgrade = false
     let onStartScan: () -> Void
     let onUnlock: () -> Void
     let onOpenFullPlan: () -> Void
@@ -177,7 +178,7 @@ struct GlowPlanTodaySection: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             HStack {
-                Text("Glow-up plan")
+                Text("Your plan")
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
                 Spacer()
@@ -192,18 +193,12 @@ struct GlowPlanTodaySection: View {
             GlowPlanStateBanners(store: store, onStartScan: onStartScan, onOpenIntake: onOpenIntake)
 
             if store.plan != nil {
-                if showsDailyHabits {
-                    GlowPlanHeader(store: store, date: store.todayKey)
-                }
+                GlowPlanHeader(store: store, date: store.todayKey)
                 if store.plan?.mode == .personalised {
                     GlowPlanChosenForYou(store: store)
                 }
                 GlowPlanDayList(store: store, date: store.todayKey, includesSimpleHabits: showsDailyHabits)
                 GlowPlanAlreadyHandled(store: store)
-            }
-
-            if store.shouldShowValueCard {
-                GlowPlanValueCard(store: store, onStartScan: onStartScan, onUnlock: onUnlock)
             }
 
             if store.plan?.mode == .basic {
@@ -214,8 +209,83 @@ struct GlowPlanTodaySection: View {
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .secondary))
             }
+
+            if store.shouldShowValueCard {
+                GlowPlanUpgradeRow(isGated: store.renderState == .gatedPreview) {
+                    showsUpgrade = true
+                }
+            }
+        }
+        .sheet(isPresented: $showsUpgrade) {
+            NavigationStack {
+                ScrollView {
+                    GlowPlanValueCard(
+                        store: store,
+                        onStartScan: { closeUpgrade(then: onStartScan) },
+                        onUnlock: { closeUpgrade(then: onUnlock) }
+                    )
+                    .padding(AIscendTheme.Spacing.medium)
+                }
+                .background(AIscendTheme.Colors.appBackground.ignoresSafeArea())
+                .navigationTitle("Your personalised plan")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close") { showsUpgrade = false }
+                    }
+                }
+            }
+            .preferredColorScheme(.dark)
+            .onChange(of: store.shouldShowValueCard) { _, shows in
+                if !shows { showsUpgrade = false } // "Keep basic routine" snoozes the card
+            }
         }
         .accessibilityIdentifier("glow-plan-section")
+    }
+
+    /// Paywall and scan are full-screen; open them after the sheet has gone.
+    private func closeUpgrade(then action: @escaping () -> Void) {
+        showsUpgrade = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: action)
+    }
+}
+
+/// Compact stand-in for the value card in the Routine flow; the full card opens on demand.
+struct GlowPlanUpgradeRow: View {
+    let isGated: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                Image(systemName: isGated ? "sparkles" : "faceid")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(AIscendTheme.Colors.accentGlow.opacity(0.12)))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(isGated ? "Turn your scan into a plan" : "Start with a free face scan")
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    Text(isGated ? "Scan is free. Personalised plan is Premium." : "Free to scan. Results guide your routine.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+            }
+            .padding(.horizontal, AIscendTheme.Spacing.small)
+            .padding(.vertical, 10)
+            .frame(minHeight: 52)
+            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows what the personalised plan adds")
+        .accessibilityIdentifier("glow-plan-upgrade-row")
     }
 }
 
@@ -460,10 +530,13 @@ struct GlowPlanUpcoming: View {
                         Text(item.1)
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                            .lineLimit(2)
                         Spacer()
-                        Text(GlowPlanDates.display(item.0, calendar: store.calendar, style: "EEE d MMM"))
+                        Text(GlowPlanDates.display(item.0, calendar: store.calendar, style: "d MMM"))
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
                             .foregroundStyle(AIscendTheme.Colors.textMuted)
+                            .lineLimit(1)
+                            .fixedSize()
                     }
                 }
             }

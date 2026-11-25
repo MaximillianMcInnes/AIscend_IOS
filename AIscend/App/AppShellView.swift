@@ -145,6 +145,7 @@ struct RoutineCleanSlateView: View {
     @State private var showingTrackerLayout = false
     @State private var showingRestartGently = false
     @State private var celebratingMilestone: TrackingMilestone?
+    @State private var trackingDetail: TrackingDetail?
     @StateObject private var loopStore = SixtyDayLoopStore()
     @State private var loopPathActive = false
     /// Done + skipped count when the current leg of the path opened.
@@ -181,7 +182,7 @@ struct RoutineCleanSlateView: View {
             return "Hydration ready"
         }
 
-        return "\(HydrationTrackingEngine.formatWater(hydrationWaterSummary.totalWaterMl, prefersCompact: true)) logged"
+        return "\(HydrationTrackingEngine.formatWater(hydrationWaterSummary.totalWaterMl)) logged"
     }
 
     private var hydrationHeroDetail: String {
@@ -616,9 +617,7 @@ struct RoutineCleanSlateView: View {
     private var todayHomeContent: some View {
         let summary = todayPlanSummary
 
-        if todayRoutineStore.hasSyncProblem || glowPlanStore.hasSyncProblem || todayPlanStore.lastSaveFailed || careStore.lastSaveFailed {
-            TodayPlanSyncNotice(onRetry: retryTodayPlanSaving)
-        }
+        TodayPlanSyncNotice(issue: todayPlanSyncIssue, onRetry: retryTodayPlanSaving)
 
         TodayCendiHero(
             summary: summary,
@@ -643,9 +642,9 @@ struct RoutineCleanSlateView: View {
     private func todayMoreMenu(_ summary: TodayPlanSummary) -> some View {
         Menu {
             Section {
-                Button("Add \(HydrationTrackingEngine.formatWater(waterGlassMl, prefersCompact: true)) of water", systemImage: "drop.fill", action: addWaterGlass)
+                Button("Add \(HydrationTrackingEngine.formatWater(waterGlassMl)) of water", systemImage: "drop.fill", action: addWaterGlass)
                 Button(
-                    "Water: \(HydrationTrackingEngine.formatWater(hydrationWaterSummary.totalWaterMl, prefersCompact: true)) of \(HydrationTrackingEngine.formatWater(hydrationWaterSummary.targetWaterMl, prefersCompact: true))",
+                    "Water: \(HydrationTrackingEngine.formatWater(hydrationWaterSummary.totalWaterMl)) of \(HydrationTrackingEngine.formatWater(hydrationWaterSummary.targetWaterMl))",
                     systemImage: "waterbottle"
                 ) { openQuickLog(.hydration) }
             }
@@ -664,10 +663,11 @@ struct RoutineCleanSlateView: View {
                     Button("Fix my sleep schedule", systemImage: "moon.zzz.fill") { showingScheduleSettings = true }
                 }
             }
+            // Setup and learning live on Plan; one shortcut there instead of copies here.
             Section {
-                Button("Guides and sources", systemImage: "book.fill") { showingLearning = true }
-                Button("Activities", systemImage: "figure.walk") { showingActivities = true }
-                Button("Plan settings", systemImage: "slider.horizontal.3") { showingPlanSettings = true }
+                Button("Edit plan, guides and activities", systemImage: "slider.horizontal.3") {
+                    withAnimation(AIscendTheme.Motion.soft) { selectedTab = .plan }
+                }
             }
         } label: {
             HStack(spacing: AIscendTheme.Spacing.small) {
@@ -678,7 +678,7 @@ struct RoutineCleanSlateView: View {
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
                 Spacer(minLength: 0)
-                Text("Water, short version, guides")
+                Text("Water, Essentials only")
                     .font(.system(size: 12, weight: .medium, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textMuted)
                     .lineLimit(1)
@@ -691,7 +691,7 @@ struct RoutineCleanSlateView: View {
             .contentShape(Rectangle())
         }
         .accessibilityLabel("More for today")
-        .accessibilityHint("Water, the short version, guides, activities and plan settings")
+        .accessibilityHint("Log water, switch to Essentials only, or go to your plan")
         .accessibilityIdentifier("today-more-menu")
     }
 
@@ -760,8 +760,9 @@ struct RoutineCleanSlateView: View {
 
     // MARK: Water
 
+    /// The user's own first bottle size, the same one the Tracking bottle's "+" adds.
     private var waterGlassMl: Int {
-        hydrationStore.quickAddAmountsMl.first ?? 250
+        WaterDisplayPreferences.load().primaryServingMl
     }
 
     private var electrolyteTargetProgress: Double {
@@ -1799,19 +1800,13 @@ struct RoutineCleanSlateView: View {
                 onOpenSettings: { showingScheduleSettings = true }
             )
 
-            RoutineLearnAndActivitiesRows(
-                activityCount: careActivityCount,
-                onOpenLearning: { showingLearning = true },
-                onOpenActivities: { showingActivities = true }
-            )
-
             // The plans that feed Today, as one list rather than a card per row.
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                 RoutineHomeSectionTitle(title: "Plans")
                 RoutinePlanList {
                     planButton(
-                        title: "Today's plan settings",
-                        detail: "Your priority, budget and the products you own.",
+                        title: "Edit plan",
+                        detail: "Priority, schedule, products and goals.",
                         symbol: "slider.horizontal.3",
                         action: { showingPlanSettings = true }
                     )
@@ -1849,68 +1844,84 @@ struct RoutineCleanSlateView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                RoutineHomeSectionTitle(title: "Learn")
-                RoutinePlanList {
-                    planButton(
-                        title: "Lessons with Cendi",
-                        detail: "Two-minute lessons with sources, each ending in one thing to try.",
-                        symbol: "book.fill",
-                        action: onOpenLearn
-                    )
-                }
+            // Learning and training sit behind one row; Lessons and Protocol Tracker are also in More.
+            NavigationLink {
+                routineToolsList
+            } label: {
+                RoutinePlanRow(
+                    title: "Tools and guides",
+                    detail: "Guides, activities, Focus Shield and more.",
+                    symbol: "square.grid.2x2"
+                )
             }
-
-            // Jaw and Facial Training are finished but unlaunched; their
-            // "coming soon" entry points stay hidden for App Review (2.1).
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                RoutineHomeSectionTitle(title: "Training")
-                RoutinePlanList {
-                    planButton(
-                        title: "Focus Shield",
-                        detail: "Lock in on one task behind a distraction shield.",
-                        symbol: "shield.checkerboard",
-                        action: {
-                            focusShieldConfig = FocusShieldConfig(
-                                taskTitle: "Deep focus block",
-                                durationMinutes: 25,
-                                restSeconds: 300
-                            )
-                        }
-                    )
-                    RoutinePlanDivider()
-                    planButton(
-                        title: "Glow-Up routine",
-                        detail: isPremium ? "Open your saved scan-generated plan." : "Premium, turn scan insights into action",
-                        symbol: isPremium ? "scope" : "lock.fill",
-                        action: onOpenGlowUpRoutine
-                    )
-                    RoutinePlanDivider()
-                    NavigationLink {
-                        ProtocolTrackerRootView(
-                            authenticatedUserID: authenticatedUserID,
-                            userDisplayName: model.profile.displayName,
-                            notificationManager: notificationManager
-                        )
-                        .onAppear { isProtocolTrackerPresented = true }
-                        .onDisappear { isProtocolTrackerPresented = false }
-                    } label: {
-                        RoutinePlanRow(
-                            title: "Protocol Tracker",
-                            detail: "Open active protocols, inventory, journal, and health metrics.",
-                            symbol: "cross.case.fill"
-                        )
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            Button(action: onRefine) {
-                AIscendButtonLabel(title: "Refine Plan", leadingSymbol: "slider.horizontal.3")
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .secondary))
+            .buttonStyle(.plain)
         }
         .accessibilityIdentifier("routine-plan-content")
+    }
+
+    private var routineToolsList: some View {
+        ScrollView {
+            RoutinePlanList {
+                planButton(
+                    title: "Guides and lessons",
+                    detail: "Why each step is here, sources and lessons.",
+                    symbol: "book.pages.fill",
+                    action: { showingLearning = true }
+                )
+                RoutinePlanDivider()
+                planButton(
+                    title: "Activities",
+                    detail: careActivityCount == 0 ? "Add oral care, neck mobility or a wake-up." : "\(careActivityCount) added. Change what's in your day.",
+                    symbol: "figure.walk",
+                    action: { showingActivities = true }
+                )
+                RoutinePlanDivider()
+                // Jaw and Facial Training are finished but unlaunched; their
+                // "coming soon" entry points stay hidden for App Review (2.1).
+                planButton(
+                    title: "Focus Shield",
+                    detail: "Lock in on one task behind a distraction shield.",
+                    symbol: "shield.checkerboard",
+                    action: {
+                        focusShieldConfig = FocusShieldConfig(
+                            taskTitle: "Deep focus block",
+                            durationMinutes: 25,
+                            restSeconds: 300
+                        )
+                    }
+                )
+                RoutinePlanDivider()
+                planButton(
+                    title: "Glow-Up routine",
+                    detail: isPremium ? "Open your saved scan-generated plan." : "Your starter plan. Personalised with Premium.",
+                    symbol: "scope",
+                    action: onOpenGlowUpRoutine
+                )
+                RoutinePlanDivider()
+                NavigationLink {
+                    ProtocolTrackerRootView(
+                        authenticatedUserID: authenticatedUserID,
+                        userDisplayName: model.profile.displayName,
+                        notificationManager: notificationManager
+                    )
+                    .onAppear { isProtocolTrackerPresented = true }
+                    .onDisappear { isProtocolTrackerPresented = false }
+                } label: {
+                    RoutinePlanRow(
+                        title: "Protocol Tracker",
+                        detail: "Open active protocols, inventory, journal, and health metrics.",
+                        symbol: "cross.case.fill"
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+            .padding(.top, AIscendTheme.Spacing.medium)
+        }
+        .background(AIscendBackdrop().ignoresSafeArea())
+        .navigationTitle("Tools and guides")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
     }
 
     private func planButton(
@@ -1930,18 +1941,24 @@ struct RoutineCleanSlateView: View {
         .accessibilityHint("Opens \(title)")
     }
 
-    /// Kept to the essentials: this week, one trend, skin care, steps and long-term
-    /// momentum. The full charts live behind the analytics card.
+    fileprivate enum TrackingDetail: String, Identifiable {
+        case sleep, calories, steps, progress, rewards
+        var id: String { rawValue }
+    }
+
+    /// Overview first: today, the trackers the user turned on as one-line rows,
+    /// then one progress card. Charts, history and explanations open as details.
     private var habitFirstProgressTab: some View {
         let maturity = routineMaturitySnapshot
         let activity = weeklyPlanActivity
         let milestoneInput = trackingMilestoneInput(routineActions: maturity.history.meaningfulActions)
-        let reached = TrackingMilestones.reached(milestoneInput)
+        let reached = TrackingMilestones.earned(milestoneInput, celebrated: TrackingMilestoneLedger.celebrated(userID: authenticatedUserID))
         let showsRestart = RestartGently.shouldOffer(
             recovery: maturity.recoveryState,
             isWelcomeBackDay: CendiCompanionStore.shared.memory.welcomeBackDay == DailyCheckInStore.ymd(for: .now),
             completedDay: restartGentlyDay
         )
+        let layout = TrackerLayout(stored: trackerLayoutStored)
 
         return LazyVStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
             if showsRestart {
@@ -1955,77 +1972,66 @@ struct RoutineCleanSlateView: View {
                 onOpenToday: { withAnimation(AIscendTheme.Motion.reveal) { selectedTab = .today } }
             )
 
-            SleepTrackingCard(
-                store: sleepStore,
-                profileWakeMinutes: model.profile.lifestyle.wakeMinutes,
-                profileBedMinutes: model.profile.lifestyle.bedMinutes,
-                onOpenCoach: onOpenSleep
-            )
-
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                 HStack {
-                    RoutineHomeSectionTitle(title: "Your trackers")
+                    Text("Trackers").routineText(.section)
                     Spacer()
                     Button("Edit") { showingTrackerLayout = true }
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
                         .foregroundStyle(AIscendTheme.Colors.accentGlow)
                         .frame(minHeight: 44)
                         .accessibilityLabel("Choose and reorder trackers")
                         .accessibilityIdentifier("tracking-edit-trackers")
                 }
-                let layout = TrackerLayout(stored: trackerLayoutStored)
-                if layout.visible.isEmpty {
-                    Text("All trackers are hidden. Tap Edit to bring some back.")
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                VStack(spacing: 0) {
+                    SleepTrackingCard(
+                        store: sleepStore,
+                        profileWakeMinutes: model.profile.lifestyle.wakeMinutes,
+                        profileBedMinutes: model.profile.lifestyle.bedMinutes,
+                        onOpenCoach: onOpenSleep,
+                        onOpenDetails: { trackingDetail = .sleep }
+                    )
+                    ForEach(layout.visible) { kind in
+                        TrackingRowDivider()
+                        trackerRow(kind)
+                    }
+                    if !layout.hidden.isEmpty {
+                        TrackingRowDivider()
+                        TrackingSummaryRow(
+                            symbol: "plus.circle.fill",
+                            tint: AIscendTheme.Colors.textSecondary,
+                            title: "Add tracker",
+                            value: layout.hidden.map(\.title).joined(separator: ", "),
+                            onOpen: { showingTrackerLayout = true },
+                            identifier: "tracking-add-tracker"
+                        )
+                    }
                 }
-                ForEach(layout.visible) { kind in
-                    trackerCard(kind)
-                }
+                .routineHomeCard(padding: 0)
             }
 
-            TrackingWeekCard(
-                days: routineWeekProgress,
+            TrackingProgressOverviewCard(
                 routineActiveDays: activity.activeDays,
                 routineStepsDone: activity.totalDone,
-                trackerDays: trackerLoggingDays
-            )
-
-            honestProgressOverview
-
-            TrackingMilestonesCard(
-                reached: reached,
-                upcoming: TrackingMilestones.upcoming(milestoneInput),
+                trackerDays: trackerLoggingDays,
+                level: gamificationStore.xpState.currentLevel,
+                milestonesEarned: reached.count,
                 celebrating: celebratingMilestone,
-                onDismissCelebration: { withAnimation(AIscendTheme.Motion.soft) { celebratingMilestone = nil } }
+                onDismissCelebration: { withAnimation(AIscendTheme.Motion.soft) { celebratingMilestone = nil } },
+                onOpenProgress: { trackingDetail = .progress },
+                onOpenRewards: { trackingDetail = .rewards }
             )
             .task(id: reached.map(\.id).joined(separator: ",")) {
                 evaluateMilestoneCelebration(reached)
             }
 
-            routineAnalyticsEntryCard
-
-            if routineAnalyticsSnapshot.hasEnoughData {
-                RoutineConsistencyGraph(days: routineAnalyticsSnapshot.daySummaries)
-            } else {
-                RoutineEmptyProgressCard()
-            }
-
-            skinCareInsightCard
-
-            routineLongTermProgressCard
-
-            LevelProgressCard(xpState: gamificationStore.xpState)
-
-            Button(action: onOpenConsistency) {
-                AIscendButtonLabel(title: "Streaks & badges", leadingSymbol: "flame.fill")
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .secondary))
-
             if !showsRestart {
                 Button("Restart gently") { showingRestartGently = true }
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .font(.system(.subheadline, design: .rounded, weight: .semibold))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityHint("Review your goal, lighten the plan and pick one thing. History is kept.")
+                    .accessibilityIdentifier("tracking-restart-gently-link")
             }
         }
         .accessibilityIdentifier("routine-progress-content")
@@ -2033,6 +2039,9 @@ struct RoutineCleanSlateView: View {
         .task { await healthData.refresh() }
         .sheet(isPresented: $showingTrackerLayout) {
             TrackerLayoutSheet(stored: $trackerLayoutStored)
+        }
+        .sheet(item: $trackingDetail) { detail in
+            trackingDetailView(detail)
         }
         .sheet(isPresented: $showingRestartGently) {
             RestartGentlySheet(
@@ -2049,57 +2058,168 @@ struct RoutineCleanSlateView: View {
 
     // MARK: Tracking page
 
+    /// One line per tracker; tapping opens the full tracker. Values come straight
+    /// from each store, unchanged.
     @ViewBuilder
-    private func trackerCard(_ kind: TrackerKind) -> some View {
+    private func trackerRow(_ kind: TrackerKind) -> some View {
         switch kind {
         case .water:
-            WaterBottleTrackerCard(
-                store: hydrationStore,
+            let summary = hydrationStore.todayHydrationSummary
+            let unit = WaterDisplayPreferences.load().unit
+            TrackingSummaryRow(
+                symbol: kind.symbol,
+                tint: RoutineHomePalette.water,
+                title: kind.title,
+                value: "\(WaterUnitFormatter.format(ml: summary.hydrationCreditMl, unit: unit)) of \(WaterUnitFormatter.format(ml: summary.targetHydrationMl, unit: unit))",
+                detail: summary.hasReachedGoal ? "Target reached" : nil,
+                actionTitle: "+ Glass",
+                actionLabel: "Log a glass, \(WaterUnitFormatter.format(ml: waterGlassMl, unit: unit))",
+                action: addWaterGlass,
                 onOpen: { openQuickLog(.hydration) },
-                onReachedTarget: completeWaterPlanStep
+                identifier: "tracker-row-water"
             )
         case .supplements:
-            SupplementTrackerCard(store: supplementStore, onOpen: onOpenSupplements)
+            let slots = supplementStore.slots()
+            TrackingSummaryRow(
+                symbol: kind.symbol,
+                tint: RoutineHomePalette.routinePurpleLight,
+                title: kind.title,
+                value: supplementStore.active.isEmpty
+                    ? "None added yet"
+                    : slots.isEmpty ? "Nothing scheduled today" : "\(slots.filter { $0.log != nil }.count) of \(slots.count) logged today",
+                actionTitle: supplementStore.active.isEmpty ? "Add" : nil,
+                actionLabel: "Add a supplement",
+                action: supplementStore.active.isEmpty ? onOpenSupplements : nil,
+                onOpen: onOpenSupplements,
+                identifier: "tracker-row-supplements"
+            )
         case .electrolytes:
-            RoutineElectrolyteTrackerCard(
-                progress: electrolyteTargetProgress,
-                stateTitle: hydrationElectrolyteSummary.balanceState == .unknown
-                    ? "Nothing logged yet"
-                    : hydrationElectrolyteSummary.balanceState.title,
-                presetTitle: electrolyteStore.defaultPreset.title,
-                onQuickAdd: {
+            TrackingSummaryRow(
+                symbol: kind.symbol,
+                tint: RoutineHomePalette.electrolyte,
+                title: kind.title,
+                value: hydrationElectrolyteSummary.balanceState == .unknown
+                    ? "Nothing logged today"
+                    : "\(hydrationElectrolyteSummary.balanceState.title) · avg of 3 targets \(Int((electrolyteTargetProgress * 100).rounded()))%",
+                actionTitle: "Add",
+                actionLabel: "Add \(electrolyteStore.defaultPreset.title)",
+                action: {
                     electrolyteStore.addPreset(electrolyteStore.defaultPreset)
                     AIscendHaptics.lightTap()
                 },
-                onOpen: { openQuickLog(.electrolytes) }
+                onOpen: { openQuickLog(.electrolytes) },
+                identifier: "tracker-row-electrolytes"
             )
         case .calories:
-            VStack(alignment: .leading, spacing: 6) {
-                RoutineHealthCaloriesRow(
-                    isConnected: healthData.isConnected,
-                    isAvailable: healthData.isAvailable,
-                    eaten: Int((healthData.dietaryEnergyToday ?? 0).rounded()),
-                    burned: Int(healthData.totalEnergyBurnedToday.rounded()),
-                    onConnect: {
-                        RoutineTodayAnalytics.track(
-                            .routineQuickLogOpened,
-                            routine: resolvedTodayRoutine,
-                            extra: ["tracker": "health_calories"]
-                        )
-                        Task { await healthData.connect() }
-                    }
+            TrackingSummaryRow(
+                symbol: kind.symbol,
+                tint: RoutineHomePalette.nutrition,
+                title: kind.title,
+                value: !healthData.isAvailable ? "Apple Health isn’t available here"
+                    : !healthData.isConnected ? "Apple Health not connected"
+                    : "\(healthData.dietaryEnergyToday.map { "\(Int($0.rounded())) eaten" } ?? "No food in Health") · \(Int(healthData.totalEnergyBurnedToday.rounded())) burned kcal",
+                actionTitle: healthData.isAvailable && !healthData.isConnected ? "Connect" : nil,
+                actionLabel: "Connect Apple Health for calories",
+                action: healthData.isAvailable && !healthData.isConnected ? connectHealthForCalories : nil,
+                onOpen: { trackingDetail = .calories },
+                identifier: "tracker-row-calories"
+            )
+        case .steps:
+            TrackingSummaryRow(
+                symbol: kind.symbol,
+                tint: AIscendTheme.Colors.success,
+                title: kind.title,
+                value: !healthData.isAvailable ? "Apple Health isn’t available here"
+                    : !healthData.isConnected ? "Apple Health not connected"
+                    : "\(healthData.steps.formatted()) of \(healthData.stepGoal.formatted()) today",
+                actionTitle: healthData.isAvailable && !healthData.isConnected ? "Connect" : nil,
+                actionLabel: "Connect Apple Health for steps",
+                action: healthData.isAvailable && !healthData.isConnected ? { Task { await healthData.connect() } } : nil,
+                onOpen: { trackingDetail = .steps },
+                identifier: "tracker-row-steps"
+            )
+        case .gym:
+            // Not offered (TrackerKind.isAvailable); an old stored layout can't reach here.
+            EmptyView()
+        }
+    }
+
+    private func connectHealthForCalories() {
+        RoutineTodayAnalytics.track(.routineQuickLogOpened, routine: resolvedTodayRoutine, extra: ["tracker": "health_calories"])
+        Task { await healthData.connect() }
+    }
+
+    /// Two sheets can't stack on this view, so a detail closes before the next one opens.
+    private func afterClosingTrackingDetail(_ action: @escaping () -> Void) {
+        guard trackingDetail != nil else { return action() }
+        trackingDetail = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: action)
+    }
+
+    @ViewBuilder
+    private func trackingDetailView(_ detail: TrackingDetail) -> some View {
+        switch detail {
+        case .sleep:
+            RoutineDrillDownShell(title: "Sleep") {
+                SleepTrackingCard(
+                    store: sleepStore,
+                    profileWakeMinutes: model.profile.lifestyle.wakeMinutes,
+                    profileBedMinutes: model.profile.lifestyle.bedMinutes,
+                    onOpenCoach: { afterClosingTrackingDetail(onOpenSleep) }
                 )
-                Label("Logging food in AIscend is coming soon. For now I show what Apple Health has.", systemImage: "clock.badge")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .calories:
+            RoutineDrillDownShell(title: "Calories") {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                    RoutineHealthCaloriesRow(
+                        isConnected: healthData.isConnected,
+                        isAvailable: healthData.isAvailable,
+                        eaten: Int((healthData.dietaryEnergyToday ?? 0).rounded()),
+                        burned: Int(healthData.totalEnergyBurnedToday.rounded()),
+                        onConnect: connectHealthForCalories
+                    )
+                    Text("Logging food in AIscend is coming soon. For now I show what Apple Health has.")
+                        .routineText(.metadata)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .routineHomeCard()
             }
         case .steps:
-            HealthStepInsightsCard()
-        case .gym:
-            ComingSoonTrackerCard(
-                kind: .gym,
-                line: "Gym tracking isn’t ready yet. I’d rather wait than show you half-finished numbers."
-            )
+            RoutineDrillDownShell(title: "Steps") {
+                HealthStepInsightsCard()
+            }
+        case .progress:
+            RoutineDrillDownShell(title: "Progress") {
+                TrackingWeekCard(
+                    days: routineWeekProgress,
+                    routineActiveDays: weeklyPlanActivity.activeDays,
+                    routineStepsDone: weeklyPlanActivity.totalDone,
+                    trackerDays: trackerLoggingDays
+                )
+                honestProgressOverview
+                if routineAnalyticsSnapshot.hasEnoughData {
+                    RoutineConsistencyGraph(days: routineAnalyticsSnapshot.daySummaries)
+                }
+                routineAnalyticsEntryCard
+                skinCareInsightCard
+                routineLongTermProgressCard
+            }
+        case .rewards:
+            let input = trackingMilestoneInput(routineActions: routineMaturitySnapshot.history.meaningfulActions)
+            RoutineDrillDownShell(title: "Rewards") {
+                LevelProgressCard(xpState: gamificationStore.xpState)
+                TrackingMilestonesCard(
+                    reached: TrackingMilestones.earned(input, celebrated: TrackingMilestoneLedger.celebrated(userID: authenticatedUserID)),
+                    upcoming: TrackingMilestones.upcoming(input),
+                    celebrating: celebratingMilestone,
+                    onDismissCelebration: { withAnimation(AIscendTheme.Motion.soft) { celebratingMilestone = nil } }
+                )
+                Button { afterClosingTrackingDetail(onOpenConsistency) } label: {
+                    AIscendButtonLabel(title: "Streaks & badges", leadingSymbol: "flame.fill")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                .accessibilityIdentifier("tracking-rewards-streaks")
+            }
         }
     }
 
@@ -2246,18 +2366,17 @@ struct RoutineCleanSlateView: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: AIscendTheme.Spacing.small) {
                     progressMetric("90-day", "\(Int((routineMaturitySnapshot.ninetyDayStatistics.adherence * 100).rounded()))%")
-                    progressMetric("Actions", "\(routineMaturitySnapshot.history.meaningfulActions)")
+                    progressMetric("Actions (all time)", "\(routineMaturitySnapshot.history.meaningfulActions)")
                     progressMetric("Next check", routineMaturitySnapshot.nextCheckDate.formatted(.dateTime.weekday(.abbreviated)))
                 }
                 VStack(spacing: AIscendTheme.Spacing.small) {
                     progressMetric("90-day adherence", "\(Int((routineMaturitySnapshot.ninetyDayStatistics.adherence * 100).rounded()))%")
-                    progressMetric("Meaningful actions", "\(routineMaturitySnapshot.history.meaningfulActions)")
+                    progressMetric("Actions (all time)", "\(routineMaturitySnapshot.history.meaningfulActions)")
                     progressMetric("Next check", routineMaturitySnapshot.nextCheckDate.formatted(.dateTime.weekday(.abbreviated)))
                 }
             }
         }
-        .padding(AIscendTheme.Spacing.large)
-        .aiscendPanel(.standard)
+        .routineHomeCard(padding: AIscendTheme.Spacing.mediumLarge)
     }
 
     private func progressMetric(_ title: String, _ value: String) -> some View {
@@ -2501,68 +2620,21 @@ struct RoutineCleanSlateView: View {
     }
 
     private var routineAnalyticsEntryCard: some View {
-        Button {
-            AIscendHaptics.mediumImpact()
-            playRoutineSound(.selection)
-            showingRoutineAnalytics = true
-        } label: {
-            HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
-                RoutineProgressRing(
-                    progress: routineAnalyticsSnapshot.weeklySummary.completionRate,
-                    valueText: "\(Int((routineAnalyticsSnapshot.weeklySummary.completionRate * 100).rounded()))%",
-                    label: "week",
-                    size: 72,
-                    lineWidth: 8
-                )
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                        AIscendBadge(title: "Analytics", symbol: "chart.xyaxis.line", style: .accent)
-                        AIscendBadge(
-                            title: routineAnalyticsSnapshot.hasEnoughData ? "Live" : "Unlocking",
-                            symbol: routineAnalyticsSnapshot.hasEnoughData ? "sparkles" : "lock.open.fill",
-                            style: .neutral
-                        )
-                    }
-
-                    Text("Weekly routine intelligence")
-                        .font(.system(size: 21, weight: .bold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .multilineTextAlignment(.leading)
-
-                    Text(routineAnalyticsSnapshot.insightText)
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                        .multilineTextAlignment(.leading)
-                }
-
-                Spacer(minLength: 0)
-
-                Image(systemName: "arrow.up.right")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-            }
-            .padding(AIscendTheme.Spacing.large)
-            .background(
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                AIscendTheme.Colors.cardGradientStart.opacity(0.97),
-                                AIscendTheme.Colors.accentPrimary.opacity(0.18),
-                                AIscendTheme.Colors.cardGradientEnd.opacity(0.98)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: AIscendTheme.Radius.extraLarge, style: .continuous)
-                    .stroke(AIscendTheme.Colors.accentGlow.opacity(0.24), lineWidth: 1)
-            )
-            .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.12), radius: 22, x: 0, y: 12)
-        }
-        .buttonStyle(.plain)
+        TrackingSummaryRow(
+            symbol: "chart.xyaxis.line",
+            tint: AIscendTheme.Colors.accentGlow,
+            title: "Routine analytics",
+            value: "This week: \(Int((routineAnalyticsSnapshot.weeklySummary.completionRate * 100).rounded()))% of plan done",
+            // The engine's empty text says "unlock"; nothing is locked, so it's only shown with data.
+            detail: routineAnalyticsSnapshot.hasEnoughData ? routineAnalyticsSnapshot.insightText : nil,
+            onOpen: {
+                AIscendHaptics.mediumImpact()
+                playRoutineSound(.selection)
+                afterClosingTrackingDetail { showingRoutineAnalytics = true }
+            },
+            identifier: "tracking-open-analytics"
+        )
+        .routineHomeCard(padding: 0)
     }
 
     private func routinePremiumGate(
@@ -3501,9 +3573,15 @@ extension RoutineCleanSlateView {
 
     fileprivate var todayPlanSummary: TodayPlanSummary {
         _ = dayRolloverToken
+        let allItems = todayRoutinePlanItems + todaySkinCarePlanItems + todayGlowPlanItems
+            + todayCarePlanItems + todayKnowledgePlanItems
+        let curated = TodayPlanCuration.curate(
+            allItems,
+            goals: model.analysisGoals,
+            minuteBudget: glowPlanStore.preferences.dailyMinutes
+        )
         return TodayPlanSummary.make(
-            items: todayRoutinePlanItems + todaySkinCarePlanItems + todayGlowPlanItems + todayCarePlanItems
-                + todayKnowledgePlanItems,
+            items: curated,
             shortVersion: todayPlanStore.isShortVersion(on: todayDateKey)
         )
     }
@@ -3557,6 +3635,10 @@ extension RoutineCleanSlateView {
                 timeLabel: timeLabel,
                 isEssential: essential,
                 isScheduleAnchor: isAnchor,
+                focusAreas: TodayPlanFocusAreas.lifestyle(
+                    sourceID: task.sourceTaskID,
+                    section: TodayPlanSection.movementRoutineIDs.contains(task.sourceTaskID) ? .movement : .habits
+                ),
                 section: TodayPlanSection.movementRoutineIDs.contains(task.sourceTaskID) ? .movement : .habits
             )
         }
@@ -3639,6 +3721,7 @@ extension RoutineCleanSlateView {
             isOptional: isOptional,
             safetyNote: isTreatment ? brief.safetyNote : nil,
             productKind: TodayProductKind.inferred(from: step.title),
+            focusAreas: [.skin],
             section: .skinCare
         )
     }
@@ -3702,6 +3785,7 @@ extension RoutineCleanSlateView {
                 safetyNote: template.safety,
                 hasEasierOption: template.easierAlternativeID != nil,
                 productKind: TodayProductKind.inferred(from: template.materials.joined(separator: " ")),
+                focusAreas: TodayPlanFocusAreas.glowPlan(category: template.category),
                 section: TodayPlanSection.forGlowPlan(category: template.category.rawValue)
             )
         }
@@ -3759,6 +3843,7 @@ extension RoutineCleanSlateView {
                     analyticsCategory: "movement",
                     timeLabel: wakeUp.timeLabel,
                     isEssential: false,
+                    focusAreas: TodayPlanFocusAreas.care(section: .movement),
                     section: .movement
                 )
             }
@@ -3792,6 +3877,9 @@ extension RoutineCleanSlateView {
                 isOptional: session.isOptional,
                 materials: [],
                 safetyNote: session.stopConditions.first,
+                focusAreas: TodayPlanFocusAreas.care(
+                    section: session.category == .oralCare ? .oralCare : .movement
+                ),
                 section: session.category == .oralCare ? .oralCare : .movement
             )
         }
@@ -4036,16 +4124,22 @@ extension RoutineCleanSlateView {
         AIscendHaptics.selection()
     }
 
-    fileprivate func retryTodayPlanSaving() {
-        todayRoutineStore.retrySync()
-        glowPlanStore.retrySync()
-        if todayPlanStore.lastSaveFailed {
-            todayPlanStore.retrySave()
-        }
-        if careStore.lastSaveFailed {
-            careStore.retrySave()
-        }
+    /// A device save failure outranks an account one: only then is progress not safe here.
+    fileprivate var todayPlanSyncIssue: TodayPlanSyncIssue? {
+        if todayPlanStore.lastSaveFailed || careStore.lastSaveFailed { return .localSaveFailed }
+        if todayRoutineStore.hasSyncProblem || glowPlanStore.hasSyncProblem { return .notSynced }
+        return nil
+    }
+
+    /// Saves locally first, then re-sends pending days and the plan. Writes go to fixed
+    /// document ids with merge, so repeating this never duplicates a record.
+    fileprivate func retryTodayPlanSaving() async -> Bool {
         AIscendHaptics.selection()
+        if todayPlanStore.lastSaveFailed { todayPlanStore.retrySave() }
+        if careStore.lastSaveFailed { careStore.retrySave() }
+        let routineSent = await todayRoutineStore.retrySync()
+        let planSent = await glowPlanStore.retrySync()
+        return routineSent && planSent && todayPlanSyncIssue == nil
     }
 
     /// Logged from the tap that opens it, so re-renders never count as views.
@@ -4165,10 +4259,11 @@ extension RoutineCleanSlateView {
             photoCount: progressPhotoCount,
             scanCount: ProgressService().points(from: longTermScanArchive).count,
             scanDelta: routineMaturitySnapshot.ninetyDayScoreDelta,
-            onOpenWeeklyReview: openWeeklyPlanReview,
-            onOpenPhotos: onOpenProgressPhotos,
-            onCapturePhoto: onCaptureProgressPhoto,
-            onStartScan: onOpenScan
+            // Shown inside the Progress detail sheet, so each route closes it first.
+            onOpenWeeklyReview: { afterClosingTrackingDetail(openWeeklyPlanReview) },
+            onOpenPhotos: { afterClosingTrackingDetail(onOpenProgressPhotos) },
+            onCapturePhoto: { afterClosingTrackingDetail(onCaptureProgressPhoto) },
+            onStartScan: { afterClosingTrackingDetail(onOpenScan) }
         )
     }
 
@@ -4391,9 +4486,7 @@ extension RoutineCleanSlateView {
                     onOpenGlowUpQuestions: {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showingGlowPlanIntake = true }
                     },
-                    onOpenSchedule: {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { onRefine() }
-                    },
+                    onOpenSchedule: { DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { showingScheduleSettings = true } },
                     onClose: { showingPlanSettings = false }
                 )
             }
@@ -5625,27 +5718,6 @@ private struct RoutinePlanDivider: View {
             .fill(AIscendTheme.Colors.divider)
             .frame(height: 1)
             .padding(.leading, 72)
-    }
-}
-
-private struct RoutineEmptyProgressCard: View {
-    var body: some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-            Image(systemName: "chart.line.uptrend.xyaxis")
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                .frame(width: 44, height: 44)
-                .background(Color.white.opacity(0.05), in: Circle())
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Progress starts with real actions")
-                    .aiscendTextStyle(.cardTitle)
-                Text("Complete routine tasks to unlock weekly patterns and personalised insights.")
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-            }
-        }
-        .padding(AIscendTheme.Spacing.large)
-        .aiscendPanel(.standard)
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -9140,8 +9212,8 @@ struct ProfileAvatarView: View {
 
 // MARK: - 60-day loop
 
-/// Concept E: the Routine tab is one loop. The path runs today's unlocked steps (skin care in
-/// its own session), always ends on the daily photo, then shows the done screen.
+/// Concept E: the Routine tab is one plan. The path runs today's unlocked steps (skin care in
+/// its own session), offers a progress photo only when due, then shows the done screen.
 extension RoutineCleanSlateView {
     fileprivate var loopLatestScanDate: Date? {
         longTermScanArchive.compactMap(\.savedAt).max()
@@ -9149,6 +9221,15 @@ extension RoutineCleanSlateView {
 
     fileprivate var loop: SixtyDayLoop {
         _ = dayRolloverToken
+        if let plan = glowPlanStore.plan,
+           let start = GlowPlanDates.date(from: plan.startDate, calendar: glowPlanStore.calendar) {
+            return SixtyDayLoop(
+                anchor: start,
+                today: .now,
+                lastScanDate: loopLatestScanDate,
+                calendar: glowPlanStore.calendar
+            )
+        }
         return loopStore.loop(latestScanDate: loopLatestScanDate)
     }
 
@@ -9165,7 +9246,9 @@ extension RoutineCleanSlateView {
     /// Open steps up to the current part of the day; later ones wait for their time.
     private var loopPathQueue: [TodayStep] {
         let summary = loopSummary
-        return summary.guidedQueue.filter { $0.period.sortRank <= summary.currentPeriod.sortRank }
+        return summary.guidedQueue.filter {
+            !$0.isOptional && $0.period.sortRank <= summary.currentPeriod.sortRank
+        }
     }
 
     fileprivate var loopMissedDay: LoopMissedDay {
@@ -9176,7 +9259,7 @@ extension RoutineCleanSlateView {
     }
 
     private var loopIsDayDone: Bool {
-        loopPathQueue.isEmpty && dailyPhotoStore.hasPhotoToday
+        loopPathQueue.isEmpty
     }
 
     private var loopPrimaryAction: LoopPrimaryAction {
@@ -9189,7 +9272,6 @@ extension RoutineCleanSlateView {
         let queue = loopPathQueue
         if !queue.isEmpty {
             let seconds = queue.filter { !$0.isScheduleAnchor }.reduce(0) { $0 + $1.estimatedSeconds }
-                + (dailyPhotoStore.hasPhotoToday ? 0 : 30)
             let minutes = max(Int((Double(seconds) / 60).rounded(.up)), 1)
             let summary = loopSummary
             let title: String
@@ -9202,7 +9284,8 @@ extension RoutineCleanSlateView {
             }
             return .start(title: title, minutes: minutes)
         }
-        return dailyPhotoStore.hasPhotoToday ? .seeToday : .photo
+        if loop.isProgressPhotoDue, !dailyPhotoStore.hasPhotoToday { return .photo }
+        return .seeToday
     }
 
     private var loopFirstPhoto: DailyPhotoEntry? {
@@ -9231,9 +9314,7 @@ extension RoutineCleanSlateView {
         let loop = loop
         let areas = LoopFocusPlan.areas(from: model.analysisGoals)
 
-        if todayRoutineStore.hasSyncProblem || glowPlanStore.hasSyncProblem || todayPlanStore.lastSaveFailed || careStore.lastSaveFailed {
-            TodayPlanSyncNotice(onRetry: retryTodayPlanSaving)
-        }
+        TodayPlanSyncNotice(issue: todayPlanSyncIssue, onRetry: retryTodayPlanSaving)
 
         LoopHomeView(
             loop: loop,
@@ -9246,13 +9327,18 @@ extension RoutineCleanSlateView {
             ),
             cendiEvent: todayCendiEvent,
             groups: LoopFocusPlan.groups(
-                items: summary.items.filter { $0.period.sortRank >= current },
+                items: summary.items.filter {
+                    $0.period.sortRank >= current && (!$0.isOptional || !$0.isOpen)
+                },
                 goals: model.analysisGoals,
                 isPremium: isPremium
             ),
-            earlierItems: summary.items.filter { $0.period.sortRank < current && unlockedIDs.contains($0.id) },
+            earlierItems: summary.items.filter {
+                $0.period.sortRank < current
+                    && unlockedIDs.contains($0.id)
+                    && (!$0.isOptional || !$0.isOpen)
+            },
             primary: loopPrimaryAction,
-            isPremium: isPremium,
             onPrimary: runLoopPrimary,
             onOpenItem: { startGuidedRoutine(at: $0) },
             onUnlock: { onRequestPremiumFeature(.glowUpRoutine, "routine-60day-plan") },
@@ -9286,11 +9372,11 @@ extension RoutineCleanSlateView {
         let summary = loopSummary
         loopLegMark = summary.doneCount + summary.skippedCount
         guard let next = loopPathQueue.first else {
-            if dailyPhotoStore.hasPhotoToday {
+            if loop.isProgressPhotoDue, !dailyPhotoStore.hasPhotoToday {
+                showingLoopPhoto = true
+            } else {
                 loopPathActive = false
                 showingLoopDone = true
-            } else {
-                showingLoopPhoto = true
             }
             return
         }
@@ -9312,7 +9398,6 @@ extension RoutineCleanSlateView {
     private func loopPhotoClosed() {
         guard loopPathActive else { return }
         loopPathActive = false
-        guard dailyPhotoStore.hasPhotoToday else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showingLoopDone = true }
     }
 
@@ -9324,17 +9409,22 @@ extension RoutineCleanSlateView {
     }
 
     fileprivate var loopMyPlanPage: some View {
-        LoopMyPlanView(
+        let next = loopSummary.guidedQueue.first { !$0.isScheduleAnchor }
+        return LoopMyPlanView(
             loop: loop,
             groups: loopAllGroups,
             first: loopFirstPhoto,
             latest: dailyPhotoStore.sortedEntries().first,
             photoStore: dailyPhotoStore,
             isPremium: isPremium,
+            nextItem: next,
+            canStartNext: next.map { item in loopPathQueue.contains { $0.id == item.id } } ?? false,
+            onStartNext: { if let next { startGuidedRoutine(at: next) } },
+            onEditPlan: { showingPlanSettings = true },
             onOpenPhotos: onOpenProgressPhotos,
-            onOpenSchedule: { showingScheduleSettings = true },
             onUnlock: { onRequestPremiumFeature(.glowUpRoutine, "routine-60day-myplan") },
-            tracking: { habitFirstProgressTab }
+            tracking: { habitFirstProgressTab },
+            tools: { routineToolsList }
         )
     }
 

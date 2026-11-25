@@ -2,12 +2,14 @@
 //  EntryAIAdvantageOnboardingPage.swift
 //  AIscend
 //
-//  Opens the "Your face" chapter as a short Cendi skit. Cendi tries what generic face
-//  apps do (one flat photo guess, scoring a tilted selfie, a number then nothing, a big
-//  claim from one pic) and is let down by each. Then he pops into nerd mode (researcher
+//  Opens the "Your face" chapter as a quick (~4 s) Cendi skit. Cendi tries what generic
+//  face apps do (scoring a tilted selfie, a number then nothing, a big claim from one
+//  pic) and is let down by each. Then he pops into nerd mode (researcher
 //  outfit, glasses) and lists what AIscend does instead. Every AIscend line is a feature
 //  the app really has (lessons with sources, photo + 3D scan, angle check, the daily
-//  plan, caveats on photo scores). Tap anywhere skips (the flow unlocks that after 5 s).
+//  plan, caveats on photo scores). Tap anywhere skips, straight away.
+//  The "photos" are an illustrated face, never a real person: a stranger's looks are not
+//  ours to score, even as a joke.
 //
 
 import SwiftUI
@@ -36,10 +38,9 @@ struct EntryAIAdvantageOnboardingPage: View {
     }
 
     private static let tries: [GenericTry] = [
-        GenericTry(tried: "One flat photo guess", symbol: "person.crop.square", tilt: 0, result: "6.2/10", detail: "from 1 photo", line: "One flat photo, one guess. That’s it?"),
-        GenericTry(tried: "Scores tilted selfies", symbol: "person.crop.square", tilt: -16, result: "8.9?!", detail: "tilted selfie", line: "It just scored a tilted selfie. Angles change everything."),
-        GenericTry(tried: "A number, then nothing", symbol: "number.square", tilt: 0, result: "7.4", detail: "…and nothing else", line: "A number, then nothing. No plan, no next step."),
-        GenericTry(tried: "Overclaims from one pic", symbol: "flame.fill", tilt: 0, result: "Top 1%!!", detail: "from one pic", line: "Huge claims from one pic. Not honest.")
+        GenericTry(tried: "Scores tilted selfies", symbol: "person.crop.square", tilt: -14, result: "8.9?!", detail: "tilted selfie", line: "A tilted selfie? Scored."),
+        GenericTry(tried: "A number, then nothing", symbol: "number.square", tilt: 0, result: "7.4", detail: "…and nothing else", line: "A number. Then nothing."),
+        GenericTry(tried: "Overclaims from one pic", symbol: "flame.fill", tilt: 6, result: "Top 1%!!", detail: "from one pic", line: "Top 1% from one pic? No.")
     ]
 
     private static let strengths: [Strength] = [
@@ -52,9 +53,8 @@ struct EntryAIAdvantageOnboardingPage: View {
 
     /// Cendi's nerd-mode lines; each lands with the strengths at the same index range.
     private static let nerdLines: [(line: String, reveals: Int)] = [
-        ("I’m built on published research, with real sources.", 1),
-        (FaceMeshScan.isSupported ? "I read a photo and a 3D scan, and check your angle first." : "I line up your photo and check your angle first.", 3),
-        ("Then a daily plan built for you, not everyone. With honest caveats.", 5)
+        (FaceMeshScan.isSupported ? "Research, a 3D scan, your angle checked." : "Research, a lined-up photo, angle checked.", 3),
+        ("Then a plan that's yours. Honest, always.", 5)
     ]
 
     @State private var cue: CendiCue? = CendiCue(.lookToward(CGPoint(x: -0.8, y: 0.2)), id: "advantage-open")
@@ -195,11 +195,9 @@ struct EntryAIAdvantageOnboardingPage: View {
                 .font(.system(size: 9, weight: .black, design: .rounded))
                 .tracking(1)
                 .foregroundStyle(Color.white.opacity(0.45))
-            Image(systemName: item.symbol)
-                .font(.system(size: 34, weight: .regular))
-                .foregroundStyle(Color.white.opacity(0.55))
-                .rotationEffect(.degrees(item.tilt))
-                .frame(height: 44)
+            EntrySelfiePhoto(tilt: item.tilt)
+                .aspectRatio(0.82, contentMode: .fit)
+                .frame(maxHeight: 88)
             Text(item.result)
                 .font(.system(size: 24, weight: .black, design: .rounded))
                 .foregroundStyle(.white)
@@ -343,42 +341,44 @@ struct EntryAIAdvantageOnboardingPage: View {
             return
         }
 
-        guard await hold(0.5) else { return }
-        guard await say("I tried the generic face apps, so you don’t have to.", hold: 0.4) else { return }
+        // The header already says Cendi tried the others, so the first card comes straight in.
+        guard await hold(0.15) else { return }
 
+        // Each generic try: card lands, Cendi glances at it, shakes his head, X stamp. ~0.8 s each.
         for index in Self.tries.indices {
             cue = CendiCue(.lookToward(CGPoint(x: -0.85, y: 0.15)))
-            withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
                 rejected = false
                 round = index
             }
             EntryOnboardingHaptics.stage()
-            guard await hold(0.7) else { return }
+            line = Self.tries[index].line
+            isTalking = true
+            guard await hold(0.3) else { return }
 
-            cue = CendiCue(.disappointed)
+            cue = CendiCue(.shakeNo, then: .attention)
             rejected = true
-            withAnimation(.linear(duration: 0.35)) { shake += 1 }
+            withAnimation(.linear(duration: 0.3)) { shake += 1 }
             EntryOnboardingHaptics.warning()
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { triedCount = index + 1 }
-            guard await say(Self.tries[index].line, hold: 0.5) else { return }
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.75)) { triedCount = index + 1 }
+            guard await hold(0.5) else { return }
+            isTalking = false
         }
 
-        guard await say("Okay. Time for nerd mode.", hold: 0.2) else { return }
         await becomeNerd()
 
         for item in Self.nerdLines {
             line = item.line
             isTalking = true
-            let typing = Double(item.line.count) / CendiTypewriterText.defaultSpeed
             let newCount = item.reveals - shownStrengths
             // The new rows land while the line types.
             for _ in 0..<max(newCount, 0) {
-                guard await hold(typing / Double(max(newCount, 1))) else { return }
+                guard await hold(0.14) else { return }
                 withAnimation { shownStrengths += 1 }
                 EntryOnboardingHaptics.selection()
             }
+            guard await hold(Double(item.line.count) / CendiTypewriterText.defaultSpeed) else { return }
             isTalking = false
-            guard await hold(0.6) else { return }
         }
 
         cue = CendiCue(.celebrate, then: .happiness)
@@ -397,7 +397,7 @@ struct EntryAIAdvantageOnboardingPage: View {
         instant.disablesAnimations = true
         withTransaction(instant) {
             round = nil
-            cue = CendiCue(.strike(.peptide), then: .happiness)
+            cue = CendiCue(.pushGlasses, then: .happiness)
         }
         burst += 1
         AIscendHaptics.mediumImpact()
@@ -406,7 +406,7 @@ struct EntryAIAdvantageOnboardingPage: View {
             flash = 0
             isNerd = true
         }
-        _ = await hold(0.5)
+        _ = await hold(0.3)
     }
 
     private func finishNow() {
@@ -414,7 +414,7 @@ struct EntryAIAdvantageOnboardingPage: View {
         story?.cancel()
         story = nil
         withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { showFinalState() }
-        cue = CendiCue(.strike(.peptide), then: .happiness)
+        cue = CendiCue(.pushGlasses, then: .happiness)
         finish()
     }
 
@@ -435,22 +435,56 @@ struct EntryAIAdvantageOnboardingPage: View {
         onReady()
     }
 
-    /// Shows a line in the bubble (it types itself, with Cendi's talk blips) and holds it.
-    @MainActor
-    private func say(_ text: String, hold seconds: Double) async -> Bool {
-        guard !Task.isCancelled else { return false }
-        line = text
-        isTalking = true
-        let ok = await hold(Double(text.count) / CendiTypewriterText.defaultSpeed)
-        isTalking = false
-        guard ok else { return false }
-        return await hold(seconds)
-    }
-
     @MainActor
     private func hold(_ seconds: Double) async -> Bool {
         try? await Task.sleep(for: .seconds(seconds))
         return !Task.isCancelled
+    }
+}
+
+/// An illustrated selfie for the "generic app" cards: soft studio backdrop, a simple
+/// face and shoulders. Drawn, so it never shows (or scores) a real person.
+private struct EntrySelfiePhoto: View {
+    var tilt: Double
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let skin = LinearGradient(colors: [Color(hex: "E9B99A"), Color(hex: "C98D6E")], startPoint: .topLeading, endPoint: .bottomTrailing)
+            ZStack {
+                LinearGradient(colors: [Color(hex: "5B6C8F"), Color(hex: "2E2A44")], startPoint: .top, endPoint: .bottom)
+                Circle().fill(Color.white.opacity(0.16)).frame(width: w * 0.5).blur(radius: 10).offset(x: -w * 0.28, y: -h * 0.3)
+                // Shoulders and neck.
+                Ellipse().fill(Color(hex: "3F7DD8")).frame(width: w * 1.0, height: h * 0.55).offset(y: h * 0.48)
+                Capsule().fill(skin).frame(width: w * 0.2, height: h * 0.28).offset(y: h * 0.2)
+                // Head, hair, ears.
+                Group {
+                    Ellipse().fill(skin).frame(width: w * 0.12, height: h * 0.16).offset(x: -w * 0.24, y: -h * 0.04)
+                    Ellipse().fill(skin).frame(width: w * 0.12, height: h * 0.16).offset(x: w * 0.24, y: -h * 0.04)
+                    Ellipse().fill(skin).frame(width: w * 0.48, height: h * 0.56).offset(y: -h * 0.04)
+                    Ellipse().fill(Color(hex: "3A2418")).frame(width: w * 0.54, height: h * 0.3).offset(y: -h * 0.26)
+                        .mask(Rectangle().frame(height: h * 0.2).offset(y: -h * 0.31))
+                    // Brows, eyes, mouth.
+                    HStack(spacing: w * 0.13) {
+                        Capsule().fill(Color(hex: "3A2418")).frame(width: w * 0.09, height: h * 0.02)
+                        Capsule().fill(Color(hex: "3A2418")).frame(width: w * 0.09, height: h * 0.02)
+                    }
+                    .offset(y: -h * 0.1)
+                    HStack(spacing: w * 0.15) {
+                        Circle().fill(Color(hex: "2A1C14")).frame(width: w * 0.055)
+                        Circle().fill(Color(hex: "2A1C14")).frame(width: w * 0.055)
+                    }
+                    .offset(y: -h * 0.04)
+                    Capsule().fill(Color(hex: "A65F55")).frame(width: w * 0.12, height: h * 0.025).offset(y: h * 0.1)
+                }
+                .rotationEffect(.degrees(tilt))
+            }
+            .frame(width: w, height: h)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 1))
+        }
+        .accessibilityHidden(true)
     }
 }
 

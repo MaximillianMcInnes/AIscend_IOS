@@ -224,44 +224,33 @@ actor AIscendChatRepository: AIscendChatRepositoryProtocol {
 #if canImport(FirebaseFirestore)
 private extension AIscendChatRepository {
     struct StoredMessage: Codable {
+        /// Optional so older saves still decode; keeps message identity stable across reloads.
+        var id: String?
         let sender: String
         let text: String
     }
 
+    /// Owner-uid query first: the rules only let a list read through when the query itself
+    /// pins `ownerUid` (or `participantUids`) to the caller, so an email-only query was
+    /// denied and, run first, failed the whole history load. Email stays as a best-effort
+    /// extra for legacy threads saved before `ownerUid` existed.
     func chatDocuments(in collectionName: String, email: String?, userID: String?) async throws -> [DocumentSnapshot] {
         let collection = firestore.collection(collectionName)
+        var documents: [DocumentSnapshot] = []
 
-        if let email {
-            let documents = try await orderedDocuments(
-                for: collection.whereField("email", isEqualTo: email)
-            )
-
-            if !documents.isEmpty {
-                return documents
+        if let userID, !userID.isEmpty {
+            documents = try await orderedDocuments(for: collection.whereField("ownerUid", isEqualTo: userID))
+            if let participant = try? await orderedDocuments(for: collection.whereField("participantUids", arrayContains: userID)) {
+                documents += participant
             }
         }
 
-        guard let userID, !userID.isEmpty else {
-            return []
+        if let email, let legacy = try? await orderedDocuments(for: collection.whereField("email", isEqualTo: email)) {
+            documents += legacy
         }
 
-        let ownerDocuments = try await orderedDocuments(
-            for: collection.whereField("ownerUid", isEqualTo: userID)
-        )
-
-        if !ownerDocuments.isEmpty {
-            return ownerDocuments
-        }
-
-        let participantDocuments = try await orderedDocuments(
-            for: collection.whereField("participantUids", arrayContains: userID)
-        )
-
-        if !participantDocuments.isEmpty {
-            return participantDocuments
-        }
-
-        return []
+        var seen = Set<String>()
+        return documents.filter { seen.insert($0.documentID).inserted }
     }
 
     func quotaFromCollection(_ collectionName: String, email: String?, userID: String?) async -> AIscendChatQuota? {
@@ -410,7 +399,7 @@ private extension AIscendChatRepository {
 
     static func encodeMessages(_ messages: [AIscendChatMessage]) throws -> String {
         let payload = messages.map {
-            StoredMessage(sender: $0.sender.rawValue, text: $0.text)
+            StoredMessage(id: $0.id, sender: $0.sender.rawValue, text: $0.text)
         }
 
         let encoder = JSONEncoder()
@@ -462,6 +451,7 @@ private extension AIscendChatRepository {
         if let storedMessages = try? decoder.decode([StoredMessage].self, from: data) {
             return storedMessages.map { storedMessage in
                 AIscendChatMessage(
+                    id: storedMessage.id ?? UUID().uuidString,
                     sender: storedMessage.sender.lowercased() == AIscendChatSender.user.rawValue ? .user : .bot,
                     text: storedMessage.text
                 )

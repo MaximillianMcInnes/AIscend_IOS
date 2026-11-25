@@ -23,7 +23,7 @@ enum LoopPrimaryAction: Equatable {
         case .rescan: "Re-scan · 2 min"
         case .rundown: "See what changed"
         case .start(let title, let minutes): "\(title) · \(minutes) min"
-        case .photo: "Take today's photo"
+        case .photo: "Optional progress photo"
         case .seeToday: "See today"
         }
     }
@@ -49,7 +49,6 @@ struct LoopHomeView: View {
     /// Earlier parts of the day, folded into one row.
     let earlierItems: [TodayStep]
     let primary: LoopPrimaryAction
-    let isPremium: Bool
     let onPrimary: () -> Void
     let onOpenItem: (TodayStep) -> Void
     let onUnlock: () -> Void
@@ -57,15 +56,15 @@ struct LoopHomeView: View {
 
     @State private var showsEarlier = false
 
+    private var openGroups: [LoopFocusGroup] { groups.filter { !$0.isLocked && !$0.items.isEmpty } }
+    private var lockedGroups: [LoopFocusGroup] { groups.filter(\.isLocked) }
+    private var todayItems: [TodayStep] { openGroups.flatMap(\.items) + earlierItems }
+
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
             header
             hero
-            if !earlierItems.isEmpty { earlierRow }
-            ForEach(groups) { group in
-                LoopFocusGroupView(group: group, onOpenItem: onOpenItem, onUnlock: onUnlock)
-            }
-            if !isPremium { upgradeRow }
+            todayCard
         }
     }
 
@@ -88,53 +87,37 @@ struct LoopHomeView: View {
         }
     }
 
+    /// Compact daily summary: a small Cendi line, where the user is in the 60 days, and the one button. Time shows only on the button; completion only in the Today card.
     private var hero: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
-                ZStack {
-                    RoutineHomeRing(progress: loop.progress, tint: AIscendTheme.Colors.accentGlow, lineWidth: 7)
-                    VStack(spacing: 0) {
-                        Text("Day")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(AIscendTheme.Colors.textMuted)
-                        Text("\(loop.day)")
-                            .font(.system(size: 30, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                            .lineLimit(1)
-                            .fixedSize()
-                        Text("of \(SixtyDayLoop.length)")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(AIscendTheme.Colors.textMuted)
-                    }
-                }
-                .frame(width: 96, height: 96)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Day \(loop.day) of \(SixtyDayLoop.length)")
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Label(loop.rescanChipText, systemImage: "faceid")
-                        .font(.system(size: 12.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(loop.isRescanDue ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.accentGlow)
-                        .lineLimit(1)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 28)
-                        .background(
-                            (loop.isRescanDue ? AIscendTheme.Colors.accentGlow.opacity(0.35) : AIscendTheme.Colors.accentGlow.opacity(0.14)),
-                            in: Capsule()
-                        )
-                        .accessibilityIdentifier("loop-rescan-chip")
-                    HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-                        CendiView(mood: .happy, size: 50, event: cendiEvent)
-                        Text(cendiLine)
-                            .font(.system(size: 14, weight: .medium, design: .rounded))
-                            .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityLabel("Cendi: \(cendiLine)")
-                            .accessibilityIdentifier("loop-cendi-line")
-                    }
-                }
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+                CendiView(mood: .happy, size: 40, event: cendiEvent)
+                Text(cendiLine)
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityLabel("Cendi: \(cendiLine)")
+                    .accessibilityIdentifier("loop-cendi-line")
             }
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Day \(loop.day) of \(SixtyDayLoop.length)")
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    Spacer(minLength: AIscendTheme.Spacing.small)
+                    Label(loop.rescanChipText, systemImage: "faceid")
+                        .foregroundStyle(loop.isRescanDue ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.accentGlow)
+                        .accessibilityIdentifier("loop-rescan-chip")
+                }
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+
+                SwiftUI.ProgressView(value: loop.progress)
+                    .tint(AIscendTheme.Colors.accentGlow)
+            }
+            .accessibilityElement(children: .combine)
 
             Button(action: onPrimary) {
                 AIscendButtonLabel(title: primary.title, leadingSymbol: primary.symbol)
@@ -143,22 +126,83 @@ struct LoopHomeView: View {
             .buttonStyle(AIscendButtonStyle(variant: .primary))
             .accessibilityIdentifier("loop-primary")
         }
-        .routineHomeCard(padding: AIscendTheme.Spacing.mediumLarge)
+        .routineHomeCard(padding: AIscendTheme.Spacing.medium)
+    }
+
+    /// Every step for today in one card: what's left now, then the earlier fold, then one locked row.
+    private var todayCard: some View {
+        let done = todayItems.filter { $0.status == .done }.count
+        return VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Today")
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                Spacer()
+                if !todayItems.isEmpty {
+                    Text("\(done) of \(todayItems.count) done")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(done == todayItems.count ? AIscendTheme.Colors.success : AIscendTheme.Colors.textMuted)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+
+            if openGroups.isEmpty && earlierItems.isEmpty {
+                Text("Nothing left for now. Nice.")
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .frame(minHeight: 44, alignment: .leading)
+            }
+
+            ForEach(openGroups) { group in
+                VStack(alignment: .leading, spacing: 0) {
+                    // One area needs no label; the card title says it all.
+                    if openGroups.count > 1 {
+                        Label(group.area.shortTitle, systemImage: group.area.symbol)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                            .padding(.top, AIscendTheme.Spacing.xSmall)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(group.items) { item in
+                        LoopStepRow(item: item) { onOpenItem(item) }
+                    }
+                }
+                .accessibilityIdentifier("loop-group-\(group.area.rawValue)")
+            }
+
+            if !earlierItems.isEmpty {
+                divider
+                earlierRow
+            }
+
+            if !lockedGroups.isEmpty {
+                divider
+                lockedRow
+            }
+        }
+        .routineHomeCard()
+    }
+
+    private var divider: some View {
+        Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1)
     }
 
     private var earlierRow: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+        VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(AIscendTheme.Motion.reveal) { showsEarlier.toggle() }
             } label: {
                 HStack(spacing: AIscendTheme.Spacing.small) {
                     Image(systemName: earlierItems.contains(where: \.isOpen) ? "sun.max.fill" : "checkmark.circle.fill")
                         .foregroundStyle(earlierItems.contains(where: \.isOpen) ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.success)
+                        .frame(width: 24)
                     Text(earlierTitle)
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .font(.system(size: 15, weight: .medium, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
                     Spacer(minLength: 0)
-                    Text("\(earlierItems.filter { $0.status == .done }.count) of \(earlierItems.count) done")
+                    Text("\(earlierItems.filter { $0.status == .done }.count) of \(earlierItems.count)")
                         .font(.system(size: 13, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(AIscendTheme.Colors.textMuted)
@@ -180,9 +224,6 @@ struct LoopHomeView: View {
                 }
             }
         }
-        .padding(.horizontal, AIscendTheme.Spacing.medium)
-        .padding(.vertical, AIscendTheme.Spacing.xSmall)
-        .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous))
     }
 
     private var earlierTitle: String {
@@ -190,81 +231,34 @@ struct LoopHomeView: View {
         return periods.count == 1 ? "This \(periods.first!.title.lowercased())" : "Earlier today"
     }
 
-    private var upgradeRow: some View {
-        Button(action: onUnlock) {
+    /// Locked areas and the upgrade share one row instead of a block each.
+    private var lockedRow: some View {
+        let steps = lockedGroups.reduce(0) { $0 + $1.items.count }
+        return Button(action: onUnlock) {
             HStack(spacing: AIscendTheme.Spacing.small) {
-                Image(systemName: "lock.open.fill")
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                Text("Get the 60-Day Plan")
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(lockedGroups.map(\.area.shortTitle).formatted(.list(type: .and)))
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    Text(steps > 0 ? "\(steps) more \(steps == 1 ? "step" : "steps") in the 60-Day Plan" : "Unlock with the 60-Day Plan")
+                        .font(.system(size: 13, weight: .medium, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                }
                 Spacer(minLength: 0)
-                Text("All 3 areas")
-                    .font(.system(size: 12.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(AIscendTheme.Colors.textMuted)
             }
-            .padding(.horizontal, AIscendTheme.Spacing.medium)
             .frame(minHeight: 52)
-            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous).stroke(AIscendTheme.Colors.accentGlow.opacity(0.25), lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityHint("Opens the 60-Day Plan")
         .accessibilityIdentifier("loop-get-plan")
-    }
-}
-
-private struct LoopFocusGroupView: View {
-    let group: LoopFocusGroup
-    let onOpenItem: (TodayStep) -> Void
-    let onUnlock: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                Image(systemName: group.area.symbol)
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                Text(group.area.shortTitle)
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .textCase(.uppercase)
-                    .tracking(0.6)
-                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                Spacer(minLength: 0)
-                if group.isLocked {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(AIscendTheme.Colors.textMuted)
-                }
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
-
-            if group.isLocked {
-                Button(action: onUnlock) {
-                    Text(group.items.isEmpty ? "Part of the 60-Day Plan" : "\(group.items.count) \(group.items.count == 1 ? "step" : "steps") in the 60-Day Plan")
-                        .font(.system(size: 14, weight: .medium, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textMuted)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Opens the 60-Day Plan")
-            } else if group.items.isEmpty {
-                Text("Nothing extra today. Your scan check-ins cover it.")
-                    .font(.system(size: 14, weight: .medium, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-                    .frame(minHeight: 36, alignment: .leading)
-            } else {
-                ForEach(group.items) { item in
-                    LoopStepRow(item: item) { onOpenItem(item) }
-                }
-            }
-        }
-        .accessibilityIdentifier("loop-group-\(group.area.rawValue)")
     }
 }
 
@@ -552,23 +546,30 @@ struct LoopShareCard: View {
 
 // MARK: - My plan
 
-struct LoopMyPlanView<Tracking: View>: View {
+struct LoopMyPlanView<Tracking: View, Tools: View>: View {
     let loop: SixtyDayLoop
     let groups: [LoopFocusGroup]
     let first: DailyPhotoEntry?
     let latest: DailyPhotoEntry?
     @ObservedObject var photoStore: DailyPhotoStore
     let isPremium: Bool
+    /// The next open step in today's plan (unlocked areas only); nil when none is left.
+    let nextItem: TodayStep?
+    /// False when the next step belongs to a later part of the day, which the loop holds back.
+    let canStartNext: Bool
+    let onStartNext: () -> Void
+    let onEditPlan: () -> Void
     let onOpenPhotos: () -> Void
-    let onOpenSchedule: () -> Void
     let onUnlock: () -> Void
     @ViewBuilder let tracking: () -> Tracking
+    @ViewBuilder let tools: () -> Tools
 
     var body: some View {
         ZStack {
             AIscendBackdrop()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                    nextUp
                     timeline
                     section("Photos") {
                         Button(action: onOpenPhotos) {
@@ -600,7 +601,15 @@ struct LoopMyPlanView<Tracking: View>: View {
                         }
                     }
                     section("More") {
-                        linkRow("My schedule", symbol: "clock", action: onOpenSchedule)
+                        linkRow("Edit plan", symbol: "slider.horizontal.3", action: onEditPlan)
+                            .accessibilityIdentifier("loop-myplan-edit")
+                        NavigationLink {
+                            tools()
+                        } label: {
+                            rowLabel("Tools and guides", symbol: "square.grid.2x2")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("loop-myplan-tools")
                         NavigationLink {
                             ZStack {
                                 AIscendBackdrop()
@@ -608,6 +617,7 @@ struct LoopMyPlanView<Tracking: View>: View {
                                     tracking()
                                         .padding(.horizontal, AIscendTheme.Spacing.screenInset)
                                         .padding(.vertical, AIscendTheme.Spacing.medium)
+                                        .padding(.bottom, AIscendTheme.Layout.floatingTabBarClearance)
                                 }
                             }
                             .navigationTitle("Tracking")
@@ -623,12 +633,48 @@ struct LoopMyPlanView<Tracking: View>: View {
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
                 .padding(.vertical, AIscendTheme.Spacing.medium)
+                .padding(.bottom, AIscendTheme.Layout.floatingTabBarClearance)
             }
         }
         .navigationTitle("My plan")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
         .preferredColorScheme(.dark)
+    }
+
+    /// Leads the page: the plan's next scheduled step, startable when its time has come.
+    private var nextUp: some View {
+        HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                Text("Next up")
+                    .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textSecondary)
+                Text(nextItem?.title ?? "All of today's steps are done.")
+                    .aiscendTextStyle(.cardTitle)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let nextItem {
+                    Text(nextItem.timeLabel ?? nextItem.period.title)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+            Spacer(minLength: 0)
+            if nextItem != nil, canStartNext {
+                Button(action: onStartNext) {
+                    Text("Start")
+                        .aiscendTextStyle(.buttonLabel, color: .white)
+                        .padding(.horizontal, AIscendTheme.Spacing.medium)
+                        .frame(minHeight: 44)
+                        .background(Capsule().fill(AIscendTheme.Colors.accentPrimary))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .accessibilityIdentifier("loop-myplan-start-next")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .routineHomeCard()
     }
 
     private var timeline: some View {

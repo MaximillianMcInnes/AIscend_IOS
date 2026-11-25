@@ -33,6 +33,81 @@ enum TrackingDialogue {
     }
 }
 
+// MARK: - Shared rows
+
+/// One compact line on the Tracking overview: what it is, where it stands, one
+/// action that's useful now. Tapping the row opens the full view.
+struct TrackingSummaryRow: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let value: String
+    var detail: String?
+    var actionTitle: String?
+    var actionLabel: String?
+    var action: (() -> Void)?
+    let onOpen: () -> Void
+    let identifier: String
+
+    var body: some View {
+        HStack(spacing: AIscendTheme.Spacing.small) {
+            Button(action: onOpen) {
+                HStack(spacing: AIscendTheme.Spacing.small) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 28)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title)
+                            .routineText(.task)
+                        Text(value)
+                            .routineText(.value)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let detail {
+                            Text(detail)
+                                .routineText(.metadata)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if action == nil {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(AIscendTheme.Colors.textMuted)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Opens \(title)")
+            .accessibilityIdentifier(identifier)
+
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(RoutineCompactActionStyle())
+                    .accessibilityLabel(actionLabel ?? actionTitle)
+                    .accessibilityIdentifier("\(identifier)-action")
+            }
+        }
+        .padding(.horizontal, AIscendTheme.Spacing.medium)
+        .padding(.vertical, AIscendTheme.Spacing.small)
+        .frame(minHeight: 60)
+    }
+}
+
+/// Hairline between rows inside one grouped surface.
+struct TrackingRowDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(AIscendTheme.Colors.divider)
+            .frame(height: 1)
+            .padding(.leading, 56)
+    }
+}
+
 // MARK: - Today
 
 struct TrackingTodayCard: View {
@@ -44,87 +119,38 @@ struct TrackingTodayCard: View {
     var body: some View {
         let done = summary.doneCount
         let total = summary.totalCount
+        let left = summary.items.filter(\.isOpen).count
         let line = TrackingDialogue.progressLine(done: done, total: total, activeDays: activeDays)
-        let remaining = summary.items.filter(\.isOpen)
 
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            HStack(alignment: .center, spacing: 10) {
-                CendiView(mood: line.mood, size: 58, isInteractive: false)
-                CendiBubble(text: line.text, fontSize: 14)
-                    .accessibilityLabel("Cendi: \(line.text)")
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Today")
+                    .routineText(.task)
+                Spacer(minLength: 8)
+                Text(total == 0 ? "Nothing planned" : "\(done) of \(total) done")
+                    .routineText(.value)
+                    .lineLimit(1)
+                    .fixedSize()
             }
-
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                metric("Done", "\(done)")
-                metric("Left", "\(remaining.count)")
-                if summary.skippedCount > 0 { metric("Skipped", "\(summary.skippedCount)") }
-            }
-
             if total > 0 {
                 SwiftUI.ProgressView(value: Double(done), total: Double(max(total, 1)))
                     .tint(AIscendTheme.Colors.accentGlow)
                     .accessibilityLabel("Today’s plan")
                     .accessibilityValue("\(done) of \(total) steps done")
             }
-
-            if !remaining.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(remaining.prefix(3)) { step in
-                        Label(step.title, systemImage: "circle")
-                            .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                            .lineLimit(1)
-                    }
-                    if remaining.count > 3 {
-                        Text("+\(remaining.count - 3) more")
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Still to do: \(remaining.map(\.title).joined(separator: ", "))")
-            }
-
-            goalLine
-
-            Button(action: onOpenToday) {
-                AIscendButtonLabel(title: remaining.isEmpty ? "See today’s plan" : "Continue today", trailingSymbol: "arrow.right")
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .secondary))
-            .accessibilityIdentifier("tracking-open-today")
-        }
-        .routineHomeCard(padding: AIscendTheme.Spacing.mediumLarge)
-        .accessibilityIdentifier("tracking-today")
-    }
-
-    private var goalLine: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Label(goals.isEmpty ? "No goal picked yet" : "Working toward: \(goals.map(\.shortTitle).joined(separator: ", "))", systemImage: "scope")
-                .font(.system(size: 14, weight: .bold, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-            Text(goals.isEmpty
-                 ? "Pick one in Restart gently or Preferences and I’ll tie your steps to it."
-                 : "Each step is an action toward that. Whether it changes how you look or feel shows up in photos, scans and check-ins over weeks, not in ticks.")
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+            Text(goals.isEmpty ? line.text : "\(line.text) Working toward: \(goals.map(\.shortTitle).joined(separator: ", ")).")
+                .routineText(.metadata)
                 .fixedSize(horizontal: false, vertical: true)
+            if left > 0 || total == 0 {
+                Button(action: onOpenToday) {
+                    AIscendButtonLabel(title: total == 0 ? "See today’s plan" : "Continue today", trailingSymbol: "arrow.right")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                .accessibilityIdentifier("tracking-open-today")
+            }
         }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func metric(_ title: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.system(size: 22, weight: .heavy, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize()
-            Text(title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .accessibilityElement(children: .combine)
+        .routineHomeCard(padding: AIscendTheme.Spacing.medium)
+        .accessibilityIdentifier("tracking-today")
     }
 }
 
@@ -137,6 +163,8 @@ struct SleepTrackingCard: View {
     let profileWakeMinutes: Int?
     let profileBedMinutes: Int?
     let onOpenCoach: () -> Void
+    /// Set on the overview: draws one summary row and opens the full card on tap.
+    var onOpenDetails: (() -> Void)?
 
     @ObservedObject private var health = HealthDataManager.shared
     @State private var showingCheckIn = false
@@ -150,6 +178,52 @@ struct SleepTrackingCard: View {
     }
 
     var body: some View {
+        Group {
+            if let onOpenDetails {
+                compactRow(onOpenDetails)
+            } else {
+                fullCard
+            }
+        }
+        .sheet(isPresented: $showingCheckIn) {
+            SleepCheckInSheet(
+                store: store,
+                entry: store.lastNight(now: now),
+                suggestedBedMinutes: store.coach?.bedMinutes(eveningOf: eveningWeekday, goalMinutes: store.goalMinutes) ?? profileBedMinutes ?? 23 * 60,
+                suggestedWakeMinutes: store.coach?.wakeMinutes(onWeekday: Calendar.current.component(.weekday, from: now)) ?? profileWakeMinutes ?? 7 * 60
+            ) { saved, isNew in
+                showingCheckIn = false
+                if saved {
+                    cendiEvent = CendiEvent(.smallSuccess)
+                    AnalyticsManager.logEvent("sleep_checkin_saved", parameters: ["is_new": isNew, "source": onOpenDetails == nil ? "tracking" : "tracking_row"])
+                }
+            }
+        }
+        .task { await health.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in now = .now }
+    }
+
+    /// Reported time in bed and measured sleep stay on separate lines, each named.
+    private func compactRow(_ onOpen: @escaping () -> Void) -> some View {
+        let lastNight = store.lastNight(now: now)
+        let reported = lastNight.map { "Reported in bed: \(SleepCoach.duration($0.timeInBedMinutes))" } ?? "Last night not logged"
+        let measured: String? = health.sleepLastNight.map { "Measured asleep: \(SleepCoach.duration(Int($0 / 60))) (Apple Health)" }
+            ?? (health.isConnected ? "Measured asleep: no Apple Health data" : nil)
+        return TrackingSummaryRow(
+            symbol: "moon.fill",
+            tint: Color(hex: "8DA2FF"),
+            title: "Sleep",
+            value: reported,
+            detail: measured,
+            actionTitle: lastNight == nil ? "Log" : nil,
+            actionLabel: "Log last night",
+            action: lastNight == nil ? { showingCheckIn = true } : nil,
+            onOpen: onOpen,
+            identifier: "tracking-sleep-row"
+        )
+    }
+
+    private var fullCard: some View {
         let lastNight = store.lastNight(now: now)
         let progress = progress
         let line = SleepCoachDialogue.line(.init(
@@ -170,7 +244,7 @@ struct SleepTrackingCard: View {
             now: now
         )
 
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+        return VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
                 CendiView(mood: line.mood, size: 78, outfit: .sleep, event: cendiEvent)
                 VStack(alignment: .leading, spacing: 4) {
@@ -198,7 +272,7 @@ struct SleepTrackingCard: View {
                     symbol: "applewatch"
                 )
                 tile(
-                    title: "Tonight’s bed",
+                    title: "Suggested bed",
                     value: store.coach.map { SleepCoach.clock($0.bedMinutes(eveningOf: eveningWeekday, goalMinutes: store.goalMinutes)) },
                     missing: "No plan yet",
                     symbol: "moon.fill"
@@ -233,32 +307,11 @@ struct SleepTrackingCard: View {
             }
 
             Text("Logged times are time in bed you report. Only Apple Health shows measured sleep.")
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                .routineText(.metadata)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(AIscendTheme.Spacing.mediumLarge)
-        .background(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(LinearGradient(colors: [Color(hex: "1C1745"), Color(hex: "140B2A")], startPoint: .topLeading, endPoint: .bottomTrailing))
-                .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Color(hex: "8DA2FF").opacity(0.25), lineWidth: 1))
-        )
+        .routineHomeCard(padding: AIscendTheme.Spacing.mediumLarge)
         .accessibilityIdentifier("tracking-sleep")
-        .sheet(isPresented: $showingCheckIn) {
-            SleepCheckInSheet(
-                store: store,
-                entry: lastNight,
-                suggestedBedMinutes: store.coach?.bedMinutes(eveningOf: eveningWeekday, goalMinutes: store.goalMinutes) ?? profileBedMinutes ?? 23 * 60,
-                suggestedWakeMinutes: store.coach?.wakeMinutes(onWeekday: Calendar.current.component(.weekday, from: now)) ?? profileWakeMinutes ?? 7 * 60
-            ) { saved, isNew in
-                showingCheckIn = false
-                if saved {
-                    cendiEvent = CendiEvent(.smallSuccess)
-                    AnalyticsManager.logEvent("sleep_checkin_saved", parameters: ["is_new": isNew, "source": "tracking"])
-                }
-            }
-        }
-        .task { await health.refresh() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in now = .now }
     }
 
     /// Last 7 mornings; nights not logged are drawn as empty outlines, never as zero.
@@ -362,38 +415,6 @@ struct SleepSourceLinks: View {
 
 // MARK: - Trackers
 
-/// Honest placeholder for trackers that aren't built yet. No fake numbers, no connect buttons.
-struct ComingSoonTrackerCard: View {
-    let kind: TrackerKind
-    let line: String
-
-    var body: some View {
-        HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
-            CendiView(mood: .waiting, size: 52, outfit: kind == .gym ? .training : .none, isInteractive: false)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(kind.title)
-                        .font(.system(size: 17, weight: .bold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    Text("COMING SOON")
-                        .font(.system(size: 10, weight: .heavy, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.accentAmber)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Capsule().fill(AIscendTheme.Colors.accentAmber.opacity(0.15)))
-                }
-                Text(line)
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .routineHomeCard()
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("tracker-coming-soon-\(kind.rawValue)")
-    }
-}
-
 /// Choose which trackers show and drag to reorder. Each row also offers
 /// "Move up / Move down" to VoiceOver, so reordering doesn't need a drag.
 struct TrackerLayoutSheet: View {
@@ -432,10 +453,12 @@ struct TrackerLayoutSheet: View {
 
                 Section {
                     Button("Reset to default") { stored = TrackerLayout.default.stored }
+                } footer: {
+                    Text("Sleep is always shown. Gym logging isn’t built yet, so it isn’t offered here.")
                 }
             }
             .environment(\.editMode, .constant(.active))
-            .navigationTitle("Trackers")
+            .navigationTitle("Add or edit trackers")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -522,6 +545,100 @@ struct TrackingWeekCard: View {
     }
 }
 
+// MARK: - Progress overview
+
+/// One card, three separate counts: routine steps, logged activity, rewards.
+/// They measure different things, so they're never added into one score.
+struct TrackingProgressOverviewCard: View {
+    let routineActiveDays: Int
+    let routineStepsDone: Int
+    let trackerDays: [TrackingConsistency.TrackerDays]
+    let level: Int
+    let milestonesEarned: Int
+    let celebrating: TrackingMilestone?
+    let onDismissCelebration: () -> Void
+    let onOpenProgress: () -> Void
+    let onOpenRewards: () -> Void
+
+    private var isEmpty: Bool {
+        routineStepsDone == 0 && trackerDays.allSatisfy { $0.days == 0 } && milestonesEarned == 0
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            HStack {
+                Text("Progress").routineText(.section)
+                Spacer()
+                Button("Details", action: onOpenProgress)
+                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .frame(minHeight: 44)
+                    .accessibilityLabel("Progress details")
+                    .accessibilityIdentifier("tracking-progress-details")
+            }
+
+            if isEmpty {
+                // The one zero-data message for this whole area.
+                Text("Nothing recorded in the last 7 days yet. These fill in from steps you tick and things you log. Nothing here is locked.")
+                    .routineText(.metadata)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("tracking-progress-empty")
+            }
+
+            if let celebrating {
+                HStack(spacing: AIscendTheme.Spacing.small) {
+                    Image(systemName: celebrating.symbol)
+                        .foregroundStyle(AIscendTheme.Colors.accentAmber)
+                        .accessibilityHidden(true)
+                    Text("New milestone: \(celebrating.title)")
+                        .routineText(.task)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Nice", action: onDismissCelebration)
+                        .buttonStyle(RoutineCompactActionStyle())
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("tracking-progress-celebration")
+            }
+
+            VStack(spacing: 0) {
+                TrackingSummaryRow(
+                    symbol: "checklist",
+                    tint: AIscendTheme.Colors.accentGlow,
+                    title: "Routine",
+                    value: routineStepsDone == 0 ? "No steps in the last 7 days" : "Active \(routineActiveDays) of the last 7 days",
+                    detail: routineStepsDone == 0 ? nil : "\(routineStepsDone) plan \(routineStepsDone == 1 ? "step" : "steps") done",
+                    onOpen: onOpenProgress,
+                    identifier: "tracking-progress-routine"
+                )
+                TrackingRowDivider()
+                TrackingSummaryRow(
+                    symbol: "square.and.pencil",
+                    tint: AIscendTheme.Colors.accentCyan,
+                    title: "Logged activity",
+                    value: trackerDays.map { "\($0.title) \($0.days)/7" }.joined(separator: " · "),
+                    detail: "Days with at least one entry",
+                    onOpen: onOpenProgress,
+                    identifier: "tracking-progress-logged"
+                )
+                TrackingRowDivider()
+                TrackingSummaryRow(
+                    symbol: "rosette",
+                    tint: AIscendTheme.Colors.accentAmber,
+                    title: "Rewards",
+                    value: "Level \(level) · \(milestonesEarned) \(milestonesEarned == 1 ? "milestone" : "milestones")",
+                    detail: "XP, badges, streaks and milestones",
+                    onOpen: onOpenRewards,
+                    identifier: "tracking-progress-rewards"
+                )
+            }
+            .padding(.horizontal, -AIscendTheme.Spacing.medium)
+        }
+        .routineHomeCard(padding: AIscendTheme.Spacing.medium)
+        .accessibilityIdentifier("tracking-progress-overview")
+    }
+}
+
 // MARK: - Milestones
 
 struct TrackingMilestonesCard: View {
@@ -536,14 +653,14 @@ struct TrackingMilestonesCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            RoutineHomeSectionTitle(title: "Milestones", detail: reached.isEmpty ? nil : "\(reached.count) earned")
+            RoutineHomeSectionTitle(title: "Milestones", detail: reached.isEmpty ? nil : "\(reached.count) earned so far")
 
             if let celebrating {
                 celebration(celebrating)
             }
 
             if reached.isEmpty && upcoming.isEmpty {
-                Text("Milestones come from things you log: steps done, nights logged, water targets reached. Your first one is a single log away.")
+                Text("Milestones come from things you log: steps done, nights logged, water targets reached.")
                     .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -610,7 +727,7 @@ struct TrackingMilestonesCard: View {
                 CendiView(
                     mood: milestone.mood,
                     size: 70,
-                    outfit: milestone.area == .sleep ? .sleep : .none,
+                    role: milestone.area.cendiRole,
                     event: animates ? CendiEvent(milestone.reaction, id: milestone.id) : nil,
                     isInteractive: false
                 )
@@ -652,13 +769,12 @@ struct RestartGentlyCard: View {
             HStack(alignment: .center, spacing: 10) {
                 CendiView(mood: .happy, size: 64, event: CendiEvent(.welcomeBack, id: "restart-gently"), isInteractive: false)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Restart gently")
-                        .font(.system(size: 20, weight: .heavy, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    Text("Welcome back")
+                        .routineText(.section)
                     Text(daysAway > 0
                          ? "Good to see you. Your history is all still here. Two minutes to pick up where it makes sense."
                          : "Good to see you. Your history is all still here. Let’s pick one useful thing.")
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                        .routineText(.value)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -668,12 +784,7 @@ struct RestartGentlyCard: View {
             .buttonStyle(AIscendButtonStyle(variant: .primary))
             .accessibilityIdentifier("tracking-restart-gently")
         }
-        .padding(AIscendTheme.Spacing.mediumLarge)
-        .background(
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(AIscendTheme.Colors.accentGlow.opacity(0.14))
-                .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(AIscendTheme.Colors.accentGlow.opacity(0.4), lineWidth: 1))
-        )
+        .routineHomeCard(padding: AIscendTheme.Spacing.mediumLarge)
     }
 }
 

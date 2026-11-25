@@ -3,10 +3,12 @@
 //  AIscend
 //
 
+import StoreKit
 import SwiftUI
 
 struct EntryRoutineBuildOnboardingPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.requestReview) private var requestReview
 
     let name: String
     let outcomes: Set<EntryOutcomeGoal>
@@ -87,6 +89,31 @@ struct EntryRoutineBuildOnboardingPage: View {
         ]
     }
 
+    /// Cendi narrates each step from the user's own answers.
+    private var cendiLine: String {
+        if isComplete { return ReviewMoment.planBuilt.cendiLine.text }
+        switch activeStep {
+        case 0: return "\(minutesLabel) min a day? I can work with that."
+        case 1: return "\((primaryGoals.first ?? .overallAttractiveness).shortTitle) goes in your morning block."
+        case 2:
+            return lifestyle.wakeUpHour == nil
+                ? "Starting your day with something small."
+                : "You’re up at \(lifestyle.wakeLabel), so that’s where your day starts."
+        case 3:
+            return lifestyle.workSchoolStartHour == nil || lifestyle.workSchoolEndHour == nil
+                ? "Keeping it light so it fits around your day."
+                : "Working around \(lifestyle.workSchoolStartLabel)-\(lifestyle.workSchoolEndLabel) so nothing clashes."
+        default: return "Last touches. Making day one actually doable."
+        }
+    }
+
+    /// Cendi reacts to each step: thinking, checking an orbiting goal, nods, then celebrates.
+    private var cendiCue: CendiCue {
+        if isComplete { return CendiCue(.celebrate, id: "plan-built") }
+        let acts: [CendiAct] = [.settle(.thoughtfulness), .lookToward(CGPoint(x: 0.8, y: -0.4)), .nodYes, .acknowledge, .settle(.thoughtfulness)]
+        return CendiCue(acts[min(activeStep, acts.count - 1)], id: "build-\(activeStep)")
+    }
+
     private var minutesLabel: String {
         let minutes = Int(dedicationMinutes.rounded())
         return minutes >= 60 ? "60+" : "\(minutes)"
@@ -95,12 +122,14 @@ struct EntryRoutineBuildOnboardingPage: View {
     var body: some View {
         EntryOnboardingPageContainer(
             title: isComplete ? readyTitle : "Building \(planOwner) plan",
-            subtitle: "AIscend is combining your goals, \(minutesLabel)-minute commitment, and schedule into a plan that fits your day.",
+            subtitle: "Your goals, \(minutesLabel) minutes a day and your schedule, in one plan.",
             usesTypewriterSubtitle: false
         ) {
             VStack(spacing: 16) {
                 routineCore
                     .frame(maxWidth: .infinity)
+
+                CendiBubble(text: cendiLine, fontSize: 14, tailEdge: .top, alignment: .center)
 
                 if !isComplete {
                     stepTicker
@@ -122,6 +151,7 @@ struct EntryRoutineBuildOnboardingPage: View {
                 buildTask = nil
             }
         }
+        .overlay { if ProcessInfo.processInfo.arguments.contains("--tmp-tuning-harness") { TmpTuningHarness() } } // TMP-HARNESS
     }
 
     private var totalBuildSeconds: Double {
@@ -195,23 +225,20 @@ struct EntryRoutineBuildOnboardingPage: View {
                     ))
                     .frame(width: 124, height: 124)
 
-                VStack(spacing: 4) {
-                    Image(systemName: isComplete ? "checkmark" : "sparkles")
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(isComplete ? EntryOnboardingStyle.mint : .white)
-                        .contentTransition(.symbolEffect(.replace))
-                    Text(isComplete ? "Ready" : "\(Int(progress * 100))%")
-                        .font(.system(size: 30, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .fixedSize()
-                    Text(isComplete ? "daily plan" : "building")
-                        .font(.system(size: 12, weight: .black, design: .rounded))
-                        .foregroundStyle(EntryOnboardingStyle.purpleSoft)
-                }
+                Text(isComplete ? "Ready" : "\(Int(progress * 100))%")
+                    .font(.system(size: 22, weight: .black, design: .rounded))
+                    .foregroundStyle(isComplete ? EntryOnboardingStyle.mint : .white)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                    .offset(y: 38)
             }
             .frame(height: 236)
+        }
+        .overlay {
+            // Outside the TimelineView so Cendi isn't rebuilt 30 times a second.
+            CendiCharacter(size: 70, cue: cendiCue, showsHalo: false)
+                .offset(y: -14)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(isComplete ? "Plan ready" : "Building your plan")
@@ -405,7 +432,17 @@ struct EntryRoutineBuildOnboardingPage: View {
                 AIscendSound.planReady.play()
                 AIscendHaptics.successHapticOnly()
             }
+
+            // Let Cendi's "done" line land, then the rating ask. Leaving the page cancels it.
+            try? await Task.sleep(for: .seconds(1.6))
+            guard !Task.isCancelled else { return }
+            await MainActor.run { askForRating() }
         }
+    }
+
+    /// The native review sheet, under the same caps as every other rating ask.
+    private func askForRating() {
+        ReviewMoments.shared.askNow(.planBuilt, appArea: "onboarding", using: requestReview)
     }
 }
 
@@ -459,4 +496,19 @@ private struct PlanBuildStep: Identifiable {
         onPlanReady: {}
     )
     .background(Color.black)
+}
+
+// TMP-HARNESS
+private struct TmpTuningHarness: View {
+    @State private var finished = false
+    @State private var handoff = false
+    @State private var shown = false
+    var body: some View {
+        ZStack {
+            if !shown { Color.clear.task { try? await Task.sleep(for: .seconds(10)); shown = true } } else if handoff { EntryAccountHandoffView(onContinue: {}, onRetakePhoto: {}) } else {
+                EntryTuningResultsOnboardingView(isFinished: finished) { handoff = true }
+                    .task { try? await Task.sleep(for: .seconds(4)); finished = true }
+            }
+        }
+    }
 }

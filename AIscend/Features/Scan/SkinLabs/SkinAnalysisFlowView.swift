@@ -478,8 +478,16 @@ final class SkinAnalysisFlowViewModel: ObservableObject {
             phase = .uploading
         case .processing:
             // A resumed job: pick the schedule back up where it should be.
+            // `self.acceptedAt` is in-memory only, so a true relaunch (iOS fully
+            // terminated the suspended app, not just backgrounded it) loses it;
+            // the persisted resume record is the next best source before the
+            // Live Activity (which may itself have ended) and finally "now",
+            // which would otherwise wrongly restart the schedule from step one.
             hasAcceptedAnalysis = true
-            let acceptedAt = self.acceptedAt ?? liveActivity?.runningStartDate ?? Date()
+            let acceptedAt = self.acceptedAt
+                ?? ScanFlowResumeStore.skinLabsState(for: Self.currentUserID)?.acceptedAt
+                ?? liveActivity?.runningStartDate
+                ?? Date()
             self.acceptedAt = acceptedAt
             phase = .processing(.scheduled(at: .now, acceptedAt: acceptedAt))
             liveActivity?.start(startedAt: acceptedAt)
@@ -642,6 +650,8 @@ final class SkinAnalysisFlowViewModel: ObservableObject {
         let userID = Self.currentUserID
         var state = ScanFlowResumeStore.skinLabsState(for: userID) ?? SkinLabsResumeState(isOnScreen: false)
         state.isOnScreen = isPresented
+        // Durable copy of the schedule's start time; see its use in `apply(.processing)`.
+        state.acceptedAt = acceptedAt
         if let unseenScanID {
             state.unseenScanID = unseenScanID
         } else if phase.isWorking {

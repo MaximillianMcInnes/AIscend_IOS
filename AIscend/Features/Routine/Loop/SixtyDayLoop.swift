@@ -10,27 +10,31 @@ import Foundation
 
 // MARK: - Day count
 
-/// Where the user is in their 60 days. Day 1 is the start date; re-scans are due on day 30
-/// and day 60, and day 61 starts a new loop.
+/// Where the user is in their 60-day plan. Day 1 is the accepted plan start and re-scans
+/// are due on day 30 and day 60. The plan stays at day 60 until a new plan is explicitly
+/// started; elapsed time never silently creates another cycle.
 struct SixtyDayLoop: Equatable, Sendable {
-    static let length = 60
-    static let checkpoints = [30, 60]
+    static let length = GlowPlanEngine.programmeDays
+    static let checkpoints = [GlowPlanEngine.midpointDay, GlowPlanEngine.programmeDays]
 
     /// 1...60.
     let day: Int
-    /// 0 for the first 60 days, then 1, 2...
+    /// Retained in persisted checkpoint keys for backwards compatibility. A new plan gets a
+    /// new anchor instead of incrementing this automatically.
     let cycle: Int
     /// Day 1 of this cycle (start of day).
     let cycleStart: Date
     let lastScanDate: Date?
+    let elapsedDays: Int
     private let calendar: Calendar
 
     init(anchor: Date, today: Date = .now, lastScanDate: Date?, calendar: Calendar = .current) {
         let start = calendar.startOfDay(for: anchor)
         let elapsed = max(calendar.dateComponents([.day], from: start, to: calendar.startOfDay(for: today)).day ?? 0, 0)
-        cycle = elapsed / Self.length
-        day = elapsed % Self.length + 1
-        cycleStart = calendar.date(byAdding: .day, value: cycle * Self.length, to: start) ?? start
+        elapsedDays = elapsed
+        cycle = 0
+        day = min(elapsed + 1, Self.length)
+        cycleStart = start
         self.lastScanDate = lastScanDate
         self.calendar = calendar
     }
@@ -40,6 +44,7 @@ struct SixtyDayLoop: Equatable, Sendable {
     }
 
     var progress: Double { Double(day) / Double(Self.length) }
+    var isPastEnd: Bool { elapsedDays >= Self.length }
 
     /// The checkpoint the user has reached this cycle (30 or 60), if any.
     var reachedCheckpoint: Int? { Self.checkpoints.last { day >= $0 } }
@@ -53,6 +58,13 @@ struct SixtyDayLoop: Equatable, Sendable {
     /// Re-scan wanted: a checkpoint is reached and there's no scan since it.
     var isRescanDue: Bool { reachedCheckpoint != nil && !hasRescannedForCheckpoint }
 
+    /// A progress photo is a prompt, never a completion requirement. Weekly prompts plus the
+    /// two checkpoints provide useful comparisons without asking for compulsive daily proof.
+    var isProgressPhotoDue: Bool {
+        guard !isPastEnd else { return false }
+        return day == 1 || Self.checkpoints.contains(day) || (day - 1).isMultiple(of: 7)
+    }
+
     /// Days to the next checkpoint; 0 on day 60.
     var daysUntilRescan: Int { (Self.checkpoints.first { $0 > day } ?? day) - day }
 
@@ -60,7 +72,7 @@ struct SixtyDayLoop: Equatable, Sendable {
     var rescanChipText: String {
         if isRescanDue { return "Re-scan today" }
         switch daysUntilRescan {
-        case 0: return "Loop complete"
+        case 0: return "Plan complete"
         case 1: return "Re-scan tomorrow"
         default: return "Re-scan in \(daysUntilRescan) days"
         }
@@ -119,14 +131,10 @@ enum LoopFocusPlan {
         return result
     }
 
-    /// Which areas a kind of step works on, most direct first.
-    static func serves(_ section: TodayPlanSection) -> [AnalysisGoal] {
-        switch section {
-        case .skinCare: [.skin, .eyes, .overallAttractiveness]
-        case .movement: [.jawline, .symmetry, .overallAttractiveness]
-        case .oralCare: [.overallAttractiveness, .jawline]
-        case .habits: [.eyes, .skin, .hair, .overallAttractiveness]
-        }
+    /// Which areas a step works on, most direct first. Producers provide an explicit mapping;
+    /// older saved/source actions use the conservative section fallback.
+    static func serves(_ item: TodayStep) -> [AnalysisGoal] {
+        TodayPlanCuration.focusAreas(for: item)
     }
 
     /// Each step goes to the first of the user's areas it serves; anything else counts as
@@ -135,7 +143,7 @@ enum LoopFocusPlan {
         let areas = areas(from: goals)
         var buckets: [AnalysisGoal: [TodayStep]] = [:]
         for item in items {
-            let area = serves(item.section).first(where: areas.contains) ?? areas[0]
+            let area = serves(item).first(where: areas.contains) ?? areas[0]
             buckets[area, default: []].append(item)
         }
         return areas.enumerated().map { index, area in
@@ -183,6 +191,9 @@ enum LoopCendiLine {
     ) -> String {
         if loop.isRescanDue {
             return "Day \(loop.day). Re-scan time. Let's see what \(loop.day) days did."
+        }
+        if loop.day == SixtyDayLoop.length, loop.hasRescannedForCheckpoint {
+            return "Your 60-day plan is complete. Keep what worked, and only start another when you choose to."
         }
         if isDayDone {
             return "Day \(loop.day) is in. Same time tomorrow?"

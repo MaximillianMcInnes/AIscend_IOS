@@ -50,3 +50,31 @@ struct AIscendChatFormattingTests {
         ])
     }
 }
+
+struct AIscendChatHistoryAndFollowUpTests {
+
+    private func thread(title: String, _ messages: [AIscendChatMessage]) -> AIscendChatThread {
+        AIscendChatThread(id: "t1", email: "a@b.c", title: title, messages: messages, updatedAt: .now, createdAt: .now)
+    }
+
+    @Test func historyRowShowsPlainSnippetAndQuestionTitle() {
+        let row = thread(title: AIscendChatTitleBuilder.untitledFallback, [
+            .user("Build me a simple skincare routine"),
+            .bot("### Morning\n- **Gentle cleanser** [1]\n- SPF 30 https://x.com")
+        ])
+        #expect(row.historyTitle == "Build me a simple skincare routine")
+        #expect(row.historySnippet == "Morning Gentle cleanser SPF 30")
+    }
+
+    @Test func unansweredQuestionPreviewsAsYou() {
+        #expect(thread(title: "Sleep", [.user("How do I sleep better?")]).historySnippet == "You: How do I sleep better?")
+    }
+
+    @Test func followUpsFitTheAnswerAndStopAtThree() {
+        let picks = AIscendChatFollowUps.suggestions(question: "skincare for acne", answer: "Use a cleanser and SPF every morning.")
+        #expect(picks.count == 3)
+        #expect(picks.first == "Which products fit a small budget?")
+        #expect(Set(picks).count == picks.count)
+        #expect(AIscendChatFollowUps.suggestions(question: "hi", answer: "Hello!") == ["What should I do first?", "Explain it simpler"])
+    }
+}

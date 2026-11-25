@@ -82,5 +82,6 @@ struct GlassTabBar: View {
             namespace: namespace,
             onTap: { onSelect(tab) }
         )
+        .anchorPreference(key: CendiAppTour.TabAnchors.self, value: .bounds) { [tab: $0] }
     }
 }

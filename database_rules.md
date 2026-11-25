@@ -422,7 +422,30 @@ service cloud.firestore {
         'roles',
         'admin',
         'isAdmin',
-        'customClaims'
+        'customClaims',
+        // Read as premium/quota by backend/scan_jobs.py, PremiumAccessManager
+        // and the chat quota parser (AIscendChatRepository.normalizeQuota).
+        'entitlement',
+        'ScansLeft',
+        'MonthlyChatsLeft',
+        'subscriptionTransferredTo',
+        'planType',
+        'pro',
+        'trialing',
+        'chatLimit',
+        'chatLimitRemaining',
+        'monthlyChatLimit',
+        'monthlyChatsUsed',
+        'monthlyLimit',
+        'monthlyRemainingChats',
+        'remainingChats',
+        'remaining',
+        'usedChats',
+        'chatCount',
+        'chatUsage',
+        'trialAvailable',
+        'trialEligible',
+        'eligibleForTrial'
       ];
     }
 
@@ -862,7 +885,6 @@ service cloud.firestore {
                     && onlyIncoming([
                       'ownerUid',
                       'code',
-                      'email_lower',
                       'displayName',
                       'createdAt',
                       'updatedAt'
@@ -873,7 +895,6 @@ service cloud.firestore {
       allow update: if isReferralDirectoryOwner()
                     && ownerImmutable()
                     && onlyChanged([
-                      'email_lower',
                       'displayName',
                       'updatedAt'
                     ])
@@ -1937,8 +1958,19 @@ service cloud.firestore {
       let respectsCooldown = !changed.hasAny(['activePhotoId'])
                              || !('nextPhotoChangeAt' in resource.data)
                              || resource.data.nextPhotoChangeAt <= request.time;
+      // Voters load activePhotoURL, so it must be this owner's own Storage upload.
+      let ownPhoto = !changed.hasAny(['activePhotoURL', 'activePhotoStoragePath', 'activePhotoId'])
+                     || (
+                       request.resource.data.activePhotoStoragePath
+                         == 'ratings/' + uid + '/' + request.resource.data.activePhotoId + '.jpg'
+                       && request.resource.data.activePhotoURL is string
+                       && request.resource.data.activePhotoURL.matches(
+                            '^https://firebasestorage[.]googleapis[.]com/v0/b/[^/]+/o/ratings%2F'
+                            + uid + '%2F' + request.resource.data.activePhotoId + '[.]jpg([?].*)?$')
+                     );
       return request.auth.uid == uid
              && request.resource.data.userId == uid
+             && ownPhoto
              && (
                isChoiceUpdate
                ||
@@ -1977,6 +2009,11 @@ service cloud.firestore {
                (
                  data.selectedUserId in [data.leftUserId, data.rightUserId]
                  && data.selectedSide in ['left', 'right']
+                 // Elo updates trust winner/loser, so they must be the pick and the other side.
+                 && (!('winnerUserId' in data) || data.winnerUserId == data.selectedUserId)
+                 && (!('loserUserId' in data)
+                     || (data.loserUserId in [data.leftUserId, data.rightUserId]
+                         && data.loserUserId != data.selectedUserId))
                )
              )
              && data.responseDurationMilliseconds is int
@@ -2148,6 +2185,13 @@ service cloud.firestore {
       allow read, update, delete: if false;
     }
 
+    function chatEmailIsCallers(field) {
+      return !hasIncoming(field)
+             || (hasAuthEmail()
+                 && request.resource.data[field] is string
+                 && request.resource.data[field].lower() == request.auth.token.email.lower());
+    }
+
     match /CHATBOT_CHATS/{chatId} {
       allow read: if isOwnerExisting()
                   || (
@@ -2155,16 +2199,24 @@ service cloud.firestore {
                     && hasExisting('participantUids')
                     && request.auth.uid in resource.data.participantUids
                   )
-                  || isLegacyEmailOwnerExisting();
+                  || isLegacyEmailOwnerExisting()
+                  // Legacy fallback list query `where email == <token email>`
+                  // (AIscendChatRepository). Creates now force email to be the
+                  // caller's own, so this cannot expose another user's chat.
+                  || (
+                    hasAuthEmail()
+                    && request.auth.token.email_verified == true
+                    && resource.data.email == request.auth.token.email
+                  );
 
-      allow create: if signedIn()
-                    && (
-                      isOwnerIncoming()
-                      || (
-                        hasIncoming('participantUids')
-                        && request.auth.uid in request.resource.data.participantUids
-                      )
-                    );
+      // A client may only create its own chat. participantUids and a foreign
+      // email would plant the doc in another user's chat list.
+      allow create: if isOwnerIncoming()
+                    && !hasIncoming('participantUids')
+                    && (!hasIncoming('ownerUID') || request.resource.data.ownerUID == request.auth.uid)
+                    && chatEmailIsCallers('email')
+                    && chatEmailIsCallers('ownerEmail')
+                    && chatEmailIsCallers('email_lower');
 
       allow update: if (
                       isOwnerExisting()
@@ -2200,9 +2252,13 @@ service cloud.firestore {
              && request.resource.data.userId == uid
              && request.resource.data.status == 'pending'
              && request.resource.data.requestedAt == request.time
+             // The deletion worker also deletes legacy email-keyed records, so
+             // the email must be the caller's own.
              && (!('email' in request.resource.data)
                  || (request.resource.data.email is string
-                     && request.resource.data.email.size() <= 320))
+                     && request.resource.data.email.size() <= 320
+                     && hasAuthEmail()
+                     && request.resource.data.email.lower() == request.auth.token.email.lower()))
              && (!('source' in request.resource.data)
                  || request.resource.data.source in ['ios_profile', 'web'])
              && (!('appVersion' in request.resource.data)

@@ -33,7 +33,9 @@ struct GlowPlanInput: Sendable {
 }
 
 enum GlowPlanEngine {
-    static let programmeDays = 28
+    /// One programme length shared by generation, Routine and checkpoint UI.
+    static let programmeDays = 60
+    static let midpointDay = 30
 
     /// Builds, schedules and validates a plan. Throws instead of returning anything unvalidated.
     static func makePlan(_ input: GlowPlanInput, revision: Int = 1) throws -> GlowPlan {
@@ -582,8 +584,14 @@ enum GlowPlanScheduler {
         preferences: GlowPlanPreferences,
         calendar: Calendar
     ) {
-        let fixedDays: [String: Int] = ["review.setup": 0, "review.reflection": 26, "review.programme": 27]
         let lastDay = GlowPlanEngine.programmeDays - 1
+        let midpointDayIndex = GlowPlanEngine.midpointDay - 1
+        let finalDayIndex = lastDay
+        let fixedDays: [String: Int] = [
+            "review.setup": 0,
+            "review.reflection": midpointDayIndex,
+            "review.programme": finalDayIndex
+        ]
         let spacing = preferences.usesLowTimeScheduling ? 2 : 1
         let floor = max(0, GlowPlanDates.days(from: startDate, to: notBefore, calendar: calendar))
 
@@ -781,7 +789,7 @@ enum GlowPlanCalendar {
     }
 
     /// Calendar-month rule: the anchor day each month, clamped to short months,
-    /// starting after the first 28-day programme.
+    /// starting after the first 60-day programme.
     static func isMonthlyOccurrence(_ date: String, anchorDay: Int, start: String, calendar: Calendar) -> Bool {
         guard GlowPlanDates.days(from: start, to: date, calendar: calendar) >= GlowPlanEngine.programmeDays else { return false }
         let clamped = min(anchorDay, GlowPlanDates.daysInMonth(of: date, calendar: calendar))

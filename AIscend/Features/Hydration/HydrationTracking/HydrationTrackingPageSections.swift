@@ -110,9 +110,9 @@ enum HydrationTotalsPresentation {
 
     static func metrics(for summary: HydrationDaySummary) -> [HydrationMetricPresentation] {
         [
-            metric(.totalFluid, "Total fluid", HydrationTrackingEngine.formatWater(summary.totalFluidMl, prefersCompact: true), "drop.fill", AIscendTheme.Colors.accentCyan, Double(summary.totalFluidMl), Double(summary.targetHydrationMl)),
-            metric(.hydrationCredit, "Hydration credit", HydrationTrackingEngine.formatWater(summary.hydrationCreditMl, prefersCompact: true), "gauge.with.dots.needle.50percent", AIscendTheme.Colors.accentMint, summary.dailyGoalProgress, 1),
-            metric(.waterOnly, "Water-only", HydrationTrackingEngine.formatWater(summary.waterOnlyMl, prefersCompact: true), "waterbottle.fill", AIscendTheme.Colors.success, Double(summary.waterOnlyMl), Double(summary.targetHydrationMl)),
+            metric(.totalFluid, "Total fluid", HydrationTrackingEngine.formatWater(summary.totalFluidMl), "drop.fill", AIscendTheme.Colors.accentCyan, Double(summary.totalFluidMl), Double(summary.targetHydrationMl)),
+            metric(.hydrationCredit, "Hydration credit", HydrationTrackingEngine.formatWater(summary.hydrationCreditMl), "gauge.with.dots.needle.50percent", AIscendTheme.Colors.accentMint, summary.dailyGoalProgress, 1),
+            metric(.waterOnly, "Water-only", HydrationTrackingEngine.formatWater(summary.waterOnlyMl), "waterbottle.fill", AIscendTheme.Colors.success, Double(summary.waterOnlyMl), Double(summary.targetHydrationMl)),
             metric(.sodium, "Sodium", "\(summary.sodiumMg)mg", "waveform.path.ecg", AIscendTheme.Colors.accentAmber, Double(summary.sodiumMg), 2_300),
             metric(.potassium, "Potassium", "\(summary.potassiumMg)mg", "leaf.fill", AIscendTheme.Colors.accentMint, Double(summary.potassiumMg), 3_400),
             metric(.magnesium, "Magnesium", "\(summary.magnesiumMg)mg", "capsule.fill", AIscendTheme.Colors.accentCyan, Double(summary.magnesiumMg), 420),
@@ -344,7 +344,7 @@ private struct HydrationDrinkTimelineRow: View {
 
                 VStack(alignment: .trailing, spacing: 4) {
                     if !entry.isElectrolyteSupplement {
-                        Text(HydrationTrackingEngine.formatWater(entry.hydrationCreditMl, prefersCompact: true))
+                        Text(HydrationTrackingEngine.formatWater(entry.hydrationCreditMl))
                             .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentCyan)
                             .monospacedDigit()
                     }

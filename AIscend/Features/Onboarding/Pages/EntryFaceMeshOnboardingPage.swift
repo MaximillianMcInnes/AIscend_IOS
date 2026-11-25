@@ -30,7 +30,6 @@ struct EntryFaceMeshOnboardingPage: View {
     @State private var cheered = false
     @State private var cheerTask: Task<Void, Never>?
 
-    private static let reviewAskedKey = "aiscend.onboarding.faceMeshReviewAsked"
 
     init(onContinue: @escaping () -> Void) {
         self.onContinue = onContinue
@@ -65,14 +64,22 @@ struct EntryFaceMeshOnboardingPage: View {
                     }
                     .transition(.opacity)
                 case .thinking:
-                    EntryFaceMeshThinkingView {
+                    EntryFaceMeshThinkingView(ratios: landmarks.ratios) {
                         withAnimation(.smooth(duration: 0.35)) { stage = .explain }
                     }
                     .transition(.opacity)
                 case .explain:
+                    // Loader + read live in EntryFaceMeshRatioRead.swift.
                     ScrollView(showsIndicators: false) {
-                        explainContent(landmarks: landmarks)
-                            .pageColumn()
+                        EntryFaceMeshRatioRead(landmarks: landmarks, cheered: cheered) {
+                            if cheered {
+                                EntryOnboardingHaptics.advance()
+                                onContinue()
+                            } else {
+                                cheer()
+                            }
+                        }
+                        .pageColumn()
                     }
                     .transition(.opacity)
                 }
@@ -342,198 +349,19 @@ struct EntryFaceMeshOnboardingPage: View {
         .accessibilityElement(children: .combine)
     }
 
-    // MARK: Cendi explains
-
-    private func explainContent(landmarks: FaceMeshLandmarks) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center, spacing: 12) {
-                CendiCharacter(
-                    size: 84,
-                    cue: cheered ? CendiCue(.celebrate, then: .happiness, id: "mesh-good-job") : CendiCue(.introduce(toward: CGPoint(x: 0.6, y: 0.4)), then: .reassurance, id: "mesh-explain"),
-                    showsHalo: false
-                )
-                .frame(width: 84, height: 84)
-                .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("WHAT YOUR RATIOS SAY")
-                        .font(.system(size: 11, weight: .black, design: .rounded))
-                        .tracking(1.4)
-                        .foregroundStyle(EntryOnboardingStyle.mint)
-                    Text("My honest read")
-                        .font(.system(size: 28, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
-                        .minimumScaleFactor(0.8)
-                }
-            }
-            .padding(.top, 6)
-
-            ForEach(landmarks.ratios) { ratio in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(ratio.title)
-                            .font(.system(size: 15, weight: .heavy, design: .rounded))
-                            .foregroundStyle(.white)
-                        Spacer(minLength: 8)
-                        Text(ratio.value)
-                            .font(.system(size: 15, weight: .black, design: .rounded))
-                            .foregroundStyle(EntryOnboardingStyle.mint)
-                            .monospacedDigit()
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(EntryOnboardingStyle.mint.opacity(0.14)))
-                    }
-                    Text(ratio.meaning)
-                        .font(.system(size: 14, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.78))
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(16)
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(EntryOnboardingStyle.panelStrong))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(EntryOnboardingStyle.panelStroke, lineWidth: 1))
-                .accessibilityElement(children: .combine)
-            }
-
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "chart.bar.xaxis")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(EntryOnboardingStyle.purpleSoft)
-                    .frame(width: 36, height: 36)
-                    .background(Circle().fill(EntryOnboardingStyle.purple.opacity(0.18)))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Why no percentiles?")
-                        .font(.system(size: 15, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white)
-                    Text("Ranking you against other people needs 3D scans from lots of people, and I don’t have that data yet. So I won’t make up a “Top X%”. I’ll measure you against you, scan after scan.")
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(EntryOnboardingStyle.mutedText)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(16)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(EntryOnboardingStyle.purple.opacity(0.1)))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(EntryOnboardingStyle.purpleSoft.opacity(0.3), lineWidth: 1))
-            .accessibilityElement(children: .combine)
-
-            if cheered {
-                EntryCendiMessageBubble(text: "Good job! Your face is mapped in 3D, and that was the hard part. ⭐ If you’re liking AIscend so far, a quick rating really helps me.")
-                    .transition(.scale(scale: 0.7, anchor: .bottomLeading).combined(with: .opacity))
-            }
-
-            Button {
-                if cheered {
-                    EntryOnboardingHaptics.advance()
-                    onContinue()
-                } else {
-                    cheer()
-                }
-            } label: {
-                EntryOnboardingPrimaryButtonLabel(title: cheered ? "Continue" : "Got it", isActive: true, progress: 1)
-            }
-            .buttonStyle(EntryOnboardingTactileButtonStyle())
-            .accessibilityIdentifier(cheered ? "face-mesh-continue" : "face-mesh-got-it")
-        }
-        .padding(.bottom, 8)
-    }
-
     /// The "good job" beat once the explainer is read: Cendi celebrates, then the
     /// system review sheet (no incentive, asked once; iOS decides if it shows).
     private func cheer() {
         EntryOnboardingHaptics.success()
         withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.8)) { cheered = true }
-        let defaults = UserDefaults.standard
-        guard !defaults.bool(forKey: Self.reviewAskedKey) else { return }
+        guard ReviewMoments.shared.policy.canAsk(.onboarding) else { return }
         cheerTask?.cancel()
         cheerTask = Task { @MainActor in
             // Let the bubble land before the sheet covers it.
             try? await Task.sleep(for: .seconds(1.4))
             guard !Task.isCancelled else { return }
-            defaults.set(true, forKey: Self.reviewAskedKey)
-            ReviewMomentsPolicy.standard.recordAsk(.onboarding)
-            AnalyticsManager.logRaw("onboarding_review_requested", parameters: ["app_area": "onboarding", "moment": "face_mesh_explained"])
-            requestReview()
+            ReviewMoments.shared.askNow(.onboarding, appArea: "onboarding", using: requestReview)
         }
-    }
-}
-
-/// Cendi thinking over the ratios for a moment before explaining them. Tap to skip.
-private struct EntryFaceMeshThinkingView: View {
-    let onFinished: () -> Void
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var progress: CGFloat = 0
-    @State private var line = 0
-    @State private var task: Task<Void, Never>?
-
-    private static let lines = [
-        "Comparing your jaw to your cheekbones",
-        "Checking length against width",
-        "Anchoring your eye spacing"
-    ]
-
-    var body: some View {
-        VStack(spacing: 22) {
-            Spacer(minLength: 0)
-            ZStack {
-                Circle()
-                    .stroke(Color.white.opacity(0.08), lineWidth: 8)
-                Circle()
-                    .trim(from: 0, to: progress)
-                    .stroke(
-                        AngularGradient(colors: [EntryOnboardingStyle.purpleSoft, EntryOnboardingStyle.mint, EntryOnboardingStyle.purpleSoft], center: .center),
-                        style: StrokeStyle(lineWidth: 8, lineCap: .round)
-                    )
-                    .rotationEffect(.degrees(-90))
-                    .shadow(color: EntryOnboardingStyle.mint.opacity(0.45), radius: 10)
-                CendiCharacter(size: 130, cue: CendiCue(.thinkThenHappy, then: .thoughtfulness, id: "mesh-thinking"), showsHalo: false)
-            }
-            .frame(width: 200, height: 200)
-            .accessibilityHidden(true)
-
-            VStack(spacing: 8) {
-                Text("Reading your ratios")
-                    .font(.system(size: 26, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
-                Text(Self.lines[line])
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
-                    .foregroundStyle(EntryOnboardingStyle.mutedText)
-                    .id(line)
-                    .transition(.opacity)
-            }
-            .multilineTextAlignment(.center)
-            .accessibilityElement(children: .combine)
-
-            Spacer(minLength: 0)
-            Text("Tap to skip")
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.35))
-        }
-        .padding(.horizontal, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .onTapGesture { finish() }
-        .onAppear {
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 3)) { progress = 1 }
-            task = Task { @MainActor in
-                for index in 1..<Self.lines.count {
-                    try? await Task.sleep(for: .seconds(1))
-                    guard !Task.isCancelled else { return }
-                    withAnimation(.easeOut(duration: 0.25)) { line = index }
-                }
-                try? await Task.sleep(for: .seconds(1.1))
-                guard !Task.isCancelled else { return }
-                finish()
-            }
-        }
-        .onDisappear { task?.cancel() }
-    }
-
-    private func finish() {
-        guard task != nil else { return }
-        task?.cancel()
-        task = nil
-        EntryOnboardingHaptics.stage()
-        onFinished()
     }
 }
 

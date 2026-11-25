@@ -190,6 +190,8 @@ struct PremiumLockedSectionView: View {
                 .padding(.vertical, AIscendTheme.Spacing.xSmall)
             }
         }
+        // With its own back button, hide the pushed nav bar so there aren't two.
+        .toolbar(onClose == nil ? .automatic : .hidden, for: .navigationBar)
         .preferredColorScheme(.dark)
         .aiscendScreen("premium_locked_\(feature.rawValue)")
         .onAppear {

@@ -11,26 +11,37 @@
 //  Caps: one ask per moment ever, 30 days between asks, three a year, and none
 //  in the session where an error showed or the one after it.
 //
+//  Testing: iOS never shows the sheet in TestFlight builds (requestReview is a no-op
+//  there), so "no prompt in TestFlight" is expected. Debug builds always show it; the
+//  App Store build shows it within Apple's own limit. Check `review_requested` events.
+//
 
 import StoreKit
 import SwiftUI
 
 enum ReviewMoment: String, CaseIterable {
     case onboarding
+    /// End of onboarding, once Cendi has built the plan. Throttled like the rest,
+    /// so it stays quiet if the face-mesh ask already ran.
+    case planBuilt
     case firstTodayPlan
     case streak3
     case streak7
     case improvedRescan
     case skinLabsScan
+    /// Right after a scan report is fully read, before the "Well done" routine-builder beat.
+    case scanResultsRead
 
     var cendiLine: CendiLine {
         switch self {
         case .onboarding: CendiLine(text: "Good job. That's your face, mapped.", mood: .proud)
+        case .planBuilt: CendiLine(text: "Done! Built from your answers, not a template.", mood: .celebrating)
         case .firstTodayPlan: CendiLine(text: "Whole plan done. That's how it starts!", mood: .celebrating)
         case .streak3: CendiLine(text: "Three days in a row. You're on a roll.", mood: .proud)
         case .streak7: CendiLine(text: "A full week straight. So proud of you!", mood: .celebrating)
         case .improvedRescan: CendiLine(text: "Your score went up. The work is showing!", mood: .celebrating)
         case .skinLabsScan: CendiLine(text: "Skin report done. Nice work showing up.", mood: .proud)
+        case .scanResultsRead: CendiLine(text: "You read every result. That's rare.", mood: .proud)
         }
     }
 }
@@ -112,6 +123,18 @@ final class ReviewMoments: ObservableObject {
 
     func celebrateRescan(delta: Double?) {
         if let delta, delta > 0 { celebrate(.improvedRescan) }
+    }
+
+    /// For screens outside the main shell (onboarding), which has no `ReviewMomentHost`:
+    /// asks right now under the same caps. The caller shows its own "good job" beat first.
+    @discardableResult
+    func askNow(_ moment: ReviewMoment, appArea: String, using requestReview: RequestReviewAction, now: Date = .now) -> Bool {
+        guard !ProcessInfo.processInfo.arguments.contains("--uitest-disable-system-review"),
+              policy.canAsk(moment, now: now) else { return false }
+        policy.recordAsk(moment, now: now)
+        AnalyticsManager.logRaw("review_requested", parameters: ["moment": moment.rawValue, "app_area": appArea])
+        requestReview()
+        return true
     }
 
     /// Re-checks the rules (an error may have shown since), records the ask and clears it.

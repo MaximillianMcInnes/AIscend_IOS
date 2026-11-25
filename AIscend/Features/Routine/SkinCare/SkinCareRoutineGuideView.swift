@@ -116,7 +116,7 @@ struct SkinCareRoutineGuideView: View {
             }
 
             HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
-                AIscendMascot(mood: .happy, size: 64, showsHalo: false, tint: period.tint)
+                CendiView(mood: .happy, size: 64, showsHalo: false, outfit: .skincare)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Your \(period.shortTitle.lowercased()) routine")
                         .font(.system(size: 28, weight: .black, design: .rounded))

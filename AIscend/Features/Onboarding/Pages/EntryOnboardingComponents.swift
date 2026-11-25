@@ -177,6 +177,8 @@ struct EntryOnboardingPrimaryButtonLabel: View {
     let title: String
     let isActive: Bool
     let progress: Double
+    /// 0→1 while a timed lock runs; the brand fill sweeps in from the left behind the title.
+    var lockFill: Double?
 
     @State private var shimmer = false
     @State private var breathes = false
@@ -190,6 +192,17 @@ struct EntryOnboardingPrimaryButtonLabel: View {
             .background(
                 Capsule(style: .continuous)
                     .fill(isActive ? EntryOnboardingStyle.primaryGradient : EntryOnboardingStyle.disabledGradient)
+                    .overlay(alignment: .leading) {
+                        if let lockFill, !isActive {
+                            GeometryReader { geometry in
+                                EntryOnboardingStyle.primaryGradient
+                                    .opacity(0.7)
+                                    .frame(width: geometry.size.width * min(max(lockFill, 0), 1))
+                            }
+                            .clipShape(Capsule(style: .continuous))
+                            .transition(.opacity)
+                        }
+                    }
                     .shadow(
                         color: EntryOnboardingStyle.purple.opacity(isActive ? 0.30 + 0.32 * progress : 0),
                         radius: isActive ? (breathes ? 34 : 22) : 0,

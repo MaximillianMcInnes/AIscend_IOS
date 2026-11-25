@@ -7,6 +7,8 @@ import SwiftUI
 
 struct EntryYourScoreOnboardingPage: View {
     let result: SymmetryAnalysisResult?
+    /// Called once the score itself is on screen (the flow unlocks Next then).
+    var onRevealed: () -> Void = {}
 
     var body: some View {
         EntryOnboardingPageContainer(
@@ -15,7 +17,8 @@ struct EntryYourScoreOnboardingPage: View {
         ) {
             EntryResultsReveal(
                 title: "Calculating your casual score",
-                steps: ["Loading your symmetry baseline", "Weighting your strongest feature", "Weighting your most-room feature", "Placing you on the 0–100 scale"]
+                steps: ["Loading your symmetry baseline", "Weighting your strongest feature", "Weighting your most-room feature", "Placing you on the 0–100 scale"],
+                onRevealed: onRevealed
             ) {
                 content
             }

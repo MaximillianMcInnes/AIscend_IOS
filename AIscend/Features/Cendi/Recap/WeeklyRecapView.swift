@@ -167,7 +167,7 @@ struct WeeklyRecapView: View {
         case .scan:
             if let change = recap.scanChange {
                 VStack(alignment: .leading, spacing: 20) {
-                    cendiSays(change.delta > 0 ? "Okay, look at this." : change.delta == 0 ? "Holding steady. Consistency comes first." : "Scores wobble with light and angle. Keep going.", mood: change.delta > 0 ? .celebrating : .thinking)
+                    cendiSays(change.delta > 0 ? "Okay, look at this." : change.delta == 0 ? "Same as your first scan. This week, showing up was the win." : "Scores wobble with light and angle. Keep going.", mood: change.delta > 0 ? .celebrating : .thinking)
                     Spacer(minLength: 0)
                     Text("SCAN SCORE, FIRST → LATEST")
                         .font(.system(size: 11, weight: .heavy, design: .rounded))
@@ -190,6 +190,12 @@ struct WeeklyRecapView: View {
                         }
                     }
                     .monospacedDigit()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Scan score \(change.from) at your first scan, \(change.to) at your latest")
+                    Text([change.spanText, "Your first scan to your latest, not just this week. Light and angle move scores, so look at the trend over many scans."].compactMap { $0 }.joined(separator: ". "))
+                        .font(.system(size: 14, weight: .medium, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     tapHint
                 }
@@ -481,7 +487,7 @@ private struct WeeklyRecapShareCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 12) {
-                AIscendMascot(mood: .celebrating, size: 64, animated: false)
+                CendiStill(mood: .celebrating, size: 64)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("My week on AIscend")
                         .font(.system(size: 22, weight: .black, design: .rounded))
@@ -499,7 +505,7 @@ private struct WeeklyRecapShareCard: View {
             }
 
             if let change = recap.scanChange, change.delta > 0 {
-                Text("Scan score \(change.from) → \(change.to)  (+\(change.delta))")
+                Text("Scan score \(change.from) → \(change.to)  (+\(change.delta) since first scan)")
                     .font(.system(size: 18, weight: .heavy, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.accentMint)
             }

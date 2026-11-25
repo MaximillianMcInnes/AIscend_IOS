@@ -24,17 +24,22 @@ struct CendiCharacter: View {
     /// While a line types out, the jaw flaps on a syllable rhythm and the head nods with it.
     /// Typed text has no audio, so this is rhythm, not lip-sync.
     var isTalking = false
+    /// Where the eyes rest while idle (-1...1, e.g. at a water bottle beside him). Acts still own the gaze.
+    var gaze: CGPoint?
     /// DEBUG contact sheets: draws the cue's act frozen at this many seconds in.
     var frozenAt: Double?
     /// DEBUG review sliders: draws exactly this pose, no acting, idle or blinks.
     var manualPose: CendiRigPose?
+    var activity: CendiActivity = .idle
+    var mouthShape: CendiSpeakingMouthShape?
+    var reactionEvent: CendiEvent?
     var onTap: (() -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.aiscendIsScrolling) private var isScrolling
     @Environment(\.scenePhase) private var scenePhase
-    @State private var playback: CendiRigPlayback?
-    @State private var stillExpression: CendiExpression?
+    @State private var behavior = CendiBehavior()
+    @State private var gazeTarget: CendiGazeTarget?
     @State private var isOnScreen = true
 
     var body: some View {
@@ -43,13 +48,9 @@ struct CendiCharacter: View {
             .contentShape(Circle())
             .onTapGesture {
                 guard let onTap else { return }
+                let tap = CendiCue(reaction: .tap, then: behavior.playback?.performance.settle ?? expression)
+                guard request(tap) else { return }
                 AIscendHaptics.softImpact()
-                // Coalesce: a tap during the nod's first beat doesn't restart it, so spam reads as one reaction, not jitter.
-                let now = Date().timeIntervalSinceReferenceDate
-                if let playback, playback.performance.name == "acknowledge", now - playback.startTime < 0.35 {
-                    return
-                }
-                play(CendiAct.acknowledge.performance)
                 onTap()
             }
             .accessibilityElement(children: .ignore)
@@ -58,14 +59,30 @@ struct CendiCharacter: View {
             .accessibilityHidden(onTap == nil)
             .onScrollVisibilityChange(threshold: 0.05) { isOnScreen = $0 }
             .onAppear {
-                guard frozenAt == nil else { return }
-                if let cue { play(cue.performance) }
+                guard frozenAt == nil, manualPose == nil else { return }
+                if activity != .idle { beginActivity() }
+                if let cue { request(cue) }
+            }
+            .onChange(of: activity) { _, _ in beginActivity() }
+            .onChange(of: expression) { _, value in
+                behavior.updateBase(behavior.activity.expression(base: value), at: Self.now)
             }
             .onChange(of: cue?.id) { _, _ in
-                if let cue { play(cue.performance) }
+                if let cue { request(cue) }
             }
-            .onChange(of: expression) { _, value in
-                play(CendiAct.settle(value).performance)
+            .onChange(of: reactionEvent?.id) { _, _ in
+                if let event = reactionEvent {
+                    request(CendiCue(reaction: event.reaction, then: behavior.activity.expression(base: expression), id: event.id))
+                }
+            }
+            .onChange(of: gaze) { old, new in
+                gazeTarget = CendiGazeTarget(previous: old, point: new, changedAt: Self.now)
+            }
+            .task(id: behavior.gesture?.token) {
+                guard let gesture = behavior.gesture else { return }
+                do { try await Task.sleep(for: .seconds(max(0, gesture.deadline - Self.now))) }
+                catch { return }
+                behavior.finishGesture(gesture.token)
             }
     }
 
@@ -77,8 +94,8 @@ struct CendiCharacter: View {
             let perf = cue?.performance ?? CendiAct.settle(expression).performance
             let frozen = CendiRigPlayback(performance: perf, startTime: 0, start: perf.from ?? expression.pose)
             figure(frozen.frame(at: frozenAt, animated: true), time: frozenAt)
-        } else if reduceMotion {
-            let mood = stillExpression ?? expression
+        } else if reduceMotion || activity == .paused || activity == .interrupted {
+            let mood = behavior.still(base: expression)
             ZStack {
                 figure(CendiRigPlayback.resting(mood, at: 0).frame(at: 0, animated: false), time: 0.4)
                     .id(mood)
@@ -86,12 +103,21 @@ struct CendiCharacter: View {
             }
             .animation(.easeInOut(duration: 0.25), value: mood)
         } else {
-            TimelineView(.animation(minimumInterval: 1 / (size >= 90 ? 60 : 30), paused: isScrolling || !isOnScreen || scenePhase != .active)) { timeline in
-                let time = timeline.date.timeIntervalSinceReferenceDate
-                var frame = currentPlayback.frame(at: time, animated: true)
-                let talk = isTalking ? Self.talkMouth(at: time) : 0
-                frame.pose.mouthOpen = max(frame.pose.mouthOpen, talk)
-                outfit.animate(&frame.pose, time: time, idle: currentPlayback.idleWeight(at: time), talk: talk)
+            TimelineView(.animation(minimumInterval: 1 / (size >= 90 ? 60 : 30), paused: isScrolling || !isOnScreen || scenePhase != .active)) { _ in
+                let time = Self.now
+                var frame = currentPlayback.frame(at: time, animated: true, gaze: gazeTarget ?? gaze.map {
+                    CendiGazeTarget(previous: $0, point: $0, changedAt: 0)
+                })
+                var talk: CGFloat = 0
+                let asleep = currentPlayback.performance.settle == .asleep
+                if !asleep, let mouthShape {
+                    mouthShape.apply(to: &frame.pose)
+                    talk = frame.pose.mouthOpen
+                } else if !asleep, isTalking {
+                    talk = Self.talkMouth(at: time)
+                    frame.pose.mouthOpen = max(frame.pose.mouthOpen, talk)
+                }
+                outfit.animate(&frame.pose, time: time, idle: asleep ? 0 : currentPlayback.idleWeight(at: time), talk: talk)
                 return figure(frame, time: time)
             }
         }
@@ -105,7 +131,7 @@ struct CendiCharacter: View {
     }
 
     private var currentPlayback: CendiRigPlayback {
-        playback ?? .resting(expression, at: 0)
+        behavior.playback ?? .resting(activity.expression(base: expression), at: 0)
     }
 
     private func figure(_ frame: CendiRigFrame, time: Double) -> some View {
@@ -223,14 +249,15 @@ struct CendiCharacter: View {
         .offset(x: size * x, y: size * y)
     }
 
-    private func play(_ perf: CendiPerformance) {
-        guard !reduceMotion else {
-            stillExpression = perf.settle
-            return
-        }
-        let now = Date().timeIntervalSinceReferenceDate
-        let current = currentPlayback.basePose(at: now)
-        playback = CendiRigPlayback(performance: perf, startTime: now, start: perf.from ?? current)
+    private static var now: Double { ProcessInfo.processInfo.systemUptime }
+
+    private func beginActivity() {
+        behavior.begin(activity, base: expression, at: Self.now, reduced: reduceMotion)
+    }
+
+    @discardableResult
+    private func request(_ cue: CendiCue) -> Bool {
+        behavior.request(cue, base: expression, at: Self.now, reduced: reduceMotion)
     }
 }
 

@@ -2,7 +2,7 @@
 //  CendiView.swift
 //  AIscend
 //
-//  Cendi on screen: the AIscend mascot driven by CendiReactions. A persistent
+//  Cendi on screen: the facial rig (CendiCharacter) driven by CendiReactions. A persistent
 //  state (idle, curious, thinking) comes from the screen; one-shot reactions
 //  come from taps or `event`, and always settle back.
 //  Only Cendi's own subtree redraws while a reaction plays.
@@ -24,6 +24,8 @@ struct CendiView: View {
     var state: CendiState = .idle
     /// What Cendi wears for this area: night cap for sleep, spa band for skin care, sweatband for training.
     var outfit: AIscendMascot.Outfit = .none
+    /// A rig role outfit (e.g. `.chat` = Mentor's mortarboard and bow tie). Wins over `outfit`.
+    var role: CendiOutfit?
     /// A reaction to a real event. Plays when its id changes, never on first appearance,
     /// so re-renders and reopened screens don't replay it.
     var event: CendiEvent?
@@ -32,135 +34,67 @@ struct CendiView: View {
     /// Where Cendi looks while idle (-1...1, e.g. at a water bottle beside it).
     /// A playing reaction's own gaze still wins.
     var lookAt: CGPoint?
+    /// Overrides the legacy state for screens that can supply a richer activity.
+    var activity: CendiActivity?
+    var mouthShape: CendiSpeakingMouthShape?
     /// Runs after the built-in reaction, e.g. to swap Cendi's speech line.
     var onTap: (() -> Void)?
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var arbiter = CendiReactionArbiter()
-    @State private var timeline: KeyframeTimeline<CendiPose>?
-    @State private var finishTask: Task<Void, Never>?
-    @State private var isOnScreen = true
-
-    private var restingFace: AIscendMascot.Mood {
-        switch state {
-        case .idle: mood
-        case .curious: .curious
-        case .thinking: .thinking
-        }
-    }
-
-    /// The lean that goes with the persistent state, eased in and out with the state.
-    private var statePose: (tilt: Double, shift: CGFloat) {
-        switch state {
-        case .idle: (0, 0)
-        case .curious: (7, 0.02)
-        case .thinking: (-3, 0)
-        }
-    }
+    @State private var cue: CendiCue?
 
     var body: some View {
-        Button(action: handleTap) {
-            stage
-                .rotationEffect(.degrees(statePose.tilt), anchor: .bottom)
-                .offset(x: statePose.shift * size)
-                .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.78), value: state)
-        }
-        .buttonStyle(CendiPressStyle())
-        .disabled(!isInteractive)
-        .frame(width: size, height: size)
-        .accessibilityElement(children: .ignore)
+        CendiCharacter(
+            size: size,
+            cue: cue,
+            expression: expression,
+            showsHalo: showsHalo,
+            outfit: rigOutfit,
+            gaze: lookAt,
+            activity: activity ?? legacyActivity,
+            mouthShape: mouthShape,
+            reactionEvent: event,
+            onTap: isInteractive ? { onTap?() } : nil
+        )
         .accessibilityLabel(outfitLabel)
         .accessibilityHint(isInteractive ? "Double tap to say hi" : "")
-        .accessibilityAddTraits(isInteractive ? .isButton : [])
-        .accessibilityHidden(!isInteractive)
-        .onScrollVisibilityChange(threshold: 0.05) { isOnScreen = $0 }
-        .onChange(of: event?.id) { _, _ in
-            if let event { play(event.reaction) }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            // Coming back to the app should never land mid-celebration.
-            if phase != .active { stop() }
-        }
         .task(id: wavesOnAppear || keepsWaving) {
             guard wavesOnAppear || keepsWaving else { return }
             try? await Task.sleep(for: .milliseconds(380))
             guard !Task.isCancelled else { return }
-            play(.wave)
+            cue = CendiCue(reaction: .wave, then: (activity ?? legacyActivity).expression(base: expression))
             while keepsWaving, !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(CendiReaction.wave.duration + 3.4))
+                try? await Task.sleep(for: .seconds(CendiAct.wave.performance.duration + 3.4))
                 guard !Task.isCancelled else { return }
-                play(.wave)
+                cue = CendiCue(reaction: .wave, then: (activity ?? legacyActivity).expression(base: expression))
             }
-        }
-        .onDisappear(perform: stop)
-    }
-
-    @ViewBuilder
-    private var stage: some View {
-        if let active = arbiter.active, let timeline, !reduceMotion {
-            TimelineView(.animation(paused: !isOnScreen || scenePhase != .active)) { context in
-                let elapsed = min(max(context.date.timeIntervalSince(active.startedAt), 0), timeline.duration)
-                figure(
-                    pose: timeline.value(time: elapsed),
-                    face: active.reaction.face(at: elapsed, base: restingFace)
-                )
-            }
-        } else {
-            ZStack {
-                figure(pose: .rest, face: arbiter.active?.reaction.keyFace ?? restingFace)
-                    .id(arbiter.active?.reaction.keyFace ?? restingFace)
-                    .transition(.opacity)
-            }
-            .animation(.easeInOut(duration: 0.2), value: arbiter.active?.reaction.keyFace ?? restingFace)
         }
     }
 
-    /// One frame: the arm behind the face, motion ticks beside the hand, and the
-    /// body with its squash, hop, tilt and stumble.
-    private func figure(pose: CendiPose, face: AIscendMascot.Mood) -> some View {
-        // Cendi waves with the leading arm, so the hand never covers a speech bubble
-        // sitting to the trailing side.
-        let side: CGFloat = -1
-        return ZStack {
-            if pose.armOpacity > 0.001 {
-                CendiArm(size: size)
-                    .scaleEffect(x: side, y: 1)
-                    .rotationEffect(.degrees(pose.handFlick * Double(side)), anchor: UnitPoint(x: 0.5, y: 0.62))
-                    .scaleEffect(pose.armScale, anchor: .bottom)
-                    .rotationEffect(.degrees(pose.armAngle * Double(side)), anchor: .bottom)
-                    .opacity(pose.armOpacity)
-                    .offset(x: size * 0.38 * side, y: -size * 0.215)
-            }
+    private var expression: CendiExpression {
+        mood.rigExpression
+    }
 
-            if pose.ticksOpacity > 0.001 {
-                CendiWaveTicks(size: size)
-                    .scaleEffect(x: side, y: 1)
-                    .opacity(pose.ticksOpacity)
-                    .scaleEffect(0.7 + 0.3 * CGFloat(pose.ticksOpacity))
-                    .offset(x: size * 0.66 * side, y: -size * 0.5)
-            }
-
-            AIscendMascot(
-                mood: face,
-                size: size,
-                showsHalo: showsHalo,
-                glowUp: pose.sparkle,
-                gaze: pose.gazeWeight < 0.05 ? (lookAt ?? CGPoint(x: pose.gazeX, y: pose.gazeY)) : CGPoint(x: pose.gazeX, y: pose.gazeY),
-                gazeWeight: pose.gazeWeight < 0.05 && lookAt != nil ? 0.9 : pose.gazeWeight,
-                eyeOpen: pose.eyeOpen,
-                isPaused: !isOnScreen,
-                outfit: outfit
-            )
-            .scaleEffect(x: pose.horizontalScale, y: pose.squash, anchor: .bottom)
+    private var legacyActivity: CendiActivity {
+        switch state {
+        case .idle: .idle
+        case .curious: .asking
+        case .thinking: .processing
         }
-        .frame(width: size, height: size)
-        .rotationEffect(.degrees(pose.tilt * Double(side)), anchor: .bottom)
-        .offset(x: pose.shift * size, y: pose.hop * size)
+    }
+
+    private var rigOutfit: CendiOutfit {
+        if let role { return role }
+        return switch outfit {
+        case .none: .none
+        case .sleep: .sleep
+        case .skincare: .skin
+        case .training: .fitness
+        }
     }
 
     private var outfitLabel: String {
-        switch outfit {
+        if role == .chat { return "Mentor Cendi" }
+        return switch outfit {
         case .none: "Cendi"
         case .sleep: "Cendi in a night cap"
         case .skincare: "Cendi in a spa headband"
@@ -168,67 +102,59 @@ struct CendiView: View {
         }
     }
 
-    private func handleTap() {
-        guard isInteractive else { return }
-        // A tap during a bigger reaction is ignored outright, so the line under Cendi
-        // doesn't flicker either.
-        // In training gear a tap gets the bouncier hop: same tap, more energy.
-        guard play(outfit == .training ? .smallSuccess : .tap) else { return }
-        AIscendHaptics.softImpact()
-        onTap?()
-    }
+}
 
-    @discardableResult
-    private func play(_ reaction: CendiReaction) -> Bool {
-        let now = Date()
-        guard let started = arbiter.request(reaction, at: now, reduceMotion: reduceMotion) else { return false }
-        timeline = reaction.timeline(variant: started.variant)
-        finishTask?.cancel()
-        let hold = started.endsAt(reduceMotion: reduceMotion).timeIntervalSince(now)
-        finishTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(hold))
-            guard !Task.isCancelled else { return }
-            arbiter.finish(token: started.token)
-            if arbiter.active == nil { timeline = nil }
+extension AIscendMascot.Mood {
+    /// The rig face for each flat-mascot mood, so every screen gets the rigged Cendi.
+    var rigExpression: CendiExpression {
+        switch self {
+        case .happy: .happiness
+        case .scanning: .attention
+        case .thinking: .thoughtfulness
+        case .celebrating, .excited: .excited
+        case .waiting: .listening
+        case .uneasy: .reassurance
+        case .mogging, .proud: .proud
+        case .surprised: .surprised
+        case .curious: .curiosity
+        case .dizzy, .sheepish: .sheepish
+        case .sleepy: .sleepy
+        case .growing, .determined: .determined
+        case .laughing: .laughing
+        case .unimpressed: .unimpressed
         }
-        return true
-    }
-
-    private func stop() {
-        finishTask?.cancel()
-        finishTask = nil
-        arbiter.cancel()
-        timeline = nil
     }
 }
 
-/// Lets Cendi be a real Button (VoiceOver, Full Keyboard Access) without the
-/// default press dimming; the tap reaction is the feedback.
-private struct CendiPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .contentShape(Circle())
+extension CendiReaction {
+    /// The rig act that plays each reaction.
+    var rigAct: CendiAct {
+        switch self {
+        case .tap: .acknowledge
+        case .smallSuccess, .nod: .nodYes
+        case .routineComplete: .jumpCelebrate
+        case .greeting, .welcomeBack, .wave: .wave
+        case .encourage: .mittenPump
+        case .laugh: .laugh
+        case .gasp: .gasp
+        case .headShake: .shakeNo
+        case .flex: .flex
+        case .bounceBack: .bounceBack
+        case .cheer: .celebrate
+        }
     }
 }
 
-/// Two little motion arcs beside the waving hand, like a cartoon "hi!".
-private struct CendiWaveTicks: View {
-    let size: CGFloat
+/// Cendi's face at rest, drawn once with no timeline: chat avatars, toasts and share cards
+/// (ImageRenderer can't run an animation), at a moment with no blink, where dozens of live rigs would be wasted work.
+struct CendiStill: View {
+    var mood: AIscendMascot.Mood = .happy
+    var size: CGFloat = 44
+    var outfit: CendiOutfit = .none
 
     var body: some View {
-        let unit = size * 0.09
-        ZStack {
-            ForEach(0..<3, id: \.self) { index in
-                Capsule(style: .continuous)
-                    .fill(AIscendTheme.Colors.accentGlow)
-                    .frame(width: max(2, size * 0.022), height: unit * (index == 1 ? 1.15 : 0.85))
-                    .offset(y: -unit * 0.9)
-                    .rotationEffect(.degrees(Double(index - 1) * 34))
-            }
-        }
-        .frame(width: unit * 2, height: unit * 2)
-        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.6), radius: size * 0.03)
-        .accessibilityHidden(true)
+        CendiCharacter(size: size, expression: mood.rigExpression, showsHalo: false, outfit: outfit, frozenAt: 0.5)
+            .accessibilityHidden(true)
     }
 }
 
@@ -304,6 +230,8 @@ struct CendiBubble: View {
     /// Which side the tail points from: `.leading` for Cendi on the left, `.top` for Cendi above.
     var tailEdge: CendiBubbleShape.TailEdge = .leading
     var alignment: TextAlignment = .leading
+    /// Characters per second; scripted scenes that want a brisker read pass their own.
+    var speed: Double = CendiTypewriterText.defaultSpeed
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pop = false
@@ -312,7 +240,8 @@ struct CendiBubble: View {
         CendiTypewriterText(
             text: text,
             font: .system(size: fontSize, weight: .bold, design: .rounded),
-            color: AIscendTheme.Colors.textPrimary
+            color: AIscendTheme.Colors.textPrimary,
+            speed: speed
         )
         .lineSpacing(1.5)
         .multilineTextAlignment(alignment)
@@ -354,6 +283,10 @@ struct CendiBubble: View {
                 )
                 .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.28), radius: 16, y: 6)
         }
+        .overlay(alignment: .topTrailing) {
+            CendiMuteBadge()
+                .offset(x: 12, y: (tailEdge == .top ? CendiBubbleShape.tailWidth : 0) - 12)
+        }
         .scaleEffect(pop || reduceMotion ? 1 : 0.86, anchor: tailEdge == .top ? .top : .leading)
         .opacity(pop || reduceMotion ? 1 : 0)
         .onAppear { popIn() }
@@ -371,19 +304,23 @@ struct CendiBubble: View {
 
 /// Reveals its text a few characters at a time. The hidden part is laid out but
 /// clear, so the bubble is its final size from the first frame and never reflows.
+/// A tap shows the whole line at once (and so stops the talk blips).
 struct CendiTypewriterText: View {
     let text: String
     var font: Font
     var color: Color
     /// Characters per second.
     var speed: Double = Self.defaultSpeed
-    /// Plays Cendi's talk blips as the letters appear.
+    /// Plays Cendi's talk blips as the letters appear (unless his voice is muted).
     var talks = true
 
-    /// Calm reading pace for Cendi's lines; scripted performances time their beats with it.
-    static let defaultSpeed = 30.0
+    /// Brisk reading pace for Cendi's lines; scripted performances time their beats with it.
+    static let defaultSpeed = 55.0
+    /// Talk blips land on word starts, no closer than this, so a line hums instead of chattering.
+    static let blipSpacing: Duration = .milliseconds(170)
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(CendiVoice.mutedKey) private var voiceMuted = false
     @State private var revealed = 0
 
     var body: some View {
@@ -391,6 +328,8 @@ struct CendiTypewriterText: View {
             .font(font)
             .foregroundStyle(color)
             .accessibilityLabel(text)
+            // Simultaneous, so a bubble inside a button or a tappable card still gets its tap.
+            .simultaneousGesture(TapGesture().onEnded { revealed = text.count })
             .task(id: text) {
                 guard !reduceMotion else {
                     revealed = text.count
@@ -399,12 +338,16 @@ struct CendiTypewriterText: View {
                 revealed = 0
                 let characters = Array(text)
                 let delay = Duration.milliseconds(Int(1000 / speed))
+                let clock = ContinuousClock()
+                var lastBlip = clock.now - Self.blipSpacing
                 while revealed < characters.count {
                     try? await Task.sleep(for: delay)
                     guard !Task.isCancelled else { return }
                     revealed += 1
-                    // A blip every other letter reads as syllables, not a typewriter.
-                    if talks, revealed.isMultiple(of: 2), !characters[revealed - 1].isWhitespace {
+                    let index = revealed - 1
+                    let wordStart = !characters[index].isWhitespace && (index == 0 || characters[index - 1].isWhitespace)
+                    if talks, !voiceMuted, wordStart, clock.now - lastBlip >= Self.blipSpacing {
+                        lastBlip = clock.now
                         AIscendSound.cendiTalk.play()
                     }
                 }
@@ -418,6 +361,34 @@ struct CendiTypewriterText: View {
         let cut = string.index(string.startIndex, offsetByCharacters: count)
         string[cut...].foregroundColor = Color.clear
         return string
+    }
+}
+
+/// Small speaker badge on Cendi's bubbles: one tap mutes his voice everywhere, at once
+/// (persisted; Preferences turns it back on). Gone on every bubble once muted.
+struct CendiMuteBadge: View {
+    @AppStorage(CendiVoice.mutedKey) private var voiceMuted = false
+
+    var body: some View {
+        Button {
+            AIscendHaptics.selectionHapticOnly()
+            voiceMuted = true
+        } label: {
+            Image(systemName: "speaker.slash.fill")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(Color(hex: "3A2A6B")))
+                .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 1))
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .opacity(voiceMuted ? 0 : 1)
+        .allowsHitTesting(!voiceMuted)
+        .animation(.easeOut(duration: 0.2), value: voiceMuted)
+        .accessibilityLabel("Mute Cendi's voice")
+        .accessibilityHidden(voiceMuted)
     }
 }
 
@@ -473,8 +444,7 @@ struct CendiToast: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            AIscendMascot(mood: line.mood, size: 46)
-                .accessibilityHidden(true)
+            CendiStill(mood: line.mood, size: 46)
             Text(line.text)
                 .font(.system(size: 15, weight: .bold, design: .rounded))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)

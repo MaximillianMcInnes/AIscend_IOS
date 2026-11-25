@@ -118,7 +118,7 @@ struct FaceScanPhotoScanner: View {
                 if let landmarks, let image {
                     landmarkLayer(landmarks, imageSize: image.size, viewSize: size)
                 } else if image == nil || detectionFinished {
-                    AIscendMascot(mood: .scanning, size: min(size.width, size.height) * 0.56)
+                    CendiView(mood: .scanning, size: min(size.width, size.height) * 0.56, isInteractive: false)
                 }
 
                 beam(size: size)

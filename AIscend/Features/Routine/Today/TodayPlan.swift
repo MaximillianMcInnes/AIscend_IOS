@@ -213,6 +213,9 @@ struct TodayStep: Identifiable, Equatable, Sendable {
     var productKind: TodayProductKind?
     /// A fixed time in the day (a meal, the work block) rather than a step to work through.
     var isScheduleAnchor = false
+    /// The user's outcome areas this action directly supports. Empty uses the conservative
+    /// section fallback; an action is never assigned from a face score alone.
+    var focusAreas: [AnalysisGoal] = []
     var section: TodayPlanSection = .habits
 
     var isOpen: Bool { status == .open }
@@ -229,6 +232,192 @@ struct TodayStep: Identifiable, Equatable, Sendable {
 
     var rowModel: TodayTaskRowModel {
         TodayTaskRowModel(id: id, title: title, durationLabel: durationLabel, symbol: section.symbol, status: status, isOptional: isOptional)
+    }
+}
+
+// MARK: - Daily path curation
+
+/// Keeps all source actions in the plan while choosing the small set that today's one-button
+/// path is measured against. Overflow becomes optional; it is never deleted or backlogged.
+enum TodayPlanCuration {
+    static let maximumActionUnits = 5
+
+    private struct Unit {
+        let key: String
+        let indices: [Int]
+        let firstIndex: Int
+        let seconds: Int
+        let basisRank: Int
+        let isEssential: Bool
+        let isTreatment: Bool
+        let focusAreas: Set<AnalysisGoal>
+    }
+
+    static func curate(
+        _ items: [TodayStep],
+        goals: [AnalysisGoal],
+        minuteBudget: Int,
+        maximumActionUnits: Int = maximumActionUnits
+    ) -> [TodayStep] {
+        guard !items.isEmpty else { return [] }
+        var result = items
+
+        // Schedule anchors explain the day but are not work the user owes.
+        for index in result.indices where result[index].isScheduleAnchor {
+            result[index].isOptional = true
+        }
+
+        let candidateIndices = result.indices.filter {
+            !result[$0].isOptional && !result[$0].isScheduleAnchor
+        }
+        guard !candidateIndices.isEmpty else { return result }
+
+        var keys: [String] = []
+        var grouped: [String: [Int]] = [:]
+        for index in candidateIndices {
+            let key = actionUnitKey(for: result[index])
+            if grouped[key] == nil { keys.append(key) }
+            grouped[key, default: []].append(index)
+        }
+
+        let units = keys.compactMap { key -> Unit? in
+            guard let indices = grouped[key], let firstIndex = indices.first else { return nil }
+            let members = indices.map { result[$0] }
+            return Unit(
+                key: key,
+                indices: indices,
+                firstIndex: firstIndex,
+                seconds: members.reduce(0) { $0 + max($1.estimatedSeconds, 0) },
+                basisRank: members.map { basisRank($0.why.basis) }.min() ?? 3,
+                isEssential: members.contains(where: \.isEssential),
+                isTreatment: members.contains(where: \.isTreatment),
+                focusAreas: Set(members.flatMap { focusAreas(for: $0) })
+            )
+        }
+        let ranked = units.sorted(by: isHigherPriority)
+        let maxUnits = max(maximumActionUnits, 1)
+        let budgetSeconds = max(minuteBudget, 1) * 60
+        var selected = Set<String>()
+        var selectedSeconds = 0
+
+        func canAdd(_ unit: Unit, allowsOverflow: Bool = false) -> Bool {
+            guard !selected.contains(unit.key) else { return false }
+            if allowsOverflow { return true }
+            guard selected.count < maxUnits else { return false }
+            return selected.isEmpty || selectedSeconds + unit.seconds <= budgetSeconds
+        }
+
+        func add(_ unit: Unit) {
+            guard selected.insert(unit.key).inserted else { return }
+            selectedSeconds += unit.seconds
+        }
+
+        // A scheduled treatment is not dropped to make the number prettier.
+        for unit in ranked where unit.isTreatment {
+            if canAdd(unit, allowsOverflow: true) { add(unit) }
+        }
+
+        // Give each chosen focus a chance before filling remaining capacity. This keeps a
+        // multi-focus plan from turning into five near-identical actions for one area.
+        for goal in stableGoals(goals) {
+            guard let unit = ranked.first(where: { $0.focusAreas.contains(goal) && canAdd($0) }) else { continue }
+            add(unit)
+        }
+
+        for unit in ranked where canAdd(unit) {
+            add(unit)
+        }
+
+        // There is always one clear next action, even when every eligible unit is longer than
+        // the stated budget. Its real time remains visible rather than being understated.
+        if selected.isEmpty, let first = ranked.first { add(first) }
+
+        for unit in units where !selected.contains(unit.key) {
+            for index in unit.indices { result[index].isOptional = true }
+        }
+        return result
+    }
+
+    /// Skin care opens as one guided session, so all its safe substeps consume one path slot.
+    static func actionUnitKey(for item: TodayStep) -> String {
+        switch item.kind {
+        case .skinCare: "skin-care:\(item.period.rawValue)"
+        default: item.id
+        }
+    }
+
+    static func focusAreas(for item: TodayStep) -> [AnalysisGoal] {
+        if !item.focusAreas.isEmpty { return item.focusAreas }
+        let areas: [AnalysisGoal] = switch item.section {
+        case .skinCare: [.skin]
+        case .movement: [.jawline, .symmetry, .overallAttractiveness]
+        case .oralCare: [.overallAttractiveness]
+        case .habits: [.eyes, .skin, .hair, .overallAttractiveness]
+        }
+        return areas
+    }
+
+    private static func stableGoals(_ goals: [AnalysisGoal]) -> [AnalysisGoal] {
+        let fallback: [AnalysisGoal] = [.skin, .jawline, .eyes, .hair, .symmetry, .overallAttractiveness]
+        var result: [AnalysisGoal] = []
+        for goal in goals + fallback where !result.contains(goal) {
+            result.append(goal)
+            if result.count == 3 { break }
+        }
+        return result
+    }
+
+    private static func basisRank(_ basis: TodayPlanBasis) -> Int {
+        switch basis {
+        case .scan, .scanAndPreference: 0
+        case .preference: 1
+        case .general: 2
+        case .schedule: 3
+        }
+    }
+
+    private static func isHigherPriority(_ lhs: Unit, _ rhs: Unit) -> Bool {
+        if lhs.isTreatment != rhs.isTreatment { return lhs.isTreatment }
+        if lhs.basisRank != rhs.basisRank { return lhs.basisRank < rhs.basisRank }
+        if lhs.isEssential != rhs.isEssential { return lhs.isEssential }
+        if lhs.seconds != rhs.seconds { return lhs.seconds < rhs.seconds }
+        return lhs.firstIndex < rhs.firstIndex
+    }
+}
+
+/// Explicit feature-to-focus admission. Empty means the action is general context and falls
+/// back conservatively; it does not invent a connection from a low face score.
+enum TodayPlanFocusAreas {
+    static func lifestyle(sourceID: String, section: TodayPlanSection) -> [AnalysisGoal] {
+        if section == .movement { return [.jawline, .symmetry, .overallAttractiveness] }
+        switch sourceID {
+        case "morning-hydration", "hydration-check", "wind-down":
+            return [.skin, .eyes]
+        case "morning-prime":
+            return [.hair, .eyes, .overallAttractiveness]
+        default:
+            return []
+        }
+    }
+
+    static func glowPlan(category: GlowPlanCategory) -> [AnalysisGoal] {
+        switch category {
+        case .hair: [.hair]
+        case .brows, .glasses: [.eyes]
+        case .facialHair: [.jawline]
+        case .posture, .movement: [.jawline, .symmetry, .overallAttractiveness]
+        case .smile, .style: [.overallAttractiveness]
+        case .foundations, .review: []
+        }
+    }
+
+    static func care(section: TodayPlanSection) -> [AnalysisGoal] {
+        switch section {
+        case .movement: [.jawline, .symmetry, .overallAttractiveness]
+        case .oralCare: [.overallAttractiveness]
+        case .skinCare: [.skin]
+        case .habits: []
+        }
     }
 }
 
@@ -278,24 +467,42 @@ struct TodayPlanSummary: Equatable, Sendable {
         )
     }
 
+    /// Rows on the page, optional ones included.
     var totalCount: Int { items.count }
     var doneCount: Int { items.filter { $0.status == .done }.count }
     var skippedCount: Int { items.filter { $0.status == .skipped }.count }
     var openCount: Int { items.filter(\.isOpen).count }
 
-    /// Time left on hands-on steps. Schedule anchors (meals, the work block) aren't
-    /// routine time, so they never inflate the estimate.
+    /// Steps the day is measured against: optional ones only once done, so an untouched
+    /// extra never holds the day back. A plan of only optional steps counts them all.
+    private var countedItems: [TodayStep] {
+        let actions = items.filter { !$0.isScheduleAnchor }
+        if !actions.isEmpty, actions.allSatisfy(\.isOptional) { return actions }
+        return actions.filter { !$0.isOptional || $0.status == .done }
+    }
+
+    /// The "of N" in "3 of N done".
+    var countedCount: Int { countedItems.count }
+    /// Optional steps still open; shown beside the count, never inside it.
+    var optionalOpenCount: Int {
+        let actions = items.filter { !$0.isScheduleAnchor }
+        if countedCount == actions.count { return 0 }
+        return actions.filter { $0.isOptional && $0.isOpen }.count
+    }
+
+    /// Time left on counted hands-on steps. Schedule anchors (meals, the work block)
+    /// aren't routine time, and optional extras aren't owed, so neither inflates it.
     var remainingSeconds: Int {
-        items.filter { $0.isOpen && !$0.isScheduleAnchor }.reduce(0) { $0 + $1.estimatedSeconds }
+        countedItems.filter { $0.isOpen && !$0.isScheduleAnchor }.reduce(0) { $0 + $1.estimatedSeconds }
     }
 
     var hasStarted: Bool { doneCount + skippedCount > 0 }
-    /// Nothing left to do today.
-    var isClosed: Bool { totalCount > 0 && openCount == 0 }
+    /// Nothing owed today (optional extras may still be open).
+    var isClosed: Bool { totalCount > 0 && !countedItems.contains(where: \.isOpen) }
     /// Closed with at least one real completion; an all-skipped day isn't "done".
     var isComplete: Bool { isClosed && doneCount > 0 }
-    /// Done share of the day. Skips never count as progress.
-    var progress: Double { totalCount == 0 ? 0 : Double(doneCount) / Double(totalCount) }
+    /// Done share of the counted steps. Skips never count as progress.
+    var progress: Double { countedCount == 0 ? 0 : Double(doneCount) / Double(countedCount) }
 
     var periods: [TodayPlanPeriod] {
         TodayPlanPeriod.allCases.filter { period in items.contains { $0.period == period } }

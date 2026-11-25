@@ -365,7 +365,7 @@ struct AIScendShareCardView: View {
             Spacer(minLength: 0)
 
             // Static render: share cards go through ImageRenderer.
-            AIscendMascot(mood: .happy, size: 54, tint: accentColor, animated: false)
+            CendiStill(mood: .happy, size: 54)
                 .accessibilityHidden(true)
         }
     }
@@ -546,7 +546,7 @@ private struct AIScendSharePhotoTile: View {
 private struct AIScendShareWatermarkPill: View {
     var body: some View {
         HStack(spacing: 14) {
-            AIscendMascot(mood: .happy, size: 44, animated: false)
+            CendiStill(mood: .happy, size: 44)
 
             Text("GET YOUR SCORE · AISCEND")
                 .font(.system(size: 20, weight: .heavy, design: .rounded))

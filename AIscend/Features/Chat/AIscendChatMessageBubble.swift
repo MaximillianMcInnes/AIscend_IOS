@@ -14,21 +14,21 @@ struct AIscendChatCendiAvatar: View {
     var size: CGFloat = 28
 
     var body: some View {
-        AIscendMascot(mood: .happy, size: size, animated: false)
-            .accessibilityHidden(true)
+        CendiStill(mood: .happy, size: size, outfit: .chat)
     }
 }
 
 /// Equatable on the message alone so a streaming reply only re-renders its own bubble.
 struct AIscendChatMessageBubble: View, Equatable {
     let message: AIscendChatMessage
+    var visibleBlockCount: Int?
     let onCopy: () -> Void
 
     @State private var copied = false
     @State private var copyResetTask: Task<Void, Never>?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.message == rhs.message
+        lhs.message == rhs.message && lhs.visibleBlockCount == rhs.visibleBlockCount
     }
 
     private var isAssistant: Bool {
@@ -66,7 +66,7 @@ struct AIscendChatMessageBubble: View, Equatable {
                 .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 6) {
-                AIscendChatMarkdownText(text: message.text)
+                AIscendChatMarkdownText(text: message.text, visibleBlockCount: visibleBlockCount ?? .max)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
                     .background(
@@ -78,7 +78,7 @@ struct AIscendChatMessageBubble: View, Equatable {
                             .stroke(AIscendTheme.Colors.accentGlow.opacity(0.14), lineWidth: 1)
                     )
 
-                if !message.text.isEmpty {
+                if !message.text.isEmpty, visibleBlockCount == nil {
                     copyButton
                 }
             }

@@ -7,7 +7,7 @@ Within 120 ms only a strictly higher priority cue is heard. Repeats of one cue i
 | Cue | Trigger | Sound | Duration | Level | Priority | Variants |
 |---|---|---|---|---|---|---|
 | `type` | Typed copy, per character (onboarding, Cendi lines) | Ceramic grain, 4 pitches | 22 ms | -41 LUFS (-17 dB) | 0 | 4 |
-| `cendiTalk` | Cendi speech bubbles, every other typed letter | Soft voiced blip through two vowel formants, 6 pitches | 94 ms | -39 LUFS (-15 dB) | 0 | 6 |
+| `cendiTalk` | Cendi speech bubbles, start of a word (at most ~6 a second) | Rounded hum blip, pentatonic, 6 pitches | 106 ms | -45 LUFS (-21 dB) | 0 | 6 |
 | `timerTick` | Skin care / step timers, last seconds (tick-tock) | Dry rim tick then a lower tock, alternating | 43 ms | -37 LUFS (-13 dB) | 0 | 2 (tick/tock) |
 | `tap` | Haptics lightTap / softImpact: buttons, cards, small adds | Spoon on a teacup rim, 4 slightly different cups | 87 ms | -35 LUFS (-11 dB) | 1 | 4 |
 | `select` | Haptics selection: picking a chip, tab, option (pick-up pluck) | Short muted pluck on D6 (pick up), 4 takes | 157 ms | -35 LUFS (-11 dB) | 2 | 4 |

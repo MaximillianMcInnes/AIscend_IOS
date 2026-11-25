@@ -27,8 +27,6 @@ struct ContentView: View {
     @State private var postSignInBestVersionRevision = 0
     @State private var hasDismissedConnectionNotice = false
     @State private var showsLimitedBanner = false
-    @State private var showsBestVersionReminder = false
-    @State private var resumesBestVersion = false
     /// The signed-in user whose local namespace is applied and whose server state is restored.
     /// Until it matches `session.user`, routing would read the previous account's (or an
     /// empty reinstall's) onboarding flags.
@@ -117,6 +115,7 @@ struct ContentView: View {
                 await ReturningAccountRestorer.restoreIfNeeded(userID: user.id, model: model)
                 guard !Task.isCancelled, session.user?.id == user.id else { return }
                 PostSignInActivationProgressStore.applyScanFlowAfterSignInIfNeeded(for: user.id)
+                FitnessCendiIntroView.adoptOnboardingRun(for: user.id)
                 preparedUserID = user.id
 
                 async let scanRefresh = try? await ScanResultsRepository().refreshPersistedArchive()
@@ -136,34 +135,6 @@ struct ContentView: View {
         }
         .task {
             networkMonitor.refreshNow()
-        }
-        .task(id: "\(session.user?.id ?? "signed-out")-\(model.hasCompletedOnboarding)-\(scenePhase)") {
-            guard model.hasCompletedOnboarding, let user = session.user,
-                  scenePhase == .active,
-                  PostSignInBestVersionGateStore.isCompleted(for: user.id),
-                  !PostSignInActivationProgressStore.requiresActivation(for: user.id),
-                  !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--uitest") }),
-                  !PostSignInBestVersionGateStore.didGeneratePreview(for: user.id),
-                  !UserDefaults.standard.bool(forKey: "aiscend.bestVersion.reminded.\(user.id)") else { return }
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            guard !Task.isCancelled, session.user?.id == user.id,
-                  !PostSignInBestVersionGateStore.didGeneratePreview(for: user.id) else { return }
-            UserDefaults.standard.set(true, forKey: "aiscend.bestVersion.reminded.\(user.id)")
-            showsBestVersionReminder = true
-        }
-        .alert("See your Best Version", isPresented: $showsBestVersionReminder) {
-            Button("Create my preview") { resumesBestVersion = true }
-            Button("Keep my current plan", role: .cancel) {}
-        } message: {
-            Text("Create your optional visual preview and connect it to your goals. You can keep using your current plan either way.")
-        }
-        .fullScreenCover(isPresented: $resumesBestVersion) {
-            PostSignInBestVersionFlowView(model: model, session: session) { generated in
-                if let user = session.user {
-                    PostSignInBestVersionGateStore.markCompleted(for: user.id, generatedPreview: generated)
-                }
-                resumesBestVersion = false
-            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
@@ -265,6 +236,13 @@ struct ContentView: View {
             PendingBestVersionOnboardingStore.markSkippedDuringOnboarding(false)
             return false
         }
+        // Already saw (and generated) their preview on the restored onboarding
+        // stage, pre-sign-in: carry that over instead of showing it again.
+        if PendingBestVersionOnboardingStore.wasGeneratedDuringOnboarding() {
+            PostSignInBestVersionGateStore.markCompleted(for: user.id, generatedPreview: true)
+            PendingBestVersionOnboardingStore.markGeneratedDuringOnboarding(false)
+            return false
+        }
         return true
     }
 
@@ -302,6 +280,7 @@ struct ContentView: View {
         return user.id == "ui-test-user"
             || PostSignInBestVersionGateStore.isCompleted(for: user.id)
             || PendingBestVersionOnboardingStore.wasSkippedDuringOnboarding()
+            || PendingBestVersionOnboardingStore.wasGeneratedDuringOnboarding()
     }
 
     @MainActor

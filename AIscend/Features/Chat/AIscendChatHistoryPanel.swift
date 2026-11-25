@@ -143,23 +143,23 @@ struct AIscendChatHistoryPanel: View {
         } label: {
             HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(thread.displayTitle)
+                    Text(thread.historyTitle)
                         .aiscendTextStyle(.body, color: AIscendTheme.Colors.textPrimary)
                         .lineLimit(1)
 
-                    if let latestText = thread.messages.last?.text,
-                       !latestText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    {
-                        Text(latestText)
+                    if let snippet = thread.historySnippet {
+                        Text(snippet)
                             .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                            .lineLimit(1)
+                            .lineLimit(2)
                     }
                 }
 
                 Spacer(minLength: 0)
 
-                Text(thread.updatedAt.formatted(date: .omitted, time: .shortened))
+                Text(thread.historyDateLabel())
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .lineLimit(1)
+                    .fixedSize()
             }
             .padding(.horizontal, AIscendTheme.Spacing.medium)
             .padding(.vertical, AIscendTheme.Spacing.medium)

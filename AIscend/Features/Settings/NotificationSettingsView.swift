@@ -58,11 +58,11 @@ struct NotificationSettingsView: View {
             AIscendBackdrop()
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xLarge) {
                     SettingsSheetHeader(
                         eyebrow: "Notifications",
                         title: "Your reminders",
-                        subtitle: "Cendi checks in about the plan you chose. Pick which nudges you get and when, or pause them any time.",
+                        subtitle: "I check in about the plan you chose. Pick which nudges you get and when, or pause me any time.",
                         onDone: { dismiss() }
                     )
 
@@ -70,7 +70,7 @@ struct NotificationSettingsView: View {
                         permissionBanner
                     }
 
-                    SettingsSection(title: "Master switch") {
+                    SettingsSection(title: "All notifications") {
                         SettingsToggleRow(
                             title: "Allow AIscend notifications",
                             subtitle: "Turn this off to silence every reminder below.",

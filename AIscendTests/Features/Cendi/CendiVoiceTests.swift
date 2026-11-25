@@ -1,9 +1,20 @@
+import AVFoundation
 import Foundation
 import Testing
 
 @testable import AIscend
 
 struct CendiVoiceAudioTests {
+
+    @Test func normalizedAmplitudeMapsFromClosedToOpen() {
+        let levels: [Float] = [0, 0.08, 0.35, 0.65, 1]
+        #expect(levels.map(CendiVoiceAudio.mouthShape(forAmplitude:)) == [.closed, .narrow, .rounded, .open, .open])
+    }
+
+    @Test func silentSpeakingCycleRepeatsAndIncludesAClosedMouth() {
+        let times: [TimeInterval] = [0.05, 0.15, 0.25, 0.4, 0.5, 0.55, 0.85]
+        #expect(times.map(CendiSpeakingMouthShape.speakingCycle(at:)) == [.closed, .narrow, .open, .rounded, .narrow, .closed, .open])
+    }
     /// Reads back (left, right) Int16 pairs from a WAV made by `centredStereoWAV`.
     private func frames(_ wav: Data) -> [(Int16, Int16)] {
         let body = [UInt8](wav.dropFirst(44))
@@ -93,6 +104,30 @@ struct CendiVoiceAudioTests {
 /// which exercises the same cancel-and-replace line task.
 @MainActor
 struct CendiVoiceLineTests {
+    @Test func interruptionDropsLaterPartsAndKeepsCaption() async throws {
+        let notifications = NotificationCenter()
+        let voice = CendiVoice(notificationCenter: notifications)
+        var started: [Int] = []
+        var finished = false
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            voice.say([.init(text: "First"), .init(text: "Second")], caption: "Read this", onPartStart: { index in
+                started.append(index)
+                if index == 0 { continuation.resume() }
+            }, onFinish: { finished = true })
+        }
+        notifications.post(
+            name: AVAudioSession.interruptionNotification,
+            object: nil,
+            userInfo: [AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue]
+        )
+        try await Task.sleep(for: .seconds(1.8))
+        #expect(started == [0])
+        #expect(!finished)
+        #expect(!voice.isSpeaking)
+        #expect(voice.mouthShape() == nil)
+        #expect(voice.caption == "Read this")
+    }
+
     @Test func spammedLinesFinishOnlyTheLastOne() async throws {
         let voice = CendiVoice()
         var finished: [Int] = []

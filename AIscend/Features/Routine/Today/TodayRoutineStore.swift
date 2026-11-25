@@ -405,9 +405,15 @@ final class TodayRoutineStore: ObservableObject {
         lastCompletionOutcome = nil
     }
 
-    /// Re-sends every day that hasn't reached the account yet.
-    func retrySync() {
-        retryPendingSyncs()
+    /// Re-sends every day that hasn't reached the account yet. True once all of them have.
+    /// Firestore holds writes while offline, so this can wait until a connection returns.
+    @discardableResult
+    func retrySync() async -> Bool {
+        var allSent = true
+        for key in state.pendingSyncDateKeys {
+            if await !send(dateKey: key) { allSent = false }
+        }
+        return allSent
     }
 
     func weeklyQualifiedDays(
@@ -509,21 +515,33 @@ final class TodayRoutineStore: ObservableObject {
     }
 
     private func queueSync(dateKey: String) {
-        guard let authenticatedUserID, let day = state.daysByKey[dateKey] else { return }
+        guard authenticatedUserID != nil, state.daysByKey[dateKey] != nil else { return }
         if !state.pendingSyncDateKeys.contains(dateKey) {
             state.pendingSyncDateKeys.append(dateKey)
             persist()
         }
 
-        let syncer = cloudSyncer
-        Task { [weak self] in
-            do {
-                try await syncer.sync(day: day, userID: authenticatedUserID)
-                self?.markSynced(dateKey: dateKey)
-            } catch {
-                // Local state remains authoritative and this date retries on the next load.
-                self?.hasSyncProblem = true
+        Task { await send(dateKey: dateKey) }
+    }
+
+    /// Sends the day as it is now. Local state stays authoritative: a failure keeps the
+    /// date pending for the next change, launch or retry, and nothing is overwritten.
+    @discardableResult
+    private func send(dateKey: String) async -> Bool {
+        guard let userID = authenticatedUserID, let day = state.daysByKey[dateKey] else { return false }
+        do {
+            try await cloudSyncer.sync(day: day, userID: userID)
+            guard authenticatedUserID == userID else { return false }
+            markSynced(day)
+            return true
+        } catch {
+            guard authenticatedUserID == userID else { return false }
+            if !state.pendingSyncDateKeys.contains(dateKey) {
+                state.pendingSyncDateKeys.append(dateKey)
+                persist()
             }
+            hasSyncProblem = true
+            return false
         }
     }
 
@@ -531,8 +549,11 @@ final class TodayRoutineStore: ObservableObject {
         state.pendingSyncDateKeys.forEach(queueSync(dateKey:))
     }
 
-    private func markSynced(dateKey: String) {
-        state.pendingSyncDateKeys.removeAll { $0 == dateKey }
+    /// Clears the date only if nothing changed on it while this copy was in flight;
+    /// otherwise the newer write still owes the account its update.
+    private func markSynced(_ sent: RoutineDayState) {
+        guard state.daysByKey[sent.dateKey] == sent else { return }
+        state.pendingSyncDateKeys.removeAll { $0 == sent.dateKey }
         if state.pendingSyncDateKeys.isEmpty {
             hasSyncProblem = false
         }

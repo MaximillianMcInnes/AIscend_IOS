@@ -77,6 +77,18 @@ extension AIscendMascot.Outfit {
     }
 }
 
+extension CendiOutfit {
+    /// Roles the flat mascot outfits can't show: Mentor before a lesson, the hydration coach
+    /// before a water step. nil keeps the outfit from `AIscendMascot.Outfit.routine(for:)`.
+    static func routineRole(for next: TodayStep?) -> CendiOutfit? {
+        guard let next else { return nil }
+        if next.kind == .knowledge { return .chat }
+        let text = "\(next.analyticsCategory) \(next.title)".lowercased()
+        if ["water", "hydrat"].contains(where: text.contains) { return .water }
+        return nil
+    }
+}
+
 // MARK: - Hero
 
 /// Today's one hero: Cendi inside the day's progress ring, one line on what today is
@@ -106,6 +118,7 @@ struct TodayCendiHero: View {
                         size: 66,
                         showsHalo: false,
                         outfit: .routine(for: summary.nextItem),
+                        role: .routineRole(for: summary.nextItem),
                         event: cendiEvent
                     )
                 }
@@ -150,12 +163,13 @@ struct TodayCendiHero: View {
         return summary.isComplete ? .proud : .happy
     }
 
-    /// "Short version · 3 of 9 done · about 8 min left".
+    /// "Short version · 3 of 9 done · 2 optional · about 8 min left".
     private var progressText: String {
-        var parts = ["\(summary.doneCount) of \(summary.totalCount) done"]
+        var parts = ["\(summary.doneCount) of \(summary.countedCount) done"]
         if summary.skippedCount > 0 { parts.append("\(summary.skippedCount) skipped") }
-        if summary.openCount > 0 {
-            parts.append(summary.remainingSeconds > 0 ? "\(TodayPlanSummary.durationText(seconds: summary.remainingSeconds)) left" : "\(summary.openCount) left")
+        if summary.optionalOpenCount > 0 { parts.append("\(summary.optionalOpenCount) optional") }
+        if !summary.isClosed {
+            parts.append(summary.remainingSeconds > 0 ? "\(TodayPlanSummary.durationText(seconds: summary.remainingSeconds)) left" : "\(summary.openCount - summary.optionalOpenCount) left")
         }
         if summary.isShortVersion { parts.insert("Short version", at: 0) }
         return parts.joined(separator: " · ")
@@ -201,28 +215,119 @@ struct TodayCendiHero: View {
 
 // MARK: - Sync notice
 
+enum TodayPlanSyncIssue: Equatable {
+    /// Saved on this iPhone; the account copy returned an error.
+    case notSynced
+    /// The latest change didn't save on the device itself.
+    case localSaveFailed
+}
+
+/// Shown only for real problems: Firestore queues writes while offline instead of
+/// failing, so plain background syncing never raises this. Stays until resolved.
 struct TodayPlanSyncNotice: View {
-    let onRetry: () -> Void
+    let issue: TodayPlanSyncIssue?
+    let onRetry: () async -> Bool
+
+    enum Phase: Equatable { case idle, retrying, waiting, failedAgain, synced }
+    @State private var phase: Phase = .idle
 
     var body: some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-            Image(systemName: "icloud.slash")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(AIscendTheme.Colors.accentAmber)
-            Text("Your progress is saved on this iPhone but hasn't reached your account yet.")
-                .font(.system(size: 12.5))
+        Group {
+            if let issue {
+                row(issue)
+            } else if phase == .synced {
+                HStack(spacing: AIscendTheme.Spacing.small) {
+                    Image(systemName: "checkmark.icloud")
+                        .foregroundStyle(AIscendTheme.Colors.success)
+                    Text("Saved to your account.")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, AIscendTheme.Spacing.small)
+                .frame(minHeight: 36)
+                .accessibilityElement(children: .combine)
+                .transition(.opacity)
+            }
+        }
+        .animation(AIscendTheme.Motion.soft, value: phase)
+        .animation(AIscendTheme.Motion.soft, value: issue)
+        .onChange(of: issue) { oldIssue, newIssue in
+            // A fresh problem starts from the plain message, not a stale outcome.
+            if oldIssue == nil, newIssue != nil, phase != .retrying, phase != .waiting { phase = .idle }
+        }
+        .accessibilityIdentifier("today-plan-sync-notice")
+    }
+
+    private func row(_ issue: TodayPlanSyncIssue) -> some View {
+        let isLocal = issue == .localSaveFailed
+        let busy = phase == .retrying || phase == .waiting
+        return HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+            if busy {
+                SwiftUI.ProgressView().controlSize(.small)
+            } else {
+                Image(systemName: isLocal ? "exclamationmark.triangle" : "icloud.slash")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(isLocal ? AIscendTheme.Colors.accentAmber : AIscendTheme.Colors.textMuted)
+            }
+            Text(message(isLocal: isLocal))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(AIscendTheme.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button("Retry", action: onRetry)
-                .font(.system(size: 12.5, weight: .bold, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                .buttonStyle(.plain)
+            if !busy {
+                Button(phase == .failedAgain ? "Try again" : "Retry", action: retry)
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .buttonStyle(.plain)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityHint(isLocal ? "Saves your latest change on this iPhone" : "Sends your progress to your account")
+                    .accessibilityIdentifier("today-plan-sync-retry")
+            }
         }
-        .padding(AIscendTheme.Spacing.small)
-        .background(AIscendTheme.Colors.accentAmber.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal, AIscendTheme.Spacing.small)
+        .background(
+            (isLocal ? AIscendTheme.Colors.accentAmber.opacity(0.1) : Color.white.opacity(0.04)),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
         .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("today-plan-sync-notice")
+    }
+
+    private func message(isLocal: Bool) -> String {
+        if isLocal {
+            return phase == .retrying || phase == .waiting
+                ? "Saving your latest change…"
+                : "Your latest change didn’t save on this iPhone."
+        }
+        switch phase {
+        case .retrying: return "Copying your progress to your account…"
+        case .waiting: return "Waiting for a connection. It’ll finish when you’re online."
+        case .failedAgain: return "Still not in your account. It’s safe on this iPhone."
+        case .idle, .synced: return "Saved on this iPhone. Not in your account yet."
+        }
+    }
+
+    private func retry() {
+        guard phase != .retrying, phase != .waiting else { return }
+        phase = .retrying
+        Task { @MainActor in
+            // Firestore waits for a connection rather than failing, so say so after a while.
+            let slow = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(10))
+                if !Task.isCancelled, phase == .retrying { phase = .waiting }
+            }
+            let sent = await onRetry()
+            slow.cancel()
+            phase = sent ? .synced : .failedAgain
+            UIAccessibility.post(
+                notification: .announcement,
+                argument: sent ? "Saved to your account." : "Still not in your account. It’s safe on this iPhone."
+            )
+            if sent {
+                try? await Task.sleep(for: .seconds(3))
+                if phase == .synced { phase = .idle }
+            }
+        }
     }
 }
 

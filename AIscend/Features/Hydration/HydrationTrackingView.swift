@@ -424,13 +424,13 @@ struct HydrationGoalEditorSheet: View {
                     let dayKey = HydrationDayKey.value(for: .now)
                     let breakdown = draftProfile.targetBreakdown(forDayKey: dayKey)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(HydrationTrackingEngine.formatWater(breakdown.totalMl, prefersCompact: true))
+                        Text(HydrationTrackingEngine.formatWater(breakdown.totalMl))
                             .font(.largeTitle.weight(.bold))
                             .monospacedDigit()
                             .contentTransition(.numericText())
 
                         Text(breakdown.activityMl > 0
-                             ? "Today · \(HydrationTrackingEngine.formatWater(breakdown.baseMl, prefersCompact: true)) base + \(breakdown.activityMl)ml for activity"
+                             ? "Today · \(HydrationTrackingEngine.formatWater(breakdown.baseMl)) base + \(HydrationTrackingEngine.formatWater(breakdown.activityMl)) for activity"
                              : "Daily target · rises automatically on active days")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -496,7 +496,7 @@ struct HydrationGoalEditorSheet: View {
 
                     if usesManualTarget {
                         Stepper(
-                            HydrationTrackingEngine.formatWater(manualTargetMl, prefersCompact: true),
+                            HydrationTrackingEngine.formatWater(manualTargetMl),
                             value: $manualTargetMl,
                             in: HydrationGoalProfile.minimumTargetMl...HydrationGoalProfile.maximumTargetMl,
                             step: 100

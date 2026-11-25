@@ -9,6 +9,8 @@ struct EntryYourPotentialOnboardingPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let result: SymmetryAnalysisResult?
+    /// Called once the projection is on screen (the flow unlocks Next then).
+    var onRevealed: () -> Void = {}
 
     @State private var revealed = false
     @State private var premiumPulse = false
@@ -20,7 +22,8 @@ struct EntryYourPotentialOnboardingPage: View {
         ) {
             EntryResultsReveal(
                 title: "Projecting your potential",
-                steps: ["Starting from your measured score", "Modelling casual effort", "Modelling a structured plan", "Capping projections below 100"]
+                steps: ["Starting from your measured score", "Modelling casual effort", "Modelling a structured plan", "Capping projections below 100"],
+                onRevealed: onRevealed
             ) {
                 content
             }
@@ -72,12 +75,17 @@ struct EntryYourPotentialOnboardingPage: View {
                 .frame(height: 220)
 
                 premiumDeltaCallout(delta: premium - casual)
+                    .opacity(revealed ? 1 : 0)
+                    .offset(y: revealed ? 0 : 8)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.4).delay(0.68), value: revealed)
 
                 Text("Projected scores are illustrative targets based on consistent use, not guarantees. Only a real follow-up scan measures your change.")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(EntryOnboardingStyle.mutedText)
                     .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
+                    .opacity(revealed ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.4).delay(0.82), value: revealed)
             }
             .onAppear {
                 guard !reduceMotion else {

@@ -341,6 +341,7 @@ struct ScanResultsFlowView: View {
     private func startPostScanFlow() {
         didStartPostScanFlow = true
         AIscendHaptics.mediumImpact()
+        ReviewMoments.shared.celebrate(.scanResultsRead)
         withAnimation(Self.stepAnimation) { postScanExperience = .affirmation }
     }
 

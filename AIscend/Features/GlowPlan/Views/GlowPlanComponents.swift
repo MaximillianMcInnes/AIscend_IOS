@@ -646,7 +646,7 @@ struct GlowPlanValueCard: View {
         ("Priorities based on usable scan findings", "Not included", "Included"),
         ("Grooming/style actions selected for your goals", "General starting points", "Selected for your findings and preferences"),
         ("Why each personalised action was chosen", "General explanation", "Linked observation/preference and rationale"),
-        ("Multi-step projects and 28-day schedule", "Not included", "Included where appropriate"),
+        ("Multi-step projects and 60-day schedule", "Not included", "Included where appropriate"),
         ("Plan updates using new scans and feedback", "Not included", "Included, preserving progress")
     ]
 

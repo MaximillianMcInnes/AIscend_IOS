@@ -31,6 +31,13 @@ struct EntryTuningResultsOnboardingView: View {
         ("Locking it in", "checkmark.seal.fill", "Almost there. Locking it in…")
     ]
 
+    /// A small reaction per step: eyes on the list, a nod, a think, a yes, then the celebration.
+    private var cendiCue: CendiCue {
+        if completed { return CendiCue(.celebrate, id: "tuned") }
+        let acts: [CendiAct] = [.lookToward(CGPoint(x: 0, y: 0.8)), .acknowledge, .settle(.thoughtfulness), .nodYes]
+        return CendiCue(acts[min(stepIndex, acts.count - 1)], id: "tuning-\(stepIndex)")
+    }
+
     private var cendiLine: String {
         completed ? "Done! This plan is built for you." : Self.steps[min(stepIndex, Self.steps.count - 1)].cendi
     }
@@ -42,8 +49,8 @@ struct EntryTuningResultsOnboardingView: View {
             VStack(spacing: 22) {
                 tuningRing
 
-                EntryTuningSpeech(text: cendiLine)
-                    .animation(.smooth(duration: 0.3), value: cendiLine)
+                // One bubble that retypes per step; swapping whole bubbles overlapped two lines.
+                CendiBubble(text: cendiLine, tailEdge: .top, alignment: .center)
 
                 VStack(spacing: 6) {
                     Text(completed ? "Your plan is tuned" : "Tuning your plan")
@@ -51,11 +58,11 @@ struct EntryTuningResultsOnboardingView: View {
                         .foregroundStyle(.white)
                         .contentTransition(.opacity)
 
-                    Text("\(Int((progress * 100).rounded()))%")
+                    // Counts with the ring frame by frame; a numericText roll blurred 60→90 into "0%".
+                    EntryTuningPercent(value: progress)
                         .font(.system(size: 15, weight: .heavy, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(completed ? EntryOnboardingStyle.mint : EntryOnboardingStyle.purpleSoft)
-                        .contentTransition(.numericText(value: progress))
                 }
                 .multilineTextAlignment(.center)
 
@@ -169,7 +176,7 @@ struct EntryTuningResultsOnboardingView: View {
 
             CendiCharacter(
                 size: 112,
-                cue: completed ? CendiCue(.celebrate, id: "tuned") : CendiCue(.settle(.thoughtfulness), id: "tuning"),
+                cue: cendiCue,
                 showsHalo: false
             )
         }
@@ -227,45 +234,15 @@ struct EntryTuningResultsOnboardingView: View {
     }
 }
 
-/// Cendi's line under the ring, with a small tail pointing up at Cendi.
-private struct EntryTuningSpeech: View {
-    let text: String
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: 15, weight: .bold, design: .rounded))
-            .foregroundStyle(.white)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 11)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color.white.opacity(0.09))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(EntryOnboardingStyle.purpleSoft.opacity(0.35), lineWidth: 1)
-            )
-            .overlay(alignment: .top) {
-                Triangle()
-                    .fill(Color.white.opacity(0.09))
-                    .frame(width: 14, height: 7)
-                    .offset(y: -7)
-            }
-            .id(text)
-            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+private struct EntryTuningPercent: View, Animatable {
+    var value: Double
+    var animatableData: Double {
+        get { value }
+        set { value = newValue }
     }
 
-    private struct Triangle: Shape {
-        func path(in rect: CGRect) -> Path {
-            var path = Path()
-            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-            path.closeSubpath()
-            return path
-        }
+    var body: some View {
+        Text("\(Int((value * 100).rounded()))%")
     }
 }
 
