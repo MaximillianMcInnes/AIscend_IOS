@@ -200,8 +200,9 @@ enum MetricCendiLine {
     }
 }
 
-/// One compact visual: the ideal band on a scale, a faint reference curve behind it, and your marker.
-/// Replaces the separate "Placement" bar and "Reference distribution" chart.
+/// One compact visual: the reference bell curve with the ideal slice shaded green, a labelled
+/// axis, and a "You" marker sitting on the curve. The curve draws in, then the marker drops on.
+/// Values outside the scale pin to the edge with an arrow pointing off it.
 struct MetricRangeVisual: View {
     let value: Double
     let reference: MetricRatioReference
@@ -209,109 +210,163 @@ struct MetricRangeVisual: View {
     let reading: MetricReading
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var appeared = false
+    @State private var drawn: CGFloat = 0
+    @State private var markerIn = false
 
     private var domain: ClosedRange<Double> { reference.placement.domain }
+    private static let baseline: CGFloat = 96
+    private static let peak: CGFloat = 34
 
     private func x(_ v: Double, _ width: CGFloat) -> CGFloat {
         width * CGFloat(MetricScale.normalizedPosition(value: v, domain: domain))
     }
 
+    /// -1 below the scale, 1 above it, 0 on it.
+    private var offScale: Int {
+        guard value.isFinite else { return 0 }
+        return value < domain.lowerBound ? -1 : (value > domain.upperBound ? 1 : 0)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            GeometryReader { proxy in
-                let width = max(proxy.size.width, 1)
-                let height = proxy.size.height
-                let trackY = height - 8
-                let idealStart = x(reference.placement.idealRange.lowerBound, width)
-                let idealEnd = x(reference.placement.idealRange.upperBound, width)
-                let markerX = x(appeared ? value : (domain.lowerBound + domain.upperBound) / 2, width)
+        GeometryReader { proxy in
+            let width = max(proxy.size.width, 1)
+            let baseline = Self.baseline
+            let ideal = reference.placement.idealRange
+            let idealStart = x(ideal.lowerBound, width)
+            let idealEnd = max(x(ideal.upperBound, width), idealStart + 3)
+            let markerX = x(value, width)
+            let markerY = curveY(at: MetricScale.normalizedPosition(value: value, domain: domain))
+            let band = Path(CGRect(x: idealStart, y: 0, width: idealEnd - idealStart, height: baseline))
 
-                ZStack(alignment: .topLeading) {
-                    // Ideal column behind the curve.
-                    Rectangle()
-                        .fill(AIscendTheme.Colors.success.opacity(0.10))
-                        .frame(width: max(idealEnd - idealStart, 3), height: trackY)
-                        .offset(x: idealStart)
-
-                    curve(width: width, baseline: trackY, peak: 26, closed: true)
-                        .fill(LinearGradient(colors: [AIscendTheme.Colors.accentGlow.opacity(0.22), .clear], startPoint: .top, endPoint: .bottom))
-                    curve(width: width, baseline: trackY, peak: 26, closed: false)
-                        .stroke(AIscendTheme.Colors.accentGlow.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-
-                    Capsule()
-                        .fill(Color.white.opacity(0.10))
-                        .frame(width: width, height: 8)
-                        .offset(y: trackY - 4)
-                    Capsule()
-                        .fill(AIscendTheme.Colors.success)
-                        .frame(width: max(idealEnd - idealStart, 3), height: 8)
-                        .offset(x: idealStart, y: trackY - 4)
-
-                    // Marker: "You" pill, stem and dot.
-                    Text("You · \(story.format(value))")
-                        .font(.system(size: 12, weight: .heavy, design: .rounded))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .fixedSize()
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(Capsule().fill(Color(hex: "2D1F55")))
-                        .overlay(Capsule().stroke(reading.tint.opacity(0.6), lineWidth: 1))
-                        .position(x: min(max(markerX, 48), width - 48), y: 11)
-                    Rectangle()
-                        .fill(Color.white.opacity(0.75))
-                        .frame(width: 1.5, height: max(trackY - 28, 0))
-                        .position(x: markerX, y: 24 + (trackY - 28) / 2)
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 16, height: 16)
-                        .overlay(Circle().stroke(reading.tint, lineWidth: 3.5))
-                        .shadow(color: reading.tint.opacity(0.7), radius: 6)
-                        .position(x: markerX, y: trackY)
+            ZStack(alignment: .topLeading) {
+                curve(width: width, closed: true)
+                    .fill(LinearGradient(colors: [AIscendTheme.Colors.accentGlow.opacity(0.20), AIscendTheme.Colors.accentGlow.opacity(0.02)], startPoint: .top, endPoint: .bottom))
+                    .opacity(Double(drawn))
+                curve(width: width, closed: true)
+                    .fill(LinearGradient(colors: [AIscendTheme.Colors.success.opacity(0.50), AIscendTheme.Colors.success.opacity(0.10)], startPoint: .top, endPoint: .bottom))
+                    .clipShape(band)
+                    .opacity(Double(drawn))
+                Path { path in
+                    for edge in [idealStart, idealEnd] {
+                        path.move(to: CGPoint(x: edge, y: Self.peak - 4))
+                        path.addLine(to: CGPoint(x: edge, y: baseline))
+                    }
                 }
-            }
-            .frame(height: 96)
+                .stroke(AIscendTheme.Colors.success.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                .opacity(Double(drawn))
 
-            HStack {
-                Text(story.lowWord.capitalizedFirst)
-                Spacer(minLength: 6)
-                Text("Ideal \(story.format(reference.placement.idealRange))")
-                    .foregroundStyle(AIscendTheme.Colors.success)
+                curve(width: width, closed: false)
+                    .trim(from: 0, to: drawn)
+                    .stroke(
+                        LinearGradient(colors: [AIscendTheme.Colors.accentGlow.opacity(0.6), AIscendTheme.Colors.accentGlow, AIscendTheme.Colors.accentGlow.opacity(0.6)], startPoint: .leading, endPoint: .trailing),
+                        style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
+                    )
+
+                Capsule()
+                    .fill(Color.white.opacity(0.12))
+                    .frame(width: width, height: 6)
+                    .offset(y: baseline - 3)
+                Capsule()
+                    .fill(AIscendTheme.Colors.success)
+                    .frame(width: idealEnd - idealStart, height: 6)
+                    .offset(x: idealStart, y: baseline - 3)
+
+                marker(x: markerX, y: markerY, width: width)
+                    .opacity(markerIn ? 1 : 0)
+                    .offset(y: markerIn ? 0 : -8)
+
+                // Axis labels: the two directions at the ends, the ideal range under its band.
+                HStack {
+                    Text(story.lowWord.capitalizedFirst)
+                    Spacer(minLength: 8)
+                    Text(story.highWord.capitalizedFirst)
+                }
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(width: width)
+                .offset(y: baseline + 8)
+
+                Text("Ideal \(story.format(ideal))")
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
                     .monospacedDigit()
-                Spacer(minLength: 6)
-                Text(story.highWord.capitalizedFirst)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(AIscendTheme.Colors.success)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(AIscendTheme.Colors.success.opacity(0.14)))
+                    .position(x: min(max((idealStart + idealEnd) / 2, 52), width - 52), y: baseline + 38)
             }
-            .font(.system(size: 12, weight: .bold, design: .rounded))
-            .foregroundStyle(AIscendTheme.Colors.textMuted)
-            .lineLimit(1)
-            .minimumScaleFactor(0.8)
         }
+        .frame(height: Self.baseline + 50)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Your value \(story.format(value)). Ideal range \(story.format(reference.placement.idealRange)). \(reading.headline(story)).")
         .onAppear {
-            guard !appeared else { return }
-            withAnimation(reduceMotion ? nil : ResultsMotion.gentleSpring.delay(0.15)) { appeared = true }
+            guard drawn == 0 else { return }
+            if reduceMotion {
+                drawn = 1
+                markerIn = true
+            } else {
+                withAnimation(.easeOut(duration: 0.9).delay(0.1)) { drawn = 1 }
+                withAnimation(ResultsMotion.gentleSpring.delay(0.85)) { markerIn = true }
+            }
         }
     }
 
+    /// "You" pill at the top, a stem down to a dot sitting on the curve.
+    private func marker(x markerX: CGFloat, y markerY: CGFloat, width: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            Rectangle()
+                .fill(LinearGradient(colors: [Color.white.opacity(0.9), reading.tint.opacity(0.5)], startPoint: .top, endPoint: .bottom))
+                .frame(width: 1.5, height: max(markerY - 22, 0))
+                .position(x: markerX, y: 22 + max(markerY - 22, 0) / 2)
+            HStack(spacing: 4) {
+                if offScale < 0 { Image(systemName: "arrow.left") }
+                Text("You · \(story.format(value))")
+                    .monospacedDigit()
+                if offScale > 0 { Image(systemName: "arrow.right") }
+            }
+            .font(.system(size: 12, weight: .heavy, design: .rounded))
+            .lineLimit(1)
+            .fixedSize()
+            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(reading.tint.opacity(0.22)))
+            .background(Capsule().fill(Color(hex: "2D1F55")))
+            .overlay(Capsule().stroke(reading.tint.opacity(0.8), lineWidth: 1))
+            .position(x: min(max(markerX, 56), width - 56), y: 11)
+            Circle()
+                .fill(Color.white)
+                .frame(width: 14, height: 14)
+                .overlay(Circle().stroke(reading.tint, lineWidth: 3.5))
+                .shadow(color: reading.tint.opacity(0.8), radius: 7)
+                .position(x: markerX, y: markerY)
+        }
+    }
+
+    /// Curve height at a 0...1 position along the scale.
+    private func curveY(at t: Double) -> CGFloat {
+        let v = domain.lowerBound + t * (domain.upperBound - domain.lowerBound)
+        let sd = reference.curve.standardDeviation > 0 ? reference.curve.standardDeviation : 1
+        let z = (v - reference.curve.mean) / sd
+        let floor = Self.baseline - 4
+        return floor - (floor - Self.peak) * CGFloat(exp(-0.5 * z * z))
+    }
+
     /// Reference curve drawn across the scale's domain from the configured mean and spread.
-    private func curve(width: CGFloat, baseline: CGFloat, peak: CGFloat, closed: Bool) -> Path {
-        let mean = reference.curve.mean
-        let sd = reference.curve.standardDeviation
-        return Path { path in
+    private func curve(width: CGFloat, closed: Bool) -> Path {
+        Path { path in
             for index in 0...80 {
                 let t = Double(index) / 80
-                let v = domain.lowerBound + t * (domain.upperBound - domain.lowerBound)
-                let z = (v - mean) / sd
-                let y = baseline - 6 - (baseline - 6 - peak) * CGFloat(exp(-0.5 * z * z))
-                let point = CGPoint(x: CGFloat(t) * width, y: y)
+                let point = CGPoint(x: CGFloat(t) * width, y: curveY(at: t))
                 index == 0 ? path.move(to: point) : path.addLine(to: point)
             }
             if closed {
-                path.addLine(to: CGPoint(x: width, y: baseline))
-                path.addLine(to: CGPoint(x: 0, y: baseline))
+                path.addLine(to: CGPoint(x: width, y: Self.baseline))
+                path.addLine(to: CGPoint(x: 0, y: Self.baseline))
                 path.closeSubpath()
             }
         }

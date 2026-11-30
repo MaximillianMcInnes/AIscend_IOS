@@ -23,7 +23,7 @@ enum CendiAppTour {
     static let steps: [Step] = [
         Step(tab: .home, line: "This is Home. Your scores, your streak and what to do next all start here.", act: .wave, outfit: .none),
         Step(tab: .routine, line: "Routine is today's plan. Tick off each step as you go. Small wins add up.", act: .mittenPump, outfit: .skin),
-        Step(tab: .scan, line: "Tap + to scan your face whenever you want to see what's changed.", act: .demonstrateScan, outfit: .none),
+        Step(tab: .scan, line: "Tap the big button in the middle to scan your face whenever you want to see what's changed.", act: .demonstrateScan, outfit: .none),
         Step(tab: .chat, line: "Stuck on something? Ask me in Chat. I'm your mentor on the line.", act: .role(.chat), outfit: .chat),
         Step(tab: .more, line: "Skin Labs, Style, Sleep, Learn and your settings live in More.", act: .nodYes, outfit: .none)
     ]

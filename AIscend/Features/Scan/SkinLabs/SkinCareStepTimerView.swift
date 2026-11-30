@@ -2,118 +2,14 @@
 //  SkinCareStepTimerView.swift
 //  AIscend
 //
-//  Guided timer for one skincare step: apply → wait → wash off. Timings come
-//  from the product type (a cleanser needs a rinse, a mask needs a long wait,
-//  a serum only needs to absorb). Every phase change has a sound and haptic so
+//  Guided timer for one skincare step. Phases come from `SkinCareStepTimerPlan`:
+//  a countdown only where there is a real time (a massage, a known mask's contact
+//  limit), and "at your pace" with a Done button for leave-on steps. Each phase shows
+//  its technique as a looping demo. Every phase change has a sound and haptic so
 //  the phone can sit on the counter while the user follows along.
 //
 
 import SwiftUI
-
-struct SkinCareStepTimerPlan: Equatable, Identifiable {
-    struct Phase: Equatable, Identifiable {
-        enum Kind: Equatable {
-            case apply, wait, washOff, massage, cool
-        }
-
-        let kind: Kind
-        let seconds: Int
-        let instruction: String
-        /// Overrides the kind's default title, e.g. "Jaw sweep" for a massage phase.
-        var label: String? = nil
-
-        var id: String { "\(kind)-\(label ?? "")" }
-
-        var title: String {
-            if let label { return label }
-            switch kind {
-            case .apply: return "Apply"
-            case .wait: return "Wait"
-            case .washOff: return "Wash off"
-            case .massage: return "Massage"
-            case .cool: return "Cool"
-            }
-        }
-
-        var symbol: String {
-            switch kind {
-            case .apply: "hand.point.up.left.fill"
-            case .wait: "hourglass"
-            case .washOff: "drop.fill"
-            case .massage: "hand.raised.fingers.spread.fill"
-            case .cool: "snowflake"
-            }
-        }
-
-        var tint: Color {
-            switch kind {
-            case .apply: AIscendTheme.Colors.accentGlow
-            case .wait: AIscendTheme.Colors.accentAmber
-            case .washOff: AIscendTheme.Colors.accentCyan
-            case .massage: AIscendTheme.Colors.accentMint
-            case .cool: AIscendTheme.Colors.accentCyan
-            }
-        }
-    }
-
-    let productName: String
-    let phases: [Phase]
-
-    var id: String { productName }
-
-    var totalSeconds: Int { phases.reduce(0) { $0 + $1.seconds } }
-
-    /// Picks timings from the product's name and slot. Leave-on products have no rinse.
-    static func plan(for productName: String, slot: String = "") -> SkinCareStepTimerPlan {
-        let text = (productName + " " + slot).lowercased()
-        func has(_ words: String...) -> Bool { words.contains { text.contains($0) } }
-
-        let phases: [Phase]
-        if has("mask", "clay", "mud") {
-            phases = [
-                Phase(kind: .apply, seconds: 60, instruction: "Spread an even layer over clean skin, avoiding eyes and lips."),
-                Phase(kind: .wait, seconds: 10 * 60, instruction: "Relax and let it work. Don’t let clay masks crack dry."),
-                Phase(kind: .washOff, seconds: 60, instruction: "Rinse with lukewarm water and pat dry.")
-            ]
-        } else if has("cleanse", "wash", "foam") {
-            phases = [
-                Phase(kind: .apply, seconds: 60, instruction: "Massage over damp skin in small circles for a full minute."),
-                Phase(kind: .washOff, seconds: 30, instruction: "Rinse with lukewarm water and pat dry — don’t rub.")
-            ]
-        } else if has("exfoliant", "exfoliator", "scrub", "peel", "aha", "bha", "glycolic", "salicylic") {
-            if has("scrub", "peel") {
-                phases = [
-                    Phase(kind: .apply, seconds: 45, instruction: "Work gently over damp skin. Light pressure only."),
-                    Phase(kind: .wait, seconds: 60, instruction: "Leave it briefly. Stop if it stings."),
-                    Phase(kind: .washOff, seconds: 30, instruction: "Rinse thoroughly and pat dry.")
-                ]
-            } else {
-                phases = [
-                    Phase(kind: .apply, seconds: 30, instruction: "Apply a thin layer to dry skin."),
-                    Phase(kind: .wait, seconds: 2 * 60, instruction: "Let it absorb before your next layer.")
-                ]
-            }
-        } else if has("retinol", "retinoid", "tretinoin", "adapalene", "retinal") {
-            phases = [
-                Phase(kind: .apply, seconds: 30, instruction: "Pea-sized amount on fully dry skin, avoiding the corners of eyes and mouth."),
-                Phase(kind: .wait, seconds: 20 * 60, instruction: "Wait before moisturiser to limit irritation.")
-            ]
-        } else if has("spf", "sunscreen", "sun screen", "sunblock") {
-            phases = [
-                Phase(kind: .apply, seconds: 60, instruction: "Two finger-lengths for face and neck, as the last step."),
-                Phase(kind: .wait, seconds: 15 * 60, instruction: "Let it set before you head outside.")
-            ]
-        } else {
-            // Serums, toners, moisturisers, eye creams.
-            phases = [
-                Phase(kind: .apply, seconds: 30, instruction: "Press gently into the skin."),
-                Phase(kind: .wait, seconds: 60, instruction: "Let it absorb before the next layer.")
-            ]
-        }
-
-        return SkinCareStepTimerPlan(productName: productName, phases: phases)
-    }
-}
 
 struct SkinCareStepTimerView: View {
     let plan: SkinCareStepTimerPlan
@@ -135,7 +31,7 @@ struct SkinCareStepTimerView: View {
     }
 
     private var progress: Double {
-        guard phase.seconds > 0 else { return 1 }
+        guard phase.isTimed else { return 0 }
         return 1 - Double(remaining) / Double(phase.seconds)
     }
 
@@ -252,16 +148,16 @@ struct SkinCareStepTimerView: View {
                         .font(.system(size: 22, weight: .black, design: .rounded))
                         .foregroundStyle(AIscendTheme.Colors.textPrimary)
                 } else {
-                    Image(systemName: phase.symbol)
-                        .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(phase.tint)
-                        .symbolEffect(.bounce, value: phaseIndex)
-                    Text(Self.clock(remaining))
-                        .font(.system(size: 60, weight: .black, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .contentTransition(.numericText(countsDown: true))
-                    Text(phase.title.uppercased())
+                    SkinCareTechniqueAnimation(technique: phase.technique, tint: phase.tint, size: phase.isTimed ? 92 : 150)
+                        .id(phaseIndex)
+                    if phase.isTimed {
+                        Text(Self.clock(remaining))
+                            .font(.system(size: 48, weight: .black, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                            .contentTransition(.numericText(countsDown: true))
+                    }
+                    Text((phase.isTimed ? phase.title : "\(phase.title) · your pace").uppercased())
                         .font(.system(size: 13, weight: .black, design: .rounded))
                         .tracking(1.4)
                         .foregroundStyle(phase.tint)
@@ -270,7 +166,7 @@ struct SkinCareStepTimerView: View {
         }
         .frame(width: 270, height: 270)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isFinished ? "Step done" : "\(phase.title), \(remaining) seconds left")
+        .accessibilityLabel(isFinished ? "Step done" : (phase.isTimed ? "\(phase.title), \(remaining) seconds left" : "\(phase.title), at your own pace"))
     }
 
     private var instruction: some View {
@@ -292,6 +188,17 @@ struct SkinCareStepTimerView: View {
                     AIscendButtonLabel(title: "Done", leadingSymbol: "checkmark")
                 }
                 .buttonStyle(AIscendButtonStyle(variant: .primary))
+            } else if !phase.isTimed {
+                // Leave-on steps have no honest countdown: the user says when it's done.
+                Button {
+                    AIscendHaptics.mediumImpact()
+                    hasStarted = true
+                    advancePhase()
+                } label: {
+                    AIscendButtonLabel(title: phaseIndex == plan.phases.count - 1 ? "Done" : "Done, next", leadingSymbol: "checkmark")
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .primary))
+                .accessibilityIdentifier("skin-step-timer-toggle")
             } else {
                 Button(action: toggleRunning) {
                     AIscendButtonLabel(
@@ -373,7 +280,12 @@ struct SkinCareStepTimerView: View {
         remaining = phase.seconds
         AIscendSound.timerPhase.play()
         AIscendHaptics.mediumImpact()
-        if isRunning {
+        if !phase.isTimed {
+            // Waits for the user's Done instead of counting down from zero.
+            isRunning = false
+            tickTask?.cancel()
+            phaseEndDate = nil
+        } else if isRunning {
             phaseEndDate = Date.now.addingTimeInterval(TimeInterval(remaining))
         }
     }
@@ -386,14 +298,13 @@ struct SkinCareStepTimerView: View {
 /// Small "Timer" pill that opens the step timer for one product.
 struct SkinCareStepTimerButton: View {
     let productName: String
-    var slot: String = ""
 
     @State private var plan: SkinCareStepTimerPlan?
 
     var body: some View {
         Button {
             AIscendHaptics.lightTap()
-            plan = .plan(for: productName, slot: slot)
+            plan = .plan(for: productName)
         } label: {
             Label("Timer", systemImage: "timer")
                 .font(.system(size: 12, weight: .heavy, design: .rounded))
@@ -404,7 +315,7 @@ struct SkinCareStepTimerButton: View {
                 .overlay(Capsule().stroke(AIscendTheme.Colors.accentGlow.opacity(0.4), lineWidth: 1))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Start apply, wait and wash-off timer for \(productName)")
+        .accessibilityLabel("Open the step timer for \(productName)")
         .fullScreenCover(item: $plan) { plan in
             SkinCareStepTimerView(plan: plan) { self.plan = nil }
         }

@@ -2,9 +2,8 @@
 //  ScanPrelaunchBriefingView.swift
 //  AIscend
 //
-//  Shown right before a face scan starts so people know every step, that the
-//  scan follows them on the Lock Screen (Live Activity), that they'll be
-//  notified when it finishes or fails, and that widgets exist.
+//  Shown right before a face scan starts: how long it takes, that the phone can
+//  be locked, and (once) the heads-up for iOS's Live Activity prompt.
 //
 
 import SwiftUI
@@ -158,89 +157,58 @@ struct LiveActivityAllowPrimer: View {
     }
 }
 
+/// Cendi, one line, the Live Activity heads-up while iOS hasn't asked yet, and Start.
+/// Cut down on 30 Nov 2026: the step strip and ping/widget rows overwhelmed people.
 struct ScanPrelaunchBriefingView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openURL) private var openURL
+    let onStart: () -> Void
 
-    let isPremium: Bool
-    let notificationState: NotificationManager.AuthorizationState
-    let onEnableNotifications: () -> Void
-    let onStart: (_ optOut: Bool) -> Void
-    let onCancel: () -> Void
-
-    @State private var optOut = false
-    @State private var revealed = false
-    @State private var showingWidgets = false
-    @State private var liveActivitiesEnabled = ScanLiveActivityController.shared.areActivitiesEnabled
     /// Read once, so the heads-up doesn't vanish while this sheet is open.
     @State private var showsAllowPrimer = ScanLiveActivityController.shared.areActivitiesEnabled && !LiveActivityPrimerStore.hasPrimed()
 
-    private let steps: [(title: String, symbol: String)] = [
-        ("Photos", "checkmark"),
-        ("Upload", "lock.icloud.fill"),
-        ("Measure", "ruler.fill"),
-        ("Compare", "face.smiling.inverse"),
-        ("Insights", "waveform.path.ecg"),
-        ("Reveal", "sparkles")
-    ]
-
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 16) {
-                cendiIntro
-                timeline
+        VStack(spacing: 18) {
+            CendiCharacter(
+                size: 96,
+                cue: CendiCue(.wave, then: .reassurance, id: "scan-briefing"),
+                expression: .reassurance,
+                showsHalo: false
+            )
+            .frame(width: 104, height: 104)
+            .accessibilityLabel("Cendi")
 
-                if showsAllowPrimer {
-                    LiveActivityAllowPrimer()
-                }
-
-                lockScreenRow
-
-                VStack(spacing: 0) {
-                    notificationRow
-                    Divider().overlay(Color.white.opacity(0.06)).padding(.leading, 52)
-                    widgetsRow
-                }
-                .padding(.horizontal, 14)
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.05)))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.08)))
-
-                if !isPremium {
-                    freeNote
-                }
-
-                VStack(spacing: 10) {
-                    Button {
-                        AIscendHaptics.softImpact()
-                        if showsAllowPrimer { LiveActivityPrimerStore.markPrimed() }
-                        onStart(optOut)
-                    } label: {
-                        AIscendButtonLabel(title: "Start my scan", leadingSymbol: "faceid")
-                    }
-                    .buttonStyle(AIscendButtonStyle(variant: .primary))
-                    .accessibilityIdentifier("scan-briefing-start")
-
-                    HStack {
-                        Toggle(isOn: $optOut) {
-                            Text("Don’t show this again")
-                                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                .foregroundStyle(AIscendTheme.Colors.textMuted)
-                        }
-                        .toggleStyle(.switch)
-                        .tint(AIscendTheme.Colors.accentPrimary)
-                    }
-
-                    Button("Not now", action: onCancel)
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .frame(minHeight: 44)
-                }
-                .padding(.top, 4)
+            VStack(spacing: 6) {
+                Text("I’ll take it from here")
+                    .font(.system(size: 26, weight: .black, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .accessibilityAddTraits(.isHeader)
+                Text("About 1½ minutes, you can lock your phone.")
+                    .font(.system(size: 16, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 28)
-            .padding(.bottom, 20)
+
+            if showsAllowPrimer {
+                LiveActivityAllowPrimer()
+            }
+
+            Spacer(minLength: 0)
+
+            Button {
+                AIscendHaptics.softImpact()
+                if showsAllowPrimer { LiveActivityPrimerStore.markPrimed() }
+                onStart()
+            } label: {
+                AIscendButtonLabel(title: "Start my scan", leadingSymbol: "faceid")
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .primary))
+            .accessibilityIdentifier("scan-briefing-start")
         }
+        .padding(.horizontal, 22)
+        .padding(.top, 28)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             LinearGradient(
                 colors: [AIscendTheme.Colors.accentDeep.opacity(0.32), AIscendTheme.Colors.appBackground],
@@ -251,300 +219,11 @@ struct ScanPrelaunchBriefingView: View {
         )
         .background(AIscendTheme.Colors.appBackground.ignoresSafeArea())
         .preferredColorScheme(.dark)
-        .onAppear {
-            liveActivitiesEnabled = ScanLiveActivityController.shared.areActivitiesEnabled
-            withAnimation(reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.85)) {
-                revealed = true
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            liveActivitiesEnabled = ScanLiveActivityController.shared.areActivitiesEnabled
-        }
-        .sheet(isPresented: $showingWidgets) {
-            WidgetGalleryView(
-                isPremium: isPremium,
-                onUnlock: { showingWidgets = false },
-                onDismiss: { showingWidgets = false }
-            )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
-        }
-    }
-
-    /// Cendi says what's about to happen, so the sheet reads as a heads-up, not a manual.
-    private var cendiIntro: some View {
-        HStack(alignment: .center, spacing: 12) {
-            CendiCharacter(
-                size: 76,
-                cue: CendiCue(.wave, then: .reassurance, id: "scan-briefing"),
-                expression: .reassurance,
-                showsHalo: false
-            )
-            .frame(width: 84, height: 84)
-            .accessibilityLabel("Cendi")
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("BEFORE YOU START")
-                    .font(.system(size: 11, weight: .black, design: .rounded))
-                    .tracking(1.4)
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                Text("I’ll take it from here")
-                    .font(.system(size: 24, weight: .black, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("About 1½ minutes. Lock your phone or switch apps — I’ll keep you posted.")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    /// One row of six stops: the photos are done, the rest runs on its own.
-    private var timeline: some View {
-        VStack(spacing: 10) {
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                    VStack(spacing: 6) {
-                        ZStack {
-                            Circle()
-                                .fill(index == 0 ? AnyShapeStyle(AIscendTheme.Colors.accentMint) : AnyShapeStyle(Color(hex: "2B1B55")))
-                                .frame(width: 32, height: 32)
-                            Image(systemName: step.symbol)
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(index == 0 ? Color(hex: "100822") : AIscendTheme.Colors.accentGlow)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .background(alignment: .center) {
-                            // Connector to the next stop.
-                            if index < steps.count - 1 {
-                                Rectangle()
-                                    .fill(AIscendTheme.Colors.accentGlow.opacity(index == 0 ? 0.6 : 0.25))
-                                    .frame(height: 2)
-                                    .offset(x: 28)
-                                    .padding(.leading, 16)
-                            }
-                        }
-
-                        Text(step.title)
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .foregroundStyle(index == 0 ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textSecondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .opacity(revealed ? 1 : 0)
-                    .scaleEffect(revealed || reduceMotion ? 1 : 0.85)
-                    .animation(
-                        reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8).delay(0.06 * Double(index)),
-                        value: revealed
-                    )
-                }
-            }
-
-            Text("Your photos are in. The rest runs on its own and your results open automatically.")
-                .font(.system(size: 12, weight: .medium, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textMuted)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 14)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.08)))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Six steps: photos, done. Then upload, measure, compare, insights and reveal. Your results open automatically.")
-    }
-
-    /// Shows the actual thing people will see on their Lock Screen, not just a description.
-    private var lockScreenRow: some View {
-        HStack(alignment: .center, spacing: 14) {
-            lockScreenMock
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Text("Live on your Lock Screen")
-                        .font(.system(size: 15, weight: .heavy, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Text(liveActivitiesEnabled
-                     ? "Lock your phone mid-scan and every step shows up there, plus in the Dynamic Island."
-                     : "Live Activities are off for AIscend, so progress won’t show when your phone is locked.")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if liveActivitiesEnabled {
-                    statusChip("On", tint: AIscendTheme.Colors.success)
-                } else {
-                    rowButton("Turn on in Settings") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                    }
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(AIscendTheme.Colors.accentPrimary.opacity(0.10)))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(AIscendTheme.Colors.accentGlow.opacity(0.22)))
-        .accessibilityElement(children: .combine)
-    }
-
-    /// A tiny Lock Screen: clock on top, the scan's Live Activity banner below.
-    private var lockScreenMock: some View {
-        VStack(spacing: 6) {
-            Text("9:41")
-                .font(.system(size: 20, weight: .bold, design: .rounded))
-                .foregroundStyle(.white.opacity(0.92))
-                .monospacedDigit()
-                .padding(.top, 10)
-
-            Spacer(minLength: 0)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 3) {
-                    Image(systemName: "faceid")
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    Text("AIscend")
-                        .font(.system(size: 7, weight: .heavy, design: .rounded))
-                    Spacer(minLength: 0)
-                    Text("1:12")
-                        .font(.system(size: 6, weight: .heavy, design: .rounded))
-                        .monospacedDigit()
-                        .padding(.horizontal, 3)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(AIscendTheme.Colors.accentPrimary))
-                }
-                Text("Measuring")
-                    .font(.system(size: 7, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.8))
-                HStack(spacing: 2) {
-                    ForEach(0..<5, id: \.self) { index in
-                        Capsule()
-                            .fill(index <= 1 ? AnyShapeStyle(AIscendTheme.Colors.accentGlow) : AnyShapeStyle(Color.white.opacity(0.18)))
-                            .frame(height: 2)
-                    }
-                }
-            }
-            .foregroundStyle(.white)
-            .padding(5)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.black.opacity(0.55)))
-            .padding(.horizontal, 5)
-            .padding(.bottom, 10)
-        }
-        .frame(width: 76, height: 124)
-        .background(
-            LinearGradient(
-                colors: [Color(hex: "3A2470"), Color(hex: "150B2C")],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.22), lineWidth: 2))
-        .accessibilityHidden(true)
-    }
-
-    private var notificationRow: some View {
-        let isEnabled = notificationState == .enabled
-        return compactRow(
-            symbol: "bell.badge.fill",
-            title: "A ping when it’s ready",
-            detail: isEnabled ? "Or straight away if it needs a retry." : "So you can leave and come back.",
-            trailing: {
-                if isEnabled {
-                    statusChip("On", tint: AIscendTheme.Colors.success)
-                } else {
-                    rowButton(notificationState == .denied ? "Settings" : "Turn on", action: onEnableNotifications)
-                }
-            }
-        )
-    }
-
-    private var widgetsRow: some View {
-        compactRow(
-            symbol: "square.grid.2x2.fill",
-            title: "Score on your Home Screen",
-            detail: isPremium ? "Score trend and next rescan widgets." : "Premium widgets track your score.",
-            trailing: { rowButton("See") { showingWidgets = true } }
-        )
-    }
-
-    /// One line, so the free tier is clear without a whole card about it.
-    private var freeNote: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "gift.fill")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(AIscendTheme.Colors.success)
-            Text("This scan is free. Premium unlocks the full report after.")
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
-    }
-
-    private func compactRow<Trailing: View>(
-        symbol: String,
-        title: String,
-        detail: String,
-        @ViewBuilder trailing: () -> Trailing
-    ) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                .frame(width: 36, height: 36)
-                .background(Circle().fill(AIscendTheme.Colors.accentPrimary.opacity(0.2)))
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                Text(detail)
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            trailing()
-        }
-        .padding(.vertical, 12)
-    }
-
-    private func statusChip(_ text: String, tint: Color) -> some View {
-        Label(text, systemImage: "checkmark")
-            .font(.system(size: 11, weight: .black, design: .rounded))
-            .foregroundStyle(Color(hex: "100822"))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(Capsule().fill(tint))
-    }
-
-    private func rowButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 13, weight: .heavy, design: .rounded))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 34)
-                .background(Capsule().fill(AIscendTheme.Colors.accentPrimary.opacity(0.4)))
-                .overlay(Capsule().stroke(AIscendTheme.Colors.accentGlow.opacity(0.4)))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
+        .presentationDetents([showsAllowPrimer ? .large : .medium])
+        .presentationDragIndicator(.visible)
     }
 }
 
 #Preview {
-    ScanPrelaunchBriefingView(
-        isPremium: false,
-        notificationState: .unknown,
-        onEnableNotifications: {},
-        onStart: { _ in },
-        onCancel: {}
-    )
+    ScanPrelaunchBriefingView(onStart: {})
 }

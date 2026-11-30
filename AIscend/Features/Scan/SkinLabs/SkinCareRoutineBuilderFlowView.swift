@@ -2,6 +2,10 @@
 //  SkinCareRoutineBuilderFlowView.swift
 //  AIscend
 //
+//  Why skin (Cendi) → product style → budget → Cendi builds it (each stage
+//  ticks off when its work is really done, saving included) → the AM and PM
+//  steps revealed in order, each with its sourced "why".
+//
 
 import SwiftUI
 
@@ -20,6 +24,14 @@ private enum SkinCareRoutineSaveState: Equatable {
     case failed(String)
 }
 
+/// One real piece of work in the build, with what it found.
+private struct SkinCareBuildStage: Identifiable {
+    let id: Int
+    let title: String
+    let symbol: String
+    var outcome: String?
+}
+
 struct SkinCareRoutineBuilderFlowView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openURL) private var openURL
@@ -31,37 +43,23 @@ struct SkinCareRoutineBuilderFlowView: View {
 
     private let persistence: any BuiltSkinCareRoutinePersisting
 
-    @State private var depth: SkinCareRoutineDepth = .balanced
+    @State private var template: SkinCareRoutineTemplate
     @State private var priceFocus: SkinCarePriceFocus = .balanced
-    @State private var ingredientFocus: SkinCareIngredientFocus = .standard
     @State private var tretinoin: SkinCareTretinoinStatus = .notUsing
     @State private var phase: SkinCareRoutineBuilderPhase = .preferences
-    @State private var buildStageIndex = 0
+    @State private var buildStages: [SkinCareBuildStage] = []
+    @State private var completedStages = 0
     @State private var routine: BuiltSkinCareRoutine?
     @State private var saveState: SkinCareRoutineSaveState = .idle
     @State private var failureMessage = ""
     @State private var buildTask: Task<Void, Never>?
     @State private var wizardStep = 0
     @State private var wizardDirection: Edge = .trailing
-    @State private var resultTab = "overview"
-    @State private var tipIndex = 0
+    @State private var resultTime: SkinCareGuideStep.Time = .morning
+    @State private var revealedSteps = 0
+    @State private var revealTask: Task<Void, Never>?
 
-    private static let wizardTitles = ["Why skin", "Routine depth", "Budget", "Product style", "Prescriptions", "Review"]
-
-    private let buildingTips = [
-        "SPF every morning is the single biggest anti-ageing step.",
-        "Introduce one new active at a time so you know what works.",
-        "Retinoids and acids on the same night can over-irritate — we space them out.",
-        "Moisturiser on damp skin locks in more hydration.",
-        "Consistency beats intensity: small daily steps win."
-    ]
-
-    private let buildStages = [
-        ("Reading your skin signals", "scope"),
-        ("Matching products", "slider.horizontal.3"),
-        ("Checking active overlap", "checkmark.shield.fill"),
-        ("Sequencing AM and PM", "clock.fill")
-    ]
+    private static let wizardTitles = ["Why skin", "Product style", "Budget"]
 
     init(
         scan: SavedSkinScan?,
@@ -75,6 +73,17 @@ struct SkinCareRoutineBuilderFlowView: View {
         self.persistence = persistence
         self.onContinue = onContinue
         self.onDismiss = onDismiss
+        _template = State(initialValue: SkinCareGuideRoutineBuilder.recommendedTemplate(
+            for: SkinCareGuideRoutineBuilder.signals(from: scan?.metrics ?? [])
+        ))
+    }
+
+    private var signals: [SkinCareGuideRoutineBuilder.Signal] {
+        SkinCareGuideRoutineBuilder.signals(from: scan?.metrics ?? [])
+    }
+
+    private var recommendedTemplate: SkinCareRoutineTemplate {
+        SkinCareGuideRoutineBuilder.recommendedTemplate(for: signals)
     }
 
     var body: some View {
@@ -98,9 +107,14 @@ struct SkinCareRoutineBuilderFlowView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: phase)
-        .onDisappear { buildTask?.cancel() }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: phase)
+        .onDisappear {
+            buildTask?.cancel()
+            revealTask?.cancel()
+        }
     }
+
+    // MARK: Wizard
 
     private var preferencesScreen: some View {
         VStack(spacing: 0) {
@@ -131,6 +145,7 @@ struct SkinCareRoutineBuilderFlowView: View {
                     .padding(.top, AIscendTheme.Spacing.large)
                     .padding(.bottom, AIscendTheme.Spacing.large)
             }
+            .scrollBounceBehavior(.basedOnSize)
 
             wizardFooter
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
@@ -142,30 +157,33 @@ struct SkinCareRoutineBuilderFlowView: View {
     private var wizardPage: some View {
         switch wizardStep {
         case 0:
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                SkinGlowMotivationView()
-                scanContextCard
-            }
+            SkinGlowMotivationView()
         case 1:
             wizardQuestion(
-                title: "How many steps?",
-                subtitle: "More steps target more concerns. Fewer steps are easier to keep every day."
+                cendiLine: styleCendiLine,
+                title: "Pick a product style",
+                subtitle: "Every style starts with cleanse, moisturise and SPF. You can change it later."
             ) {
-                ForEach(SkinCareRoutineDepth.allCases) { option in
+                ForEach(SkinCareRoutineTemplate.allCases) { option in
                     SkinCareChoiceCard(
                         title: option.title,
                         detail: option.detail,
-                        symbol: depthSymbol(for: option),
-                        isSelected: depth == option,
-                        badge: option == .balanced ? "Most popular" : nil,
-                        action: { selectDepth(option); autoAdvance() }
+                        symbol: option.symbol,
+                        isSelected: template == option,
+                        badge: option == recommendedTemplate ? "Cendi's pick" : nil,
+                        action: { select { template = option } }
                     )
                 }
+                if template == .retinoidStarter {
+                    tretinoinToggle
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
             }
-        case 2:
+        default:
             wizardQuestion(
-                title: "What’s your budget?",
-                subtitle: "We match products in your range — results come from consistency, not price."
+                cendiLine: "Same steps at every price. Pick what you'll happily rebuy.",
+                title: "What's your budget?",
+                subtitle: "I'll pick each product from that range."
             ) {
                 ForEach(SkinCarePriceFocus.allCases) { option in
                     SkinCareChoiceCard(
@@ -173,53 +191,61 @@ struct SkinCareRoutineBuilderFlowView: View {
                         detail: option.detail,
                         symbol: priceSymbol(for: option),
                         isSelected: priceFocus == option,
-                        action: { selectPrice(option); autoAdvance() }
+                        action: { select { priceFocus = option } }
                     )
                 }
             }
-        case 3:
-            wizardQuestion(
-                title: "Pick a product style",
-                subtitle: "Sensitive skin? Gentle formulas keep irritation low while you build the habit."
-            ) {
-                ForEach(SkinCareIngredientFocus.allCases) { option in
-                    SkinCareChoiceCard(
-                        title: option.title,
-                        detail: option.detail,
-                        symbol: ingredientSymbol(for: option),
-                        isSelected: ingredientFocus == option,
-                        action: { selectIngredients(option); autoAdvance() }
-                    )
-                }
-            }
-        case 4:
-            wizardQuestion(
-                title: "Using prescription tretinoin?",
-                subtitle: "Pick “Prescribed” only if a doctor or dermatologist has prescribed it for you."
-            ) {
-                ForEach(SkinCareTretinoinStatus.allCases) { option in
-                    SkinCareChoiceCard(
-                        title: option.title,
-                        detail: option.detail,
-                        symbol: option == .prescribed ? "cross.vial.fill" : "xmark.circle",
-                        isSelected: tretinoin == option,
-                        action: { selectTretinoin(option); autoAdvance() }
-                    )
-                }
-                Label("Tretinoin is prescription-only.", systemImage: "stethoscope")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-            }
-        default:
-            reviewPage
         }
     }
 
+    private var styleCendiLine: String {
+        guard scan != nil, !signals.isEmpty else {
+            return "No skin scan yet, so I'd start with the basics. They do most of the work."
+        }
+        switch recommendedTemplate {
+        case .basic: return "Your scan shows some redness, so I'd keep it gentle: the basics first."
+        case .withExtras: return "I'd add a couple of extras matched to your latest scan."
+        case .retinoidStarter: return "Your scan points to fine lines, so a slow retinoid start fits."
+        }
+    }
+
+    private var tretinoinToggle: some View {
+        Button {
+            select { tretinoin = tretinoin == .prescribed ? .notUsing : .prescribed }
+        } label: {
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                Image(systemName: tretinoin == .prescribed ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(tretinoin == .prescribed ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted)
+                    .contentTransition(.symbolEffect(.replace))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("A doctor prescribed me tretinoin")
+                        .aiscendTextStyle(.secondaryBody)
+                    Text("I'll build around it. Tretinoin is prescription-only.")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, AIscendTheme.Spacing.medium)
+            .frame(minHeight: 56)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(tretinoin == .prescribed ? .isSelected : [])
+        .accessibilityIdentifier("skin-care-routine-tretinoin-toggle")
+    }
+
     private func wizardQuestion<Content: View>(
+        cendiLine: String,
         title: String,
         subtitle: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
+            HStack(alignment: .center, spacing: AIscendTheme.Spacing.xSmall) {
+                CendiView(mood: .happy, size: 58, state: .curious, outfit: .skincare, isInteractive: false)
+                    .frame(width: 64, height: 64)
+                CendiBubble(text: cendiLine, fontSize: 15)
+            }
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                 Text(title)
                     .font(.system(size: 30, weight: .black, design: .rounded))
@@ -232,54 +258,8 @@ struct SkinCareRoutineBuilderFlowView: View {
             VStack(spacing: AIscendTheme.Spacing.small) {
                 content()
             }
+            .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.85), value: template)
         }
-    }
-
-    private var reviewPage: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                Text("Ready to build")
-                    .font(.system(size: 30, weight: .black, design: .rounded))
-                Text("Tap any choice to change it. Your routine is matched to these plus your latest Skin Labs signals.")
-                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            VStack(spacing: AIscendTheme.Spacing.small) {
-                reviewRow(label: "Routine depth", value: "\(depth.title) · \(depth.detail)", symbol: depthSymbol(for: depth), step: 1)
-                reviewRow(label: "Budget", value: priceFocus.title, symbol: priceSymbol(for: priceFocus), step: 2)
-                reviewRow(label: "Product style", value: ingredientFocus.title, symbol: ingredientSymbol(for: ingredientFocus), step: 3)
-                reviewRow(label: "Tretinoin", value: tretinoin.title, symbol: tretinoin == .prescribed ? "cross.vial.fill" : "xmark.circle", step: 4)
-            }
-
-            scanContextCard
-        }
-    }
-
-    private func reviewRow(label: String, value: String, symbol: String, step: Int) -> some View {
-        Button { goToStep(step) } label: {
-            HStack(spacing: AIscendTheme.Spacing.medium) {
-                Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    .frame(width: 42, height: 42)
-                    .background(Circle().fill(AIscendTheme.Colors.accentPrimary.opacity(0.16)))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(label)
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    Text(value)
-                        .aiscendTextStyle(.cardTitle)
-                }
-                Spacer()
-                Image(systemName: "pencil")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-            }
-            .padding(AIscendTheme.Spacing.medium)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(AIscendTheme.Colors.surfaceGlass.opacity(0.85)))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1))
-        }
-        .buttonStyle(PressableScaleButtonStyle())
     }
 
     private var wizardFooter: some View {
@@ -293,13 +273,18 @@ struct SkinCareRoutineBuilderFlowView: View {
             }
         } label: {
             AIscendButtonLabel(
-                title: isLast ? "Build My Routine" : (wizardStep == 0 ? "Build my skin routine" : "Continue"),
+                title: isLast ? "Build my routine" : (wizardStep == 0 ? "Build my skin routine" : "Continue"),
                 leadingSymbol: isLast ? "wand.and.stars" : nil,
                 trailingSymbol: "arrow.right"
             )
         }
         .buttonStyle(AIscendButtonStyle(variant: .primary))
         .accessibilityIdentifier(isLast ? "skin-care-routine-build" : "skin-care-routine-next")
+    }
+
+    private func select(_ change: () -> Void) {
+        AIscendHaptics.selection()
+        change()
     }
 
     private func goToStep(_ step: Int) {
@@ -311,45 +296,15 @@ struct SkinCareRoutineBuilderFlowView: View {
         }
     }
 
-    /// Single-choice questions move on by themselves after a beat, so the
-    /// flow feels like tapping through cards rather than filling a form.
-    private func autoAdvance() {
-        let current = wizardStep
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-            guard wizardStep == current, phase == .preferences else { return }
-            goToStep(current + 1)
+    private func priceSymbol(for focus: SkinCarePriceFocus) -> String {
+        switch focus {
+        case .affordable: "sterlingsign.circle"
+        case .balanced: "scale.3d"
+        case .premium: "sparkles"
         }
     }
 
-    private var scanContextCard: some View {
-        DashboardGlassCard(tone: .subtle) {
-            HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                AIscendIconOrb(
-                    symbol: scan == nil ? "face.smiling" : "checkmark.seal.fill",
-                    accent: .mint,
-                    size: 48
-                )
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                    Text(scan == nil ? "Smart baseline" : "Latest scan connected")
-                        .aiscendTextStyle(.cardTitle)
-                    Text(scanContextDetail)
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    if !scanLabels.isEmpty {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                                ForEach(scanLabels, id: \.self) { label in
-                                    AIscendBadge(title: label, symbol: nil, style: .neutral)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    // MARK: Building
 
     private var buildingScreen: some View {
         VStack(spacing: 0) {
@@ -364,41 +319,23 @@ struct SkinCareRoutineBuilderFlowView: View {
             // Scrolls only on small phones, so the header never gets pushed under the status bar.
             ScrollView(showsIndicators: false) {
                 VStack(spacing: AIscendTheme.Spacing.large) {
-                    SkinCareBuildingVisual(progress: buildProgress)
-                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.5), value: buildProgress)
-                        .padding(.top, AIscendTheme.Spacing.small)
+                    SkinCareBuildingVisual(
+                        progress: buildProgress,
+                        chips: routine.map { Array(Set($0.guideSteps.map(\.kind))).sorted { $0.layer < $1.layer }.map(\.title) } ?? []
+                    )
+                    .padding(.top, AIscendTheme.Spacing.small)
 
-                    VStack(spacing: AIscendTheme.Spacing.xSmall) {
-                        Text("Cendi is building your routine")
-                            .font(.system(size: 26, weight: .black, design: .rounded))
-                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                            .multilineTextAlignment(.center)
-                        Text(buildStages[buildStageIndex].0)
-                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.accentGlow)
-                            .multilineTextAlignment(.center)
-                            .contentTransition(.opacity)
-                            .animation(.easeInOut(duration: 0.25), value: buildStageIndex)
-                    }
+                    Text(buildProgress >= 1 ? "Your routine is ready" : "Cendi is building your routine")
+                        .font(.system(size: 26, weight: .black, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .multilineTextAlignment(.center)
+                        .contentTransition(.opacity)
 
                     VStack(spacing: 6) {
-                        ForEach(buildStages.indices, id: \.self) { index in
-                            buildStageRow(index: index)
+                        ForEach(buildStages) { stage in
+                            buildStageRow(stage)
                         }
                     }
-
-                    HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-                        Image(systemName: "lightbulb.fill")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(AIscendTheme.Colors.accentAmber)
-                        Text(buildingTips[tipIndex % buildingTips.count])
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .contentTransition(.opacity)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(AIscendTheme.Spacing.medium)
-                    .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(AIscendTheme.Colors.accentPrimary.opacity(0.12)))
-                    .animation(.easeInOut(duration: 0.3), value: tipIndex)
                 }
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
@@ -407,24 +344,34 @@ struct SkinCareRoutineBuilderFlowView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
+        .animation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.85), value: completedStages)
     }
 
-    private func buildStageRow(index: Int) -> some View {
-        let isComplete = index < buildStageIndex
-        let isActive = index == buildStageIndex
+    private func buildStageRow(_ stage: SkinCareBuildStage) -> some View {
+        let isComplete = stage.id < completedStages
+        let isActive = stage.id == completedStages
         let tint = isComplete ? AIscendTheme.Colors.success : AIscendTheme.Colors.accentGlow
         return HStack(spacing: AIscendTheme.Spacing.small) {
             ZStack {
                 Circle()
                     .fill(isComplete || isActive ? tint.opacity(0.18) : Color.white.opacity(0.06))
-                Image(systemName: isComplete ? "checkmark" : buildStages[index].1)
+                Image(systemName: isComplete ? "checkmark" : stage.symbol)
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(isComplete || isActive ? tint : AIscendTheme.Colors.textMuted)
+                    .contentTransition(.symbolEffect(.replace))
             }
             .frame(width: 30, height: 30)
 
-            Text(buildStages[index].0)
-                .aiscendTextStyle(.secondaryBody, color: isActive || isComplete ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textMuted)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(stage.title)
+                    .aiscendTextStyle(.secondaryBody, color: isActive || isComplete ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textMuted)
+                if isComplete, let outcome = stage.outcome {
+                    Text(outcome)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+            }
             Spacer()
             if isActive {
                 SwiftUI.ProgressView()
@@ -442,49 +389,151 @@ struct SkinCareRoutineBuilderFlowView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(isActive ? AIscendTheme.Colors.accentGlow.opacity(0.45) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
         )
-        .animation(.easeInOut(duration: 0.25), value: buildStageIndex)
         .accessibilityElement(children: .combine)
+        .accessibilityValue(isComplete ? "Done" : (isActive ? "In progress" : "Waiting"))
     }
+
+    private var buildProgress: Double {
+        guard !buildStages.isEmpty else { return 0 }
+        return Double(completedStages) / Double(buildStages.count)
+    }
+
+    private func startBuilding() {
+        buildTask?.cancel()
+        saveState = .idle
+        completedStages = 0
+        routine = nil
+        resultTime = .morning
+        buildStages = [
+            SkinCareBuildStage(id: 0, title: "Reading your skin signals", symbol: "scope"),
+            SkinCareBuildStage(id: 1, title: "Choosing your steps", symbol: "list.number"),
+            SkinCareBuildStage(id: 2, title: "Matching products to your budget", symbol: "slider.horizontal.3"),
+            SkinCareBuildStage(id: 3, title: "Ordering thinnest to thickest", symbol: "square.3.layers.3d.down.right"),
+            SkinCareBuildStage(id: 4, title: "Saving to your Routine", symbol: "icloud.and.arrow.up.fill")
+        ]
+        phase = .building
+        let preferences = SkinCareRoutinePreferences(
+            depth: .balanced,
+            priceFocus: priceFocus,
+            ingredientFocus: .standard,
+            tretinoin: tretinoin,
+            template: template
+        )
+        let metrics = scan?.metrics ?? []
+        AIscendHaptics.softImpact()
+
+        buildTask = Task { @MainActor in
+            // Each stage does its work, then holds long enough to be read before it ticks off.
+            let hold: Duration = reduceMotion ? .milliseconds(250) : .milliseconds(850)
+            @MainActor func finish(_ outcome: String) async -> Bool {
+                try? await Task.sleep(for: hold)
+                guard !Task.isCancelled else { return false }
+                buildStages[completedStages].outcome = outcome
+                completedStages += 1
+                AIscendHaptics.selection()
+                return true
+            }
+
+            let signals = SkinCareGuideRoutineBuilder.signals(from: metrics)
+            let signalLabels = Self.signalLabels(signals)
+            guard await finish(scan == nil
+                ? "No scan yet, so I'm using a safe baseline."
+                : (signalLabels.isEmpty ? "Nothing that needs actives right now." : signalLabels.joined(separator: " · ")))
+            else { return }
+
+            let built = SkinCareGuideRoutineBuilder(preferences: preferences).build(metrics: metrics)
+            routine = built
+            let morning = built.guideSteps.filter { $0.time == .morning }.count
+            let evening = built.guideSteps.count - morning
+            guard await finish("\(template.title): \(morning) morning, \(evening) evening") else { return }
+            guard await finish("\(priceFocus.detail): \(Set(built.guideSteps.map(\.product)).count) products") else { return }
+            guard await finish("SPF last each morning, moisturiser before it") else { return }
+
+            await persistRoutine(built)
+            guard !Task.isCancelled else { return }
+            let saved: String = switch saveState {
+            case .saved: "Saved. It's in your Routine tab."
+            case .unavailable: "Sign in to save it. Here's your preview."
+            case .failed: "Couldn't save yet. You can retry."
+            case .idle, .saving: "Done"
+            }
+            guard await finish(saved) else { return }
+
+            try? await Task.sleep(for: reduceMotion ? .milliseconds(200) : .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            AIscendHaptics.success()
+            phase = .result
+            revealSteps()
+        }
+    }
+
+    private static func signalLabels(_ signals: [SkinCareGuideRoutineBuilder.Signal]) -> [String] {
+        signals.prefix(3).map {
+            switch $0 {
+            case .breakouts: "Breakouts"
+            case .dullTexture: "Texture"
+            case .pigmentation: "Uneven tone"
+            case .redness: "Redness"
+            case .dryness: "Dryness"
+            case .lines: "Fine lines"
+            }
+        }
+    }
+
+    // MARK: Result
 
     private var resultScreen: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                 topBar(badgeTitle: "Routine ready", badgeSymbol: "checkmark.seal.fill")
 
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Text("Your skin care routine")
-                        .aiscendTextStyle(.screenTitle)
-                    Text("Built around your choices and available scan signals. Switch between morning, evening and weekly.")
-                        .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
                 if let routine {
-                    routineSummary(routine)
+                    let morning = routine.guideSteps.filter { $0.time == .morning }
+                    let evening = routine.guideSteps.filter { $0.time == .evening }
 
-                    SkinCareResultTabBar(tabs: resultTabs(for: routine), selection: $resultTab)
-
-                    Group {
-                        switch resultTab {
-                        case "overview":
-                            resultOverview(routine)
-                        default:
-                            let schedules = SkinCareRoutineSchedule.allCases.filter { tabID(for: $0) == resultTab }
-                            let items = schedules.flatMap { routine.recommendations(for: $0) }
-                            if let schedule = schedules.first, !items.isEmpty {
-                                recommendationSection(schedule: schedule, recommendations: items)
-                            } else {
-                                Text("Nothing extra here — your routine keeps this part simple.")
-                                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                            }
+                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                        Text("Your skin care routine")
+                            .aiscendTextStyle(.screenTitle)
+                        HStack(alignment: .center, spacing: AIscendTheme.Spacing.xSmall) {
+                            CendiView(mood: .proud, size: 58, outfit: .skincare, isInteractive: false)
+                                .frame(width: 64, height: 64)
+                            CendiBubble(
+                                text: "\(routine.preferences.template.title): \(morning.count) steps in the morning, \(evening.count) at night. Follow them in this order.",
+                                fontSize: 15
+                            )
                         }
                     }
-                    .id(resultTab)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+
+                    SkinCareResultTabBar(
+                        tabs: [
+                            SkinCareResultTab(id: SkinCareGuideStep.Time.morning.rawValue, title: "Morning", symbol: "sun.max.fill", count: morning.count),
+                            SkinCareResultTab(id: SkinCareGuideStep.Time.evening.rawValue, title: "Evening", symbol: "moon.stars.fill", count: evening.count)
+                        ],
+                        selection: Binding(
+                            get: { resultTime.rawValue },
+                            set: { value in
+                                guard let time = SkinCareGuideStep.Time(rawValue: value), time != resultTime else { return }
+                                resultTime = time
+                                revealSteps()
+                            }
+                        )
+                    )
+
+                    let steps = resultTime == .morning ? morning : evening
+                    VStack(spacing: AIscendTheme.Spacing.small) {
+                        ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
+                            SkinCareGuideStepCard(number: index + 1, step: step)
+                                .opacity(index < revealedSteps ? 1 : 0)
+                                .offset(y: index < revealedSteps || reduceMotion ? 0 : 16)
+                        }
+                    }
+                    .id(resultTime)
 
                     if let plan = routine.tretinoinPlan {
                         tretinoinSection(plan)
                     }
+
+                    rulesCard(routine.rules)
 
                     DisclosureGroup {
                         VStack(spacing: AIscendTheme.Spacing.medium) {
@@ -514,9 +563,11 @@ struct SkinCareRoutineBuilderFlowView: View {
                     .accessibilityIdentifier("skin-care-routine-continue")
 
                     Button(action: adjustRoutine) {
-                        AIscendButtonLabel(title: "Adjust Preferences", leadingSymbol: "slider.horizontal.3")
+                        Text("Change my answers")
+                            .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                            .frame(maxWidth: .infinity, minHeight: 44)
                     }
-                    .buttonStyle(AIscendButtonStyle(variant: .secondary))
+                    .buttonStyle(.plain)
                 }
             }
             .frame(maxWidth: 620)
@@ -529,134 +580,56 @@ struct SkinCareRoutineBuilderFlowView: View {
         .overlay(alignment: .top) { AIscendStatusBarScrim() }
     }
 
-    private func tabID(for schedule: SkinCareRoutineSchedule) -> String {
-        switch schedule {
-        case .morning, .morningAndEvening: "am"
-        case .evening: "pm"
-        case .weekly: "weekly"
+    /// Reveals the visible list one step at a time, top to bottom.
+    private func revealSteps() {
+        revealTask?.cancel()
+        let count = routine?.guideSteps.filter { $0.time == resultTime }.count ?? 0
+        guard !reduceMotion else {
+            revealedSteps = count
+            return
+        }
+        revealedSteps = 0
+        revealTask = Task { @MainActor in
+            for index in 0..<count {
+                try? await Task.sleep(for: .milliseconds(index == 0 ? 150 : 110))
+                guard !Task.isCancelled else { return }
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { revealedSteps = index + 1 }
+            }
         }
     }
 
-    private func resultTabs(for routine: BuiltSkinCareRoutine) -> [SkinCareResultTab] {
-        let am = routine.recommendations(for: .morning).count + routine.recommendations(for: .morningAndEvening).count
-        let pm = routine.recommendations(for: .evening).count + routine.recommendations(for: .morningAndEvening).count
-        let weekly = routine.recommendations(for: .weekly).count
-        return [
-            SkinCareResultTab(id: "overview", title: "Overview", symbol: "square.grid.2x2.fill", count: 0),
-            SkinCareResultTab(id: "am", title: "AM", symbol: "sun.max.fill", count: am),
-            SkinCareResultTab(id: "pm", title: "PM", symbol: "moon.stars.fill", count: pm),
-            SkinCareResultTab(id: "weekly", title: "Weekly", symbol: "calendar", count: weekly)
-        ]
-    }
-
-    /// A day-at-a-glance timeline plus what to expect over the first weeks.
-    private func resultOverview(_ routine: BuiltSkinCareRoutine) -> some View {
-        let morning = routine.recommendations(for: .morning) + routine.recommendations(for: .morningAndEvening)
-        let evening = routine.recommendations(for: .morningAndEvening) + routine.recommendations(for: .evening)
-
-        return VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                overviewStat(value: "\(morning.count)", label: "AM steps", symbol: "sun.max.fill")
-                overviewStat(value: "\(evening.count)", label: "PM steps", symbol: "moon.stars.fill")
-                overviewStat(value: "~\(max(2, (morning.count + evening.count) * 1))m", label: "per day", symbol: "timer")
-            }
-
-            DashboardGlassCard(tone: .subtle) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Text("YOUR DAY")
-                        .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
-                    timelineBlock(title: "Morning", symbol: "sun.max.fill", items: morning)
-                    timelineBlock(title: "Evening", symbol: "moon.stars.fill", items: evening)
+    private func rulesCard(_ rules: [SkinCareGuideRule]) -> some View {
+        DashboardGlassCard(tone: .subtle) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                Text("HOW TO USE IT")
+                    .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
+                ForEach(rules) { rule in
+                    HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(AIscendTheme.Colors.accentMint)
+                            .padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(rule.text)
+                                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            SkinCareSourceLinks(sources: rule.sources)
+                        }
+                    }
                 }
-            }
-
-            DashboardGlassCard(tone: .subtle) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                    Text("WHAT TO EXPECT")
-                        .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
-                    expectationRow(when: "Week 1–2", detail: "Skin feels calmer and more hydrated. Some tightness is normal as you adjust.")
-                    expectationRow(when: "Week 4", detail: "Texture starts to even out. Take a Skin Labs scan to compare.")
-                    expectationRow(when: "Week 8–12", detail: "Visible changes in tone and clarity with daily consistency.")
-                }
+                Text("Sources checked on \(SkinCareSources.checkedOn). General guidance, not personal medical advice.")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    private func overviewStat(value: String, label: String, symbol: String) -> some View {
-        VStack(spacing: 4) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .bold))
-                .foregroundStyle(AIscendTheme.Colors.accentGlow)
-            Text(value)
-                .font(.system(size: 22, weight: .black, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-            Text(label)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, AIscendTheme.Spacing.medium)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(AIscendTheme.Colors.surfaceGlass.opacity(0.85)))
-    }
-
-    private func timelineBlock(title: String, symbol: String, items: [SkinCareRoutineRecommendation]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Label(title, systemImage: symbol)
-                .aiscendTextStyle(.cardTitle)
-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-                    Text("\(index + 1)")
-                        .font(.system(size: 11, weight: .black, design: .rounded))
-                        .frame(width: 22, height: 22)
-                        .background(Circle().fill(AIscendTheme.Colors.accentPrimary.opacity(0.3)))
-                    Text(item.item.product)
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 1)
-                    Spacer(minLength: 0)
-                }
-            }
-        }
-        .padding(.vertical, 4)
-    }
-
-    private func expectationRow(when: String, detail: String) -> some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-            Text(when)
-                .font(.system(size: 12, weight: .heavy, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                .frame(width: 72, alignment: .leading)
-            Text(detail)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        .accessibilityIdentifier("skin-care-routine-rules")
     }
 
     @ViewBuilder
     private var routineSaveStatus: some View {
         switch saveState {
-        case .idle, .saving:
-            AIscendSkeletonCard {
-                HStack(spacing: AIscendTheme.Spacing.medium) {
-                    AIscendSkeletonBlock(cornerRadius: 22)
-                        .frame(width: 44, height: 44)
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                        AIscendSkeletonLine(width: 148, height: 14)
-                        AIscendSkeletonLine(height: 10)
-                    }
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Saving your skin care routine")
-
-        case .saved:
-            routineSaveStatusCard(
-                title: "Saved to your Routine",
-                detail: "Your personalised AM, PM and weekly steps are ready to track.",
-                symbol: "checkmark.icloud.fill",
-                accent: AIscendTheme.Colors.success
-            )
-
+        case .idle, .saving, .saved:
+            EmptyView()
         case .unavailable:
             routineSaveStatusCard(
                 title: "Routine preview ready",
@@ -664,7 +637,6 @@ struct SkinCareRoutineBuilderFlowView: View {
                 symbol: "person.crop.circle.badge.exclamationmark",
                 accent: AIscendTheme.Colors.warning
             )
-
         case .failed(let message):
             routineSaveStatusCard(
                 title: "Routine not saved yet",
@@ -673,6 +645,46 @@ struct SkinCareRoutineBuilderFlowView: View {
                 accent: AIscendTheme.Colors.warning
             )
         }
+    }
+
+    private var continueButtonTitle: String {
+        switch saveState {
+        case .failed: "Retry Saving"
+        case .saving, .idle: "Saving Routine"
+        case .saved, .unavailable: "Continue to Routine"
+        }
+    }
+
+    private var continueButtonSymbol: String {
+        switch saveState {
+        case .failed: "arrow.clockwise"
+        case .saving, .idle: "icloud.and.arrow.up.fill"
+        case .saved, .unavailable: "checkmark.circle.fill"
+        }
+    }
+
+    private func adjustRoutine() {
+        buildTask?.cancel()
+        revealTask?.cancel()
+        routine = nil
+        saveState = .idle
+        wizardStep = 1
+        AIscendHaptics.softImpact()
+        phase = .preferences
+    }
+
+    private func onContinueTapped() {
+        if case .failed = saveState {
+            guard let routine else { return }
+            buildTask?.cancel()
+            buildTask = Task { @MainActor in
+                await persistRoutine(routine)
+            }
+            return
+        }
+        guard saveState != .saving, saveState != .idle else { return }
+        AIscendHaptics.success()
+        onContinue()
     }
 
     private func routineSaveStatusCard(
@@ -695,77 +707,6 @@ struct SkinCareRoutineBuilderFlowView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-            }
-        }
-    }
-
-    private var continueButtonTitle: String {
-        switch saveState {
-        case .failed: "Retry Saving"
-        case .saving, .idle: "Saving Routine"
-        case .saved, .unavailable: "Continue to Routine"
-        }
-    }
-
-    private var continueButtonSymbol: String {
-        switch saveState {
-        case .failed: "arrow.clockwise"
-        case .saving, .idle: "icloud.and.arrow.up.fill"
-        case .saved, .unavailable: "checkmark.circle.fill"
-        }
-    }
-
-    private func routineSummary(_ routine: BuiltSkinCareRoutine) -> some View {
-        DashboardGlassCard(tone: .hero) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                HStack {
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                        Text("PERSONALISED PLAN")
-                            .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
-                        Text("\(routine.recommendations.count) matched steps")
-                            .aiscendTextStyle(.sectionTitle)
-                    }
-                    Spacer()
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 34, weight: .bold))
-                        .foregroundStyle(AIscendTheme.Colors.success)
-                }
-
-                HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                    AIscendBadge(title: routine.preferences.priceFocus.title, symbol: "eurosign", style: .neutral)
-                    AIscendBadge(title: routine.preferences.ingredientFocus.title, symbol: "leaf.fill", style: .neutral)
-                }
-
-                if !routine.focusLabels.isEmpty {
-                    Text("Focus: \(routine.focusLabels.joined(separator: " · "))")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-    }
-
-    private func recommendationSection(
-        schedule: SkinCareRoutineSchedule,
-        recommendations: [SkinCareRoutineRecommendation]
-    ) -> some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                Image(systemName: schedule.symbol)
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundStyle(AIscendTheme.Colors.accentMint)
-                Text(schedule.title)
-                    .aiscendTextStyle(.sectionTitle)
-                Spacer()
-                Text("\(recommendations.count)")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-            }
-
-            ForEach(Array(recommendations.enumerated()), id: \.element.id) { index, recommendation in
-                SkinCareRecommendationCard(
-                    number: index + 1,
-                    recommendation: recommendation
-                )
             }
         }
     }
@@ -956,137 +897,6 @@ struct SkinCareRoutineBuilderFlowView: View {
         .accessibilityLabel("Close routine builder")
     }
 
-    private var scanLabels: [String] {
-        guard let scan else { return [] }
-        return scan.metrics
-            .filter(\.isReliable)
-            .sorted { ($0.concernDisplayScore ?? 0) > ($1.concernDisplayScore ?? 0) }
-            .prefix(3)
-            .map { SkinMetricCatalog.configuration(for: $0.type).displayName }
-    }
-
-    private var scanContextDetail: String {
-        if let scan {
-            return "Using \(scan.metrics.filter(\.isReliable).count) reliable signals from your most recent Skin Labs result."
-        }
-        return "Build a balanced starter routine now. Your next Skin Labs result can make the matches more specific."
-    }
-
-    private var buildProgress: Double {
-        Double(buildStageIndex + 1) / Double(buildStages.count)
-    }
-
-    private func depthSymbol(for depth: SkinCareRoutineDepth) -> String {
-        switch depth {
-        case .essential: "3.circle.fill"
-        case .balanced: "5.circle.fill"
-        case .complete: "7.circle.fill"
-        }
-    }
-
-    private func priceSymbol(for focus: SkinCarePriceFocus) -> String {
-        switch focus {
-        case .affordable: "eurosign.circle"
-        case .balanced: "scale.3d"
-        case .premium: "sparkles"
-        }
-    }
-
-    private func ingredientSymbol(for focus: SkinCareIngredientFocus) -> String {
-        switch focus {
-        case .standard: "flask.fill"
-        case .gentle: "drop.fill"
-        case .organicMinimal: "leaf.fill"
-        }
-    }
-
-    private func selectDepth(_ value: SkinCareRoutineDepth) {
-        AIscendHaptics.selection()
-        depth = value
-    }
-
-    private func selectPrice(_ value: SkinCarePriceFocus) {
-        AIscendHaptics.selection()
-        priceFocus = value
-    }
-
-    private func selectIngredients(_ value: SkinCareIngredientFocus) {
-        AIscendHaptics.selection()
-        ingredientFocus = value
-    }
-
-    private func selectTretinoin(_ value: SkinCareTretinoinStatus) {
-        AIscendHaptics.selection()
-        tretinoin = value
-    }
-
-    private func startBuilding() {
-        buildTask?.cancel()
-        buildStageIndex = 0
-        saveState = .idle
-        phase = .building
-        let preferences = SkinCareRoutinePreferences(
-            depth: depth,
-            priceFocus: priceFocus,
-            ingredientFocus: ingredientFocus,
-            tretinoin: tretinoin
-        )
-        let metrics = scan?.metrics ?? []
-        AIscendHaptics.softImpact()
-
-        buildTask = Task { @MainActor in
-            do {
-                let catalog = try BundledSkinCareCatalog().load()
-                let builtRoutine = SkinCareRoutineGenerator(catalog: catalog).build(
-                    metrics: metrics,
-                    preferences: preferences
-                )
-                for index in buildStages.indices {
-                    guard !Task.isCancelled else { return }
-                    buildStageIndex = index
-                    tipIndex = index
-                    try await Task.sleep(nanoseconds: reduceMotion ? 250_000_000 : 900_000_000)
-                }
-                guard !Task.isCancelled else { return }
-                routine = builtRoutine
-                AIscendHaptics.success()
-                phase = .result
-                await persistRoutine(builtRoutine)
-            } catch is CancellationError {
-                return
-            } catch {
-                failureMessage = (error as? LocalizedError)?.errorDescription
-                    ?? "Your product matches could not be prepared. Please try again."
-                AIscendHaptics.error()
-                phase = .failed
-            }
-        }
-    }
-
-    private func adjustRoutine() {
-        buildTask?.cancel()
-        routine = nil
-        saveState = .idle
-        resultTab = "overview"
-        wizardStep = Self.wizardTitles.count - 1
-        AIscendHaptics.softImpact()
-        phase = .preferences
-    }
-
-    private func onContinueTapped() {
-        if case .failed = saveState {
-            guard let routine else { return }
-            buildTask?.cancel()
-            buildTask = Task { @MainActor in
-                await persistRoutine(routine)
-            }
-            return
-        }
-        guard saveState != .saving, saveState != .idle else { return }
-        AIscendHaptics.success()
-        onContinue()
-    }
-
     @MainActor
     private func persistRoutine(_ routine: BuiltSkinCareRoutine) async {
         let resolvedUserID = (userID ?? scan?.userUID)?
@@ -1124,62 +934,68 @@ struct SkinCareRoutineBuilderFlowView: View {
     }
 }
 
-private struct SkinCareRecommendationCard: View {
+/// One routine step: what, which product, how, and the sourced reason it's there.
+private struct SkinCareGuideStepCard: View {
     let number: Int
-    let recommendation: SkinCareRoutineRecommendation
+    let step: SkinCareGuideStep
+
+    @State private var showsWhy = false
 
     var body: some View {
-        DashboardGlassCard(tone: .standard) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                    Text("\(number)")
-                        .font(.system(size: 14, weight: .black, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(AIscendTheme.Colors.accentPrimary.opacity(0.34)))
-                        .overlay(Circle().stroke(AIscendTheme.Colors.accentGlow.opacity(0.28), lineWidth: 1))
+        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
+            Text("\(number)")
+                    .font(.system(size: 14, weight: .black, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(AIscendTheme.Colors.accentPrimary.opacity(0.4)))
+                    .overlay(Circle().stroke(AIscendTheme.Colors.accentGlow.opacity(0.35), lineWidth: 1))
 
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                        Text(recommendation.item.product)
-                            .aiscendTextStyle(.cardTitle)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Text(recommendation.matchedConcern)
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentMint)
-                    }
-
-                    Spacer(minLength: 0)
-                    Text(recommendation.item.indicativePrice)
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .multilineTextAlignment(.trailing)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
                 HStack(spacing: AIscendTheme.Spacing.xSmall) {
-                    AIscendBadge(title: recommendation.item.frequency, symbol: "clock", style: .neutral)
-                    AIscendBadge(title: recommendation.item.priceTier, symbol: "eurosign", style: .subtle)
+                    Label(step.kind.title, systemImage: step.kind.symbol)
+                        .aiscendTextStyle(.cardTitle)
                     Spacer(minLength: 0)
-                    SkinCareStepTimerButton(
-                        productName: recommendation.item.product,
-                        slot: recommendation.item.routineSlot
-                    )
+                    SkinCareStepTimerButton(productName: step.product)
+                }
+                Text(step.product)
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.accentGlow)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(step.howTo)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: AIscendTheme.Spacing.xSmall) {
+                    AIscendBadge(title: step.frequency, symbol: "clock", style: .neutral)
+                    if let reason = step.reason {
+                        AIscendBadge(title: reason, symbol: "scope", style: .subtle)
+                    }
                 }
 
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                    Text("KEY INGREDIENTS")
-                        .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
-                    Text(recommendation.item.keyIngredients)
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    AIscendHaptics.selection()
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { showsWhy.toggle() }
+                } label: {
+                    Label(showsWhy ? "Hide why" : "Why this step?", systemImage: showsWhy ? "chevron.up" : "questionmark.circle")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        .frame(minHeight: 32)
                 }
+                .buttonStyle(.plain)
 
-                if !recommendation.item.notes.isEmpty {
-                    Label(recommendation.item.notes, systemImage: "info.circle.fill")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                        .fixedSize(horizontal: false, vertical: true)
+                if showsWhy {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(step.why)
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        SkinCareSourceLinks(sources: step.sources)
+                    }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
         }
+        .padding(AIscendTheme.Spacing.medium)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(AIscendTheme.Colors.surfaceGlass.opacity(0.85)))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1))
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -1192,4 +1008,3 @@ private struct SkinCareRecommendationCard: View {
     )
 }
 #endif
-

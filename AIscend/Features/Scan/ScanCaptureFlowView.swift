@@ -44,8 +44,6 @@ struct ScanCaptureFlowView: View {
     @State private var showingPrelaunchBriefing = false
     @State private var hasBriefedThisSession = false
     @State private var showingNotificationPrompt = false
-    /// The briefing that precedes a scan already offers notifications; don't ask twice in a row.
-    @State private var skipNextNotificationPrompt = false
     /// Results page to reopen on when the flow was restored after the app closed.
     @State private var resumedResultsPage: Int?
     @StateObject private var premiumAccessManager = PremiumAccessManager.shared
@@ -159,30 +157,24 @@ struct ScanCaptureFlowView: View {
                     moveToRecoveryPhoto(alert.photoToReview)
                 }
             )
-            .presentationDetents([.fraction(0.68), .large])
+            // Session/connection errors have no photo examples, so the tall detent was mostly empty.
+            .presentationDetents([alert.kind.showsPhotoExamples ? .fraction(0.68) : .fraction(0.45), .large])
             .presentationDragIndicator(.visible)
             .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showingPrelaunchBriefing) {
             ScanPrelaunchBriefingView(
-                isPremium: effectivePremiumAccess,
-                notificationState: notificationManager.authorizationState,
-                onEnableNotifications: enableScanNotifications,
-                onStart: { optOut in
-                    ScanPrelaunchBriefingStore.recordShown(optOut: optOut)
+                onStart: {
+                    ScanPrelaunchBriefingStore.recordShown(optOut: false)
                     hasBriefedThisSession = true
-                    skipNextNotificationPrompt = true
                     showingPrelaunchBriefing = false
                     Task { @MainActor in
                         // Let the sheet finish dismissing before the next sheet/loader.
                         try? await Task.sleep(for: .milliseconds(350))
                         requestConsentOrAnalyze()
                     }
-                },
-                onCancel: { showingPrelaunchBriefing = false }
+                }
             )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showingFaceDataConsent) {
             ScanFaceDataConsentView(
@@ -680,10 +672,6 @@ struct ScanCaptureFlowView: View {
     /// Every scan asks until notifications are on, so the "scan ready" alert can reach them.
     @MainActor
     private func promptForNotificationsIfNeeded() {
-        guard !skipNextNotificationPrompt else {
-            skipNextNotificationPrompt = false
-            return
-        }
         Task { @MainActor in
             guard await ScanNotificationPromptPolicy.shouldPrompt(), scanPhase.isLoading else { return }
             showingNotificationPrompt = true
@@ -1826,13 +1814,7 @@ struct ScanFlowDebugPreview: View {
     var body: some View {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--scan-briefing-preview") {
-            ScanPrelaunchBriefingView(
-                isPremium: false,
-                notificationState: .unknown,
-                onEnableNotifications: {},
-                onStart: { _ in },
-                onCancel: {}
-            )
+            ScanPrelaunchBriefingView(onStart: {})
         } else {
             ScanAnalysisLoadingView(
                 frontImage: UIImage(named: "AppIcon"),

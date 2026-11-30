@@ -37,8 +37,8 @@ struct ContentView: View {
     init(model: AppModel, session: AuthSessionStore) {
         self.model = model
         self.session = session
-        // Installs from before the path choice have always been on the face path.
-        if !AppPath.hasChosen(), model.hasCompletedEntryOnboarding {
+        // Face is the default path; no up-front "What would you like help with?" page. Skin is a switch in More.
+        if !AppPath.hasChosen() {
             AppPath.choose(.face)
         }
         _playsFirstOpen = State(initialValue: FirstOpenSequence.shouldPlay(

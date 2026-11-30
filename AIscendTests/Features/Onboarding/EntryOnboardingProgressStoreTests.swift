@@ -126,15 +126,16 @@ struct EntryOnboardingProgressStoreTests {
         #expect(!pages.contains(.routineWorkout))
         #expect(!pages.contains(.routineMeals))
         #expect(pages.last == .bestVersion)
-        #expect(pages.count == 33)
+        #expect(pages.count == 31)
         #expect(!pages.contains(.confidence))
         #expect(!pages.contains(.blindspots))
         #expect(!pages.contains(.journeyStartsNow))
         #expect(page(.haloEffect, follows: .celebrities, in: pages))
-        #expect(page(.fitnessCendi, follows: .haloEffect, in: pages))
-        #expect(page(.dedication, follows: .fitnessCendi, in: pages))
-        #expect(page(.pillars, follows: .dedication, in: pages))
-        #expect(page(.firstSteps, follows: .pillars, in: pages))
+        // Fitness Cendi and the five pillars moved to after sign-in.
+        #expect(!pages.contains(.fitnessCendi))
+        #expect(!pages.contains(.pillars))
+        #expect(page(.dedication, follows: .haloEffect, in: pages))
+        #expect(page(.firstSteps, follows: .dedication, in: pages))
         #expect(page(.symmetry, follows: .firstSteps, in: pages))
         #expect(page(.everythingNeeded, follows: .routineWorkEnd, in: pages))
         #expect(page(.routineBuild, follows: .everythingNeeded, in: pages))
@@ -153,7 +154,7 @@ struct EntryOnboardingProgressStoreTests {
         let streamlined = EntryOnboardingFlowView.streamlinedPages
 
         // Gender/name/age and the goal pages are back to one question per page; only Your day stays merged.
-        #expect(streamlined.count == 31)
+        #expect(streamlined.count == 28)
         #expect(streamlined.first == .gender)
         #expect(streamlined.last == .bestVersion)
         #expect(Set(streamlined).count == streamlined.count)
@@ -168,8 +169,12 @@ struct EntryOnboardingProgressStoreTests {
         #expect(page(.outcomePlan, follows: .goals, in: streamlined))
         // Your day sits where the first routine-time question used to be.
         #expect(page(.yourDay, follows: .compoundUse, in: streamlined))
-        // Optional notes for Cendi sit between Your day and the plan build.
-        #expect(page(.cendiNotes, follows: .yourDay, in: streamlined))
+        // Notifications follow Your day, so its example nudges use their own times.
+        #expect(page(.notifications, follows: .yourDay, in: streamlined))
+        // Optional notes for Cendi sit between the reminders and the plan build.
+        #expect(page(.cendiNotes, follows: .notifications, in: streamlined))
+        // yourPotential already shows the projection's numbers.
+        #expect(!streamlined.contains(.potentialProjection))
         #expect(page(.everythingNeeded, follows: .cendiNotes, in: streamlined))
         #expect(!streamlined.contains(.aboutYou))
         #expect(!streamlined.contains(.focusGoals))

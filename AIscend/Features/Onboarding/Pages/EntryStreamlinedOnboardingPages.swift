@@ -158,7 +158,7 @@ struct EntryAboutYouOnboardingPage: View {
                 Text(ageValue >= 65 ? "65+" : "\(ageValue)")
                     .font(.system(size: 40, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
-                    .contentTransition(.numericText())
+                    .fallingDigits()
                     .monospacedDigit()
                 Text("years old")
                     .font(.system(size: 16, weight: .bold, design: .rounded))
@@ -274,15 +274,13 @@ struct EntryFocusGoalsOnboardingPage: View {
 
 // MARK: - Your day
 
-/// Wake, bed and work or school times on one page, prefilled with typical times,
-/// drawn as a 24-hour day so the free windows Cendi will plan into are visible.
+/// Wake, bed and work or school times on one page, prefilled with typical times. The
+/// times are set by dragging pins along a 24-hour bar, not in a form: the free windows
+/// Cendi plans into glow between them, and Cendi reads them back live.
 struct EntryYourDayOnboardingPage: View {
     @Binding var lifestyle: RoutineLifestyleProfile
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var contentVisible = false
-    /// The time card that is open as a big slider; nil shows all four as a grid.
-    @State private var expanded: EntryRoutineTimeQuestion?
-    @Namespace private var cardSpace
 
     var body: some View {
         EntryOnboardingPageContainer(
@@ -291,9 +289,14 @@ struct EntryYourDayOnboardingPage: View {
         ) {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .bottom, spacing: 10) {
-                    CendiCharacter(size: 64, cue: CendiCue(.lookToward(CGPoint(x: 0.5, y: 0.6)), then: .curiosity, id: "your-day"), showsHalo: false)
-                        .frame(width: 64, height: 64)
-                        .accessibilityHidden(true)
+                    CendiCharacter(
+                        size: 64,
+                        cue: CendiCue(.lookToward(CGPoint(x: 0.5, y: 0.6)), then: .curiosity, id: "your-day"),
+                        expression: day.sleepMinutes < 6 * 60 ? .sleepy : .curiosity,
+                        showsHalo: false
+                    )
+                    .frame(width: 64, height: 64)
+                    .accessibilityHidden(true)
                     Text(cendiLine)
                         .font(.system(size: 15, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white)
@@ -315,11 +318,8 @@ struct EntryYourDayOnboardingPage: View {
                 }
                 .modifier(EntryStaggeredReveal(isVisible: contentVisible, index: 0))
 
-                EntryDayTimeline(day: day)
+                EntryDayTimeline(lifestyle: $lifestyle)
                     .modifier(EntryStaggeredReveal(isVisible: contentVisible, index: 1))
-
-                timeCards
-                .modifier(EntryStaggeredReveal(isVisible: contentVisible, index: 2))
             }
             .padding(.top, 4)
         }
@@ -335,8 +335,10 @@ struct EntryYourDayOnboardingPage: View {
 
     private var day: EntryDayWindows {
         EntryDayWindows(
-            wake: minutes(.wakeUp), bed: minutes(.bedTime),
-            workStart: minutes(.workStart), workEnd: minutes(.workEnd)
+            wake: EntryRoutineTimeQuestion.wakeUp.minutes(in: lifestyle),
+            bed: EntryRoutineTimeQuestion.bedTime.minutes(in: lifestyle),
+            workStart: EntryRoutineTimeQuestion.workStart.minutes(in: lifestyle),
+            workEnd: EntryRoutineTimeQuestion.workEnd.minutes(in: lifestyle)
         )
     }
 
@@ -351,161 +353,6 @@ struct EntryYourDayOnboardingPage: View {
             return "Tight mornings, so most of your routine goes in your \(Self.duration(evening)) evening window."
         }
         return "Up at \(lifestyle.wakeLabel), so you’ve got \(Self.duration(morning)) before work and \(Self.duration(evening)) after. I’ll fit your routine in there."
-    }
-
-    /// 2×2 grid of times; tapping one grows it into a full-width slider and tucks the
-    /// other three into a row underneath.
-    private var timeCards: some View {
-        VStack(spacing: 10) {
-            if let expanded {
-                expandedCard(expanded)
-                HStack(spacing: 8) {
-                    ForEach(EntryRoutineTimeQuestion.allCases.filter { $0 != expanded }, id: \.self) { question in
-                        compactCard(question, isMini: true)
-                    }
-                }
-            } else {
-                HStack(spacing: 10) {
-                    compactCard(.wakeUp, isMini: false)
-                    compactCard(.bedTime, isMini: false)
-                }
-                HStack(spacing: 10) {
-                    compactCard(.workStart, isMini: false)
-                    compactCard(.workEnd, isMini: false)
-                }
-            }
-        }
-    }
-
-    private func toggle(_ question: EntryRoutineTimeQuestion?) {
-        EntryOnboardingHaptics.tap()
-        withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.84)) {
-            expanded = question
-        }
-    }
-
-    private func compactCard(_ question: EntryRoutineTimeQuestion, isMini: Bool) -> some View {
-        Button {
-            toggle(question)
-        } label: {
-            VStack(alignment: .leading, spacing: isMini ? 4 : 8) {
-                HStack(spacing: 6) {
-                    Image(systemName: question.symbol)
-                        .symbolRenderingMode(.hierarchical)
-                        .font(.system(size: isMini ? 11 : 13, weight: .bold))
-                        .foregroundStyle(question.accent)
-                    Text(question.tileTitle)
-                        .font(.system(size: isMini ? 11 : 12, weight: .heavy, design: .rounded))
-                        .foregroundStyle(EntryOnboardingStyle.mutedText)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Spacer(minLength: 0)
-                    if !isMini {
-                        Image(systemName: "slider.horizontal.below.rectangle")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(Color.white.opacity(0.28))
-                    }
-                }
-                Text(question.label(for: lifestyle))
-                    .font(.system(size: isMini ? 16 : 24, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    .contentTransition(.numericText())
-            }
-            .padding(.horizontal, isMini ? 10 : 14)
-            .padding(.vertical, isMini ? 10 : 14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(cardBackground(question, isOpen: false))
-            .matchedGeometryEffect(id: question, in: cardSpace)
-        }
-        .buttonStyle(EntryOnboardingTactileButtonStyle())
-        .accessibilityLabel("\(question.tileTitle), \(question.label(for: lifestyle))")
-        .accessibilityHint("Opens a slider to change it")
-    }
-
-    private func expandedCard(_ question: EntryRoutineTimeQuestion) -> some View {
-        let range = question.sliderRange
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 7) {
-                Image(systemName: question.symbol)
-                    .symbolRenderingMode(.hierarchical)
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(question.accent)
-                Text(question.tileTitle)
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
-                    .foregroundStyle(EntryOnboardingStyle.mutedText)
-                Spacer(minLength: 0)
-                Button("Done") { toggle(nil) }
-                    .font(.system(size: 14, weight: .heavy, design: .rounded))
-                    .foregroundStyle(question.accent)
-                    .frame(minWidth: 44, minHeight: 32)
-                    .accessibilityHint("Closes the slider")
-            }
-
-            Text(question.label(for: lifestyle))
-                .font(.system(size: 44, weight: .black, design: .rounded))
-                .foregroundStyle(.white)
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .contentTransition(.numericText())
-                .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: minutes(question))
-                .accessibilityHidden(true)
-
-            EntryTimeSlider(
-                minutes: Binding(get: { minutes(question) }, set: { set(question, to: $0) }),
-                start: range.start,
-                span: range.span,
-                accent: question.accent,
-                valueLabel: question.label(for: lifestyle),
-                title: question.tileTitle
-            )
-
-            HStack {
-                Text(Self.clock(range.start))
-                Spacer()
-                Text(Self.clock(range.start + range.span))
-            }
-            .font(.system(size: 11, weight: .bold, design: .rounded))
-            .foregroundStyle(Color.white.opacity(0.38))
-            .accessibilityHidden(true)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardBackground(question, isOpen: true))
-        .matchedGeometryEffect(id: question, in: cardSpace)
-    }
-
-    private func cardBackground(_ question: EntryRoutineTimeQuestion, isOpen: Bool) -> some View {
-        RoundedRectangle(cornerRadius: isOpen ? 22 : 16, style: .continuous)
-            .fill(EntryOnboardingStyle.panelStrong)
-            .overlay(
-                RoundedRectangle(cornerRadius: isOpen ? 22 : 16, style: .continuous)
-                    .fill(LinearGradient(colors: [question.accent.opacity(isOpen ? 0.16 : 0.05), .clear], startPoint: .topLeading, endPoint: .bottomTrailing))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: isOpen ? 22 : 16, style: .continuous)
-                    .stroke(question.accent.opacity(isOpen ? 0.55 : 0.22), lineWidth: isOpen ? 1.4 : 1)
-            )
-    }
-
-    private func set(_ question: EntryRoutineTimeQuestion, to total: Int) {
-        lifestyle[keyPath: question.hourKeyPath] = total / 60
-        lifestyle[keyPath: question.minuteKeyPath] = total % 60
-    }
-
-    /// "4am", "12pm", "3am" for the slider's ends.
-    static func clock(_ minutes: Int) -> String {
-        let hour = (minutes / 60) % 24
-        let twelve = hour % 12 == 0 ? 12 : hour % 12
-        return "\(twelve)\(hour < 12 ? "am" : "pm")"
-    }
-
-    private func minutes(_ question: EntryRoutineTimeQuestion) -> Int {
-        (lifestyle[keyPath: question.hourKeyPath] ?? question.fallbackHour) * 60
-            + (lifestyle[keyPath: question.minuteKeyPath] ?? question.fallbackMinute)
     }
 
     private func fillTypicalTimes() {
@@ -537,44 +384,59 @@ struct EntryDayWindows: Equatable {
     var morningWindow: Int { Self.span(wake, workStart) < Self.span(wake, bed) ? Self.span(wake, workStart) : 0 }
     /// Awake after work or school ends.
     var eveningWindow: Int { Self.span(workEnd, bed) < Self.span(wake, bed) ? Self.span(workEnd, bed) : 0 }
-
-    /// A wrapped span as one or two 0...1 slices of a 24-hour bar.
-    static func slices(from: Int, to: Int) -> [ClosedRange<Double>] {
-        guard from != to else { return [] }
-        if from < to { return [Double(from) / 1440...Double(to) / 1440] }
-        return [Double(from) / 1440...1, 0...Double(to) / 1440]
-    }
 }
 
-/// A 24-hour bar: sleep, work or school, and the free windows Cendi plans into.
+/// A 4am-to-4am bar the user sets by dragging: wake and bed pins above it, work or school
+/// pins below. Each pin snaps to 15 minutes with a tick, and the free windows between
+/// them glow (that's where Cendi plans).
 private struct EntryDayTimeline: View {
-    let day: EntryDayWindows
+    @Binding var lifestyle: RoutineLifestyleProfile
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dragging: EntryRoutineTimeQuestion?
+    @State private var dragOrigin = 0
+    @State private var glows = false
+    @State private var ticker = UISelectionFeedbackGenerator()
 
+    private static let space = "your-day-bar"
+    private static let axisStart = 4 * 60
+    private static let pinWidth: CGFloat = 82
+    private static let pinHeight: CGFloat = 40
+    private static let stem: CGFloat = 12
+    private static let barHeight: CGFloat = 46
+    private static let order: [EntryRoutineTimeQuestion] = [.wakeUp, .workStart, .workEnd, .bedTime]
     private static let sleepColor = Color(hex: "3A2E7A")
     private static let workColor = Color(hex: "6D2BED")
 
+    /// Minutes since 4am, so a 1am bedtime sits at the right end instead of wrapping.
+    private static func axis(_ minutes: Int) -> Int { (minutes - axisStart + 1440) % 1440 }
+
+    private func value(_ question: EntryRoutineTimeQuestion) -> Int {
+        Self.axis(question.minutes(in: lifestyle))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Label("Drag the pins to match your day", systemImage: "hand.draw.fill")
+                .font(.system(size: 13, weight: .heavy, design: .rounded))
+                .foregroundStyle(EntryOnboardingStyle.mutedText)
+                .accessibilityHidden(true)
+
             GeometryReader { geometry in
                 let width = geometry.size.width
-                ZStack(alignment: .leading) {
-                    Capsule().fill(EntryOnboardingStyle.mint.opacity(0.75))
-                    ForEach(Array(EntryDayWindows.slices(from: day.bed, to: day.wake).enumerated()), id: \.offset) { _, slice in
-                        bar(slice, width: width, color: Self.sleepColor)
-                    }
-                    ForEach(Array(EntryDayWindows.slices(from: day.workStart, to: day.workEnd).enumerated()), id: \.offset) { _, slice in
-                        bar(slice, width: width, color: Self.workColor)
-                    }
-                    marker("sunrise.fill", at: day.wake, width: width, tint: Color(hex: "FFD166"))
-                    marker("moon.fill", at: day.bed, width: width, tint: EntryOnboardingStyle.cyan)
+                ZStack(alignment: .topLeading) {
+                    bar(width: width)
+                        .frame(width: width, height: Self.barHeight)
+                        .position(x: width / 2, y: Self.pinHeight + Self.stem + Self.barHeight / 2)
+                    pins([.wakeUp, .bedTime], above: true, width: width)
+                    pins([.workStart, .workEnd], above: false, width: width)
                 }
-                .clipShape(Capsule())
-                .animation(.smooth(duration: 0.25), value: day)
+                .frame(width: width, height: Self.totalHeight, alignment: .topLeading)
+                .coordinateSpace(.named(Self.space))
             }
-            .frame(height: 34)
+            .frame(height: Self.totalHeight)
 
             HStack(spacing: 0) {
-                let labels = ["12am", "6am", "12pm", "6pm", "12am"]
+                let labels = ["4am", "10am", "4pm", "10pm", "4am"]
                 ForEach(Array(labels.enumerated()), id: \.offset) { index, label in
                     Text(label)
                     if index < labels.count - 1 { Spacer(minLength: 0) }
@@ -582,34 +444,192 @@ private struct EntryDayTimeline: View {
             }
             .font(.system(size: 10, weight: .bold, design: .rounded))
             .foregroundStyle(.white.opacity(0.35))
+            .accessibilityHidden(true)
 
             HStack(spacing: 14) {
                 legend(EntryOnboardingStyle.mint, "Your windows")
                 legend(Self.workColor, "Work / school")
                 legend(Self.sleepColor, "Sleep")
             }
+            .accessibilityHidden(true)
         }
         .padding(14)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(EntryOnboardingStyle.panelStrong))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(EntryOnboardingStyle.panelStroke, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(EntryOnboardingStyle.panelStrong))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(EntryOnboardingStyle.panelStroke, lineWidth: 1))
+        .onAppear { if !reduceMotion { glows = true } }
+    }
+
+    private static var totalHeight: CGFloat { pinHeight * 2 + stem * 2 + barHeight }
+
+    // MARK: Bar
+
+    private func bar(width: CGFloat) -> some View {
+        let wake = value(.wakeUp), bed = value(.bedTime)
+        let start = value(.workStart), end = value(.workEnd)
+        return ZStack(alignment: .leading) {
+            Rectangle().fill(Self.sleepColor)
+            segment(from: wake, to: bed, width: width) { Rectangle().fill(Color.white.opacity(0.07)) }
+            segment(from: start, to: end, width: width) { Rectangle().fill(Self.workColor) }
+            window(from: wake, to: start, width: width)
+            window(from: end, to: bed, width: width)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Your day: \(EntryYourDayOnboardingPage.duration(day.sleepMinutes)) sleep, \(EntryYourDayOnboardingPage.duration(day.morningWindow)) free before work, \(EntryYourDayOnboardingPage.duration(day.eveningWindow)) free after.")
+        .accessibilityLabel(summary)
     }
 
-    private func bar(_ slice: ClosedRange<Double>, width: CGFloat, color: Color) -> some View {
-        Rectangle()
-            .fill(color)
-            .frame(width: max(width * (slice.upperBound - slice.lowerBound), 0))
-            .offset(x: width * slice.lowerBound)
+    private func segment<Fill: View>(from: Int, to: Int, width: CGFloat, @ViewBuilder fill: () -> Fill) -> some View {
+        let x = width * CGFloat(from) / 1440
+        let w = max(width * CGFloat(to - from) / 1440, 0)
+        return fill().frame(width: w).offset(x: x)
     }
 
-    private func marker(_ symbol: String, at minutes: Int, width: CGFloat, tint: Color) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(tint)
-            .frame(width: 22, height: 22)
-            .background(Circle().fill(EntryOnboardingStyle.canvasMid))
-            .offset(x: min(max(width * Double(minutes) / 1440 - 11, 2), width - 24))
+    /// A free window: glowing mint with its length written in when there's room.
+    private func window(from: Int, to: Int, width: CGFloat) -> some View {
+        let w = max(width * CGFloat(to - from) / 1440, 0)
+        return segment(from: from, to: to, width: width) {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(EntryOnboardingStyle.mint)
+                .padding(.vertical, 5)
+                .padding(.horizontal, 1.5)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { glow in
+                    glow
+                        .opacity(glows ? 1 : 0.72)
+                        .shadow(color: EntryOnboardingStyle.mint.opacity(glows ? 0.9 : 0.3), radius: glows ? 8 : 3)
+                }
+                .overlay {
+                    if w > 46 {
+                        Text(EntryYourDayOnboardingPage.duration(to - from))
+                            .font(.system(size: 11, weight: .black, design: .rounded))
+                            .foregroundStyle(Color(hex: "100822"))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                            .padding(.horizontal, 4)
+                    }
+                }
+        }
+    }
+
+    // MARK: Pins
+
+    private func pins(_ row: [EntryRoutineTimeQuestion], above: Bool, width: CGFloat) -> some View {
+        let xs = row.map { width * CGFloat(value($0)) / 1440 }
+        let shown = Self.spread(xs[0], xs[1], width: width)
+        let barTop = Self.pinHeight + Self.stem
+        let barBottom = barTop + Self.barHeight
+        return ForEach(row.indices, id: \.self) { index in
+            let question = row[index]
+            Path { path in
+                if above {
+                    path.move(to: CGPoint(x: shown[index], y: Self.pinHeight))
+                    path.addLine(to: CGPoint(x: xs[index], y: barTop))
+                } else {
+                    path.move(to: CGPoint(x: xs[index], y: barBottom))
+                    path.addLine(to: CGPoint(x: shown[index], y: barBottom + Self.stem))
+                }
+            }
+            .stroke(question.accent.opacity(0.85), style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            .allowsHitTesting(false)
+
+            Capsule()
+                .fill(Color.white)
+                .frame(width: 3, height: Self.barHeight - 6)
+                .shadow(color: question.accent, radius: 4)
+                .position(x: xs[index], y: barTop + Self.barHeight / 2)
+                .allowsHitTesting(false)
+
+            pin(question, width: width)
+                .position(x: shown[index], y: above ? Self.pinHeight / 2 : barBottom + Self.stem + Self.pinHeight / 2)
+        }
+    }
+
+    /// Two pins on one row never overlap: too close and they're pushed apart around their
+    /// midpoint (their stems still point at the real times), then kept on screen.
+    private static func spread(_ a: CGFloat, _ b: CGFloat, width: CGFloat) -> [CGFloat] {
+        let half = pinWidth / 2, gap = pinWidth + 6
+        var left = min(a, b), right = max(a, b)
+        if right - left < gap {
+            let mid = (left + right) / 2
+            left = mid - gap / 2
+            right = mid + gap / 2
+        }
+        if left < half { right += half - left; left = half }
+        if right > width - half { left -= right - (width - half); right = width - half }
+        return a <= b ? [left, right] : [right, left]
+    }
+
+    private func pin(_ question: EntryRoutineTimeQuestion, width: CGFloat) -> some View {
+        let isActive = dragging == question
+        return HStack(spacing: 5) {
+            Image(systemName: question.symbol)
+                .symbolRenderingMode(.hierarchical)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(question.accent)
+            Text(question.label(for: lifestyle))
+                .font(.system(size: 14, weight: .black, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(width: Self.pinWidth, height: Self.pinHeight)
+        .background(Capsule().fill(EntryOnboardingStyle.canvasMid))
+        .background(Capsule().fill(question.accent.opacity(isActive ? 0.3 : 0.12)))
+        .overlay(Capsule().stroke(question.accent.opacity(isActive ? 1 : 0.55), lineWidth: isActive ? 2 : 1))
+        .shadow(color: question.accent.opacity(isActive ? 0.7 : 0.2), radius: isActive ? 12 : 5)
+        .scaleEffect(isActive && !reduceMotion ? 1.1 : 1)
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isActive)
+        .contentShape(Capsule())
+        .gesture(
+            DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
+                .onChanged { drag in
+                    if dragging != question {
+                        dragging = question
+                        dragOrigin = value(question)
+                        ticker.prepare()
+                    }
+                    let delta = Int((drag.translation.width / max(width, 1) * 1440 / 15).rounded()) * 15
+                    set(question, toAxis: dragOrigin + delta)
+                }
+                .onEnded { _ in dragging = nil }
+        )
+        .accessibilityElement()
+        .accessibilityLabel(question.tileTitle)
+        .accessibilityValue(question.label(for: lifestyle))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: set(question, toAxis: value(question) + 15)
+            case .decrement: set(question, toAxis: value(question) - 15)
+            @unknown default: break
+            }
+        }
+    }
+
+    /// Clamps to the question's own range and keeps the four in order (wake, work starts,
+    /// work ends, bed), 15 minutes apart.
+    private func set(_ question: EntryRoutineTimeQuestion, toAxis raw: Int) {
+        let range = question.sliderRange
+        var low = Self.axis(range.start), high = low + range.span
+        if let index = Self.order.firstIndex(of: question) {
+            if index > 0 { low = max(low, value(Self.order[index - 1]) + 15) }
+            if index < Self.order.count - 1 { high = min(high, value(Self.order[index + 1]) - 15) }
+        }
+        guard low <= high else { return }
+        let minutes = (min(max(raw, low), high) + Self.axisStart) % 1440
+        guard minutes != question.minutes(in: lifestyle) else { return }
+        lifestyle[keyPath: question.hourKeyPath] = minutes / 60
+        lifestyle[keyPath: question.minuteKeyPath] = minutes % 60
+        ticker.selectionChanged()
+    }
+
+    private var summary: String {
+        let day = EntryDayWindows(
+            wake: EntryRoutineTimeQuestion.wakeUp.minutes(in: lifestyle),
+            bed: EntryRoutineTimeQuestion.bedTime.minutes(in: lifestyle),
+            workStart: EntryRoutineTimeQuestion.workStart.minutes(in: lifestyle),
+            workEnd: EntryRoutineTimeQuestion.workEnd.minutes(in: lifestyle)
+        )
+        return "Your day: \(EntryYourDayOnboardingPage.duration(day.sleepMinutes)) sleep, \(EntryYourDayOnboardingPage.duration(day.morningWindow)) free before work, \(EntryYourDayOnboardingPage.duration(day.eveningWindow)) free after."
     }
 
     private func legend(_ color: Color, _ title: String) -> some View {
@@ -624,7 +644,7 @@ private struct EntryDayTimeline: View {
 }
 
 extension EntryRoutineTimeQuestion {
-    /// Short label for a tile on the combined Your day page.
+    /// Short label for a pin on the combined Your day page.
     var tileTitle: String {
         switch self {
         case .wakeUp: "Wake up"
@@ -634,8 +654,8 @@ extension EntryRoutineTimeQuestion {
         }
     }
 
-    /// Where the Your day slider starts and how many minutes it covers. Bed time runs
-    /// past midnight, so values wrap.
+    /// The earliest time a Your day pin can sit and how many minutes it can move. Bed time
+    /// runs past midnight, so values wrap.
     var sliderRange: (start: Int, span: Int) {
         switch self {
         case .wakeUp: (4 * 60, 8 * 60)
@@ -644,94 +664,10 @@ extension EntryRoutineTimeQuestion {
         case .workEnd: (12 * 60, 11 * 60)
         }
     }
-}
 
-/// A big, thumb-friendly time slider: snaps to 15 minutes with a haptic tick per step,
-/// hour ticks on the track, and a VoiceOver adjustable action of the same step.
-private struct EntryTimeSlider: View {
-    @Binding var minutes: Int
-    let start: Int
-    let span: Int
-    let accent: Color
-    let valueLabel: String
-    let title: String
-
-    @State private var isDragging = false
-    @State private var ticker = UISelectionFeedbackGenerator()
-    private let thumb: CGFloat = 50
-
-    /// Minutes into the range; a value outside it pins to the nearer end.
-    private var offset: Int {
-        let raw = (minutes - start + 1440) % 1440
-        guard raw > span else { return raw }
-        return raw - span < (1440 - span) / 2 ? span : 0
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            let usable = max(geometry.size.width - thumb, 1)
-            let x = usable * CGFloat(offset) / CGFloat(span)
-
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.07))
-
-                ForEach(1..<(span / 60), id: \.self) { hour in
-                    Capsule()
-                        .fill(Color.white.opacity(0.16))
-                        .frame(width: 2, height: 12)
-                        .offset(x: thumb / 2 + usable * CGFloat(hour * 60) / CGFloat(span) - 1)
-                }
-
-                Capsule()
-                    .fill(LinearGradient(colors: [accent.opacity(0.3), accent.opacity(0.85)], startPoint: .leading, endPoint: .trailing))
-                    .frame(width: x + thumb)
-
-                Circle()
-                    .fill(.white)
-                    .overlay(
-                        Image(systemName: "chevron.left.chevron.right")
-                            .font(.system(size: 13, weight: .black))
-                            .foregroundStyle(Color(hex: "100822").opacity(0.7))
-                    )
-                    .frame(width: thumb - 8, height: thumb - 8)
-                    .shadow(color: accent.opacity(isDragging ? 0.8 : 0.4), radius: isDragging ? 14 : 8)
-                    .scaleEffect(isDragging ? 1.1 : 1)
-                    .offset(x: x + 4)
-                    .animation(.spring(response: 0.25, dampingFraction: 0.7), value: isDragging)
-            }
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        if !isDragging {
-                            isDragging = true
-                            ticker.prepare()
-                        }
-                        let fraction = min(max((value.location.x - thumb / 2) / usable, 0), 1)
-                        let snapped = Int((Double(fraction) * Double(span) / 15).rounded()) * 15
-                        update(to: snapped)
-                    }
-                    .onEnded { _ in isDragging = false }
-            )
-        }
-        .frame(height: thumb + 6)
-        .accessibilityElement()
-        .accessibilityLabel(title)
-        .accessibilityValue(valueLabel)
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: update(to: min(offset + 15, span))
-            case .decrement: update(to: max(offset - 15, 0))
-            @unknown default: break
-            }
-        }
-    }
-
-    private func update(to newOffset: Int) {
-        let value = (start + newOffset) % 1440
-        guard value != minutes else { return }
-        minutes = value
-        ticker.selectionChanged()
+    /// This time as minutes after midnight, or the typical time while it's unanswered.
+    func minutes(in lifestyle: RoutineLifestyleProfile) -> Int {
+        (lifestyle[keyPath: hourKeyPath] ?? fallbackHour) * 60 + (lifestyle[keyPath: minuteKeyPath] ?? fallbackMinute)
     }
 }
 

@@ -89,15 +89,17 @@ struct GlassTabBarItem: View {
         }
     }
 
+    /// The classic floating center button: bigger than the bar and raised above it, with a
+    /// canvas-coloured ring so it reads as sitting on top. The circle itself is the tap target.
     private var scanItem: some View {
         ZStack {
             Circle()
                 .fill(
                     LinearGradient(
                         colors: [
-                            AIscendTheme.Colors.accentGlow.opacity(isSelected ? 0.90 : 0.70),
-                            AIscendTheme.Colors.accentSoft.opacity(isSelected ? 0.96 : 0.82),
-                            AIscendTheme.Colors.accentPrimary.opacity(isSelected ? 1 : 0.90)
+                            AIscendTheme.Colors.accentGlow.opacity(isSelected ? 0.95 : 0.82),
+                            AIscendTheme.Colors.accentSoft,
+                            AIscendTheme.Colors.accentPrimary
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
@@ -109,18 +111,22 @@ struct GlassTabBarItem: View {
                 .padding(1)
 
             Image(systemName: iconName(for: tab))
-                .font(.system(size: 22, weight: .black))
+                .font(.system(size: 28, weight: .black))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
         }
-        .frame(width: 56, height: 56)
+        .frame(width: Self.scanDiameter, height: Self.scanDiameter)
+        .overlay(Circle().stroke(AIscendTheme.Colors.canvasBottom, lineWidth: 5))
+        .contentShape(Circle())
         .scaleEffect(isSelected ? 1.04 : 1)
-        .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(isSelected ? 0.42 : 0.26), radius: isSelected ? 24 : 18, x: 0, y: 0)
-        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(isSelected ? 0.24 : 0.12), radius: isSelected ? 32 : 20, x: 0, y: 10)
+        .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(isSelected ? 0.55 : 0.4), radius: isSelected ? 22 : 16, x: 0, y: 6)
+        .offset(y: -Self.scanLift)
         .frame(maxWidth: .infinity)
         .frame(height: 56)
-        .contentShape(Rectangle())
-        .offset(y: -1)
     }
+
+    static let scanDiameter: CGFloat = 72
+    /// How far the scan button rises above the bar's centre line.
+    static let scanLift: CGFloat = 22
 
     private func label(for tab: MainTabDestination) -> String {
         switch tab {

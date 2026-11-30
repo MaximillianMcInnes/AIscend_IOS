@@ -60,10 +60,9 @@ struct EntryMetricBarMeterCard: View {
 
                 Spacer()
 
-                Text(headline.valueText)
+                EntryFallingNumber(text: headline.valueText)
                     .font(.system(size: 34, weight: .heavy, design: .rounded))
                     .foregroundStyle(headline.accentColor)
-                    .contentTransition(.numericText())
             }
 
             GeometryReader { geometry in

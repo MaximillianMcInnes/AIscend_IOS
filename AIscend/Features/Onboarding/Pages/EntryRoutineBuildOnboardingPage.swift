@@ -505,7 +505,7 @@ private struct TmpTuningHarness: View {
     @State private var shown = false
     var body: some View {
         ZStack {
-            if !shown { Color.clear.task { try? await Task.sleep(for: .seconds(10)); shown = true } } else if handoff { EntryAccountHandoffView(onContinue: {}, onRetakePhoto: {}) } else {
+            if !shown { Color.clear.task { try? await Task.sleep(for: .seconds(10)); shown = true } } else if handoff { Color.clear } else {
                 EntryTuningResultsOnboardingView(isFinished: finished) { handoff = true }
                     .task { try? await Task.sleep(for: .seconds(4)); finished = true }
             }

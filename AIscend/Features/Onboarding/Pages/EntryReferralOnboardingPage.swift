@@ -12,7 +12,7 @@ struct EntryReferralOnboardingPage: View {
     var body: some View {
         EntryOnboardingPageContainer(
             title: "Got a referral code?",
-            subtitle: "Optional. This is the final step before sign in."
+            subtitle: "Optional. Got one from a friend? Pop it in."
         ) {
             VStack(alignment: .leading, spacing: 22) {
                 TextField("Referral code", text: $draft.referralCode)

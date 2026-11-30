@@ -91,6 +91,7 @@ struct RoutineLearningSheet: View {
                     Text("Each source backs specific instructions. None of them reviews AIscend or your routine as a whole.")
                 }
 
+                if !CareSessionCatalogue.awaitingReview.isEmpty {
                 Section {
                     ForEach(CareSessionCatalogue.awaitingReview) { review in
                         DisclosureGroup {
@@ -118,6 +119,7 @@ struct RoutineLearningSheet: View {
                     Text("Not available yet")
                 } footer: {
                     Text("These stay off until their technique and claims have been checked against reliable guidance.")
+                }
                 }
             }
             .scrollContentBackground(.hidden)

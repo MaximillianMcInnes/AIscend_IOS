@@ -20,7 +20,8 @@ FREE_GB=$(df -g /System/Volumes/Data | awk 'NR==2{print $4}')
 
 # Reuse packages already downloaded on the cache drive (Google's binary downloads often time out).
 PKG_ARGS=()
-PKGS=(/Volumes/XcodeCache/DerivedData/AIscend-*/SourcePackages/artifacts/grpc-binary(N))
+# Falls back to the repo's local copy when the external drive has dropped off.
+PKGS=(/Volumes/XcodeCache/DerivedData/AIscend-*/SourcePackages/artifacts/grpc-binary(N) $PWD/.derivedData/SourcePackages/artifacts/grpc-binary(N))
 if (( ${#PKGS} )); then
   PKG_ARGS=(-clonedSourcePackagesDirPath "${PKGS[1]:h:h}" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile)
 fi

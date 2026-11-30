@@ -187,12 +187,12 @@ struct EntryOnboardingFlowView: View {
     @State private var isPageTransitioning = false
     @State private var draft = EntryOnboardingDraft()
     @State private var chromeAppeared = false
+    @AppStorage(AIscendSound.enabledDefaultsKey) private var soundsEnabled = true
     @State private var routineBuildIsComplete = false
     @State private var faceScanCapture: EntryFaceScanCapture?
     @State private var faceScanCanNavigateBackInternally = false
     @State private var faceScanBackRequest = 0
     @State private var showsTuningResults = false
-    @State private var showsAccountHandoff = false
     /// Set when the scan photo is accepted; the tuning screen then finishes its run.
     @State private var tuningFinished = false
     @State private var starterAction: GrowthAction?
@@ -237,9 +237,7 @@ struct EntryOnboardingFlowView: View {
         .goals,
         .celebrities,
         .haloEffect,
-        .fitnessCendi,
         .dedication,
-        .pillars,
         // Celebrate the start right before the first photo upload.
         .firstSteps,
         .symmetry,
@@ -279,25 +277,26 @@ struct EntryOnboardingFlowView: View {
         .goals,
         .outcomePlan,
         .celebrities,
+        // Fitness Cendi and the five pillars run after sign-in (Routine tab, first scan).
         .haloEffect,
-        .fitnessCendi,
         .dedication,
         // Chapter 3: Your face. Why AIscend reads faces differently, right before the first photo.
         .analysisAdvantage,
-        .pillars,
         .firstSteps,
         .symmetry,
         .yourScore,
+        // potentialProjection is classic-only: yourPotential already shows the same three numbers.
         .yourPotential,
-        .potentialProjection,
         .faceMesh,
-        // Chapter 4: Your plan
+        // Chapter 4: Your routine
         .starterAction,
         .starterProgress,
-        .notifications,
         .compoundUse,
         .yourDay,
+        // After Your day, so its example nudges use their own wake and bed times.
+        .notifications,
         .cendiNotes,
+        // Chapter 5: Your plan
         .everythingNeeded,
         .routineBuild,
         .referral,
@@ -310,7 +309,8 @@ struct EntryOnboardingFlowView: View {
     static func pages(for variant: EntryOnboardingVariant) -> [EntryOnboardingPage] {
         switch variant {
         case .classic: classicPages
-        case .streamlined: streamlinedPages.filter { $0 != .faceMesh || FaceMeshScan.isSupported }
+        // The 3D map shows the symmetry step's combined scan; with no mapped scan there's nothing to show (and never a second scan).
+        case .streamlined: streamlinedPages.filter { $0 != .faceMesh || FaceMeshScan.lastCapture != nil }
         }
     }
 
@@ -394,10 +394,6 @@ struct EntryOnboardingFlowView: View {
         _pageIndex = State(initialValue: restoredIndex)
         if restoredPage == .faceScan || restoredPage == .bestVersion {
             _faceScanCapture = State(initialValue: PendingBestVersionOnboardingStore.load()?.capture)
-            _showsAccountHandoff = State(initialValue: restoredPage == .bestVersion && (
-                PendingBestVersionOnboardingStore.wasSkippedDuringOnboarding()
-                    || PendingBestVersionOnboardingStore.wasGeneratedDuringOnboarding()
-            ))
         }
         _draft = State(initialValue: snapshot.restoringDraft())
         _starterAction = State(initialValue: snapshot.starterAction)
@@ -411,7 +407,7 @@ struct EntryOnboardingFlowView: View {
     static func resumePage(
         for savedPage: EntryOnboardingPage?,
         in variant: EntryOnboardingVariant = .classic,
-        supportsFaceMesh: Bool = FaceMeshScan.isSupported
+        supportsFaceMesh: Bool = FaceMeshScan.lastCapture != nil
     ) -> EntryOnboardingPage? {
         let page = retiredPageReplacement(for: savedPage)
         switch (variant, page) {
@@ -426,6 +422,8 @@ struct EntryOnboardingFlowView: View {
             return .starterAction
         case (.streamlined, .faceMesh) where !supportsFaceMesh:
             return .starterAction
+        case (.streamlined, .potentialProjection):
+            return supportsFaceMesh ? .faceMesh : .starterAction
         case (.classic, .cendiNotes):
             return .everythingNeeded
         case (.classic, .yourDay):
@@ -450,6 +448,11 @@ struct EntryOnboardingFlowView: View {
             .valueReveal
         case .appReview:
             .notifications
+        // Moved to after sign-in.
+        case .fitnessCendi:
+            .dedication
+        case .pillars:
+            .firstSteps
         default:
             savedPage
         }
@@ -542,6 +545,8 @@ struct EntryOnboardingFlowView: View {
             let pageBottomInset = showsFooter
                 ? footerBottomInset + 132
                 : max(geometry.safeAreaInsets.bottom + 18, 24)
+            // Scrolled content fades out above the footer Cendi instead of being cut under him.
+            let footerFade: CGFloat = showsFooter ? 32 : 0
 
             ZStack(alignment: .top) {
                 EntryOnboardingBackdrop()
@@ -554,9 +559,19 @@ struct EntryOnboardingFlowView: View {
                 ZStack {
                     pageView(for: currentPage)
                         .id(currentPage.id)
+                        // The top bar's sound switch covers Cendi's voice too.
+                        .environment(\.showsCendiMuteBadge, false)
+                        // The end of every list can scroll clear of the fade above the footer.
+                        .contentMargins(.bottom, footerFade, for: .scrollContent)
                         .padding(.top, pageTopInset)
                         .padding(.bottom, pageBottomInset)
                         .transition(pageTransition)
+                }
+                // One screen at a time: the page fades out before a chapter break fades in,
+                // and back in only once the break has gone.
+                // Scoped to the opacity, so the page swap under the break never animates with it.
+                .animation(.easeInOut(duration: 0.2).delay(milestoneTransition == nil ? 0.2 : 0)) {
+                    $0.opacity(milestoneTransition == nil ? 1 : 0)
                 }
                 // Any tap on a moment page shows the rest of it at once.
                 .simultaneousGesture(
@@ -564,14 +579,27 @@ struct EntryOnboardingFlowView: View {
                     including: canSkipMoment ? .all : .subviews
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                // Scrolled content fades out under the progress row instead of being
-                // sliced off by a hard edge.
+                // Scrolled content fades out under the progress row. The fade is long and
+                // eased so a page's own full-screen glow melts into the backdrop instead of
+                // stopping at a visible line under the heading.
                 .mask {
                     VStack(spacing: 0) {
-                        Color.clear.frame(height: max(pageTopInset - 18, 0))
-                        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                            .frame(height: 22)
+                        Color.clear.frame(height: max(pageTopInset - 96, 0))
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: .black.opacity(0.25), location: 0.45),
+                                .init(color: .black.opacity(0.75), location: 0.8),
+                                .init(color: .black, location: 1)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: 96)
                         Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                            .frame(height: footerFade)
+                        Color.clear.frame(height: showsFooter ? pageBottomInset : 0)
                     }
                     .ignoresSafeArea(edges: .bottom)
                 }
@@ -611,27 +639,16 @@ struct EntryOnboardingFlowView: View {
                         .zIndex(20)
                 }
 
-                if showsAccountHandoff {
-                    EntryAccountHandoffView(
-                        onContinue: {
-                            moveForward()
-                        },
-                        onRetakePhoto: {
-                            withAnimation(.smooth(duration: 0.24)) {
-                                showsAccountHandoff = false
-                            }
-                            retakeBestVersionPhoto()
-                        }
-                    )
-                    .transition(.opacity.combined(with: .scale(scale: 1.02)))
-                    .zIndex(25)
-                }
-
                 if let milestoneTransition {
                     EntryOnboardingMilestoneTransition(milestone: milestoneTransition) {
                         finishMilestone(milestoneTransition)
                     }
-                        .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1 : 1.025)))
+                        // Waits for the page underneath to fade out, and leaves before it fades back.
+                        .transition(.asymmetric(
+                            insertion: .opacity.combined(with: .scale(scale: reduceMotion ? 1 : 1.025))
+                                .animation(.easeOut(duration: 0.28).delay(0.2)),
+                            removal: .opacity.animation(.easeIn(duration: 0.2))
+                        ))
                         .zIndex(30)
                 }
 
@@ -658,6 +675,12 @@ struct EntryOnboardingFlowView: View {
             logOnboardingStep(.onboardingStepViewed, page: currentPage)
             companionCue = CendiCue(companionAct(for: currentPage))
             restartMomentSkipLock()
+            // Reopened on Best Version after it already ran or was skipped: on to sign-in.
+            if currentPage == .bestVersion,
+               PendingBestVersionOnboardingStore.wasSkippedDuringOnboarding()
+                || PendingBestVersionOnboardingStore.wasGeneratedDuringOnboarding() {
+                completeJourney()
+            }
         }
         .onChange(of: canAdvance) { wasReady, isReady in
             // The step just became complete: a nod for progress. Never a reaction to
@@ -737,6 +760,7 @@ struct EntryOnboardingFlowView: View {
             && currentPage != .starterProgress
             && currentPage != .bestVersion
             && currentPage != .fitnessCendi
+            && currentPage != .notifications // its own Enable / Not now buttons decide and advance
     }
 
     /// Progress row (30), plus gap (10) and plan card (82) when the card shows.
@@ -769,19 +793,8 @@ struct EntryOnboardingFlowView: View {
                     .accessibilityLabel("Onboarding step \(pageIndex + 1) of \(max(pages.count, 1))")
                     .accessibilityIdentifier("entry-onboarding-progress")
 
-                if currentPage == .faceScan {
-                    Button(action: skipFaceScan) {
-                        Text("Will do later")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.8))
-                            .padding(.horizontal, 12)
-                            .frame(height: 30)
-                            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.12)))
-                    }
-                    .buttonStyle(EntryOnboardingTactileButtonStyle())
-                    .accessibilityHint("Skips the optional Best Self photo and finishes onboarding")
-                    .accessibilityIdentifier("entry-face-scan-skip")
-                }
+                // Tune your plan has no skip: it reuses the scan photo anyway.
+                soundToggle
             }
             .frame(height: 30)
 
@@ -799,14 +812,47 @@ struct EntryOnboardingFlowView: View {
         .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: currentSection?.id)
     }
 
+    /// Sounds on/off, always in reach so people know they can pick. Spelled out on the first page.
+    private var soundToggle: some View {
+        Button {
+            soundsEnabled.toggle()
+            EntryOnboardingHaptics.tap()
+            if soundsEnabled { AIscendSound.select.play() }
+        } label: {
+            let showsLabel = pageIndex == 0
+            HStack(spacing: 6) {
+                // Fixed icon box, so on/off symbols of different widths don't shift the pill.
+                Image(systemName: soundsEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 16, height: 16)
+                if showsLabel {
+                    Text(soundsEnabled ? "Sounds on" : "Sounds off")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .fixedSize()
+                }
+            }
+            .foregroundStyle(Color.white.opacity(soundsEnabled ? 0.85 : 0.55))
+            .padding(.horizontal, showsLabel ? 11 : 0)
+            .frame(width: showsLabel ? nil : 30, height: 30)
+            .background(Capsule(style: .continuous).fill(Color.white.opacity(soundsEnabled ? 0.12 : 0.06)))
+            .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.1), lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(EntryOnboardingTactileButtonStyle())
+        .accessibilityLabel(soundsEnabled ? "Sounds on" : "Sounds off")
+        .accessibilityHint("Turns app sounds on or off. You can change this later in Preferences.")
+        .accessibilityIdentifier("entry-onboarding-sound-toggle")
+    }
+
     /// Journey stages shown as progress segments, each starting at its marker page.
     private static let classicStageMarkers: [EntryOnboardingPage] = [
         .gender, .outcomeGoals, .firstSteps, .starterAction, .everythingNeeded
     ]
 
-    /// The streamlined journey's four named chapters.
+    /// The streamlined journey's five named chapters, none longer than seven pages,
+    /// so the "N OF 5" label moves on instead of sitting on one chapter for a dozen pages.
     private static let streamlinedStageMarkers: [EntryOnboardingPage] = [
-        .gender, .outcomeGoals, .analysisAdvantage, .starterAction
+        .gender, .outcomeGoals, .analysisAdvantage, .starterAction, .everythingNeeded
     ]
 
     private var stageMarkers: [EntryOnboardingPage] {
@@ -834,7 +880,7 @@ struct EntryOnboardingFlowView: View {
     }
 
     private static let classicSectionEyebrows = ["ABOUT YOU", "YOUR GOALS", "YOUR SCAN", "YOUR ROUTINE", "YOUR PLAN"]
-    private static let streamlinedSectionEyebrows = ["ABOUT YOU", "YOUR GOALS", "YOUR FACE", "YOUR PLAN"]
+    private static let streamlinedSectionEyebrows = ["ABOUT YOU", "YOUR GOALS", "YOUR FACE", "YOUR ROUTINE", "YOUR PLAN"]
 
     private var sectionEyebrows: [String] {
         isStreamlined ? Self.streamlinedSectionEyebrows : Self.classicSectionEyebrows
@@ -845,7 +891,7 @@ struct EntryOnboardingFlowView: View {
         .dedication, .symmetry, .notifications, .routineWakeTime, .routineBedTime, .routineWorkEnd, .yourDay
     ]
 
-    /// "YOUR GOALS · 2 OF 4" under the bar, so the journey reads as four short chapters.
+    /// "YOUR GOALS · 2 OF 5" under the bar, so the journey reads as five short chapters.
     private var chapterLabel: String? {
         guard isStreamlined, let currentSection else { return nil }
         return "\(currentSection.eyebrow) · \(currentSection.id + 1) OF \(sectionEyebrows.count)"
@@ -1168,11 +1214,12 @@ struct EntryOnboardingFlowView: View {
                 session: session,
                 onComplete: { _ in
                     PendingBestVersionOnboardingStore.markGeneratedDuringOnboarding(true)
-                    withAnimation(.smooth(duration: 0.28)) { showsAccountHandoff = true }
+                    // Straight to sign-in, which carries the "your plan is built" line.
+                    moveForward()
                 },
                 onSkip: {
                     PendingBestVersionOnboardingStore.markSkippedDuringOnboarding(true)
-                    withAnimation(.smooth(duration: 0.28)) { showsAccountHandoff = true }
+                    moveForward()
                 },
                 onRetakePhoto: retakeBestVersionPhoto,
                 onUploadDifferentImage: retakeBestVersionPhoto
@@ -1267,12 +1314,11 @@ struct EntryOnboardingFlowView: View {
         }
     }
 
-    /// Streamlined moment pages can be tapped through instead of waited out, 5 s in.
+    /// Streamlined moment pages can be tapped through at once: a tap finishes the typing.
     private var canSkipMoment: Bool {
         guard isStreamlined else { return false }
         // The skit is short already; it can be tapped through straight away.
         if currentPage == .analysisAdvantage { return !analysisAdvantageReady }
-        guard momentSkipUnlocked else { return false }
         return currentPage.showsMomentGlow && !momentAnimationFinished
     }
 
@@ -1280,7 +1326,8 @@ struct EntryOnboardingFlowView: View {
         momentSkipLockTask?.cancel()
         momentSkipUnlocked = false
         revealedPage = nil
-        let seconds: Double = currentPage == .outcomePlan ? 4 : 5
+        // Short: typing finishing unlocks Next on its own; this only stops a reflex double-tap.
+        let seconds: Double = 2
         var reset = Transaction()
         reset.disablesAnimations = true
         withTransaction(reset) { lockFill = 0 }
@@ -1338,16 +1385,6 @@ struct EntryOnboardingFlowView: View {
         PendingBestVersionOnboardingStore.markGeneratedDuringOnboarding(false)
         PendingBestVersionOnboardingStore.markSkippedDuringOnboarding(false)
         moveBack()
-    }
-
-    private func skipFaceScan() {
-        guard currentPage == .faceScan, !isPageTransitioning else { return }
-        EntryOnboardingHaptics.tap()
-        PendingBestVersionOnboardingStore.markSkippedDuringOnboarding(true)
-        PendingBestVersionOnboardingStore.clear()
-        AnalyticsManager.logRaw("best_version_upload_skipped", parameters: ["app_area": "onboarding"])
-        logOnboardingStep(.onboardingStepCompleted, page: currentPage)
-        completeJourney()
     }
 
     private var bestVersionImprovements: [String] {
@@ -1445,7 +1482,7 @@ struct EntryOnboardingFlowView: View {
         case .starterProgress:
             "Continue"
         case .valueReveal:
-            "One last step"
+            "Continue"
         case .name:
             "Next"
         case .celebrities:
@@ -1469,7 +1506,7 @@ struct EntryOnboardingFlowView: View {
         case .routineBuild:
             routineBuildIsComplete ? "Continue" : "Building your plan"
         case .referral:
-            "Plan my first action"
+            "Continue"
         case .yourScore, .yourPotential:
             revealedPage == currentPage ? "Next" : "Calculating…"
         default:
@@ -1492,7 +1529,7 @@ struct EntryOnboardingFlowView: View {
         case .starterProgress:
             "Create an account next, then AIscend will start your private facial scan."
         case .valueReveal:
-            "Last step: add your face photo for your Best Self preview."
+            "Next: one photo to tune your plan."
         case .gender:
             "I only use this to tune your scan and tips."
         case .aboutYou:
@@ -1661,8 +1698,9 @@ struct EntryOnboardingFlowView: View {
                 learned: draft.goals.prefix(3).map(\.shortTitle) + (minutes.map { ["\($0) min a day"] } ?? []),
                 act: .takingNotes
             )
-        // "Your face" ends with the 3D scan where the device has it.
-        case (_, .potentialProjection) where !pages.contains(.faceMesh), (_, .faceMesh):
+        // "Your face" ends with the 3D map when the scan mapped a face.
+        case (.classic, .potentialProjection), (.streamlined, .faceMesh),
+             (.streamlined, .yourPotential) where !pages.contains(.faceMesh):
             let symmetry = draft.symmetryResult
             return EntryOnboardingMilestone(
                 id: "first-action",

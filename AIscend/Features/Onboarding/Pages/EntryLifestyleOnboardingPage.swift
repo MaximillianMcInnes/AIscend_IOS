@@ -230,7 +230,7 @@ private struct EntryRoutineTimeHero: View {
                     .font(.system(size: 46, weight: .black, design: .rounded))
                     .foregroundStyle(.white)
                     .monospacedDigit()
-                    .contentTransition(.numericText())
+                    .fallingDigits()
                     .lineLimit(1)
                     .minimumScaleFactor(0.78)
                     .shadow(color: question.accent.opacity(0.24), radius: 14)

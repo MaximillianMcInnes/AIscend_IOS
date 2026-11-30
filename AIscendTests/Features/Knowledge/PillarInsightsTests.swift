@@ -56,6 +56,9 @@ struct PillarInsightsTests {
         let catalogue = [task("a", .mixed), task("b", .limited), task("c", .established),
                          task("d", .established, pillar: .harmony), task("e", .mixed), task("f", .mixed)]
         #expect(insights.starterTasks(from: catalogue).map(\.id) == ["c", "a", "e"])
+        // Any pillar, not just the focus: each explainer page shows its own "this week" pick.
+        #expect(insights.starterTasks(for: .harmony, from: catalogue, limit: 1).map(\.id) == ["d"])
+        #expect(PillarInsights(scores: [:]).starterTasks(for: .angularity, from: catalogue, limit: 1).map(\.id) == ["c"])
     }
 
     @Test func readsPillarsFromAScan() throws {

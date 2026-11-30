@@ -44,7 +44,7 @@ private struct HabitImpactCard: View {
                     Text("20%")
                     .font(.system(size: 34, weight: .heavy, design: .rounded))
                     .foregroundStyle(EntryOnboardingStyle.purpleSoft)
-                    .contentTransition(.numericText())
+                    .fallingDigits()
             }
 
             GeometryReader { geometry in

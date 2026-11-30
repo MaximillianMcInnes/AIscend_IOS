@@ -114,10 +114,8 @@ struct GuidedRoutineTests {
         }
         #expect(CareSessionCatalogue.whitening(productMinutes: nil).steps.allSatisfy { $0.timerSeconds == nil })
         #expect(CareSessionCatalogue.session(id: "face.lymphatic", whiteningMinutes: nil) == nil)
-        for held in ["face.massage", "face.lymphatic", "neck.strength", "neck.wall"] {
-            #expect(CareSessionCatalogue.session(id: held, whiteningMinutes: nil) == nil, "\(held) should stay unpublished")
-            #expect(CareSessionCatalogue.awaitingReview.contains { $0.id == held })
-        }
+        // These ship as the Facial Training program in More, not as care sessions.
+        #expect(FacialTrainingExerciseLibrary.all.contains { $0.id == "lymphatic-massage" })
     }
 
     @Test func chinTucksMatchTheNHSSheets() {

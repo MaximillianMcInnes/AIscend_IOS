@@ -285,7 +285,8 @@ struct CendiBubble: View {
         }
         .overlay(alignment: .topTrailing) {
             CendiMuteBadge()
-                .offset(x: 10, y: (tailEdge == .top ? CendiBubbleShape.tailWidth : 0) - 16)
+                // Pill rides the top edge, clear of the first line of text (it used to cover the line's end).
+                .offset(x: 10, y: (tailEdge == .top ? CendiBubbleShape.tailWidth : 0) - 28)
         }
         .scaleEffect(pop || reduceMotion ? 1 : 0.86, anchor: tailEdge == .top ? .top : .leading)
         .opacity(pop || reduceMotion ? 1 : 0)
@@ -366,10 +367,21 @@ struct CendiTypewriterText: View {
 
 /// Small speaker badge on Cendi's bubbles: one tap mutes his voice everywhere, at once
 /// (persisted; Preferences turns it back on). Gone on every bubble once muted.
+extension EnvironmentValues {
+    /// Off where the screen already has its own sound switch (onboarding's top bar),
+    /// so there is only ever one sound control in view.
+    @Entry var showsCendiMuteBadge = true
+}
+
 struct CendiMuteBadge: View {
     @AppStorage(CendiVoice.mutedKey) private var voiceMuted = false
+    @Environment(\.showsCendiMuteBadge) private var showsBadge
 
     var body: some View {
+        if showsBadge { badge }
+    }
+
+    private var badge: some View {
         Button {
             AIscendHaptics.selectionHapticOnly()
             voiceMuted = true

@@ -16,6 +16,7 @@ enum LoopPrimaryAction: Equatable {
     case rundown
     case start(title: String, minutes: Int)
     case photo
+    case checkIn
     case seeToday
 
     var title: String {
@@ -24,6 +25,7 @@ enum LoopPrimaryAction: Equatable {
         case .rundown: "See what changed"
         case .start(let title, let minutes): "\(title) · \(minutes) min"
         case .photo: "Optional progress photo"
+        case .checkIn: "Weekly check-in · 2 min"
         case .seeToday: "See today"
         }
     }
@@ -33,7 +35,7 @@ enum LoopPrimaryAction: Equatable {
         case .rescan: "faceid"
         case .rundown: "rectangle.split.2x1"
         case .start: "play.fill"
-        case .photo: "camera.fill"
+        case .photo, .checkIn: "camera.fill"
         case .seeToday: "checkmark.seal.fill"
         }
     }
@@ -553,6 +555,7 @@ struct LoopMyPlanView<Tracking: View, Tools: View>: View {
     let latest: DailyPhotoEntry?
     @ObservedObject var photoStore: DailyPhotoStore
     let isPremium: Bool
+    let guides: LoopGuidesSection
     /// The next open step in today's plan (unlocked areas only); nil when none is left.
     let nextItem: TodayStep?
     /// False when the next step belongs to a later part of the day, which the loop holds back.
@@ -599,6 +602,9 @@ struct LoopMyPlanView<Tracking: View, Tools: View>: View {
                                 .foregroundStyle(AIscendTheme.Colors.accentGlow)
                                 .frame(minHeight: 40)
                         }
+                    }
+                    section("Your guides") {
+                        guides
                     }
                     section("More") {
                         linkRow("Edit plan", symbol: "slider.horizontal.3", action: onEditPlan)

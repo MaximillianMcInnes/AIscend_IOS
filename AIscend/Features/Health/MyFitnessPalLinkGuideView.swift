@@ -122,7 +122,7 @@ struct MyFitnessPalLinkGuideView: View {
                             isConnecting = false
                         }
                     } label: {
-                        AIscendButtonLabel(title: isConnecting ? "Connecting…" : "Connect Apple Health", leadingSymbol: "heart.fill")
+                        AIscendButtonLabel(title: isConnecting ? "Connecting…" : "Continue", leadingSymbol: "heart.fill")
                     }
                     .buttonStyle(AIscendButtonStyle(variant: .secondary))
                     .disabled(isConnecting)

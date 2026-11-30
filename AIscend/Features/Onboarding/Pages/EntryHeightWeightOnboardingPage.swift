@@ -120,7 +120,7 @@ struct EntryHeightWeightOnboardingPage: View {
                     .minimumScaleFactor(0.7)
                     .foregroundStyle(.white)
                     .monospacedDigit()
-                    .contentTransition(.numericText())
+                    .fallingDigits()
                     .animation(.snappy(duration: 0.18), value: value)
                     .accessibilityHidden(true)
             }

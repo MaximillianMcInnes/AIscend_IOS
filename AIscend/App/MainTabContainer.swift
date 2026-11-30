@@ -113,6 +113,10 @@ struct MainTabContainer: View {
     /// inside its own modifier) so it joins `isPresentingBlockingModal` and can't race the app
     /// tour: whichever one claims the shell first blocks the other from starting underneath it.
     @State private var showingPillarsExplainer = false
+    /// Set from the moment the first scan hands off to Skin Labs until its cover is up, so the
+    /// tab tour, Cendi's intro and the pillars don't slip into the gap between the two covers.
+    @State private var pendingSkinLabsPresentation = false
+    @State private var showingMotionStepsPrimer = false
     @ObservedObject private var cendi = CendiCompanionStore.shared
     @StateObject private var premiumAccessManager = PremiumAccessManager.shared
     @StateObject private var badgeManager = BadgeManager()
@@ -243,6 +247,15 @@ struct MainTabContainer: View {
                 )
                 .transition(.opacity.combined(with: .scale(scale: 0.94)))
                 .zIndex(30)
+            }
+
+            if showingMotionStepsPrimer {
+                MotionStepsPrimerView(
+                    onAllow: { finishMotionStepsPrimer(allow: true) },
+                    onNotNow: { finishMotionStepsPrimer(allow: false) }
+                )
+                .transition(.opacity)
+                .zIndex(41)
             }
 
             if showingCendiIntro {
@@ -400,7 +413,7 @@ struct MainTabContainer: View {
             WidgetBridge.shared.updatePremium(hasPremiumAccess)
             await refreshSubscriptionStatus()
             if !beginPostSignInActivationIfNeeded() {
-                if !maybePresentCendiIntro(), !maybeStartAppTour() {
+                if !maybePresentCendiIntro(), !maybeStartAppTour(), !maybePresentMotionStepsPrimer() {
                     maybePresentDailyPhotoPrompt(.firstOpen)
                 }
                 maybePresentStreakCelebrationIfNeeded()
@@ -458,14 +471,17 @@ struct MainTabContainer: View {
             // Closing a paywall, Apple's manage sheet or onboarding can change the subscription.
             Task { await syncRenewalReminder() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                if !maybePresentDontRenewPrompt(), !maybePresentCendiIntro(), !maybeStartAppTour() {
+                if !maybePresentDontRenewPrompt(), !maybePresentCendiIntro(), !maybeStartAppTour(),
+                   !maybePresentMotionStepsPrimer() {
                     maybePresentStreakCelebrationIfNeeded()
                 }
             }
         }
         .onChange(of: isSettingUpAfterLaunch) { _, isSettingUp in
             guard !isSettingUp else { return }
-            if !maybePresentDontRenewPrompt(), !maybePresentCendiIntro() { maybeStartAppTour() }
+            if !maybePresentDontRenewPrompt(), !maybePresentCendiIntro(), !maybeStartAppTour() {
+                maybePresentMotionStepsPrimer()
+            }
         }
         .onChange(of: hasPremiumAccess) { _, isPremium in
             AIScendPaywallAnalytics.updateSubscriptionStatus(isPremium: isPremium)
@@ -757,7 +773,12 @@ struct MainTabContainer: View {
                 onDismiss: { showingSkinAnalysis = false }
             )
         }
-        .pillarsExplainerAfterFirstScan(userID: session.user?.id, isBlocked: isPresentingBlockingModal, isPresenting: $showingPillarsExplainer)
+        // Last of the first-run order: tab tour → Cendi's intro → the five pillars.
+        .pillarsExplainerAfterFirstScan(
+            userID: session.user?.id,
+            isBlocked: isPresentingBlockingModal || !appTourDone || cendi.needsIntro,
+            isPresenting: $showingPillarsExplainer
+        )
         .fullScreenCover(isPresented: $showingScanResults, onDismiss: runPendingPostScanRoutineHandoff) {
             ScanResultsFlowView(
                 session: session,
@@ -936,7 +957,6 @@ struct MainTabContainer: View {
                 generatedBestVersion: session.user.map {
                     PostSignInBestVersionGateStore.didGeneratePreview(for: $0.id)
                 } ?? false,
-                onSkip: { advanceAfterFeatureTour() },
                 onComplete: { advanceAfterFeatureTour() }
             )
 
@@ -951,13 +971,21 @@ struct MainTabContainer: View {
             ActivationPaywallFlowView(
                 firstName: activationFirstName,
                 goalTitles: model.analysisGoals.map(\.shortTitle),
-                onPurchased: { advancePostSignInActivation(to: .firstFaceScan) },
-                onDismiss: { advancePostSignInActivation(to: .firstFaceScan) }
+                onPurchased: { advancePostSignInActivation(to: .pillarsIntro) },
+                onDismiss: { advancePostSignInActivation(to: .pillarsIntro) }
             )
             .task {
-                if hasPremiumAccess { advancePostSignInActivation(to: .firstFaceScan) }
+                if hasPremiumAccess { advancePostSignInActivation(to: .pillarsIntro) }
             }
             .accessibilityIdentifier("post-sign-in-premium-upsell")
+
+        case .pillarsIntro:
+            PostSignInPillarsIntroView(firstName: activationFirstName) {
+                advancePostSignInActivation(to: .firstFaceScan)
+            }
+            // Container first, or this id overwrites the Skip / Start buttons' own ids.
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("post-sign-in-pillars-intro")
 
         case .reviewMoment, .paywall:
             // Legacy persisted stages are normalized by the progress store. Keep a
@@ -1343,6 +1371,7 @@ struct MainTabContainer: View {
             || postSignInActivationStage != nil
             || showingScanCapture
             || showingSkinAnalysis
+            || pendingSkinLabsPresentation
             || showingScanResults
             || showingGlowUpTracker
             || activeGlowUpRoutine != nil
@@ -1361,6 +1390,7 @@ struct MainTabContainer: View {
             || showingFitnessCendi
             || showingAppTour
             || showingPillarsExplainer
+            || showingMotionStepsPrimer
             || showingDontRenewPrompt
             || showingManageSubscriptions
     }
@@ -1807,14 +1837,14 @@ struct MainTabContainer: View {
             && CendiChatter.isEnabled()
     }
 
-    /// Meets Cendi once per account, in the app proper: after activation, the launch
-    /// loader and any open cover, so it never stacks on another screen.
+    /// Meets Cendi once per account, in the app proper: after the guided tab tour, activation,
+    /// the launch loader and any open cover, so it never stacks on another screen.
     @discardableResult
     private func maybePresentCendiIntro() -> Bool {
         let arguments = ProcessInfo.processInfo.arguments
         let isUITest = arguments.contains { $0.hasPrefix("--uitest") }
         guard !isUITest || arguments.contains("--uitest-cendi-intro") else { return false }
-        guard cendi.needsIntro, !showingCendiIntro, !isSettingUpAfterLaunch,
+        guard isUITest || appTourDone, cendi.needsIntro, !showingCendiIntro, !isSettingUpAfterLaunch,
               !isPresentingBlockingModal, model.hasCompletedEntryOnboarding else { return false }
         withAnimation(.easeInOut(duration: 0.3)) { showingCendiIntro = true }
         return true
@@ -1845,20 +1875,41 @@ struct MainTabContainer: View {
 
     @MainActor private static var forcedAppTourShown = false
 
-    /// The guided tour of the tabs, once per install, after Cendi's intro and with nothing else open.
+    /// The guided tour of the tabs, once per install, first thing once every first-run scan
+    /// is done and nothing else is open. Cendi's intro follows it.
     @discardableResult
     private func maybeStartAppTour() -> Bool {
         let arguments = ProcessInfo.processInfo.arguments
         let isUITest = arguments.contains { $0.hasPrefix("--uitest") }
         let forced = arguments.contains("--uitest-app-tour") && !Self.forcedAppTourShown
         guard !isUITest || forced else { return false }
-        // UI tests skip the intro, so a forced tour (once per launch) doesn't wait for it.
-        guard forced || !appTourDone, forced || !cendi.needsIntro, shouldShowTabBar,
+        guard forced || !appTourDone, shouldShowTabBar,
               !isSettingUpAfterLaunch, !isPresentingBlockingModal else { return false }
         if forced { Self.forcedAppTourShown = true }
         AnalyticsManager.logEvent("app_tour_started", parameters: [:])
         withAnimation(.easeInOut(duration: 0.3)) { showingAppTour = true }
         return true
+    }
+
+    /// Asks for Motion & Fitness once, after the whole first run (tab tour, Cendi's intro, the
+    /// pillars) and with nothing open, so steps count without Apple Health. Never during onboarding.
+    @discardableResult
+    private func maybePresentMotionStepsPrimer() -> Bool {
+        guard !ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--uitest") }),
+              !MotionStepsPrimerStore.wasAsked, model.hasCompletedEntryOnboarding,
+              appTourDone, !cendi.needsIntro, !PillarsExplainerGate.isPending(for: session.user?.id),
+              !isPresentingBlockingModal, !isSettingUpAfterLaunch,
+              HealthDataManager.shared.canAskForMotionSteps else { return false }
+        MotionStepsPrimerStore.markAsked()
+        withAnimation(.easeInOut(duration: 0.3)) { showingMotionStepsPrimer = true }
+        return true
+    }
+
+    private func finishMotionStepsPrimer(allow: Bool) {
+        AnalyticsManager.logEvent("motion_steps_primer_answered", parameters: ["allow": allow])
+        withAnimation(.easeInOut(duration: 0.3)) { showingMotionStepsPrimer = false }
+        guard allow else { return }
+        Task { await HealthDataManager.shared.requestMotionSteps() }
     }
 
     private func finishAppTour(_ destination: MainTabDestination?) {
@@ -1896,8 +1947,9 @@ struct MainTabContainer: View {
         }
     }
 
+    /// Free: Pro upsell, then the five pillars. Pro: straight to the five pillars. Both then scan.
     private func advanceToPremiumUpsellOrScan() {
-        advancePostSignInActivation(to: hasPremiumAccess ? .firstFaceScan : .premiumUpsell)
+        advancePostSignInActivation(to: hasPremiumAccess ? .pillarsIntro : .premiumUpsell)
     }
 
     /// The streamlined journey runs one tour: its last slide already leads into
@@ -1916,9 +1968,11 @@ struct MainTabContainer: View {
     private func presentSkinLabsScanAfterCoverCloses() {
         // The scan screens (and their nested results cover) can take longer than
         // a fixed delay to close; presenting early is silently dropped by UIKit.
+        pendingSkinLabsPresentation = true
         Task { @MainActor in
             await AIscendPresentationGate.waitUntilIdle()
             showingSkinAnalysis = true
+            pendingSkinLabsPresentation = false
         }
     }
 

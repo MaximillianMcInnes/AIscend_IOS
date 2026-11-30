@@ -1491,9 +1491,9 @@ private final class EntryHeadScanCameraModel: NSObject, ObservableObject {
         case .requestingAccess:
             return "Waiting for camera permission..."
         case .denied:
-            return "Camera access is off. You can enable it in Settings or skip this scan."
+            return "Camera access is off. Turn it on in Settings, or choose a photo instead."
         case .unavailable:
-            return "No front camera is available here. You can skip and keep going."
+            return "No front camera is available here. Choose a photo instead."
         case .complete:
             return "Head scan complete."
         case .scanning:

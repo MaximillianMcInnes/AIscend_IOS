@@ -98,7 +98,7 @@ private struct DedicationDial: View {
                 Text(dedicationLabel)
                     .font(.system(size: 62, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
-                    .contentTransition(.numericText())
+                    .fallingDigits()
 
                 Text("min/day")
                     .font(.system(size: 19, weight: .heavy, design: .rounded))

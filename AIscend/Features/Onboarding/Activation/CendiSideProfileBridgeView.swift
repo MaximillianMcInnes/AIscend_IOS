@@ -2,9 +2,9 @@
 //  CendiSideProfileBridgeView.swift
 //  AIscend
 //
-//  The beat between the post-sign-in tour/pitch and the first scan. Cendi shows
-//  the side-profile turn himself, so the scan opening on its side step feels
-//  like the next line of the same conversation. Same deep purple as the scan.
+//  The one beat between the five pillars intro and the first scan: "OK, let's start
+//  your scan now", one line, one button. Cendi shows the side-profile turn himself,
+//  so the scan opening on its side step feels like the next line of the same conversation.
 //
 
 import SwiftUI
@@ -33,11 +33,11 @@ struct CendiSideProfileBridgeView: View {
                         .scaleEffect(appeared || reduceMotion ? 1 : 0.85)
 
                     VStack(spacing: 8) {
-                        Text("NEXT · YOUR SIDE PROFILE")
+                        Text(frontPhotoReady ? "NEXT · YOUR SIDE PROFILE" : "NEXT · YOUR FACE SCAN")
                             .font(.system(size: 11, weight: .black, design: .rounded))
                             .tracking(1.8)
                             .foregroundStyle(EntryOnboardingStyle.purpleSoft)
-                        Text(firstName.map { "\($0), turn like this" } ?? "Turn like this")
+                        Text(firstName.map { "OK \($0), let’s start your scan now" } ?? "OK, let’s start your scan now")
                             .font(.system(size: 31, weight: .black, design: .rounded))
                             .foregroundStyle(.white)
                             .multilineTextAlignment(.center)
@@ -48,14 +48,6 @@ struct CendiSideProfileBridgeView: View {
                         CendiBubble(text: line, fontSize: 16, tailEdge: .top, alignment: .center)
                     }
 
-                    GlowPlanFlowRow(spacing: 8) {
-                        tip("arrow.left.and.right", "Ear to the camera")
-                        tip("level", "Chin level")
-                        tip("face.smiling", "Jaw relaxed")
-                    }
-                    .opacity(appeared ? 1 : 0)
-                    .accessibilityElement(children: .combine)
-
                     Spacer(minLength: 0)
 
                     Button {
@@ -65,7 +57,7 @@ struct CendiSideProfileBridgeView: View {
                         onContinue()
                     } label: {
                         HStack(spacing: 10) {
-                            Text("Start my side profile")
+                            Text(frontPhotoReady ? "Start my side profile" : "Start my face scan")
                             Image(systemName: "viewfinder")
                         }
                         .font(.system(size: 18, weight: .heavy, design: .rounded))
@@ -85,6 +77,7 @@ struct CendiSideProfileBridgeView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("post-sign-in-side-profile-bridge")
         .task {
             // The scan reuses the onboarding face photo (FirstScanPhotoHandoff), so only claim it when it exists.
@@ -102,15 +95,5 @@ struct CendiSideProfileBridgeView: View {
             guard !Task.isCancelled else { return }
             isTalking = false
         }
-    }
-
-    private func tip(_ symbol: String, _ title: String) -> some View {
-        Label(title, systemImage: symbol)
-            .font(.system(size: 13, weight: .heavy, design: .rounded))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .background(EntryOnboardingStyle.purple.opacity(0.16), in: Capsule(style: .continuous))
-            .overlay(Capsule(style: .continuous).stroke(EntryOnboardingStyle.purple.opacity(0.45), lineWidth: 1))
     }
 }

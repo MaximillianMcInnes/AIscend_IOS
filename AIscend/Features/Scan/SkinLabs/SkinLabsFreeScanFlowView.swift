@@ -3,7 +3,8 @@
 //  AIscend
 //
 //  Free-tier Skin Labs scan. The photo never leaves the device and no analysis
-//  runs: after a short scan sequence the user lands on a locked results page
+//  runs: Vision maps the face on device (landmarks, then each skin zone, about
+//  20 s), then the user lands on a locked results page
 //  whose only unlocked action is building a generic routine from preferences.
 //
 
@@ -47,15 +48,15 @@ private enum SkinLabsFreeScanPhase: Equatable {
 
 private enum SkinLabsFreeScanStage: Int, CaseIterable {
     case checkingPhoto
-    case mappingRegions
-    case readingSignals
+    case placingLandmarks
+    case mappingZones
     case preparingResults
 
     var title: String {
         switch self {
         case .checkingPhoto: "Checking your photo"
-        case .mappingRegions: "Mapping facial regions"
-        case .readingSignals: "Reading skin signals"
+        case .placingLandmarks: "Placing face landmarks"
+        case .mappingZones: "Mapping skin zones"
         case .preparingResults: "Preparing your results"
         }
     }
@@ -63,8 +64,8 @@ private enum SkinLabsFreeScanStage: Int, CaseIterable {
     var symbol: String {
         switch self {
         case .checkingPhoto: "checkmark.shield.fill"
-        case .mappingRegions: "face.dashed"
-        case .readingSignals: "waveform.path.ecg"
+        case .placingLandmarks: "point.3.connected.trianglepath.dotted"
+        case .mappingZones: "face.dashed"
         case .preparingResults: "sparkles"
         }
     }
@@ -72,15 +73,22 @@ private enum SkinLabsFreeScanStage: Int, CaseIterable {
     var cendiLine: String {
         switch self {
         case .checkingPhoto: "Making sure your face is clear and well lit."
-        case .mappingRegions: "Finding your forehead, cheeks, nose and chin."
-        case .readingSignals: "Going over each zone, one at a time."
+        case .placingLandmarks: "Tracing your brows, eyes, nose, lips and jawline."
+        case .mappingZones: "Mapping your skin zones one by one."
         case .preparingResults: "Putting your results together."
         }
     }
 
-    /// The free scan is local and quick; this is its real length.
-    static let secondsEach: TimeInterval = 3
-    static var totalSeconds: TimeInterval { secondsEach * Double(allCases.count) }
+    /// Pacing for the on-device map, about 22 s with all five zones: slow
+    /// enough to watch each part land, never padded with a step that isn't drawn.
+    static let minimumCheckSeconds: TimeInterval = 2.5
+    static let landmarkSeconds: TimeInterval = 4.5
+    static let secondsPerZone: TimeInterval = 2.4
+    static let preparingSeconds: TimeInterval = 2.5
+
+    static func totalSeconds(zoneCount: Int, checkSeconds: TimeInterval = minimumCheckSeconds) -> TimeInterval {
+        max(checkSeconds, minimumCheckSeconds) + landmarkSeconds + secondsPerZone * Double(max(zoneCount, 1)) + preparingSeconds
+    }
 }
 
 struct SkinLabsFreeScanFlowView: View {
@@ -99,6 +107,10 @@ struct SkinLabsFreeScanFlowView: View {
     @State private var scanStartedAt: Date?
     @State private var usesFaceScanPhoto = false
     @State private var stage: SkinLabsFreeScanStage = .checkingPhoto
+    @State private var mapScript = SkinLabsMapScript()
+    @State private var mapFailed = false
+    /// How long the on-device photo check really took, so the countdown stays honest.
+    @State private var checkSeconds = SkinLabsFreeScanStage.minimumCheckSeconds
     @State private var scanTask: Task<Void, Never>?
     @State private var showsRoutineBuilder = false
     @State private var opensRoutineAfterBuilderDismissal = false
@@ -145,6 +157,11 @@ struct SkinLabsFreeScanFlowView: View {
             usesFaceScanPhoto = true
         }
         .onDisappear { scanTask?.cancel() }
+        .alert("I couldn't find your face", isPresented: $mapFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Try a front-facing photo in clear, even light, with your whole face in frame.")
+        }
         .fullScreenCover(
             isPresented: $showsRoutineBuilder,
             onDismiss: {
@@ -194,17 +211,28 @@ struct SkinLabsFreeScanFlowView: View {
         )
     }
 
+    private var zones: [SkinLabsMapZone] { SkinLabsMapZone.available(in: regionAnchors) }
+
+    private var cendiLine: String {
+        if stage == .mappingZones, let index = mapScript.activeZone, zones.indices.contains(index) {
+            return zones[index].cendiLine
+        }
+        return stage.cendiLine
+    }
+
     private var scanningScreen: some View {
         SkinLabsScanLoaderView(
             headline: "Scanning your skin",
-            cendiLine: stage.cendiLine,
+            cendiLine: cendiLine,
             // Anchors are relative to the Vision face crop, so draw on that once it exists.
             image: facePresentation.map { UIImage(cgImage: $0.displayImage) } ?? selectedImage,
             anchors: regionAnchors,
+            landmarks: facePresentation?.landmarkContours ?? [],
+            mapScript: mapScript,
             steps: SkinLabsFreeScanStage.allCases.map { SkinLabsLoaderStep(title: $0.title, symbol: $0.symbol) },
             currentStep: stage.rawValue,
             startedAt: scanStartedAt,
-            duration: SkinLabsFreeScanStage.totalSeconds,
+            duration: SkinLabsFreeScanStage.totalSeconds(zoneCount: zones.isEmpty ? SkinLabsMapZone.allCases.count : zones.count, checkSeconds: checkSeconds),
             isPaused: false,
             isRunningLong: false,
             onClose: dismiss
@@ -219,25 +247,60 @@ struct SkinLabsFreeScanFlowView: View {
         scanStartedAt = .now
         facePresentation = nil
         regionAnchors = []
+        mapScript = SkinLabsMapScript()
+        checkSeconds = SkinLabsFreeScanStage.minimumCheckSeconds
         phase = .scanning
         AIscendHaptics.softImpact()
 
         let data = selectedImageData
         scanTask = Task { @MainActor in
-            for item in SkinLabsFreeScanStage.allCases {
-                guard !Task.isCancelled else { return }
-                stage = item
-                // Local Vision mapping only, for the region-by-region map; nothing is uploaded.
-                if item == .checkingPhoto, let data, let result = try? await SkinLabsLocalFaceMapping.map(data) {
+            let started = Date.now
+            // Local Vision mapping only, for the landmark and zone map; nothing is uploaded.
+            if let data {
+                do {
+                    let result = try await SkinLabsLocalFaceMapping.map(data)
                     facePresentation = result.presentation
                     regionAnchors = result.anchors
+                } catch {
+                    SkinAnalysisDiagnostics.landmark("local_mapping_failed", "flow=free error=\(error)")
                 }
-                try? await Task.sleep(for: .seconds(SkinLabsFreeScanStage.secondsEach))
             }
-            guard !Task.isCancelled else { return }
+            let checked = Date.now.timeIntervalSince(started)
+            checkSeconds = checked
+            guard await pause(SkinLabsFreeScanStage.minimumCheckSeconds - checked) else { return }
+            guard facePresentation != nil, !zones.isEmpty else {
+                // No face to map: ask for a clearer photo instead of drawing a map that isn't there.
+                AIscendHaptics.warning()
+                phase = .capture
+                mapFailed = true
+                return
+            }
+
+            stage = .placingLandmarks
+            mapScript.showsLandmarks = true
+            AIscendHaptics.selection()
+            guard await pause(SkinLabsFreeScanStage.landmarkSeconds) else { return }
+
+            stage = .mappingZones
+            for index in zones.indices {
+                mapScript.activeZone = index
+                AIscendHaptics.selection()
+                guard await pause(SkinLabsFreeScanStage.secondsPerZone) else { return }
+                mapScript.mappedZones = index + 1
+            }
+            mapScript.activeZone = nil
+
+            stage = .preparingResults
+            guard await pause(SkinLabsFreeScanStage.preparingSeconds) else { return }
             AIscendHaptics.success()
             phase = .results
         }
+    }
+
+    /// Sleeps for the step; false once the scan was cancelled.
+    private func pause(_ seconds: TimeInterval) async -> Bool {
+        if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
+        return !Task.isCancelled
     }
 
     private func getRoutine() {
@@ -330,6 +393,7 @@ private struct SkinLabsFreeResultsScreen: View {
                 .padding(.top, AIscendTheme.Spacing.large)
                 .padding(.bottom, AIscendTheme.Spacing.xxLarge)
             }
+            .overlay(alignment: .top) { AIscendStatusBarScrim() }
         }
         .accessibilityIdentifier("skin-labs-free-results")
     }

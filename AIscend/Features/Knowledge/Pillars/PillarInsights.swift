@@ -69,10 +69,10 @@ struct PillarInsights: Hashable, Sendable {
         return "It scored \(Int(score.rounded())), and closing this gap lifts your overall look the most."
     }
 
-    /// First things to do for the focus pillar, strongest evidence first. Empty is fine:
-    /// the explainer then shows the pillar's "what moves it" line instead.
-    func starterTasks(from catalogue: [KnowledgeTask] = KnowledgeCatalogue.all, limit: Int = 3) -> [KnowledgeTask] {
-        guard let focus else { return [] }
+    /// First things to do for a pillar (the focus pillar by default), strongest evidence first.
+    /// Empty is fine: the explainer then shows the pillar's "what moves it" line instead.
+    func starterTasks(for pillar: FacePillar? = nil, from catalogue: [KnowledgeTask] = KnowledgeCatalogue.all, limit: Int = 3) -> [KnowledgeTask] {
+        guard let focus = pillar ?? focus else { return [] }
         let rank: [KnowledgeEvidence: Int] = [.established: 0, .mixed: 1, .limited: 2]
         return Array(
             catalogue

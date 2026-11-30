@@ -528,6 +528,7 @@ extension CendiPerformance {
         case .voice: 1.8
         case .fitness: 2.4
         case .feedback: 1.0
+        case .doctor: 1.7
         case .none: 0.6
         }
     }
@@ -707,6 +708,20 @@ extension CendiPerformance {
                 CendiTrack(\.browR, k(1.45, 0.14), k(1.65, 0.4), k(2.6, 0.26)),
                 CendiTrack(\.smile, k(1.5, 0.38), k(1.8, 0.62))
             ]
+        case .doctor:
+            // Checks the clipboard, looks up at you, then a slow reassuring nod.
+            settle = .reassurance
+            duration = 3.8
+            tracks = [
+                CendiTrack(\.gazeX, k(0.05, down.x, .out), k(0.45, down.x), k(0.55, 0.55, .out), k(1.4, 0.5), k(1.52, 0, .out)),
+                CendiTrack(\.gazeY, k(0.05, down.y, .out), k(0.45, down.y), k(0.55, 0.45, .out), k(1.4, 0.4), k(1.52, 0, .out)),
+                CendiTrack(\.armRAngle, k(0.6, armRest), k(1.0, 108, .back), k(1.6, 100), k(3.2, 100), k(3.7, armRest)),
+                CendiTrack(\.armRReach, k(0.6, reachRest), k(1.0, 0.88, .back), k(3.2, 0.88), k(3.7, reachRest)),
+                CendiTrack(\.propTurn, k(1.0, 0), k(1.4, 1), k(3.1, 1), k(3.5, 0)),
+                CendiTrack(\.headPitch, k(1.6, 0), k(1.9, 0.12, .out), k(2.2, 0.02), k(2.5, 0.1, .out), k(2.8, 0)),
+                CendiTrack(\.browWorry, k(1.5, 0), k(1.8, 0.2), k(2.8, 0.12)),
+                CendiTrack(\.smile, k(1.5, 0.36), k(1.9, 0.56))
+            ]
         case .feedback:
             // Looks down like he's taking something in, nods slowly twice, settles to listen.
             settle = .listening
@@ -735,6 +750,7 @@ extension CendiPerformance {
         case .voice: 1.75
         case .fitness: 2.35
         case .feedback: 1.6
+        case .doctor: 1.6
         case .none: 0
         }
     }

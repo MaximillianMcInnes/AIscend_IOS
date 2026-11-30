@@ -15,22 +15,24 @@ enum StoreProductID: String, CaseIterable, Codable, Hashable, Sendable {
     case yearly1499 = "AIscend_Pro_Yearly_1499"
     case singleReport = "aiscend_single_ai_report"
 
-    /// Display order everywhere: yearly is the default and best-value plan; weekly
-    /// stays visible but deprioritized. Which plans a user sees comes from the RevenueCat offering (`PaywallOffering`).
+    /// Display order everywhere: weekly is the default "Most Popular" plan, then yearly
+    /// ("Best Value"), then monthly. Which plans a user sees comes from the RevenueCat offering (`PaywallOffering`).
+    /// Weekly's price (£2.49) is set in App Store Connect, never here.
     static let premiumSubscriptions: [StoreProductID] = [
+        .weekly,
         .yearly,
         .monthly,
-        .weekly,
         .yearly1499,
         .monthly199
     ]
 
-    static let defaultPaywallSelection: StoreProductID = .yearly
+    static let defaultPaywallSelection: StoreProductID = .weekly
 
     var paywallBadge: String? {
         switch self {
+        case .weekly: "Most Popular"
         case .yearly, .yearly1499: "Best Value"
-        case .weekly, .monthly, .monthly199, .singleReport: nil
+        case .monthly, .monthly199, .singleReport: nil
         }
     }
 
@@ -55,7 +57,7 @@ struct PaywallOffering: Equatable, Sendable {
     let plans: [StoreProductID]
 
     /// Today's plans, used when RevenueCat is off or its offering holds nothing this build sells.
-    static let control = PaywallOffering(identifier: "local_default", plans: [.yearly, .monthly, .weekly])
+    static let control = PaywallOffering(identifier: "local_default", plans: [.weekly, .yearly, .monthly])
 
     init(identifier: String, plans: [StoreProductID]) {
         self.identifier = identifier
@@ -69,7 +71,7 @@ struct PaywallOffering: Equatable, Sendable {
         self.init(identifier: identifier, plans: plans)
     }
 
-    /// Plans follow `premiumSubscriptions` order, so yearly leads whenever the offering has it.
+    /// Plans follow `premiumSubscriptions` order, so weekly leads whenever the offering has it.
     var defaultSelection: StoreProductID { plans.first ?? StoreProductID.defaultPaywallSelection }
 }
 

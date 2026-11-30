@@ -424,6 +424,9 @@ struct SkinLabsScanLoaderView<Extra: View>: View {
     let cendiLine: String
     let image: UIImage?
     let anchors: [SkinFaceRegionAnchor]
+    var landmarks: [[NormalizedFacePoint]] = []
+    /// Set by a paced scan so the map draws in step with the Cendi line.
+    var mapScript: SkinLabsMapScript? = nil
     let steps: [SkinLabsLoaderStep]
     /// Nil before the step schedule starts (preparing, uploading, reconnecting).
     let currentStep: Int?
@@ -455,7 +458,7 @@ struct SkinLabsScanLoaderView<Extra: View>: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                        SkinLabsRegionMapView(image: image, anchors: anchors, isActive: !isPaused)
+                        SkinLabsRegionMapView(image: image, anchors: anchors, landmarks: landmarks, script: mapScript, isActive: !isPaused)
 
                         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                             Text(headline)
@@ -566,24 +569,83 @@ struct SkinLabsScanLoaderView<Extra: View>: View {
     }
 }
 
-/// The photo with the face's regions lighting up one after another, a
-/// connecting mesh and a sweep line. No regions yet means only the sweep.
+/// The skin zones the scan maps, in the order it maps them.
+enum SkinLabsMapZone: Int, CaseIterable, Sendable {
+    case forehead, underEyes, nose, cheeks, chin
+
+    var title: String {
+        switch self {
+        case .forehead: "Forehead"
+        case .underEyes: "Under-eyes"
+        case .nose: "Nose"
+        case .cheeks: "Cheeks"
+        case .chin: "Chin"
+        }
+    }
+
+    var cendiLine: String {
+        switch self {
+        case .forehead: "Mapping your forehead."
+        case .underEyes: "Now the skin under your eyes."
+        case .nose: "Mapping your nose."
+        case .cheeks: "Both cheeks next."
+        case .chin: "And your chin."
+        }
+    }
+
+    /// Vision regions that make up the zone; the first reliable ones win.
+    var regions: [FaceSkinRegion] {
+        switch self {
+        case .forehead: [.forehead]
+        case .underEyes: [.leftUnderEye, .rightUnderEye]
+        case .nose: [.nose]
+        case .cheeks: [.leftCheek, .rightCheek]
+        case .chin: [.chin]
+        }
+    }
+
+    /// Zone outline size as a share of the face width.
+    var size: CGSize {
+        switch self {
+        case .forehead: CGSize(width: 0.62, height: 0.2)
+        case .underEyes: CGSize(width: 0.24, height: 0.1)
+        case .nose: CGSize(width: 0.18, height: 0.3)
+        case .cheeks: CGSize(width: 0.26, height: 0.24)
+        case .chin: CGSize(width: 0.32, height: 0.14)
+        }
+    }
+
+    /// Zones that have a real Vision anchor in this photo.
+    static func available(in anchors: [SkinFaceRegionAnchor]) -> [SkinLabsMapZone] {
+        let found = Set(anchors.filter(\.isReliable).map(\.region))
+        return allCases.filter { zone in zone.regions.contains { found.contains($0) } }
+    }
+}
+
+/// What a paced scan has drawn so far. Nil on the map means it runs on its own clock.
+struct SkinLabsMapScript: Equatable {
+    var showsLandmarks = false
+    /// Zones fully mapped, as an index into `SkinLabsMapZone.available(in:)`.
+    var mappedZones = 0
+    var activeZone: Int?
+}
+
+/// The photo with Vision's landmark outlines tracing in, then each skin zone
+/// outlined and labelled one after another. Without a script (the long Premium
+/// wait) the landmarks show at once and the zones cycle.
 private struct SkinLabsRegionMapView: View {
     let image: UIImage?
     let anchors: [SkinFaceRegionAnchor]
+    let landmarks: [[NormalizedFacePoint]]
+    let script: SkinLabsMapScript?
     let isActive: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
-    private static let order: [FaceSkinRegion] = [.forehead, .rightUnderEye, .leftUnderEye, .underEyes, .rightCheek, .nose, .leftCheek, .chin]
-    private static let secondsPerRegion = 1.4
+    private static let secondsPerZone = 1.6
 
-    private var regions: [SkinFaceRegionAnchor] {
-        anchors.filter(\.isReliable).sorted {
-            (Self.order.firstIndex(of: $0.region) ?? .max) < (Self.order.firstIndex(of: $1.region) ?? .max)
-        }
-    }
+    private var zones: [SkinLabsMapZone] { SkinLabsMapZone.available(in: anchors) }
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !isActive || reduceMotion || scenePhase != .active)) { timeline in
@@ -600,22 +662,39 @@ private struct SkinLabsRegionMapView: View {
         }
         .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.22), radius: 24, y: 12)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(regions.isEmpty ? "Finding your face" : "Mapping \(regions.count) face zones")
+        .accessibilityLabel(statusText(mapped: mappedCount(time: 0)))
+    }
+
+    private var showsLandmarks: Bool { script?.showsLandmarks ?? !landmarks.isEmpty }
+
+    /// Zones done; on the free-running clock every zone counts as mapped once it has been visited.
+    private func mappedCount(time: TimeInterval) -> Int {
+        if let script { return min(script.mappedZones, zones.count) }
+        return zones.count
+    }
+
+    private func activeZone(time: TimeInterval) -> Int? {
+        if let script { return script.activeZone }
+        guard !zones.isEmpty, isActive, !reduceMotion else { return nil }
+        return Int(time / Self.secondsPerZone) % zones.count
+    }
+
+    private func statusText(mapped: Int) -> String {
+        if image == nil || (anchors.isEmpty && landmarks.isEmpty) { return "Finding your face" }
+        let zonesStarted = script.map { $0.mappedZones > 0 || $0.activeZone != nil } ?? true
+        if !zones.isEmpty, zonesStarted {
+            return "\(mapped) of \(zones.count) skin zones mapped"
+        }
+        return showsLandmarks ? "\(landmarks.reduce(0) { $0 + $1.count }) landmarks placed" : "Face found"
     }
 
     @ViewBuilder
     private func content(time: TimeInterval, size: CGSize) -> some View {
-        let regions = self.regions
-        let points: [CGPoint] = image.map { image in
-            regions.compactMap {
-                SkinNormalizedCoordinateMapper.point(for: $0, imageSize: image.size, containerSize: size, mode: .aspectFill)
-            }
-        } ?? []
-        let cycle = Double(max(points.count, 1)) * Self.secondsPerRegion
-        let local = time.truncatingRemainder(dividingBy: cycle)
-        // Reduce Motion and pauses show every zone mapped, without movement.
-        let activeIndex = reduceMotion || !isActive ? points.count : Int(local / Self.secondsPerRegion)
-        let pulse = (local.truncatingRemainder(dividingBy: Self.secondsPerRegion)) / Self.secondsPerRegion
+        let frame = imageFrame(in: size)
+        let faceWidth = faceWidth(in: frame)
+        let active = activeZone(time: time)
+        let mapped = mappedCount(time: time)
+        let pulse = (time.truncatingRemainder(dividingBy: Self.secondsPerZone)) / Self.secondsPerZone
         let sweep = reduceMotion || !isActive ? 0.5 : (sin(time.truncatingRemainder(dividingBy: 60) * 0.9) + 1) / 2
 
         ZStack {
@@ -635,28 +714,41 @@ private struct SkinLabsRegionMapView: View {
                 endPoint: .bottom
             )
 
-            if points.count > 1 {
-                Path { path in
-                    path.move(to: points[0])
-                    for point in points.dropFirst() { path.addLine(to: point) }
+            landmarkPath(in: frame)
+                .trim(from: 0, to: showsLandmarks ? 1 : 0)
+                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.75), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+                .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.8), radius: 3)
+                .animation(reduceMotion || script == nil ? nil : .easeInOut(duration: 3.6), value: showsLandmarks)
+
+            ForEach(Array(zones.enumerated()), id: \.element) { index, zone in
+                let zoneActive = index == active
+                let zoneMapped = index < mapped
+                ForEach(zonePoints(zone, in: frame), id: \.x) { point in
+                    zoneShape(zone, faceWidth: faceWidth, isActive: zoneActive, isMapped: zoneMapped, pulse: pulse)
+                        .position(point)
                 }
-                .trim(from: 0, to: min(Double(activeIndex) + pulse, Double(points.count - 1)) / Double(points.count - 1))
-                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [3, 4]))
             }
+            .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.78), value: active)
+            .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.78), value: mapped)
 
-            ForEach(points.indices, id: \.self) { index in
-                marker(isMapped: index < activeIndex, isScanning: index == activeIndex, pulse: pulse)
-                    .position(points[index])
-            }
-
-            if activeIndex < points.count, regions.indices.contains(activeIndex) {
-                Text(regions[activeIndex].region.displayName)
-                    .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Capsule().fill(AIscendTheme.Colors.accentPrimary.opacity(0.85)))
-                    .position(x: points[activeIndex].x, y: max(points[activeIndex].y - 30, 16))
+            if let active, zones.indices.contains(active) {
+                let zone = zones[active]
+                let points = zonePoints(zone, in: frame)
+                if let top = points.map(\.y).min() {
+                    Text(zone.title)
+                        .font(.system(size: 13, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background(Capsule().fill(AIscendTheme.Colors.accentPrimary.opacity(0.9)))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.35), lineWidth: 1))
+                        .position(
+                            x: points.map(\.x).reduce(0, +) / CGFloat(points.count),
+                            y: max(top - faceWidth * zone.size.height / 2 - 18, 16)
+                        )
+                        .id(zone)
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                }
             }
 
             Rectangle()
@@ -664,15 +756,16 @@ private struct SkinLabsRegionMapView: View {
                 .frame(height: 2)
                 .shadow(color: AIscendTheme.Colors.accentGlow, radius: 8)
                 .position(x: size.width / 2, y: 26 + (size.height - 52) * sweep)
-                .opacity(isActive ? 1 : 0)
+                .opacity(isActive && mapped < max(zones.count, 1) ? 1 : 0)
 
             VStack {
                 Spacer()
                 HStack {
-                    Label(points.isEmpty ? "Finding your face" : "\(min(activeIndex, points.count)) of \(points.count) zones mapped", systemImage: "face.dashed")
+                    Label(statusText(mapped: mapped), systemImage: "face.dashed")
                         .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.92))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                     Spacer()
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.medium)
@@ -682,18 +775,60 @@ private struct SkinLabsRegionMapView: View {
         }
     }
 
-    private func marker(isMapped: Bool, isScanning: Bool, pulse: Double) -> some View {
-        ZStack {
-            if isScanning {
-                Circle()
-                    .stroke(AIscendTheme.Colors.accentGlow.opacity(1 - pulse), lineWidth: 2)
-                    .frame(width: 18 + 30 * pulse, height: 18 + 30 * pulse)
+    private func zoneShape(_ zone: SkinLabsMapZone, faceWidth: CGFloat, isActive: Bool, isMapped: Bool, pulse: Double) -> some View {
+        let visible = isActive || isMapped
+        let shape = Ellipse()
+        return ZStack {
+            shape.fill(AIscendTheme.Colors.accentGlow.opacity(isActive ? 0.22 : 0.13))
+            shape.stroke(
+                isActive ? Color.white.opacity(0.95) : AIscendTheme.Colors.accentGlow.opacity(0.8),
+                style: StrokeStyle(lineWidth: isActive ? 2 : 1.2, dash: isMapped && !isActive ? [] : [4, 3])
+            )
+            if isActive && !reduceMotion {
+                shape.stroke(AIscendTheme.Colors.accentGlow.opacity(0.7 * (1 - pulse)), lineWidth: 2)
+                    .scaleEffect(1 + 0.25 * pulse)
             }
-            Circle()
-                .fill(isMapped || isScanning ? AIscendTheme.Colors.accentGlow : Color.white.opacity(0.35))
-                .frame(width: isScanning ? 11 : 8, height: isScanning ? 11 : 8)
-                .overlay(Circle().stroke(Color.white.opacity(isMapped || isScanning ? 0.9 : 0), lineWidth: 1.5))
-                .shadow(color: AIscendTheme.Colors.accentGlow.opacity(isMapped || isScanning ? 1 : 0), radius: 5)
+        }
+        .frame(width: faceWidth * zone.size.width, height: faceWidth * zone.size.height)
+        .shadow(color: AIscendTheme.Colors.accentGlow.opacity(isActive ? 0.9 : 0.4), radius: isActive ? 8 : 3)
+        .opacity(visible ? 1 : 0)
+        .scaleEffect(visible ? 1 : 0.6)
+    }
+
+    /// Where the aspect-filled image actually sits in the container.
+    private func imageFrame(in size: CGSize) -> CGRect {
+        guard let image, image.size.width > 0, image.size.height > 0 else { return CGRect(origin: .zero, size: size) }
+        let scale = max(size.width / image.size.width, size.height / image.size.height)
+        let rendered = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        return CGRect(x: (size.width - rendered.width) / 2, y: (size.height - rendered.height) / 2, width: rendered.width, height: rendered.height)
+    }
+
+    private func point(_ x: Double, _ y: Double, in frame: CGRect) -> CGPoint {
+        CGPoint(x: frame.minX + frame.width * x, y: frame.minY + frame.height * y)
+    }
+
+    /// Jaw width from the face contour, or a typical share of the crop.
+    private func faceWidth(in frame: CGRect) -> CGFloat {
+        let xs = (landmarks.first ?? []).map(\.x)
+        guard let low = xs.min(), let high = xs.max(), high - low > 0.2 else { return frame.width * 0.6 }
+        return frame.width * (high - low)
+    }
+
+    private func zonePoints(_ zone: SkinLabsMapZone, in frame: CGRect) -> [CGPoint] {
+        let byRegion = Dictionary(anchors.filter(\.isReliable).map { ($0.region, $0) }, uniquingKeysWith: { $0.confidence >= $1.confidence ? $0 : $1 })
+        let found = zone.regions.compactMap { byRegion[$0] }
+        // Under-eyes may only come back as one combined point.
+        let anchorsForZone = found.isEmpty && zone == .underEyes ? [byRegion[.underEyes]].compactMap { $0 } : found
+        return anchorsForZone.map { point($0.normalizedX, $0.normalizedY, in: frame) }
+    }
+
+    private func landmarkPath(in frame: CGRect) -> Path {
+        Path { path in
+            for contour in landmarks {
+                guard let first = contour.first else { continue }
+                path.move(to: point(first.x, first.y, in: frame))
+                for item in contour.dropFirst() { path.addLine(to: point(item.x, item.y, in: frame)) }
+            }
         }
     }
 }

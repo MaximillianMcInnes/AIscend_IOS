@@ -303,8 +303,10 @@ struct AuthView: View {
 
     private var steps: [(symbol: String, title: String, isDone: Bool)] {
         switch scanStatus {
-        case .submitted:
-            [("checkmark", "Plan", true), ("checkmark", "Scan", true), ("person.fill", "Account", false), ("sparkles", "Results", false)]
+        case .previewReady, .photoSaved:
+            [("checkmark", "Plan", true), ("checkmark", "Scan", true), ("person.fill", "Account", false), ("faceid", "Full scan", false)]
+        case .previewAfterSignIn:
+            [("checkmark", "Plan", true), ("checkmark", "Photo", true), ("person.fill", "Account", false), ("sparkles", "Preview", false)]
         case .notStarted:
             AppPath.current() == .skin
                 ? [("checkmark", "Path", true), ("person.fill", "Account", false), ("drop.fill", "Breakout map", false)]
@@ -439,11 +441,13 @@ private extension View {
     }
 }
 
-/// Where the user is coming from decides how the account ask is framed: right
-/// after the onboarding face scan the photo is already captured, so the account
-/// is what unlocks the results rather than what starts the scan.
+/// Where the user is coming from decides how the account ask is framed. Only
+/// promise what exists: results come from the full scan after sign-in, and the
+/// Best Version preview is either already shown, still to run, or skipped.
 private enum AuthScanHandoffStatus {
-    case submitted
+    case previewReady
+    case previewAfterSignIn
+    case photoSaved
     case notStarted
 
     struct Reason: Identifiable {
@@ -456,19 +460,22 @@ private enum AuthScanHandoffStatus {
 
     @MainActor
     static func current() -> AuthScanHandoffStatus {
-        PendingBestVersionOnboardingStore.hasPendingInput() ? .submitted : .notStarted
+        if PendingBestVersionOnboardingStore.wasGeneratedDuringOnboarding() { return .previewReady }
+        if PendingBestVersionOnboardingStore.wasDeferredUntilSignIn() { return .previewAfterSignIn }
+        return PendingBestVersionOnboardingStore.hasPendingInput() ? .photoSaved : .notStarted
     }
 
     var badgeTitle: String {
         switch self {
-        case .submitted: "SCAN RECEIVED"
+        case .previewReady: "PREVIEW SAVED"
+        case .previewAfterSignIn, .photoSaved: "PHOTO SAVED"
         case .notStarted: AppPath.current() == .skin ? "SKIN PATH" : "YOUR PLAN IS READY"
         }
     }
 
     var badgeSymbol: String {
         switch self {
-        case .submitted: "checkmark.seal.fill"
+        case .previewReady, .previewAfterSignIn, .photoSaved: "checkmark.seal.fill"
         case .notStarted: "sparkles"
         }
     }
@@ -476,33 +483,38 @@ private enum AuthScanHandoffStatus {
     /// What Cendi says on arrival.
     var cendiLine: String {
         switch self {
-        case .submitted: "Your results are ready and waiting. One tap and I’ll show you."
+        case .previewReady: "I’ve got your scan and your plan is built. Sign in so none of it gets lost."
+        case .previewAfterSignIn: "Your plan is built. Sign in and I’ll finish your Best Version preview first thing."
+        case .photoSaved: "Your plan is built and your photo is saved. Sign in and your full face scan is next."
         case .notStarted: AppPath.current() == .skin ? "Make an account and I’ll keep your breakout maps safe." : "Your plan’s ready. Pick Apple or Google and let’s go."
         }
     }
 
     var headline: String {
         switch self {
-        case .submitted: "Your results are ready"
+        case .previewReady, .photoSaved: "Save your plan"
+        case .previewAfterSignIn: "Sign in to finish your preview"
         case .notStarted: AppPath.current() == .skin ? "Let’s start your map" : "Save your plan"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .submitted:
-            "Create your account or log in to unlock them. One tap, no password."
-        case .notStarted:
+        case .previewReady:
+            "Create your account or log in, and your plan and Best Version preview go with it. One tap, no password."
+        case .previewAfterSignIn:
+            "Create your account or log in. Your preview starts as soon as you’re in. One tap, no password."
+        case .photoSaved, .notStarted:
             "Create your account or log in, so your plan and progress are never lost."
         }
     }
 
     var reasons: [Reason] {
         let firstReason = switch self {
-        case .submitted:
+        case .previewReady, .previewAfterSignIn, .photoSaved:
             Reason(
                 symbol: "lock.shield.fill",
-                title: "Your results stay private",
+                title: "Your photos stay private",
                 detail: "Tied to your account, not left open on this phone.",
                 tint: AIscendTheme.Colors.accentMint
             )

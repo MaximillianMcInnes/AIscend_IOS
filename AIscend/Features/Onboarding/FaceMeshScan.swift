@@ -2,8 +2,8 @@
 //  FaceMeshScan.swift
 //  AIscend
 //
-//  Guided 3D face scan, the last step of onboarding's "Your face" chapter, on
-//  devices ARKit face tracking supports (TrueDepth iPhones, and since iOS 14 A12+ devices from the front camera
+//  Guided 3D face scan: onboarding's one combined "Your face" scan (its front frame is
+//  also the symmetry photo), on devices ARKit face tracking supports (TrueDepth iPhones, and since iOS 14 A12+ devices from the front camera
 //  alone, where the mesh is estimated and less precise).
 //
 //  What ARKit actually gives us, and so all this screen promises:
@@ -19,11 +19,27 @@
 
 import ARKit
 import AVFoundation
+import CoreImage
 import SceneKit
 import SwiftUI
 
 enum FaceMeshScan {
     static var isSupported: Bool { ARFaceTrackingConfiguration.isSupported || isDemo }
+
+    /// The scan the symmetry step just ran, so the 3D page shows its map without a second
+    /// scan. Set only when the mesh mapped; the 3D page is in the journey only while it's set.
+    /// In memory only, gone when the app quits. Written only on the main actor (the symmetry
+    /// page); unsafe so the flow's nonisolated page-list helpers can read it.
+    nonisolated(unsafe) static var lastCapture: FaceMeshCapture? = {
+        #if DEBUG
+        // Simulator previews of the 3D map page: --uitest-face-mesh-demo plus one of these.
+        let arguments = ProcessInfo.processInfo.arguments
+        if isDemo, arguments.contains("--uitest-face-mesh-result") || arguments.contains("--uitest-face-mesh-explain") {
+            return .demo
+        }
+        #endif
+        return nil
+    }()
 
     /// DEBUG only: `--uitest-face-mesh-demo` runs the page in the simulator with a
     /// scripted head turn and a synthetic mesh, so the UI can be checked without TrueDepth.
@@ -42,6 +58,9 @@ struct FaceMeshCapture {
     let triangleIndices: [Int16]
     let leftEye: SIMD3<Float>
     let rightEye: SIMD3<Float>
+    /// The camera frame at the capture moment (facing forward), upright and mirrored like
+    /// a selfie. The symmetry step uploads it like any photo, with consent; the mesh never leaves.
+    var frontPhoto: UIImage? = nil
 }
 
 #if DEBUG
@@ -252,11 +271,11 @@ final class FaceMeshScanController: NSObject, ObservableObject, ARSCNViewDelegat
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { granted in
                 Task { @MainActor in
-                    granted ? self.run() : self.fail("Camera access is off. You can turn it on in Settings, or skip this step.")
+                    granted ? self.run() : self.fail("Camera access is off. Turn it on in Settings to scan, or go back and add a photo instead.")
                 }
             }
         default:
-            fail("Camera access is off. You can turn it on in Settings, or skip this step.")
+            fail("Camera access is off. Turn it on in Settings to scan, or go back and add a photo instead.")
         }
     }
 
@@ -277,7 +296,7 @@ final class FaceMeshScanController: NSObject, ObservableObject, ARSCNViewDelegat
 
     private func run() {
         guard FaceMeshScan.isSupported, let view else {
-            return fail("3D scanning isn’t available on this device. You can skip this step.")
+            return fail("3D scanning isn’t available on this device. Go back and add a photo instead.")
         }
         let configuration = ARFaceTrackingConfiguration()
         configuration.isLightEstimationEnabled = true
@@ -326,7 +345,7 @@ final class FaceMeshScanController: NSObject, ObservableObject, ARSCNViewDelegat
 
     nonisolated func session(_ session: ARSession, didFailWithError error: Error) {
         Task { @MainActor in
-            self.fail("The scan stopped (\(error.localizedDescription)). Try again, or skip for now.")
+            self.fail("The scan stopped (\(error.localizedDescription)). Try again.")
         }
     }
 
@@ -394,7 +413,7 @@ final class FaceMeshScanController: NSObject, ObservableObject, ARSCNViewDelegat
         if updated.hasTimedOut(now: now) {
             fail("We couldn’t find your face. Try brighter, even light, then scan again.")
         } else if updated.step == .capture, let face {
-            finishCapture(face: face, view: view)
+            finishCapture(face: face, view: view, frame: frame)
         }
     }
 
@@ -433,17 +452,29 @@ final class FaceMeshScanController: NSObject, ObservableObject, ARSCNViewDelegat
         )
     }
 
-    private func finishCapture(face: ARFaceAnchor, view: ARSCNView) {
+    private func finishCapture(face: ARFaceAnchor, view: ARSCNView, frame: ARFrame) {
         let geometry = face.geometry
         capture = FaceMeshCapture(
             vertices: Array(geometry.vertices),
             triangleIndices: Array(geometry.triangleIndices),
             leftEye: SIMD3(face.leftEyeTransform.columns.3.x, face.leftEyeTransform.columns.3.y, face.leftEyeTransform.columns.3.z),
-            rightEye: SIMD3(face.rightEyeTransform.columns.3.x, face.rightEyeTransform.columns.3.y, face.rightEyeTransform.columns.3.z)
+            rightEye: SIMD3(face.rightEyeTransform.columns.3.x, face.rightEyeTransform.columns.3.y, face.rightEyeTransform.columns.3.z),
+            frontPhoto: Self.uprightPhoto(from: frame.capturedImage)
         )
         stop()
         AIscendHaptics.success()
         phase = .captured
+    }
+}
+
+extension FaceMeshScanController {
+    /// The front camera's landscape buffer, turned upright for portrait (Apple's front-camera
+    /// orientation). shortcut: unverified on a device; the symmetry step runs the usual face
+    /// check on it and falls back to a photo if no face reads.
+    static func uprightPhoto(from buffer: CVPixelBuffer) -> UIImage? {
+        let image = CIImage(cvPixelBuffer: buffer).oriented(.leftMirrored)
+        guard let cgImage = CIContext().createCGImage(image, from: image.extent) else { return nil }
+        return UIImage(cgImage: cgImage)
     }
 }
 
@@ -735,7 +766,7 @@ struct FaceMeshScanFlowView: View {
                 .buttonStyle(EntryOnboardingTactileButtonStyle())
             }
 
-            Button("Not now") { onCancel() }
+            Button("Back") { onCancel() }
                 .font(.system(size: 16, weight: .bold, design: .rounded))
                 .foregroundStyle(.white.opacity(0.7))
                 .frame(maxWidth: .infinity, minHeight: 48)

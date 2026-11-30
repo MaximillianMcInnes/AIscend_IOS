@@ -111,16 +111,6 @@ final class PostScanAscensionViewModel: ObservableObject {
     await persist()
   }
 
-  func showGoalSelection() async {
-    transition(to: .goalSelection)
-    await persist()
-  }
-
-  func chooseGoal(_ goal: AscensionGoalKind) {
-    selectedGoalID = goal.rawValue
-    AIscendHaptics.selection()
-  }
-
   func buildPlan() async {
     guard var snapshot else { return }
     snapshot.selectedGoalID = selectedGoalID
@@ -129,12 +119,8 @@ final class PostScanAscensionViewModel: ObservableObject {
     self.snapshot = snapshot
     trackOnce("goal_selected", extra: ["goal_id": selectedGoalID])
     await persist()
-    await finishPlanBuild(afterDelay: true)
-  }
-
-  func showFirstAction() async {
-    transition(to: .firstAction)
-    await persist()
+    // No loader page: the plan page reveals its steps one by one instead.
+    await finishPlanBuild(afterDelay: false)
   }
 
   func completeFirstAction() async {

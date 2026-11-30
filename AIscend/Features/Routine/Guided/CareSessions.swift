@@ -508,49 +508,7 @@ enum CareSessionCatalogue {
 
     // MARK: Awaiting review
 
-    /// Drafts in `FacialTrainingExerciseLibrary` (unsourced, written 10 May 2026) that
-    /// stay unavailable as self-guided sessions. Re-reviewed 12 Nov 2026: the chin tuck
-    /// is now published (`chinTucks`); the three below were held.
-    static let awaitingReview: [CareSessionReview] = [
-        CareSessionReview(
-            id: "face.massage",
-            title: "Facial massage",
-            draftSource: "\"Facial relaxation\" draft: three one-line cues, no pressure, timing or sources.",
-            whyUnavailable: "The only NHS facial massage routine found is a trust leaflet for people recovering from facial weakness or palsy. The NHS jaw-disorder page says only to massage painful jaw muscles, with no technique. Neither covers a general self-massage routine, and no reviewed source supports changes in face shape, puffiness or skin. It could only be offered as a relaxation practice, with no aesthetic claims.",
-            reviewNeeded: [
-                "A clinician-authored technique for general use: hand placement, direction, pressure and duration.",
-                "Cautions for broken or irritated skin, active acne, recent procedures or fillers.",
-                "Claims limited to how it feels, backed by a source."
-            ]
-        ),
-        CareSessionReview(
-            id: "face.lymphatic",
-            title: "Lymphatic drainage",
-            draftSource: "\"Lymphatic massage guidance\" draft: light sweeps under the jaw and down the neck.",
-            whyUnavailable: "The only NHS technique found is a lymphoedema clinic's leaflet (West Suffolk NHS Foundation Trust, review date August 2023, now passed) for people with lymphoedema. It says the massage moves extra fluid out of areas that are swollen or at risk, warns against it with any infection in the area, and points to the clinic. It makes no claim about puffiness or \"detox\" in healthy faces, and the NHS lymphoedema page says manual lymphatic drainage is usually done by a specialist therapist. Stays unavailable.",
-            reviewNeeded: [
-                "Not suitable as self-guided content. Anyone with swelling should see a GP or lymphoedema service."
-            ]
-        ),
-        CareSessionReview(
-            id: "neck.strength",
-            title: "Neck strengthening",
-            draftSource: "Drafts include a weighted neck curl (dumbbells or harness), neck extension against resistance and side neck raises, unlocked by week.",
-            whyUnavailable: "The NHS neck-strengthening leaflets found are for patients under a physiotherapist: North Cheshire and Mersey's says you should have had instruction from your physiotherapist before starting and tells patients to expect pain in one exercise, which a stop-if-it-hurts session can't carry. Nothing found backs the drafts' weighted curls, harness loads or week-based unlocks. The unloaded chin tuck is published separately.",
-            reviewNeeded: [
-                "A physiotherapist-reviewed programme with starting load, progression rules and screening questions.",
-                "Removal of automatic week-based increases."
-            ]
-        ),
-        CareSessionReview(
-            id: "neck.wall",
-            title: "Wall posture hold",
-            draftSource: "\"Wall posture hold\" draft.",
-            whyUnavailable: "No NHS or other reputable page opened in this review describes a wall hold with timings, so it isn't included. Claims about the side profile and jawline aren't supported either.",
-            reviewNeeded: [
-                "A public, reviewed source for the position, holds and cautions.",
-                "Copy limited to posture practice, no appearance claims."
-            ]
-        )
-    ]
+    /// Empty since 27 Nov 2026: the user shipped facial massage, lymphatic drainage,
+    /// neck strength and wall posture as the Facial Training program in More.
+    static let awaitingReview: [CareSessionReview] = []
 }

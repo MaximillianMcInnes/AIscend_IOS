@@ -29,6 +29,9 @@ enum CendiOutfit: String, CaseIterable, Identifiable {
     /// Reviewer Cendi: a calm, attentive listener for in-app feedback and complaints.
     /// No prop or headwear, just a distinct garment and a slower, lower voice.
     case feedback
+    /// Doctor Cendi: white coat over teal scrubs, a stethoscope and a clipboard. A costume
+    /// for health check-ins; he never diagnoses and points to a real doctor when it matters.
+    case doctor
 
     var id: String { rawValue }
 
@@ -56,7 +59,7 @@ enum CendiOutfit: String, CaseIterable, Identifiable {
     var rightProp: CendiProp? {
         switch self {
         case .water: .bottle
-        case .peptide: .notebook
+        case .peptide, .doctor: .notebook
         case .style: .swatchCool
         case .voice: .mic
         case .fitness: .dumbbell
@@ -77,6 +80,7 @@ enum CendiOutfit: String, CaseIterable, Identifiable {
         case .voice: Color(hex: "37343F")
         case .fitness: Color(hex: "FF5A6E")
         case .feedback: Color(hex: "C97B4A")
+        case .doctor: Color(hex: "F4F6FB")
         }
     }
 
@@ -92,6 +96,7 @@ enum CendiOutfit: String, CaseIterable, Identifiable {
         case .voice: Color(hex: "8E8A9A")
         case .fitness: .white
         case .feedback: Color(hex: "FBF6EA")
+        case .doctor: Color(hex: "2DD4BF")
         case .none: .clear
         }
     }
@@ -114,7 +119,7 @@ extension CendiRigRenderer {
         let p = frame.pose
         let head = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
         let cx = center.x + r * CGFloat(sin(Double(p.headYaw) * 0.8)) * 0.5
-        let vNeck: Bool = [.chat, .style, .peptide].contains(outfit)
+        let vNeck: Bool = [.chat, .style, .peptide, .doctor].contains(outfit)
         let dip: CGFloat = vNeck ? 0.7 : (outfit == .voice ? 0.5 : 0.6)
         let neckL = CGPoint(x: cx - r * 0.36, y: center.y + r * 0.47)
         let neckR = CGPoint(x: cx + r * 0.36, y: center.y + r * 0.47)
@@ -322,6 +327,38 @@ extension CendiRigRenderer {
             bolt.addLine(to: CGPoint(x: b.x + r * 0.02, y: b.y + r * 0.11))
             bolt.closeSubpath()
             layer.fill(bolt, with: .color(Color(hex: "F6D96B")))
+        case .doctor:
+            // Teal scrubs in the V, white coat lapels, a stethoscope round the neck and a
+            // pen in the breast pocket. No red cross: that emblem is protected.
+            var scrubs = Path()
+            scrubs.move(to: neckL)
+            scrubs.addLine(to: neckR)
+            scrubs.addLine(to: bottom)
+            scrubs.closeSubpath()
+            layer.fill(scrubs, with: .color(trim))
+            for side in [-1.0, 1.0] as [CGFloat] {
+                var lapel = Path()
+                let neck = side < 0 ? neckL : neckR
+                lapel.move(to: neck)
+                lapel.addLine(to: bottom)
+                lapel.addLine(to: CGPoint(x: cx + side * r * 0.5, y: center.y + r * 0.64))
+                lapel.closeSubpath()
+                layer.fill(lapel, with: .color(Color(hex: "E3E7F2")))
+                layer.stroke(lapel, with: .color(Color(hex: "B8BFD3")), lineWidth: r * 0.018)
+            }
+            let tube = Color(hex: "3A3F55")
+            var stethoscope = Path()
+            stethoscope.move(to: CGPoint(x: neckL.x + r * 0.04, y: neckL.y + r * 0.02))
+            stethoscope.addQuadCurve(to: CGPoint(x: cx + r * 0.2, y: center.y + r * 0.86), control: CGPoint(x: cx - r * 0.42, y: center.y + r * 0.92))
+            stethoscope.move(to: CGPoint(x: neckR.x - r * 0.04, y: neckR.y + r * 0.02))
+            stethoscope.addQuadCurve(to: CGPoint(x: cx + r * 0.2, y: center.y + r * 0.86), control: CGPoint(x: cx + r * 0.36, y: center.y + r * 0.66))
+            layer.stroke(stethoscope, with: .color(tube), style: StrokeStyle(lineWidth: r * 0.04, lineCap: .round))
+            let chest = CGRect(x: cx + r * 0.12, y: center.y + r * 0.82, width: r * 0.17, height: r * 0.17)
+            layer.fill(Path(ellipseIn: chest), with: .linearGradient(Gradient(colors: [Color(hex: "F2F4F8"), Color(hex: "9AA3B8")]), startPoint: CGPoint(x: chest.minX, y: chest.minY), endPoint: CGPoint(x: chest.maxX, y: chest.maxY)))
+            layer.stroke(Path(ellipseIn: chest), with: .color(tube), lineWidth: r * 0.018)
+            let pocket = CGRect(x: cx - r * 0.62, y: center.y + r * 0.76, width: r * 0.24, height: r * 0.15)
+            layer.stroke(Path(roundedRect: pocket, cornerRadius: r * 0.03), with: .color(Color(hex: "B8BFD3")), lineWidth: r * 0.02)
+            layer.stroke(Path(CGRect(x: pocket.minX + r * 0.07, y: pocket.minY - r * 0.07, width: 0.01, height: r * 0.1)), with: .color(trim), style: StrokeStyle(lineWidth: r * 0.03, lineCap: .round))
         case .nutrition, .none, .feedback:
             break
         }

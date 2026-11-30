@@ -8,6 +8,7 @@ struct PostSignInActivationProgressStoreTests {
             .featureTour,
             .premiumTour,
             .premiumUpsell,
+            .pillarsIntro,
             .reviewMoment,
             .paywall,
             .firstFaceScan,
@@ -24,7 +25,7 @@ struct PostSignInActivationProgressStoreTests {
         let userID = "activation-user"
         #expect(PostSignInActivationProgressStore.stage(for: userID, defaults: defaults) == .featureTour)
 
-        for stage in [PostSignInActivationStage.featureTour, .premiumTour, .premiumUpsell, .firstFaceScan, .finalUpsell, .completed] {
+        for stage in [PostSignInActivationStage.featureTour, .premiumTour, .premiumUpsell, .pillarsIntro, .firstFaceScan, .finalUpsell, .completed] {
             PostSignInActivationProgressStore.save(stage, for: userID, defaults: defaults)
             #expect(PostSignInActivationProgressStore.stage(for: userID, defaults: defaults) == stage)
         }

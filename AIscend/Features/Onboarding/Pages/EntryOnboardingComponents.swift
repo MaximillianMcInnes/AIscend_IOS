@@ -774,3 +774,44 @@ extension AttributedString {
         return attributed
     }
 }
+
+// MARK: - Falling digits
+
+/// A number whose digits drop in from above one after another and land with a small
+/// bounce. Shown once when it appears (and again if the text changes).
+struct EntryFallingNumber: View {
+    let text: String
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var landed = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(text.enumerated()), id: \.offset) { index, character in
+                Text(String(character))
+                    .offset(y: landed || reduceMotion ? 0 : -46)
+                    .opacity(landed || reduceMotion ? 1 : 0)
+                    .animation(
+                        .spring(response: 0.42, dampingFraction: 0.58).delay(Double(index) * 0.08),
+                        value: landed
+                    )
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+        .onAppear { landed = true }
+        .onChange(of: text) { _, _ in
+            var reset = Transaction()
+            reset.disablesAnimations = true
+            withTransaction(reset) { landed = false }
+            DispatchQueue.main.async { landed = true }
+        }
+    }
+}
+
+extension View {
+    /// Changing numbers roll downward, so each new digit falls in from above.
+    func fallingDigits() -> some View {
+        contentTransition(.numericText(countsDown: true))
+    }
+}

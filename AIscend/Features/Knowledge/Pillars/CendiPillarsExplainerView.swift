@@ -3,7 +3,9 @@
 //  AIscend
 //
 //  "Cendi explains your five pillars": intro → one page per pillar (focus pillar last)
-//  → "Start here". Opened from Learn (onboarding teaches the pillars before the scan).
+//  → "Start here". Each pillar page is one full sheet: the score, what it measures, what
+//  moves it, what doesn't, and one thing to do this week. With no scan (activation, or
+//  Learn before a first scan) it's the generic version: no scores, no "Start here".
 //
 
 import SwiftUI
@@ -21,21 +23,25 @@ struct CendiPillarsExplainerView: View {
 
     private var model: PillarInsights { insights ?? loaded ?? PillarInsights(scores: [:]) }
     private var pillarPages: [PillarInsight] { model.pageOrder }
-    private var lastPage: Int { pillarPages.count + 1 }
+    /// Nothing measured yet: teach what the pillars are, then hand straight back.
+    private var isPreScan: Bool { model.entries.allSatisfy { $0.score == nil } }
+    private var lastPage: Int { pillarPages.count + (isPreScan ? 0 : 1) }
 
     var body: some View {
         ZStack {
             AIscendBackdrop().ignoresSafeArea()
 
-            VStack(spacing: AIscendTheme.Spacing.medium) {
+            VStack(spacing: AIscendTheme.Spacing.small) {
                 topBar
                 cendiRow
                 TabView(selection: $page) {
                     introPage.tag(0)
                     ForEach(Array(pillarPages.enumerated()), id: \.element.pillar) { index, entry in
-                        pillarPage(entry).tag(index + 1)
+                        pillarPage(entry, number: index + 1).tag(index + 1)
                     }
-                    startHerePage.tag(lastPage)
+                    if !isPreScan {
+                        startHerePage.tag(lastPage)
+                    }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 nextButton
@@ -55,7 +61,7 @@ struct CendiPillarsExplainerView: View {
         .onChange(of: page) { _, newPage in
             if newPage == lastPage {
                 cendiEvent = CendiEvent(.smallSuccess)
-            } else if newPage > 0, pillarPages[newPage - 1].pillar == model.focus {
+            } else if newPage > 0, newPage <= pillarPages.count, pillarPages[newPage - 1].pillar == model.focus {
                 cendiEvent = CendiEvent(.encourage)
             }
         }
@@ -90,7 +96,7 @@ struct CendiPillarsExplainerView: View {
 
     private var cendiRow: some View {
         HStack(alignment: .center, spacing: 10) {
-            CendiView(mood: page == lastPage ? .celebrating : .happy, size: 84, event: cendiEvent)
+            CendiView(mood: page == lastPage ? .celebrating : .happy, size: 72, event: cendiEvent)
             CendiBubble(text: cendiLine)
                 .id(page)
                 .accessibilityLabel("Cendi: \(cendiLine)")
@@ -100,13 +106,18 @@ struct CendiPillarsExplainerView: View {
     }
 
     private var cendiLine: String {
-        if page == 0 { return "I read your scan through five pillars. Here's what each one means for you." }
-        if page == lastPage {
+        if page == 0 {
+            return isPreScan
+                ? "Your scan reads your face through five pillars. Here's what each one means."
+                : "I read your scan through five pillars. Here's what each one means for you."
+        }
+        if page > pillarPages.count {
             return model.focus == nil
                 ? "Your next scan gives me numbers to work with. These habits help every pillar."
                 : "One pillar at a time. Here's where I'd start."
         }
         let entry = pillarPages[page - 1]
+        if isPreScan { return "Here's what moves it, and what I'll be straight with you about." }
         guard let score = entry.score else { return "Your scan didn't measure this one, so no number from me." }
         if entry.pillar == model.focus { return "This is the one that matters most for you." }
         return score >= 75 ? "This one's already working for you." : "There's room here, and some of it is yours to move."
@@ -125,101 +136,113 @@ struct CendiPillarsExplainerView: View {
     // MARK: Pages
 
     private var introPage: some View {
-        card {
-            Text("Your five pillars")
-                .aiscendTextStyle(.cardTitle)
-            ForEach(FacePillar.allCases, id: \.self) { pillar in
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    Image(systemName: pillar.symbol)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                        .frame(width: 24)
-                        .accessibilityHidden(true)
-                    Text(pillar.title)
-                        .aiscendTextStyle(.secondaryBody)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    scoreText(model.entry(pillar)?.score, size: 17)
-                }
+        pageScroll {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Your five pillars")
+                    .aiscendTextStyle(.sectionTitle)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Some of this you can change, some you can't. I'll be straight about both.")
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text("Some of this you can change, some you can't. I'll be straight about both.")
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
+            ForEach(FacePillar.allCases, id: \.self) { pillar in
+                tile {
+                    HStack(spacing: AIscendTheme.Spacing.small) {
+                        pillarIcon(pillar, size: 40)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(pillar.title)
+                                .aiscendTextStyle(.cardTitle)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Text(pillar.meaning)
+                                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        if !isPreScan { scoreText(model.entry(pillar)?.score) }
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
     }
 
-    private func pillarPage(_ entry: PillarInsight) -> some View {
+    private func pillarPage(_ entry: PillarInsight, number: Int) -> some View {
         let isFocus = entry.pillar == model.focus
-        return card(highlight: isFocus) {
-            if isFocus {
-                Text("MATTERS MOST FOR YOU")
-                    .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
+        let thisWeek = isPreScan ? nil : model.starterTasks(for: entry.pillar, from: catalogue, limit: 1).first
+        return pageScroll {
+            tile(highlight: isFocus) {
+                HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+                    pillarIcon(entry.pillar, size: 52)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(isFocus ? "MATTERS MOST FOR YOU" : "PILLAR \(number) OF \(pillarPages.count)")
+                            .aiscendTextStyle(.eyebrow, color: isFocus ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted)
+                        Text(entry.pillar.title)
+                            .aiscendTextStyle(.sectionTitle)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    Spacer(minLength: 0)
+                    if !isPreScan { scoreRing(entry.score) }
+                }
+                section("What it measures", symbol: "viewfinder", tint: AIscendTheme.Colors.accentGlow, text: entry.meaning)
             }
-            HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.small) {
-                Image(systemName: entry.pillar.symbol)
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                    .accessibilityHidden(true)
-                Text(entry.pillar.title)
-                    .aiscendTextStyle(.sectionTitle)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                scoreText(entry.score, size: 30)
+            tile {
+                section("What moves it", symbol: "arrow.up.right", tint: AIscendTheme.Colors.success, text: entry.improves)
             }
-            Text(entry.meaning)
-                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            line(symbol: "arrow.up.right", tint: AIscendTheme.Colors.success, label: "What moves it", text: entry.improves)
-            line(symbol: "lock", tint: AIscendTheme.Colors.textMuted, label: "What stays", text: entry.fixed)
+            tile {
+                section("What doesn't", symbol: "lock", tint: AIscendTheme.Colors.textMuted, text: entry.fixed)
+            }
+            if let thisWeek {
+                tile(highlight: true) {
+                    Text("ONE THING THIS WEEK")
+                        .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
+                    taskRow(thisWeek)
+                    Text(thisWeek.cendiLine)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+            }
         }
     }
 
     private var startHerePage: some View {
         let tasks = model.starterTasks(from: catalogue)
-        return card(highlight: true) {
-            Text("START HERE")
-                .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
-            if let focus = model.focus {
-                Text(focus.title)
-                    .aiscendTextStyle(.sectionTitle)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .accessibilityAddTraits(.isHeader)
-                if let reason = model.focusReason {
-                    Text(reason)
-                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if tasks.isEmpty {
-                    line(symbol: "arrow.up.right", tint: AIscendTheme.Colors.success, label: "What moves it", text: focus.improves)
-                } else {
-                    ForEach(tasks) { task in
-                        HStack(spacing: AIscendTheme.Spacing.small) {
-                            Image(systemName: "checkmark.circle")
-                                .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                                .accessibilityHidden(true)
-                            Text(task.title)
-                                .aiscendTextStyle(.secondaryBody)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                            Spacer(minLength: 0)
-                            Text("\(task.minutes) min")
-                                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, AIscendTheme.Spacing.small)
-                        .background(Capsule().fill(Color.white.opacity(0.06)))
-                        .accessibilityElement(children: .combine)
+        return pageScroll {
+            tile(highlight: true) {
+                Text("START HERE")
+                    .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.accentGlow)
+                if let focus = model.focus {
+                    HStack(spacing: AIscendTheme.Spacing.small) {
+                        pillarIcon(focus, size: 44)
+                        Text(focus.title)
+                            .aiscendTextStyle(.sectionTitle)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .accessibilityAddTraits(.isHeader)
                     }
+                    if let reason = model.focusReason {
+                        Text(reason)
+                            .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Text("Scan to see yours")
+                        .aiscendTextStyle(.sectionTitle)
+                }
+            }
+            if model.focus != nil, !tasks.isEmpty {
+                ForEach(tasks) { task in
+                    tile { taskRow(task) }
+                        .accessibilityElement(children: .combine)
                 }
             } else {
-                Text("Scan to see yours")
-                    .aiscendTextStyle(.sectionTitle)
-                line(symbol: "arrow.up.right", tint: AIscendTheme.Colors.success, label: "Quickest wins", text: FacePillar.miscellaneous.improves)
+                tile {
+                    section("Quickest wins", symbol: "arrow.up.right", tint: AIscendTheme.Colors.success,
+                            text: (model.focus ?? .miscellaneous).improves)
+                }
             }
         }
         .accessibilityIdentifier("pillars-explainer-start-here")
@@ -227,47 +250,107 @@ struct CendiPillarsExplainerView: View {
 
     // MARK: Pieces
 
-    private func card<Content: View>(highlight: Bool = false, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            content()
-            Spacer(minLength: 0)
+    /// A page's content hugs the top and scrolls on small phones, so no card is mostly empty.
+    private func pageScroll<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                content()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(AIscendTheme.Spacing.mediumLarge)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(AIscendTheme.Colors.surface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(highlight ? AIscendTheme.Colors.accentGlow.opacity(0.6) : AIscendTheme.Colors.borderSubtle, lineWidth: highlight ? 1.5 : 1)
-        )
-        .padding(.vertical, 2)
     }
 
-    private func line(symbol: String, tint: Color, label: String, text: String) -> some View {
+    private func tile<Content: View>(highlight: Bool = false, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(AIscendTheme.Spacing.medium)
+        .background(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                .fill(highlight ? AIscendTheme.Colors.accentGlow.opacity(0.10) : AIscendTheme.Colors.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+                .stroke(highlight ? AIscendTheme.Colors.accentGlow.opacity(0.55) : AIscendTheme.Colors.borderSubtle, lineWidth: highlight ? 1.5 : 1)
+        )
+    }
+
+    private func pillarIcon(_ pillar: FacePillar, size: CGFloat) -> some View {
+        Image(systemName: pillar.symbol)
+            .font(.system(size: size * 0.4, weight: .semibold))
+            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+            .frame(width: size, height: size)
+            .background(Circle().fill(AIscendTheme.Colors.accentGlow.opacity(0.14)))
+            .accessibilityHidden(true)
+    }
+
+    private func section(_ label: String, symbol: String, tint: Color, text: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.small) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(tint)
-                .frame(width: 18)
+                .frame(width: 20)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(label.uppercased())
                     .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
                 Text(text)
-                    .aiscendTextStyle(.secondaryBody)
+                    .aiscendTextStyle(.body)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .accessibilityElement(children: .combine)
     }
 
+    private func taskRow(_ task: KnowledgeTask) -> some View {
+        HStack(spacing: AIscendTheme.Spacing.small) {
+            Image(systemName: "checkmark.circle")
+                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                .accessibilityHidden(true)
+            Text(task.title)
+                .aiscendTextStyle(.cardTitle)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Spacer(minLength: 0)
+            Text("\(task.minutes) min")
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                .lineLimit(1)
+                .fixedSize()
+        }
+    }
+
+    /// Ring + number out of 100, or an honest "Not measured".
     @ViewBuilder
-    private func scoreText(_ score: Double?, size: CGFloat) -> some View {
+    private func scoreRing(_ score: Double?) -> some View {
+        if let score {
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.10), lineWidth: 6)
+                Circle()
+                    .trim(from: 0, to: score / 100)
+                    .stroke(AIscendTheme.Colors.accentGlow, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text("\(Int(score.rounded()))")
+                    .font(.system(size: 22, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .frame(width: 64, height: 64)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(Int(score.rounded())) out of 100")
+        } else {
+            scoreText(nil)
+        }
+    }
+
+    @ViewBuilder
+    private func scoreText(_ score: Double?) -> some View {
         if let score {
             Text("\(Int(score.rounded()))")
-                .font(.system(size: size, weight: .heavy, design: .rounded))
+                .font(.system(size: 20, weight: .heavy, design: .rounded))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -282,14 +365,43 @@ struct CendiPillarsExplainerView: View {
     }
 }
 
-// MARK: - Once after the first scan (retired)
+// MARK: - Once after the first scan
 
 extension View {
-    /// Retired: the five pillars are now taught before the first photo
-    /// (`EntryPillarsOnboardingPage`), so nothing stacks on the first scan any more.
-    /// Kept as a no-op so the shell's call site stays put; Learn still opens the explainer.
+    /// The five pillars with this person's scores, once per account after the first signed-in
+    /// scan. The caller blocks it until the tab tour and Cendi's intro are done (30 Nov 2026).
+    /// Activation shows the generic version before the scan; Learn opens it any time.
     func pillarsExplainerAfterFirstScan(userID: String?, isBlocked: Bool, isPresenting: Binding<Bool>) -> some View {
-        self
+        modifier(PillarsExplainerAfterFirstScan(userID: userID, isBlocked: isBlocked, isPresenting: isPresenting))
+    }
+}
+
+private struct PillarsExplainerAfterFirstScan: ViewModifier {
+    let userID: String?
+    let isBlocked: Bool
+    @Binding var isPresenting: Bool
+    @State private var insights: PillarInsights?
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: "\(userID ?? "")|\(isBlocked)") {
+                guard !isBlocked, insights == nil, PillarsExplainerGate.isPending(for: userID) else { return }
+                await AIscendPresentationGate.waitUntilIdle()
+                // No scan yet (first scan dismissed): stay pending until one exists.
+                guard !Task.isCancelled,
+                      let record = await ScanResultsRepository().loadLatestPersistedResult(),
+                      !Task.isCancelled
+                else { return }
+                PillarsExplainerGate.markSeen(for: userID)
+                insights = PillarInsights(scan: record.payload.result)
+                isPresenting = true
+            }
+            .fullScreenCover(isPresented: Binding(
+                get: { insights != nil },
+                set: { if !$0 { insights = nil; isPresenting = false } }
+            )) {
+                CendiPillarsExplainerView(insights: insights, onDone: { insights = nil; isPresenting = false })
+            }
     }
 }
 

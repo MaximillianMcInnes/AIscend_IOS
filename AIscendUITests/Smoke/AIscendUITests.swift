@@ -308,7 +308,7 @@ final class AIscendUITests: XCTestCase {
     }
 
     @MainActor
-    func testPostSignInActivationStaysFullScreenThroughTourPaywallAndScan() throws {
+    func testPostSignInActivationStaysFullScreenThroughTourPaywallPillarsAndScan() throws {
         let app = XCUIApplication()
         app.launchArguments = [
             "--uitest-reset-onboarding",
@@ -325,15 +325,22 @@ final class AIscendUITests: XCTestCase {
         XCTAssertTrue(featureTour.waitForExistence(timeout: 10))
         XCTAssertFalse(app.otherElements["scan-studio-new-scan-root"].exists)
 
-        // The launch loader overlays the first screen while it builds, so wait until Skip is tappable.
-        let skip = app.buttons["post-sign-in-feature-skip"]
-        wait(for: [expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: skip)], timeout: 10)
-        skip.tap()
+        // No skip: Continue through every beat. The launch loader overlays the first screen
+        // while it builds, so wait until the button is tappable.
+        let next = app.buttons["post-sign-in-feature-next"]
+        wait(for: [expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: next)], timeout: 10)
+        XCTAssertFalse(app.buttons["post-sign-in-feature-skip"].exists)
+        let activationPaywall = app.descendants(matching: .any)["post-sign-in-premium-upsell"]
+        // Page transitions briefly make Continue unhittable, so wait for it before each tap.
+        for _ in 0..<12 where !activationPaywall.exists {
+            guard next.waitForExistence(timeout: 3) else { break }
+            if next.isHittable { next.tap() }
+            _ = activationPaywall.waitForExistence(timeout: 1)
+        }
 
         // The review moment and the separate paywall stage were retired from activation
         // (PostSignInActivationProgressStore.stage); a free user now meets one activation paywall.
         XCTAssertFalse(app.descendants(matching: .any)["post-sign-in-review-moment"].exists)
-        let activationPaywall = app.descendants(matching: .any)["post-sign-in-premium-upsell"]
         XCTAssertTrue(activationPaywall.waitForExistence(timeout: 10))
         XCTAssertFalse(app.otherElements["scan-studio-new-scan-root"].exists)
 
@@ -343,6 +350,19 @@ final class AIscendUITests: XCTestCase {
         let hittable = expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: continueFree)
         wait(for: [hittable], timeout: 6)
         continueFree.tap()
+
+        // Closing the upsell leads to the five pillars, then Cendi's one-button scan beat.
+        let pillarsIntro = app.descendants(matching: .any)["post-sign-in-pillars-intro"]
+        // The close button fades in, so a tap during its fade can be dropped: try once more.
+        if !pillarsIntro.waitForExistence(timeout: 4), continueFree.exists { continueFree.tap() }
+        XCTAssertTrue(pillarsIntro.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.otherElements["scan-studio-new-scan-root"].exists)
+        let pillarsSkip = app.buttons["pillars-explainer-skip"]
+        XCTAssertTrue(pillarsSkip.waitForExistence(timeout: 5))
+        pillarsSkip.tap()
+        let startScan = app.buttons["post-sign-in-side-profile-start"]
+        XCTAssertTrue(startScan.waitForExistence(timeout: 5))
+        startScan.tap()
 
         XCTAssertTrue(
             app.descendants(matching: .any)["post-sign-in-first-face-scan"]

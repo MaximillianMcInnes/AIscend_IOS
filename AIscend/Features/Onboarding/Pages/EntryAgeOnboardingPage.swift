@@ -44,7 +44,7 @@ struct EntryAgeOnboardingPage: View {
                         Text(ageLabel)
                             .font(.system(size: 98, weight: .heavy, design: .rounded))
                             .foregroundStyle(.white)
-                            .contentTransition(.numericText())
+                            .fallingDigits()
 
                         Text("years old")
                             .font(.system(size: 22, weight: .bold, design: .rounded))

@@ -52,6 +52,8 @@ struct ProcessedFacePresentation: @unchecked Sendable {
     let faceConfidence: Double
     let extractionMode: FaceExtractionMode
     let processingVersion: String
+    /// Vision landmark outlines (brows, eyes, nose, lips, jaw), normalized to the crop like `regionPoints`.
+    var landmarkContours: [[NormalizedFacePoint]] = []
 }
 
 protocol FacePresentationProcessing: Sendable {

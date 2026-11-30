@@ -2,11 +2,11 @@
 //  EntryFaceMeshOnboardingPage.swift
 //  AIscend
 //
-//  Last step of the "Your face" chapter, Cendi-led: a guided TrueDepth /
-//  front-camera 3D scan (ARKit face tracking), the landmark map with three free
-//  ratios, a short Cendi loader, then Cendi's read of what the ratios say and a
-//  "good job" App Store review request. Only in the page list where ARKit
-//  supports face tracking. Skippable. The mesh lives in this view's state only:
+//  Last step of the "Your face" chapter, Cendi-led: the landmark map from the
+//  one combined 3D scan the symmetry step ran (`FaceMeshScan.lastCapture`), with
+//  three free ratios, a short Cendi loader, then Cendi's read of what the ratios
+//  say and a "good job" App Store review request. Never scans again: the flow
+//  only lists this page while a mapped capture exists. The mesh stays in memory:
 //  never saved or uploaded.
 //
 //  Honesty: there is no population data for these 3D measurements, so the
@@ -24,8 +24,6 @@ struct EntryFaceMeshOnboardingPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.requestReview) private var requestReview
     @State private var capture: FaceMeshCapture?
-    @State private var captureID = UUID()
-    @State private var showingScan = false
     @State private var stage: Stage = .map
     @State private var cheered = false
     @State private var cheerTask: Task<Void, Never>?
@@ -33,12 +31,12 @@ struct EntryFaceMeshOnboardingPage: View {
 
     init(onContinue: @escaping () -> Void) {
         self.onContinue = onContinue
+        // The symmetry step already ran the 3D scan: go straight to its map.
+        _capture = State(initialValue: FaceMeshScan.lastCapture)
         #if DEBUG
-        // Simulator previews of the result stages: --uitest-face-mesh-demo plus one of these.
-        let arguments = ProcessInfo.processInfo.arguments
-        if FaceMeshScan.isDemo, arguments.contains("--uitest-face-mesh-result") || arguments.contains("--uitest-face-mesh-explain") {
-            _capture = State(initialValue: .demo)
-            _stage = State(initialValue: arguments.contains("--uitest-face-mesh-explain") ? .explain : .map)
+        // --uitest-face-mesh-demo --uitest-face-mesh-explain previews the read (FaceMeshScan seeds the demo capture).
+        if FaceMeshScan.isDemo, ProcessInfo.processInfo.arguments.contains("--uitest-face-mesh-explain") {
+            _stage = State(initialValue: .explain)
         }
         #endif
     }
@@ -59,7 +57,6 @@ struct EntryFaceMeshOnboardingPage: View {
                         ) {
                             mapContent(capture: capture, landmarks: landmarks)
                         }
-                        .id(captureID)
                         .pageColumn()
                     }
                     .transition(.opacity)
@@ -84,115 +81,14 @@ struct EntryFaceMeshOnboardingPage: View {
                     .transition(.opacity)
                 }
             } else {
-                intro
+                // Defensive only: the flow lists this page just while a mapped capture exists.
+                Color.clear.onAppear { onContinue() }
             }
-        }
-        .fullScreenCover(isPresented: $showingScan) {
-            FaceMeshScanFlowView(
-                onCaptured: { captured in
-                    showingScan = false
-                    captureID = UUID()
-                    stage = .map
-                    capture = captured
-                    AnalyticsManager.logRaw("onboarding_face_mesh_scan", parameters: ["result": FaceMeshLandmarks(captured) == nil ? "unmapped" : "mapped"])
-                },
-                onCancel: { showingScan = false }
-            )
         }
         .onDisappear {
             cheerTask?.cancel()
             cheerTask = nil
         }
-    }
-
-    // MARK: Intro
-
-    private var intro: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                scanHero
-                    .frame(maxWidth: .infinity)
-
-                EntryCendiMessageBubble(text: "Last one, and it’s the fun one: a 3D scan. Turn slowly to each side, then look back at me. About 10 seconds.")
-
-                VStack(alignment: .leading, spacing: 14) {
-                    fact("lock.fill", "Made on this phone", "Apple’s face tracking builds the mesh. It’s never uploaded or saved.")
-                    fact("point.3.connected.trianglepath.dotted", "A map you can turn", "Eye spacing, face width, jaw width and length, in millimetres.")
-                    fact("percent", "Three ratios, free", "Then I’ll tell you what they say about your face shape.")
-                }
-                .padding(16)
-                .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(EntryOnboardingStyle.panelStrong))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(EntryOnboardingStyle.panelStroke, lineWidth: 1))
-
-                Button {
-                    EntryOnboardingHaptics.tap()
-                    showingScan = true
-                } label: {
-                    EntryOnboardingPrimaryButtonLabel(title: "Start 3D scan", isActive: true, progress: 1)
-                }
-                .buttonStyle(EntryOnboardingTactileButtonStyle())
-                .accessibilityIdentifier("face-mesh-start-scan")
-
-                Button {
-                    EntryOnboardingHaptics.tap()
-                    AnalyticsManager.logRaw("onboarding_face_mesh_scan", parameters: ["result": "skipped"])
-                    onContinue()
-                } label: {
-                    Text("Skip for now")
-                        .font(.system(size: 16, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.plain)
-            }
-            .pageColumn()
-        }
-    }
-
-    /// Cendi demonstrating the scan inside counter-rotating rings with a sweeping scan line.
-    private var scanHero: some View {
-        ZStack {
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
-                let t = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
-                ZStack {
-                    Circle()
-                        .fill(RadialGradient(colors: [EntryOnboardingStyle.purple.opacity(0.4), .clear], center: .center, startRadius: 6, endRadius: 110))
-                        .frame(width: 220, height: 220)
-                    Circle()
-                        .stroke(EntryOnboardingStyle.purpleSoft.opacity(0.35), style: StrokeStyle(lineWidth: 1.4, dash: [2, 6]))
-                        .frame(width: 184, height: 184)
-                        .rotationEffect(.degrees(t * 16))
-                    Circle()
-                        .trim(from: 0, to: 0.2)
-                        .stroke(EntryOnboardingStyle.mint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .shadow(color: EntryOnboardingStyle.mint.opacity(0.8), radius: 6)
-                        .frame(width: 160, height: 160)
-                        .rotationEffect(.degrees(-t * 120))
-                }
-            }
-            CendiCharacter(size: 118, cue: CendiCue(.demonstrateScan, then: .curiosity, id: "mesh-intro"), showsHalo: false)
-        }
-        .frame(height: 190)
-        .accessibilityHidden(true)
-    }
-
-    private func fact(_ symbol: String, _ title: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(EntryOnboardingStyle.mint)
-                .frame(width: 24)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 15, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                Text(detail)
-                    .font(.system(size: 13, weight: .medium, design: .rounded))
-                    .foregroundStyle(EntryOnboardingStyle.mutedText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .accessibilityElement(children: .combine)
     }
 
     // MARK: Landmark map + free ratios
@@ -284,14 +180,6 @@ struct EntryFaceMeshOnboardingPage: View {
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .foregroundStyle(Color.white.opacity(0.42))
                 .fixedSize(horizontal: false, vertical: true)
-
-            Button("Scan again") {
-                EntryOnboardingHaptics.tap()
-                showingScan = true
-            }
-            .font(.system(size: 15, weight: .bold, design: .rounded))
-            .foregroundStyle(.white.opacity(0.7))
-            .frame(maxWidth: .infinity, minHeight: 44)
         }
     }
 

@@ -204,7 +204,7 @@ struct HealthConnectView: View {
                 }
             } label: {
                 AIscendButtonLabel(
-                    title: isConnecting ? "Connecting…" : "Connect Apple Health",
+                    title: isConnecting ? "Connecting…" : "Continue",
                     leadingSymbol: "heart.fill"
                 )
             }

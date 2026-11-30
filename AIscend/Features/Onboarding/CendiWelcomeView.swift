@@ -2,8 +2,8 @@
 //  CendiWelcomeView.swift
 //  AIscend
 //
-//  The Cendi intro after "Get started" on the welcome slides, about 10 seconds
-//  long. Cendi says hi in a typed speech bubble (no audio; his mouth moves while
+//  The Cendi intro after "Get started" on the welcome slides, about 8 seconds
+//  long ("Let’s go" is live from the first role, so it never has to be waited out). Cendi says hi in a typed speech bubble (no audio; his mouth moves while
 //  the text types), then pops through each of his expert roles: he crouches into
 //  a bright squash, the outfit swaps at the flash, and he springs up already in the
 //  role's signature pose (`CendiAct.strike`) with a colour shockwave. Tapping anywhere
@@ -36,13 +36,14 @@ struct CendiWelcomeView: View {
     }
 
     /// Only roles backed by a working feature (nutrition and voice are previews).
-    /// Titles stay honest: coaches and a researcher, not doctors.
+    /// Titles stay honest: Doctor Cendi is a costume and says to see a real doctor.
     private static let personas: [Persona] = [
         Persona(outfit: .skin, title: "AESTHETICIAN", line: "Your aesthetician.", symbol: "sparkles", tint: Color(hex: "F59BD0")),
         Persona(outfit: .sleep, title: "SLEEP COACH", line: "Your sleep coach.", symbol: "moon.zzz.fill", tint: Color(hex: "8F8CFF")),
         Persona(outfit: .water, title: "HYDRATION COACH", line: "Your hydration coach.", symbol: "drop.fill", tint: Color(hex: "56D7FF")),
         Persona(outfit: .style, title: "STYLIST", line: "Your stylist.", symbol: "swatchpalette.fill", tint: Color(hex: "FFB35C")),
         Persona(outfit: .peptide, title: "RESEARCHER", line: "Your researcher, with sources.", symbol: "book.closed.fill", tint: Color(hex: "61F0B6")),
+        Persona(outfit: .doctor, title: "DOCTOR CENDI", line: "Your health check-ins. I’ll tell you when to see a real doctor.", symbol: "stethoscope", tint: Color(hex: "2DD4BF")),
         Persona(outfit: .chat, title: "MENTOR", line: "And your mentor. Ask me anything.", symbol: "graduationcap.fill", tint: Color(hex: "E9C46A"))
     ]
 
@@ -59,6 +60,10 @@ struct CendiWelcomeView: View {
     /// 0 at rest, 1 at the bottom of the swap crouch; the release spring overshoots below 0,
     /// which reads as a stretch on the way up.
     @State private var flash: Double = 0
+    /// Spin swap: degrees around the vertical axis; the outfit changes edge-on at 90.
+    @State private var spin: Double = 0
+    /// Hop swap: 0 at rest, -1 at the top of the hop.
+    @State private var lift: Double = 0
     @State private var burst = 0
     // Tap to hurry the current beat.
     @State private var hurry = false
@@ -66,6 +71,9 @@ struct CendiWelcomeView: View {
     @State private var hasAppeared = false
     @State private var isLeaving = false
     @State private var actTask: Task<Void, Never>?
+
+    /// Characters per second for the bubble: brisker than Cendi's default read.
+    private static let typingSpeed = 85.0
 
     var body: some View {
         GeometryReader { geometry in
@@ -101,13 +109,15 @@ struct CendiWelcomeView: View {
                     CendiCharacter(size: cendiSize, cue: cue, expression: .happiness, outfit: outfit, isTalking: isTalking)
                         .scaleEffect(x: 1 + 0.1 * flash, y: 1 - 0.16 * flash, anchor: .bottom)
                         .brightness(0.55 * max(flash, 0))
+                        .rotation3DEffect(.degrees(spin), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
+                        .offset(y: lift * cendiSize * 0.4)
                 }
                 .frame(width: cendiSize * 1.6, height: cendiSize * 1.5)
 
                 // Fixed height so the bubble growing or shrinking never moves Cendi.
                 ZStack(alignment: .top) {
                     if !line.isEmpty {
-                        CendiBubble(text: line, tint: tint, fontSize: compact ? 19 : 21, tailEdge: .top, alignment: .center)
+                        CendiBubble(text: line, tint: tint, fontSize: compact ? 19 : 21, tailEdge: .top, alignment: .center, speed: Self.typingSpeed)
                             .accessibilityLabel("Cendi says: \(line)")
                             .accessibilityIdentifier("cendi-welcome-caption")
                     }
@@ -147,10 +157,9 @@ struct CendiWelcomeView: View {
         }
         .background(background)
         .contentShape(Rectangle())
-        .onTapGesture {
-            guard !canFinish else { return }
-            hurry = true
-        }
+        // Tap or swipe anywhere hurries the current beat, even once "Let’s go" is up.
+        .onTapGesture { hurry = true }
+        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { _ in hurry = true })
         .preferredColorScheme(.dark)
         .onAppear {
             guard !hasAppeared else { return }
@@ -229,21 +238,20 @@ struct CendiWelcomeView: View {
     @MainActor
     private func perform() async {
         cue = CendiCue(.wave, then: .happiness)
-        guard await hold(0.35) else { return }
-        guard await say("Hey! I’m Cendi.", hold: 0.6) else { return }
-        cue = CendiCue(.settle(.curiosity))
-        guard await say("But I’m not just one expert. Watch.", hold: 0.25) else { return }
+        guard await hold(0.25) else { return }
+        guard await say("Hey! I’m Cendi. And I’m not just one expert. Watch.", hold: 0.2) else { return }
 
-        for item in Self.personas {
+        for (index, item) in Self.personas.enumerated() {
             await swap(to: item)
-            guard await say(item.line, hold: 0.5) else { return }
+            // "Let’s go" is live once the first role has landed: the rest is a bonus.
+            if index == 0 { withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { canFinish = true } }
+            guard await say(item.line, hold: 0.15) else { return }
         }
 
         await swap(to: nil)
         cue = CendiCue(.celebrate, then: .happiness)
         AIscendSound.unlock.play()
-        guard await say("All of them, in one app. I teach you the why, with real sources like the NHS.", hold: 0.5) else { return }
-        withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { canFinish = true }
+        guard await say("All of them, in one app. I teach you the why, with real sources like the NHS.", hold: 0.4) else { return }
         cue = CendiCue(.introduce(toward: CGPoint(x: 0, y: 0.9)))
         _ = await say("Let’s find out where you’re starting.", hold: 0)
     }
@@ -264,19 +272,30 @@ struct CendiWelcomeView: View {
             cue = CendiCue(item.map { .role($0.outfit) } ?? .settle(.happiness))
             return
         }
+        // Three moves in turn so seven swaps don't feel like one repeated: squash pop, spin, hop.
+        let style = collected % 3
         AIscendHaptics.softImpact()
-        withAnimation(.easeIn(duration: 0.16)) { flash = 1 }
+        withAnimation(.easeIn(duration: 0.16)) {
+            switch style {
+            case 1: spin = 90; flash = 0.35
+            case 2: lift = -1; flash = 0.5
+            default: flash = 1
+            }
+        }
         guard await hold(0.16, hurriable: false) else { return }
         var instant = Transaction()
         instant.disablesAnimations = true
         withTransaction(instant) {
             outfit = newOutfit
             cue = CendiCue(item.map { .strike($0.outfit) } ?? .settle(.happiness))
+            if style == 1 { spin = -90 }
         }
         burst += 1
         AIscendHaptics.mediumImpact()
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.5)) {
+        withAnimation(style == 2 ? .spring(response: 0.36, dampingFraction: 0.42) : .spring(response: 0.42, dampingFraction: 0.5)) {
             flash = 0
+            spin = 0
+            lift = 0
             persona = item
             tint = newTint
             if item != nil { collected += 1 }
@@ -290,7 +309,7 @@ struct CendiWelcomeView: View {
         guard !Task.isCancelled else { return false }
         line = text
         isTalking = true
-        let typing = Double(text.count) / CendiTypewriterText.defaultSpeed
+        let typing = Double(text.count) / Self.typingSpeed
         let ok = await hold(typing)
         isTalking = false
         guard ok else { return false }

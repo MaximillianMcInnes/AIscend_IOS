@@ -92,14 +92,12 @@ struct RoutineCleanSlateView: View {
     @State private var selectedDailySectionID: String?
     @State private var selectedWeeklySectionID: String?
     @State private var showingJawTraining = false
-    @State private var showingFacialTraining = false
     @State private var focusShieldConfig: FocusShieldConfig?
     @State private var showingRoutineAnalytics = false
     @State private var routineConfettiEvent: RoutineCompletionConfettiEvent?
     @State private var selectedPlanDetail: RoutinePlanDetail?
     @State private var quickLogDestination: RoutineQuickLogDestination?
     @StateObject private var jawTrainingStore = JawTrainingStore()
-    @StateObject private var facialTrainingStore = FacialTrainingStore()
     @StateObject private var scanRoutineTaskStore = ScanGeneratedRoutineTaskStore()
     @StateObject private var todayRoutineStore = TodayRoutineStore()
     @StateObject private var routineLongTermStore = RoutineLongTermStore()
@@ -147,6 +145,8 @@ struct RoutineCleanSlateView: View {
     @State private var celebratingMilestone: TrackingMilestone?
     @State private var trackingDetail: TrackingDetail?
     @StateObject private var loopStore = SixtyDayLoopStore()
+    @StateObject private var weeklyCheckIn = WeeklyCheckInStore()
+    @StateObject private var myRoutine = MyRoutineStore()
     @State private var loopPathActive = false
     /// Done + skipped count when the current leg of the path opened.
     @State private var loopLegMark = 0
@@ -397,20 +397,6 @@ struct RoutineCleanSlateView: View {
                 onClose: { showingJawTraining = false }
             )
         }
-        .fullScreenCover(isPresented: $showingFacialTraining) {
-            ComingSoonFeatureView(
-                title: "Facial Training",
-                detail: "Personalised facial exercise programs built from your scan, with animated form guides.",
-                symbol: "figure.mind.and.body",
-                highlights: [
-                    "Programs matched to your weakest scan areas",
-                    "Animated form guides for every exercise",
-                    "Progress tracked alongside your scans"
-                ],
-                preview: AnyView(MewingTongueAnimationView()),
-                onClose: { showingFacialTraining = false }
-            )
-        }
         .fullScreenCover(item: $focusShieldConfig) { config in
             FocusShieldSessionView(config: config) { completed in
                 if completed, let routineTaskID = config.routineTaskID {
@@ -532,15 +518,16 @@ struct RoutineCleanSlateView: View {
             knowledgeStore.applyAuthenticatedUserID(authenticatedUserID)
             routineLongTermStore.applyAuthenticatedUserID(authenticatedUserID)
             loopStore.applyAuthenticatedUserID(authenticatedUserID)
+            weeklyCheckIn.notifier = notificationManager
+            weeklyCheckIn.applyAuthenticatedUserID(authenticatedUserID)
+            myRoutine.applyAuthenticatedUserID(authenticatedUserID)
             refreshLongTermSummary()
             gamificationStore.refreshForCurrentDate(streakSnapshot: dailyCheckInStore.snapshot)
 
-            async let facialLoad: Void = facialTrainingStore.applyAuthenticatedUserID(authenticatedUserID)
             async let generatedRoutineLoad: Void = scanRoutineTaskStore.load(userId: authenticatedUserID)
             async let cachedArchiveLoad = longTermScanRepository.loadCachedPersistedArchive()
             async let notificationLoad: Void = notificationManager.refreshAuthorizationStatus()
-            let (_, _, cachedArchive, _) = await (
-                facialLoad,
+            let (_, cachedArchive, _) = await (
                 generatedRoutineLoad,
                 cachedArchiveLoad,
                 notificationLoad
@@ -2118,7 +2105,7 @@ struct RoutineCleanSlateView: View {
                 value: !healthData.isAvailable ? "Apple Health isn’t available here"
                     : !healthData.isConnected ? "Apple Health not connected"
                     : "\(healthData.dietaryEnergyToday.map { "\(Int($0.rounded())) eaten" } ?? "No food in Health") · \(Int(healthData.totalEnergyBurnedToday.rounded())) burned kcal",
-                actionTitle: healthData.isAvailable && !healthData.isConnected ? "Connect" : nil,
+                actionTitle: healthData.isAvailable && !healthData.isConnected ? "Continue" : nil,
                 actionLabel: "Connect Apple Health for calories",
                 action: healthData.isAvailable && !healthData.isConnected ? connectHealthForCalories : nil,
                 onOpen: { trackingDetail = .calories },
@@ -2129,12 +2116,13 @@ struct RoutineCleanSlateView: View {
                 symbol: kind.symbol,
                 tint: AIscendTheme.Colors.success,
                 title: kind.title,
-                value: !healthData.isAvailable ? "Apple Health isn’t available here"
-                    : !healthData.isConnected ? "Apple Health not connected"
-                    : "\(healthData.steps.formatted()) of \(healthData.stepGoal.formatted()) today",
-                actionTitle: healthData.isAvailable && !healthData.isConnected ? "Connect" : nil,
+                // Health when connected, else the motion sensor.
+                value: healthData.hasSteps ? "\(healthData.steps.formatted()) of \(healthData.stepGoal.formatted()) today"
+                    : !healthData.isAvailable ? "Apple Health isn’t available here"
+                    : "Apple Health not connected",
+                actionTitle: healthData.isAvailable && !healthData.hasSteps ? "Continue" : nil,
                 actionLabel: "Connect Apple Health for steps",
-                action: healthData.isAvailable && !healthData.isConnected ? { Task { await healthData.connect() } } : nil,
+                action: healthData.isAvailable && !healthData.hasSteps ? { Task { await healthData.connect() } } : nil,
                 onOpen: { trackingDetail = .steps },
                 identifier: "tracker-row-steps"
             )
@@ -5837,6 +5825,9 @@ struct MoreHubView: View {
     let onOpenWidgets: () -> Void
     let onOpenLearn: () -> Void
     @State private var isVoiceMaxxingPresented = false
+    @State private var isFacialTrainingPresented = false
+    // Loaded only when opened, so the More tab costs no Firestore read.
+    @StateObject private var facialTrainingStore = FacialTrainingStore()
     @AppStorage(AppPath.storageKey) private var appPathRaw = AppPath.face.rawValue
 
     private var isSkinPath: Bool {
@@ -5929,6 +5920,14 @@ struct MoreHubView: View {
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("more-voice-maxxing")
+                            } else if tab == .facialTraining {
+                                Button {
+                                    isFacialTrainingPresented = true
+                                } label: {
+                                    MoreHubTabChip(tab: tab)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityIdentifier(tab.accessibilityIdentifier)
                             } else if tab == .learn {
                                 Button(action: onOpenLearn) {
                                     MoreHubTabChip(tab: tab)
@@ -5967,6 +5966,12 @@ struct MoreHubView: View {
                 userID: session.user?.id ?? "local-user",
                 notificationManager: notificationManager
             )
+        }
+        .fullScreenCover(isPresented: $isFacialTrainingPresented) {
+            FacialTrainingView(store: facialTrainingStore) {
+                isFacialTrainingPresented = false
+            }
+            .task { await facialTrainingStore.applyAuthenticatedUserID(session.user?.id) }
         }
         .fullScreenCover(isPresented: $isProtocolTrackerPresented) {
             ProtocolTrackerRootView(
@@ -6034,7 +6039,7 @@ struct MoreHubView: View {
             PremiumFeatureLockGate(feature: .advancedRatings, content: .ratings) {
                 RatingsView()
             }
-        case .voiceMaxxing, .preferences, .notifications, .widgets, .learn:
+        case .voiceMaxxing, .preferences, .notifications, .widgets, .learn, .facialTraining:
             EmptyView()
         }
     }
@@ -6121,6 +6126,7 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
     case style = "Style"
     case peptideTracking = "Peptide Tracking"
     case sleep = "Sleep"
+    case facialTraining = "Facial Training"
     case learn = "Learn"
     case ratings = "Ratings"
     case voiceMaxxing = "Voice Maxxing"
@@ -6138,7 +6144,7 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
     static var availableTabs: [MoreHubTab] {
         // Unreleased sections stay hidden: App Review rejects "coming soon"
         // placeholders (Guideline 2.1). Flip `isComingSoon` to ship one.
-        [.learn, .sleep, .growth, .skinLabs, .ratings, .voiceMaxxing, .gymaxxing, .hormones, .peptideTracking, .style, .lookalike]
+        [.learn, .sleep, .facialTraining, .growth, .skinLabs, .ratings, .voiceMaxxing, .gymaxxing, .hormones, .peptideTracking, .style, .lookalike]
             .filter { !$0.isComingSoon }
     }
 
@@ -6181,6 +6187,8 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
             "waveform.path.ecg.rectangle.fill"
         case .sleep:
             "moon.zzz.fill"
+        case .facialTraining:
+            "face.smiling"
         case .learn:
             "book.fill"
         case .ratings:
@@ -6214,6 +6222,8 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
             "Palette, grooming, and outfit guidance from face analysis."
         case .sleep:
             "Log nights, see your rhythm, and plan a wind-down with Cendi."
+        case .facialTraining:
+            "Facial exercises and lymphatic massage with animated form guides."
         case .learn:
             "Two-minute lessons with Cendi, sources linked."
         case .peptideTracking:
@@ -6259,6 +6269,8 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
             Color(hex: "F472B6")
         case .sleep:
             Color(hex: "8DA2FF")
+        case .facialTraining:
+            Color(hex: "34D399")
         case .learn:
             Color(hex: "F0ABFC")
         case .style:
@@ -9338,8 +9350,17 @@ extension RoutineCleanSlateView {
             }
             return .start(title: title, minutes: minutes)
         }
-        if loop.isProgressPhotoDue, !dailyPhotoStore.hasPhotoToday { return .photo }
+        if loopPhotoDue { return weeklyCheckIn.schedule == nil ? .photo : .checkIn }
         return .seeToday
+    }
+
+    /// Day 1 and the re-scan days always ask for a photo; in between, the weekly check-in
+    /// day does once it's set up, otherwise the loop's every-seventh-day prompt.
+    private var loopPhotoDue: Bool {
+        guard !dailyPhotoStore.hasPhotoToday else { return false }
+        guard weeklyCheckIn.schedule != nil else { return loop.isProgressPhotoDue }
+        return !loop.isPastEnd && (loop.day == 1 || SixtyDayLoop.checkpoints.contains(loop.day))
+            || weeklyCheckIn.isDue(photoDays: Set(dailyPhotoStore.entriesByDay.keys))
     }
 
     private var loopFirstPhoto: DailyPhotoEntry? {
@@ -9369,6 +9390,7 @@ extension RoutineCleanSlateView {
         let areas = LoopFocusPlan.areas(from: model.analysisGoals)
 
         TodayPlanSyncNotice(issue: todayPlanSyncIssue, onRetry: retryTodayPlanSaving)
+        WeeklyCheckInHomeCard(store: weeklyCheckIn, photoStore: dailyPhotoStore, isPremium: isPremium)
 
         LoopHomeView(
             loop: loop,
@@ -9413,7 +9435,7 @@ extension RoutineCleanSlateView {
             AnalyticsManager.logRaw("loop_path_started", parameters: ["day": loop.day, "missed": loopMissedDay != .none])
             loopPathActive = true
             runNextLoopLeg()
-        case .photo:
+        case .photo, .checkIn:
             loopPathActive = true
             showingLoopPhoto = true
         case .seeToday:
@@ -9426,7 +9448,7 @@ extension RoutineCleanSlateView {
         let summary = loopSummary
         loopLegMark = summary.doneCount + summary.skippedCount
         guard let next = loopPathQueue.first else {
-            if loop.isProgressPhotoDue, !dailyPhotoStore.hasPhotoToday {
+            if loopPhotoDue {
                 showingLoopPhoto = true
             } else {
                 loopPathActive = false
@@ -9471,6 +9493,14 @@ extension RoutineCleanSlateView {
             latest: dailyPhotoStore.sortedEntries().first,
             photoStore: dailyPhotoStore,
             isPremium: isPremium,
+            guides: LoopGuidesSection(
+                weeklyCheckIn: weeklyCheckIn,
+                myRoutine: myRoutine,
+                photoStore: dailyPhotoStore,
+                scans: longTermScanArchive,
+                isPremium: isPremium,
+                onUnlock: { onRequestPremiumFeature(.glowUpRoutine, "routine-guides") }
+            ),
             nextItem: next,
             canStartNext: next.map { item in loopPathQueue.contains { $0.id == item.id } } ?? false,
             onStartNext: { if let next { startGuidedRoutine(at: next) } },

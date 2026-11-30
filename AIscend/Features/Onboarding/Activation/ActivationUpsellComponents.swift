@@ -363,6 +363,8 @@ struct ActivationGoldBackdrop: View {
                 startRadius: 10,
                 endRadius: 380
             )
+            // Wider than the screen so the sideways drift never shows the layer's edge.
+            .padding(.horizontal, -80)
             .offset(x: drift ? 60 : -60, y: -160)
 
             RadialGradient(
@@ -371,6 +373,7 @@ struct ActivationGoldBackdrop: View {
                 startRadius: 10,
                 endRadius: 420
             )
+            .padding(.horizontal, -80)
             .offset(x: drift ? -50 : 50, y: 260)
             .scaleEffect(drift ? 1.1 : 0.95)
 
@@ -547,7 +550,7 @@ struct ActivationAscentCurve: View {
                     Text("Potential \(Int(potential.rounded()))")
                         .font(.system(size: 11, weight: .heavy, design: .rounded))
                         .foregroundStyle(tint)
-                        .position(x: size.width - 48, y: max(10, endY - 18))
+                        .position(x: size.width - 62, y: max(10, endY - 18))
                         .opacity(progress >= 0.98 ? 1 : 0)
                 }
             }

@@ -183,12 +183,32 @@ final class DailyPhotoStore: ObservableObject {
     private enum Keys {
         static let entries = "dailyPhoto.entries"
         static let promptRecord = "dailyPhoto.promptRecord"
+        static let backupChoice = "dailyPhoto.backupChoice"
     }
 
     @Published private(set) var entriesByDay: [String: DailyPhotoEntry] = [:]
     @Published private(set) var promptRecord: DailyPhotoPromptRecord
     @Published private(set) var isSyncing = false
     @Published private(set) var syncErrorMessage: String?
+    /// The user's explicit backup choice; nil until they pick one.
+    @Published private(set) var backupChoice: Bool?
+
+    /// Photos upload to the account only when this is on. Off by default; accounts that
+    /// already have backed-up photos keep backing up until the user turns it off.
+    var backsUpPhotos: Bool {
+        backupChoice ?? entriesByDay.values.contains { $0.photoUrl != nil }
+    }
+
+    func setBacksUpPhotos(_ isOn: Bool) {
+        backupChoice = isOn
+        defaults.set(isOn, forKey: namespacedKey(Keys.backupChoice))
+        guard isOn else { return }
+        Task {
+            for entry in entriesByDay.values where entry.uploadState != .synced {
+                await syncEntryForDay(entry.ymd)
+            }
+        }
+    }
 
     private let defaults: UserDefaults
     private let encoder: JSONEncoder
@@ -328,7 +348,7 @@ final class DailyPhotoStore: ObservableObject {
             userId: authenticatedUserID ?? storageNamespace,
             relativePath: filename,
             createdAt: now,
-            uploadState: authenticatedUserID == nil ? .localOnly : .uploading
+            uploadState: authenticatedUserID != nil && backsUpPhotos ? .uploading : .localOnly
         )
 
         entriesByDay[today] = entry
@@ -363,6 +383,7 @@ final class DailyPhotoStore: ObservableObject {
         entriesByDay[entry.ymd] = current
         persistEntries()
 
+        guard backsUpPhotos else { return }
         Task {
             await persistFirestoreDocument(for: current)
         }
@@ -450,6 +471,7 @@ final class DailyPhotoStore: ObservableObject {
             promptRecord = DailyPhotoPromptRecord.make(for: .now)
         }
 
+        backupChoice = defaults.object(forKey: namespacedKey(Keys.backupChoice)) as? Bool
         normalizePromptRecordIfNeeded(for: .now)
     }
 
@@ -593,7 +615,8 @@ private extension DailyPhotoStore {
     }
 
     func syncEntryForDay(_ ymd: String) async {
-        guard var entry = entriesByDay[ymd],
+        guard backsUpPhotos,
+              var entry = entriesByDay[ymd],
               authenticatedUserID != nil,
               imageURL(for: entry) != nil else {
             return

@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 struct EntrySymmetryOnboardingPage: View {
@@ -26,9 +27,14 @@ struct EntrySymmetryOnboardingPage: View {
     /// After the scan returns: Cendi "does the maths" for a beat before results.
     @State private var isCrunching = false
     @State private var scanStart = Date()
-    /// Matches the 5 s minimum the onboarding flow's own "moment" pages use before
-    /// their Next unlocks, so this score can't be tapped past before it's read.
+    /// A short beat so the score lands before Continue unlocks (matches the flow's moment lock).
     @State private var canContinue = false
+    /// Face-tracking phones run one 3D scan that also gives the symmetry photo.
+    @State private var showingMeshScan = false
+    @State private var prefersPhoto = false
+    /// Scans that ended without a readable face (cancelled, failed, or no face in the frame).
+    /// The photo picker is offered only after a retry, never as a first-choice escape.
+    @State private var failedScans = 0
 
     private let analysisStages = [
         "Finding your face",
@@ -65,6 +71,9 @@ struct EntrySymmetryOnboardingPage: View {
         Group {
             if let result {
                 resultView(result)
+            // A photo left over from an earlier run (symmetry-draft.json) must not skip the scan.
+            } else if FaceMeshScan.isSupported, !prefersPhoto {
+                combinedScanIntro
             } else {
                 ScanCapturePageView(
                     title: "Add a clear face photo",
@@ -137,6 +146,15 @@ struct EntrySymmetryOnboardingPage: View {
             if !isCrunching { startAnalysisAnimation() }
         }
         #endif
+        .fullScreenCover(isPresented: $showingMeshScan) {
+            FaceMeshScanFlowView(
+                onCaptured: useMeshScan,
+                onCancel: {
+                    showingMeshScan = false
+                    failedScans += 1
+                }
+            )
+        }
         // Permission is asked once, on tap, with the full disclosure, instead of a
         // wall of text and a toggle sitting on the photo page.
         .sheet(isPresented: $showingConsent) {
@@ -150,6 +168,106 @@ struct EntrySymmetryOnboardingPage: View {
             .presentationDetents([.height(340), .large])
             .presentationDragIndicator(.visible)
         }
+    }
+
+    // MARK: One scan, both results
+
+    private var combinedScanIntro: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("One scan, both results")
+                    .font(.system(size: 30, weight: .black, design: .rounded))
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+
+                CendiCharacter(size: 130, cue: CendiCue(.demonstrateScan, then: .listening, id: "combined-scan"))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 150)
+
+                EntryCendiMessageBubble(text: "Turn slowly to each side, then look back at me. About 10 seconds, and I get your symmetry and your 3D map in one go.")
+
+                Button {
+                    EntryOnboardingHaptics.tap()
+                    errorMessage = nil
+                    showingMeshScan = true
+                } label: {
+                    EntryOnboardingPrimaryButtonLabel(title: failedScans == 0 ? "Start my face scan" : "Scan again", isActive: true, progress: 1)
+                }
+                .buttonStyle(EntryOnboardingTactileButtonStyle())
+                .accessibilityIdentifier("symmetry-start-combined-scan")
+
+                // The scan is the step. A photo is only the way through when it can't run.
+                if showsPhotoFallback {
+                    Button {
+                        EntryOnboardingHaptics.tap()
+                        AnalyticsManager.logRaw("onboarding_face_mesh_scan", parameters: ["result": "photo_fallback", "failed_scans": "\(failedScans)"])
+                        prefersPhoto = true
+                    } label: {
+                        Text("Use a photo instead")
+                            .font(.system(size: 16, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white.opacity(0.7))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("symmetry-photo-fallback")
+                }
+
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(EntryOnboardingStyle.mutedText)
+                }
+            }
+            .frame(maxWidth: 560, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 16)
+        }
+    }
+
+    private var showsPhotoFallback: Bool {
+        failedScans >= 2 || [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video))
+    }
+
+    /// Keeps the mesh for the 3D map page, and sends the scan's front frame through the same
+    /// prep and face check as a picked photo before the symmetry analysis.
+    private func useMeshScan(_ capture: FaceMeshCapture) {
+        showingMeshScan = false
+        let mapped = FaceMeshLandmarks(capture) != nil
+        // Only a mapped scan earns the 3D map page; otherwise the flow leaves it out.
+        if mapped { FaceMeshScan.lastCapture = capture }
+        AnalyticsManager.logRaw("onboarding_face_mesh_scan", parameters: ["result": mapped ? "mapped" : "unmapped", "source": "combined"])
+        guard let photo = capture.frontPhoto else {
+            frontPhotoUnreadable()
+            return
+        }
+        Task { @MainActor in
+            let prepared = await Task.detached(priority: .userInitiated) {
+                photo.aiscendPreparedScanImage(cropToPortrait: true, encoding: .jpeg)
+            }.value
+            guard let prepared, await ScanPhotoLocalCheck.issue(in: prepared.image, slot: .front) == nil else {
+                frontPhotoUnreadable()
+                return
+            }
+            usePicked(prepared.image, prepared.data)
+            requestConsentOrAnalyze()
+        }
+    }
+
+    /// First miss: scan again. Only after a retry does the photo picker take over.
+    private func frontPhotoUnreadable() {
+        failedScans += 1
+        guard showsPhotoFallback else {
+            errorMessage = "I couldn’t get a clear look at your face. Try once more in brighter, even light, looking straight at me at the end."
+            return
+        }
+        prefersPhoto = true
+        // Any photo here is a leftover from an earlier run; ask for a fresh one.
+        clearPhoto()
+        errorMessage = FaceMeshScan.lastCapture == nil
+            ? "Add a clear front photo for your symmetry score."
+            : "Your 3D map is saved. Add a clear front photo for your symmetry score."
     }
 
     private func usePicked(_ picked: UIImage, _ data: Data) {
@@ -416,15 +534,11 @@ struct EntrySymmetryOnboardingPage: View {
                 canContinue = true
                 return
             }
-            // Count the number up alongside the ring instead of popping it in.
-            let frames = 36
-            for frame in 1...frames {
-                try? await Task.sleep(for: .milliseconds(30))
-                guard !Task.isCancelled else { return }
-                let eased = 1 - pow(1 - Double(frame) / Double(frames), 3)
-                displayedScore = result.score * eased
-            }
-            try? await Task.sleep(for: .seconds(5))
+            // The digits fall into place alongside the ring instead of ticking up.
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            displayedScore = result.score
+            try? await Task.sleep(for: .seconds(1.8))
             guard !Task.isCancelled else { return }
             withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { canContinue = true }
         }
@@ -477,7 +591,7 @@ struct EntrySymmetryOnboardingPage: View {
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
-                            Text(displayedScore.formatted(.number.precision(.fractionLength(1))))
+                            EntryFallingNumber(text: displayedScore.formatted(.number.precision(.fractionLength(1))))
                                 .font(.system(size: 40, weight: .black, design: .rounded))
                                 .foregroundStyle(.white)
                                 .monospacedDigit()
@@ -544,7 +658,7 @@ struct EntrySymmetryOnboardingPage: View {
                 .shadow(color: EntryOnboardingStyle.purple.opacity(0.55), radius: 12)
 
             VStack(spacing: 0) {
-                Text(displayedScore.formatted(.number.precision(.fractionLength(1))))
+                EntryFallingNumber(text: displayedScore.formatted(.number.precision(.fractionLength(1))))
                     .font(.system(size: 50, weight: .black, design: .rounded))
                     .foregroundStyle(.white)
                     .monospacedDigit()

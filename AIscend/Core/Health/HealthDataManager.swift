@@ -5,10 +5,12 @@
 //  Reads steps, sleep, active energy, calories eaten (e.g. synced from MyFitnessPal),
 //  workouts and body mass from Apple Health,
 //  and keeps the daily step goal in line with the user's recent steps.
+//  Without Apple Health, steps come from the iPhone's motion sensor (CMPedometer).
 //  Values stay on device: they feed in-app cards, the hydration target and the
 //  App Group widget snapshot, and are never sent to Firestore or analytics.
 //
 
+import CoreMotion
 import Foundation
 import HealthKit
 
@@ -151,7 +153,7 @@ final class HealthDataManager: ObservableObject {
     }
 
     var stepInsight: StepInsightSummary? {
-        guard isConnected else { return nil }
+        guard hasSteps else { return nil }
         return StepGoalAdvisor.summary(history: stepHistory, goal: stepGoal)
     }
 
@@ -308,7 +310,10 @@ final class HealthDataManager: ObservableObject {
     /// Re-reads everything. Calls within 60s of the last refresh are skipped unless forced,
     /// because observer queries tend to fire in bursts.
     func refresh(force: Bool = false) async {
-        guard isConnected, healthStore != nil else { return }
+        guard isConnected, healthStore != nil else {
+            await refreshMotionSteps()
+            return
+        }
         if let refreshTask {
             await refreshTask.value
             return
@@ -404,6 +409,64 @@ final class HealthDataManager: ObservableObject {
                 weightTrend: weightTrend.map(\.kg)
             )
         )
+    }
+
+    // MARK: - Motion steps (no Apple Health)
+
+    private let pedometer = CMPedometer()
+    /// The motion coprocessor keeps about a week of step history.
+    private static let motionHistoryDays = 7
+
+    /// Steps come from the iPhone's motion sensor while Apple Health isn't connected.
+    var usesMotionSteps: Bool {
+        !isConnected && CMPedometer.isStepCountingAvailable() && CMPedometer.authorizationStatus() == .authorized
+    }
+
+    /// There are real steps to show, from Health or the motion sensor.
+    var hasSteps: Bool { isConnected || usesMotionSteps }
+
+    /// iOS hasn't asked for Motion & Fitness yet, and Health isn't already giving us steps.
+    var canAskForMotionSteps: Bool {
+        !isConnected && CMPedometer.isStepCountingAvailable() && CMPedometer.authorizationStatus() == .notDetermined
+    }
+
+    /// The first pedometer query shows iOS's Motion & Fitness prompt; then steps are read.
+    @discardableResult
+    func requestMotionSteps() async -> Bool {
+        _ = await motionSteps(from: Calendar.current.startOfDay(for: .now), to: .now)
+        let granted = CMPedometer.authorizationStatus() == .authorized
+        AnalyticsManager.shared.logEvent("motion_steps_permission", parameters: ["granted": granted])
+        if granted { await refreshMotionSteps() }
+        return granted
+    }
+
+    private func refreshMotionSteps() async {
+        guard usesMotionSteps else { return }
+        let calendar = Calendar.current
+        let now = Date.now
+        let today = calendar.startOfDay(for: now)
+        var days: [HealthStepDay] = []
+        for offset in stride(from: Self.motionHistoryDays, through: 0, by: -1) {
+            guard let start = calendar.date(byAdding: .day, value: -offset, to: today) else { continue }
+            let end = offset == 0 ? now : (calendar.date(byAdding: .day, value: 1, to: start) ?? now)
+            days.append(HealthStepDay(date: start, steps: await motionSteps(from: start, to: end) ?? 0))
+        }
+        let monday = Self.startOfWeek(for: now)
+        stepsWeek = (0..<7).map { offset in
+            guard let day = calendar.date(byAdding: .day, value: offset, to: monday) else { return 0 }
+            return days.first { $0.date == calendar.startOfDay(for: day) }?.steps ?? 0
+        }
+        stepHistory = days
+        steps = days.last?.steps ?? 0
+        applySmartStepGoalIfNeeded()
+    }
+
+    private func motionSteps(from start: Date, to end: Date) async -> Int? {
+        await withCheckedContinuation { continuation in
+            pedometer.queryPedometerData(from: start, to: end) { data, _ in
+                continuation.resume(returning: data?.numberOfSteps.intValue)
+            }
+        }
     }
 
     // MARK: - Queries

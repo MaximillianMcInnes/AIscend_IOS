@@ -55,7 +55,7 @@ struct FirstOpenSequenceView: View {
         /// Seconds before the next stage; the welcome waits for an answer.
         var duration: Double? {
             switch self {
-            case .scan: 3.6
+            case .scan: 5.6
             case .statement: 5.4
             case .glowUp: CendiGlowUp.duration + 0.5
             case .welcome: nil
@@ -90,7 +90,7 @@ struct FirstOpenSequenceView: View {
             .id(stage)
             .transition(.opacity.combined(with: .scale(scale: 0.98)))
 
-            if stage != .welcome {
+            if stage != .welcome, stage != .scan { // no Skip until the face scan has played
                 Button("Skip") { show(.welcome) }
                     .font(.system(size: 15, weight: .semibold, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textSecondary)
@@ -113,7 +113,7 @@ struct FirstOpenSequenceView: View {
         .task {
             // Build the first real screen underneath once the scan beat is over,
             // so the heavy work never lands on the scan animation.
-            try? await Task.sleep(for: .seconds(3.4))
+            try? await Task.sleep(for: .seconds(5.4))
             while !isReady(), !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -164,8 +164,8 @@ private struct FirstOpenFaceScan: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let sweep = 1.7
-    static let jawTrace = (start: 1.8, end: 2.7)
+    static let sweep = 2.6
+    static let jawTrace = (start: 2.8, end: 4.0)
 
     var body: some View {
         VStack(spacing: 28) {

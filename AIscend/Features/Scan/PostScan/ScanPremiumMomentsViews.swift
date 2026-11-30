@@ -3,9 +3,9 @@
 //  AIscend
 //
 //  The guided moments around a scan:
-//  - `ScanResultsReadyGateView`: free users see "your results are ready", then a
-//    premium carousel they must step through before the paywall opens.
-//  - `AIscendPremiumCarousel`: the reusable no-skip carousel (results + routine).
+//  - `ScanResultsReadyGateView`: free users get Cendi's score → strongest → weakest
+//    reveal, then the report. Pro slides only open from locked taps.
+//  - `AIscendPremiumCarousel`: the reusable carousel (paywall teaser + routine).
 //  - `ScanStepAffirmationView`: after the report, "well done, you've taken another step".
 //  - `ScanSkinLabsPushView`: the hand-off towards a Skin Labs scan after the routine.
 //
@@ -65,47 +65,16 @@ extension PremiumCarouselSlide {
             tint: AIscendTheme.Colors.accentAmber
         )
     ]
-
-    static let routine: [PremiumCarouselSlide] = [
-        PremiumCarouselSlide(
-            eyebrow: "FULL ROUTINE",
-            title: "Your whole plan, not a preview",
-            detail: "Free plans stop at a handful of tasks. Premium builds the complete routine from every weak area in your scan.",
-            bullets: ["Every priority covered", "Morning and evening blocks", "Adjusts as you rescan"],
-            visual: .symbol("list.bullet.clipboard.fill"),
-            tint: AIscendTheme.Colors.accentMint
-        ),
-        PremiumCarouselSlide(
-            eyebrow: "TRAINING",
-            title: "Guided jaw and mewing sessions",
-            detail: "Step-by-step sessions with timers and form cues, so the actions that change your lower third actually get done.",
-            bullets: ["Mewing posture coach", "Jaw and face training", "Streak rewards"],
-            visual: .mascot(.happy)
-        ),
-        PremiumCarouselSlide(
-            eyebrow: "SKIN LABS",
-            title: "A skincare routine matched to your skin",
-            detail: "Skin Labs maps your face and builds a product routine around your concerns and budget, with apply-and-wait timers.",
-            bullets: ["Skin face map", "Matched products", "Apply, wait and rinse timers"],
-            visual: .symbol("drop.fill"),
-            tint: AIscendTheme.Colors.accentCyan
-        ),
-        PremiumCarouselSlide(
-            eyebrow: "RESULTS",
-            title: "Day 30: see if it actually worked",
-            detail: "Premium rescans show which scores moved and why, so the 60-day plan proves itself instead of asking you to trust it.",
-            bullets: ["Day-30 rescan reminder", "Feature-level change", "Your projected potential"],
-            visual: .curve,
-            tint: AIscendTheme.Colors.accentAmber
-        )
-    ]
 }
 
 extension PremiumCarouselSlide {
-    /// The short 3-slide lead-in every in-app paywall opens with: the feature the user
+    /// The short lead-in every in-app paywall opens with: the feature the user
     /// tapped, everything else Premium includes, then the results payoff.
     static func teaser(for variant: AIScendPremiumPaywallVariant) -> [PremiumCarouselSlide] {
-        AppPath.current() == .skin ? skinPath : [featureSlide(for: variant), everythingSlide, resultsSlide]
+        if AppPath.current() == .skin { return skinPath }
+        // A locked tap in the scan report gets the report's own four slides.
+        if variant == .diagnostics || variant == .transformation { return scanResults }
+        return [featureSlide(for: variant), everythingSlide, resultsSlide]
     }
 
     /// The skin path's lead-in: no scores, no battles, no flaws.
@@ -611,102 +580,93 @@ private struct PremiumCarouselCurve: View {
     }
 }
 
-// MARK: - Results ready gate
+// MARK: - Results reveal
 
-/// Free users after a fresh scan: a short "results are ready" reveal, then the
-/// premium carousel. `onFinish` opens the paywall; dismissing it shows the free report.
+/// Free users after a fresh scan: Cendi reveals the score, the strongest area and the
+/// weakest area, one beat at a time, then hands over to the report. No Pro slides here:
+/// they only open when the user taps something locked inside the report.
 struct ScanResultsReadyGateView: View {
     let record: PersistedScanRecord
     let onFinish: () -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showsCarousel = false
-    @State private var revealed = false
-    @State private var canContinue = false
+    private enum Beat: Equatable {
+        case score(Int)
+        case strongest(name: String, score: Int)
+        case weakest(name: String)
+    }
 
-    private var measuredCount: Int {
-        let result = record.payload.result
-        return result.frontProfile.allMetrics.count + result.sideProfile.allMetrics.count + result.ratioRankings.count
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var index = 0
+    @State private var shownValue = 0
+    @State private var canContinue = false
+    @State private var cendiEvent: CendiEvent?
+    @State private var isLeaving = false
+
+    private var beats: [Beat] {
+        let scores = record.payload.result.scores
+        // Free reports only show eyes, so the strongest beat names eyes (as the overview does)
+        // and the weakest names a locked area without its number.
+        return [
+            record.overallScoreValue.flatMap { $0.isFinite ? Beat.score(Int($0.rounded())) : nil },
+            scores.eyes.flatMap { $0.isFinite ? Beat.strongest(name: "eyes", score: Int($0.rounded())) : nil },
+            ResultsWeakestLockedArea.pick([("jaw", scores.jaw), ("side profile", scores.sideProfile)]).map { Beat.weakest(name: $0) }
+        ].compactMap { $0 }
     }
 
     var body: some View {
+        let beats = beats
         ZStack {
             AIscendBackdrop()
             ResultsAmbientLayer()
 
-            if showsCarousel {
-                AIscendPremiumCarousel(
-                    slides: PremiumCarouselSlide.scanResults,
-                    finalButtonTitle: "Unlock my full results",
-                    onFinish: onFinish
-                )
-                .transition(.opacity.combined(with: .move(edge: .trailing)))
-            } else {
-                readyPage
-                    .transition(.opacity)
+            if beats.indices.contains(index) {
+                beatPage(beats[index], isLast: index == beats.count - 1, count: beats.count)
             }
         }
         .preferredColorScheme(.dark)
         .accessibilityIdentifier("scan-results-ready-gate")
-        .onAppear {
-            AIScendPaywallAnalytics.track("scan_results_ready_gate_shown", params: [:])
-            withAnimation(reduceMotion ? nil : .spring(response: 0.7, dampingFraction: 0.8).delay(0.15)) {
-                revealed = true
+        .task(id: index) {
+            guard beats.indices.contains(index) else {
+                finish()
+                return
             }
-            AIscendSound.reveal.play()
-            DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0.2 : 1.6)) {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { canContinue = true }
+            if index == 0 {
+                AIScendPaywallAnalytics.track("scan_results_reveal_shown", params: [:])
             }
+            await play(beats[index])
         }
     }
 
-    private var readyPage: some View {
+    private func beatPage(_ beat: Beat, isLast: Bool, count: Int) -> some View {
         VStack(spacing: AIscendTheme.Spacing.large) {
-            Spacer(minLength: 20)
+            Spacer(minLength: 12)
 
-            CendiView(mood: revealed ? .celebrating : .scanning, size: 160)
-                .scaleEffect(revealed || reduceMotion ? 1 : 0.8)
+            CendiView(mood: mood(for: beat), size: 132, event: cendiEvent)
 
-            VStack(spacing: AIscendTheme.Spacing.small) {
-                Text("YOUR RESULTS ARE READY")
-                    .font(.system(size: 12, weight: .black, design: .rounded))
-                    .tracking(1.8)
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                Text("We’ve read your face.")
-                    .font(.system(size: 34, weight: .black, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .multilineTextAlignment(.center)
-                Text("Inside you’ll find your facial features’ strongest areas — and the flaws holding you back.")
-                    .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .opacity(revealed ? 1 : 0)
-            .offset(y: revealed || reduceMotion ? 0 : 16)
+            CendiBubble(text: line(for: beat), fontSize: 17, tailEdge: .top, alignment: .center)
+                .id(index)
 
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                teaserCard(title: "Strong areas", symbol: "star.fill", tint: AIscendTheme.Colors.accentMint)
-                teaserCard(title: "Flaws to fix", symbol: "scope", tint: AIscendTheme.Colors.accentAmber)
-            }
-            .opacity(revealed ? 1 : 0)
-            .offset(y: revealed || reduceMotion ? 0 : 24)
+            visual(for: beat)
+                .id("visual-\(index)")
+                .transition(reduceMotion ? .opacity : .asymmetric(
+                    insertion: .opacity.combined(with: .scale(scale: 0.94)),
+                    removal: .opacity
+                ))
 
-            if measuredCount > 0 {
-                Text("\(measuredCount) measurements analysed")
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-            }
+            Spacer(minLength: 12)
 
-            Spacer(minLength: 10)
-
-            Button {
-                AIscendHaptics.mediumImpact()
-                withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.86)) {
-                    showsCarousel = true
+            HStack(spacing: 6) {
+                ForEach(0..<count, id: \.self) { dot in
+                    Capsule()
+                        .fill(dot == index ? AIscendTheme.Colors.accentGlow : Color.white.opacity(0.18))
+                        .frame(width: dot == index ? 22 : 7, height: 7)
                 }
-            } label: {
-                AIscendButtonLabel(title: "See what’s inside", trailingSymbol: "arrow.right")
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Step \(index + 1) of \(count)")
+
+            Button(action: advance) {
+                AIscendButtonLabel(title: isLast ? "See my results" : "Next", trailingSymbol: "arrow.right")
             }
             .buttonStyle(AIscendButtonStyle(variant: .primary))
             .disabled(!canContinue)
@@ -717,31 +677,154 @@ struct ScanResultsReadyGateView: View {
         .padding(.bottom, AIscendTheme.Spacing.medium)
     }
 
-    private func teaserCard(title: String, symbol: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label(title, systemImage: symbol)
-                .font(.system(size: 14, weight: .heavy, design: .rounded))
-                .foregroundStyle(tint)
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(0..<3, id: \.self) { row in
-                    Capsule()
-                        .fill(Color.white.opacity(0.22))
-                        .frame(width: CGFloat(110 - row * 22), height: 9)
+    private func mood(for beat: Beat) -> AIscendMascot.Mood {
+        switch beat {
+        case .score: .happy
+        case .strongest: .celebrating
+        case .weakest: .thinking
+        }
+    }
+
+    private func line(for beat: Beat) -> String {
+        switch beat {
+        case .score:
+            "I’ve read your face. This is your starting line, and everything we do from here moves it."
+        case .strongest:
+            "Your eyes are your strongest feature. That’s a real asset to build around."
+        case .weakest(let name):
+            "Your \(name) is where you have the most to gain. I’ll show you why, and how to lift it."
+        }
+    }
+
+    @ViewBuilder
+    private func visual(for beat: Beat) -> some View {
+        switch beat {
+        case .score(let score):
+            scoreRing(target: score, label: "YOUR SCORE", tint: AIscendTheme.Colors.accentGlow)
+        case .strongest(_, let score):
+            scoreRing(target: score, label: "STRONGEST · EYES", tint: AIscendTheme.Colors.accentMint)
+        case .weakest(let name):
+            weakestCard(name: name)
+        }
+    }
+
+    private func scoreRing(target: Int, label: String, tint: Color) -> some View {
+        VStack(spacing: 12) {
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.08), lineWidth: 12)
+                Circle()
+                    .trim(from: 0, to: CGFloat(shownValue) / 100)
+                    .stroke(
+                        AngularGradient(colors: [tint.opacity(0.6), tint, AIscendTheme.Colors.accentGlow], center: .center),
+                        style: StrokeStyle(lineWidth: 12, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .shadow(color: tint.opacity(0.45), radius: 10)
+                VStack(spacing: 0) {
+                    Text("\(shownValue)")
+                        .font(.system(size: 58, weight: .black, design: .rounded))
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: Double(shownValue)))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .lineLimit(1)
+                        .fixedSize()
+                    Text("out of 100")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
-            .blur(radius: 3)
-            .overlay(alignment: .trailing) {
+            .frame(width: 176, height: 176)
+
+            Text(label)
+                .font(.system(size: 12, weight: .black, design: .rounded))
+                .tracking(1.6)
+                .foregroundStyle(tint)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label.capitalized): \(target) out of 100")
+    }
+
+    private func weakestCard(name: String) -> some View {
+        HStack(spacing: AIscendTheme.Spacing.medium) {
+            Image(systemName: "scope")
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentAmber)
+                .frame(width: 52, height: 52)
+                .background(Circle().fill(AIscendTheme.Colors.accentAmber.opacity(0.16)))
+            VStack(alignment: .leading, spacing: 4) {
+                Text("MOST TO GAIN")
+                    .font(.system(size: 11, weight: .black, design: .rounded))
+                    .tracking(1.4)
+                    .foregroundStyle(AIscendTheme.Colors.accentAmber)
+                Text(name.prefix(1).uppercased() + name.dropFirst())
+                    .font(.system(size: 26, weight: .black, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 6) {
+                Text("00")
+                    .font(.system(size: 24, weight: .black, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .blur(radius: 6)
+                    .accessibilityHidden(true)
                 Image(systemName: "lock.fill")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(AIscendTheme.Colors.textSecondary)
             }
         }
-        .padding(AIscendTheme.Spacing.medium)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color.white.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(tint.opacity(0.3), lineWidth: 1))
+        .padding(18)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(AIscendTheme.Colors.surfaceGlass))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(AIscendTheme.Colors.accentAmber.opacity(0.3), lineWidth: 1))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title), inside your report")
+        .accessibilityLabel("Most to gain: your \(name). The number is inside your report.")
+    }
+
+    private func play(_ beat: Beat) async {
+        canContinue = false
+        shownValue = 0
+        let target: Int? = switch beat {
+        case .score(let score), .strongest(_, let score): min(max(score, 0), 100)
+        case .weakest: nil
+        }
+        AIscendSound.reveal.play()
+        if let target {
+            if reduceMotion {
+                shownValue = target
+            } else {
+                try? await Task.sleep(for: .milliseconds(350))
+                withAnimation(.easeOut(duration: 1.1)) { shownValue = target }
+            }
+        }
+        try? await Task.sleep(for: .milliseconds(reduceMotion ? 200 : 1300))
+        guard !Task.isCancelled else { return }
+        AIscendHaptics.success()
+        cendiEvent = CendiEvent(target == nil ? .encourage : .smallSuccess)
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { canContinue = true }
+    }
+
+    private func advance() {
+        guard canContinue else { return }
+        AIscendHaptics.mediumImpact()
+        if index >= beats.count - 1 {
+            finish()
+        } else {
+            withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.5, dampingFraction: 0.86)) {
+                index += 1
+            }
+        }
+    }
+
+    private func finish() {
+        guard !isLeaving else { return }
+        isLeaving = true
+        onFinish()
     }
 }
 
@@ -946,41 +1029,35 @@ struct ScanSkinLabsPushView: View {
             HStack(spacing: 6) {
                 ForEach(beats.indices, id: \.self) { index in
                     Capsule()
-                        .fill(index == beat ? AIscendTheme.Colors.accentCyan : Color.white.opacity(0.18))
+                        .fill(index <= beat ? AIscendTheme.Colors.accentCyan : Color.white.opacity(0.18))
+                        .opacity(index < beat ? 0.55 : 1)
                         .frame(width: index == beat ? 22 : 7, height: 7)
                 }
             }
+            .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8), value: beat)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Step \(beat + 1) of \(beats.count)")
 
-            VStack(spacing: AIscendTheme.Spacing.xSmall) {
-                if !isLastBeat {
-                    Button(action: advance) {
-                        AIscendButtonLabel(title: "Next", trailingSymbol: "arrow.right")
-                    }
-                    .buttonStyle(AIscendButtonStyle(variant: .primary))
-                    .accessibilityIdentifier("post-scan-skin-labs-next")
-                } else if let onScanSkin {
-                    Button(action: onScanSkin) {
-                        AIscendButtonLabel(title: "Start my Skin Labs scan", leadingSymbol: "camera.aperture", trailingSymbol: "arrow.right")
-                    }
-                    .buttonStyle(AIscendButtonStyle(variant: .primary))
-                    .accessibilityIdentifier("post-scan-skin-labs-start")
-                }
-
-                Button(action: onContinue) {
-                    Text(onScanSkin == nil ? "Go to my routine" : "Later — go to my routine")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("post-scan-skin-labs-later")
+            // A forced flow: no "later". Without Skin Labs the last beat goes on to the routine.
+            Button(action: primaryAction) {
+                AIscendButtonLabel(
+                    title: isLastBeat ? (onScanSkin == nil ? "Go to my routine" : "Start my Skin Labs scan") : "Next",
+                    leadingSymbol: isLastBeat && onScanSkin != nil ? "camera.aperture" : nil,
+                    trailingSymbol: "arrow.right"
+                )
             }
+            .buttonStyle(AIscendButtonStyle(variant: .primary))
+            .accessibilityIdentifier(isLastBeat ? "post-scan-skin-labs-start" : "post-scan-skin-labs-next")
         }
         .padding(.horizontal, AIscendTheme.Spacing.screenInset)
         .padding(.bottom, AIscendTheme.Spacing.medium)
         .accessibilityIdentifier("post-scan-skin-labs-push")
+    }
+
+    private func primaryAction() {
+        guard isLastBeat else { return advance() }
+        AIscendHaptics.mediumImpact()
+        (onScanSkin ?? onContinue)()
     }
 
     private func advance() {
@@ -1009,7 +1086,7 @@ struct ScanSkinLabsPushView: View {
             beatVisual(index)
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 196, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 24, style: .continuous).fill(AIscendTheme.Colors.surfaceGlass))
         .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(AIscendTheme.Colors.accentCyan.opacity(0.22), lineWidth: 1))
     }

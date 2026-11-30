@@ -60,7 +60,8 @@ struct FitnessCendiIntroView: View {
             }
 
             VStack(spacing: 0) {
-                if !isEmbedded { topBar }
+                // The close button would let users dodge the Health sheet from the explainer (5.1.1(iv)).
+                if !isEmbedded, !(step == .intro && health.isAvailable && !health.isConnected) { topBar }
                 ScrollView {
                     Group {
                         switch step {
@@ -245,21 +246,12 @@ struct FitnessCendiIntroView: View {
     private var actions: some View {
         switch step {
         case .intro:
-            VStack(spacing: AIscendTheme.Spacing.xSmall) {
-                Button(action: connect) {
-                    AIscendButtonLabel(title: connectTitle, leadingSymbol: health.isAvailable ? "heart.fill" : nil)
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
-                .disabled(isConnecting)
-
-                if health.isAvailable && !health.isConnected {
-                    Button { showGoals(usingHealth: false) } label: {
-                        AIscendButtonLabel(title: "Not now")
-                    }
-                    .buttonStyle(AIscendButtonStyle(variant: .ghost))
-                    .disabled(isConnecting)
-                }
+            // App Review 5.1.1(iv): no "Not now" here; the explainer always leads to the Health sheet.
+            Button(action: connect) {
+                AIscendButtonLabel(title: connectTitle, leadingSymbol: health.isAvailable ? "heart.fill" : nil)
             }
+            .buttonStyle(AIscendButtonStyle(variant: .primary))
+            .disabled(isConnecting)
         case .goals:
             Button(action: start) {
                 AIscendButtonLabel(title: selected.isEmpty ? "Done" : "Start", trailingSymbol: "arrow.right")
@@ -271,7 +263,7 @@ struct FitnessCendiIntroView: View {
     private var connectTitle: String {
         if !health.isAvailable { return "Pick my starting goals" }
         if isConnecting { return "Connecting…" }
-        return health.isConnected ? "Use my Health data" : "Connect Apple Health"
+        return health.isConnected ? "Use my Health data" : "Continue"
     }
 
     // MARK: - Flow

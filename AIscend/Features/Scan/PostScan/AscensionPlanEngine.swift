@@ -283,11 +283,12 @@ enum AscensionPlanGenerator {
         why: "Side profile shots pick up head and neck position more than anything else you can change day to day.",
         minutes: 1, category: .fitness, window: .morning)
     case .facialHarmony:
+      // Balance is mostly bone; leaner shows the structure you have (was a grooming pass Max found pointless).
       Habit(
-        title: "2-minute grooming pass",
-        how: "Brush brows up, clear stray hairs between them, and tidy your hairline or beard line.",
-        why: "Clean brow and hair lines frame the face. They're the fastest visible change you control.",
-        minutes: 2, category: .grooming, window: .morning)
+        title: "20-minute brisk walk",
+        how: "Walk fast enough that talking takes a little effort. After a meal works well.",
+        why: "Your proportions are set, but lower body fat lets the structure you have show, so your face reads more balanced.",
+        minutes: 20, category: .fitness, window: .flexible)
     case .healthPresentation, .overallAppearance:
       Habit(
         title: "Water + 10 minutes of daylight",

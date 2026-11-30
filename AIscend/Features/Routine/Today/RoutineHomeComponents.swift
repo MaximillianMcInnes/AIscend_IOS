@@ -420,7 +420,7 @@ struct RoutineHealthCaloriesRow: View {
                     }
                     .fixedSize()
                 } else if isAvailable {
-                    Text("Connect")
+                    Text("Continue")
                         .font(.system(size: 13, weight: .bold, design: .rounded))
                         .foregroundStyle(RoutineHomePalette.nutrition)
                         .padding(.horizontal, 12)

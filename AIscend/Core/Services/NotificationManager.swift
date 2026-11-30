@@ -530,6 +530,7 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             + RetentionNotificationPlanner.allIdentifiers
             + SleepReminderScheduler.allIdentifiers
             + CareReminderScheduler.identifiers
+            + [WeeklyCheckInStore.reminderID]
             + WakeUpScheduler.notificationIdentifiers
     }
 

@@ -128,11 +128,8 @@ struct ScanResultsFlowView: View {
         .overlay {
             if showsResultsReadyGate, let record = viewModel.result {
                 ScanResultsReadyGateView(record: record) {
-                    // The carousel cannot be skipped; its last step opens the paywall.
-                    // Closing the paywall drops the user into the free report as usual.
-                    presentGuidedPaywall(.deepReport, sourceKey: "results-ready-carousel") {
-                        withAnimation(.easeOut(duration: 0.3)) { showsResultsReadyGate = false }
-                    }
+                    // The reveal goes straight into the report; Pro slides only open from locked taps.
+                    withAnimation(.easeOut(duration: 0.35)) { showsResultsReadyGate = false }
                 }
                 .transition(.opacity)
                 .zIndex(40)

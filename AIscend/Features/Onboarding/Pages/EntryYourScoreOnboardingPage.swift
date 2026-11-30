@@ -17,7 +17,9 @@ struct EntryYourScoreOnboardingPage: View {
         ) {
             EntryResultsReveal(
                 title: "Calculating your casual score",
-                steps: ["Loading your symmetry baseline", "Weighting your strongest feature", "Weighting your most-room feature", "Placing you on the 0–100 scale"],
+                steps: ["Loading your symmetry baseline", "Weighting your features", "Placing you on the 0–100 scale"],
+                // Loader plus its "done" beat stays under 2 s.
+                duration: 1.0,
                 onRevealed: onRevealed
             ) {
                 content

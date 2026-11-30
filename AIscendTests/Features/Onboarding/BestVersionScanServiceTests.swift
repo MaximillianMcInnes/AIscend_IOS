@@ -112,10 +112,15 @@ struct BestVersionScanServiceTests {
         let serverError = BestVersionScanError.backend(statusCode: 500, message: "Traceback: internal stack")
 
         #expect(badRequestError.recoveryMessage == "We couldn't read that image. Please upload it again.")
-        #expect(!badRequestError.isFaceDetectionFailure)
+        // A 400 is the photo's fault: the retake card, not a retry.
+        #expect(badRequestError.isFaceDetectionFailure)
+        #expect(BestVersionScanError.backend(statusCode: 400, message: "Image must contain exactly one face").recoveryMessage
+            == "We couldn't find exactly one clear face in that photo. Try another one.")
+        #expect(!serverError.isFaceDetectionFailure)
+        #expect(BestVersionScanError.preauthStartFailed.recoveryMessage.contains("not your connection"))
         #expect(localFaceError.recoveryMessage == "Multiple faces detected. Please use a photo with only one person.")
         #expect(localFaceError.isFaceDetectionFailure)
         #expect(rateLimitError.recoveryMessage == "Too many attempts. Please wait a moment and try again.")
-        #expect(serverError.recoveryMessage == "Something went wrong while generating your result.")
+        #expect(serverError.recoveryMessage == "Our preview server is busy or waking up. That's on our side, not your connection.")
     }
 }

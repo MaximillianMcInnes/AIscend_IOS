@@ -138,11 +138,11 @@ struct EntryStarterActionPage: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// The one mirror check the user copies; no option list to pick from.
+    /// The one mirror check the user copies; no option list to pick from. Three taps, so the
+    /// whole action fits in about 20 seconds.
     private let mirrorSteps: [(symbol: String, text: String)] = [
-        ("figure.stand", "Sit or stand tall in front of the mirror"),
-        ("mouth", "Close your lips, teeth lightly together"),
-        ("arrow.up.to.line", "Press your whole tongue flat to the roof of your mouth"),
+        ("mouth", "Lips closed, teeth lightly together"),
+        ("arrow.up.to.line", "Press your whole tongue to the roof of your mouth"),
         ("eye", "Check your jaw and chin in the mirror")
     ]
 
@@ -161,7 +161,7 @@ struct EntryStarterActionPage: View {
                         .font(.system(size: 31, weight: .black, design: .rounded))
                         .foregroundStyle(.white)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Grab a mirror. Watch once, then copy it step by step. 30 seconds.")
+                    Text("Grab a mirror. Watch once, then copy it. About 20 seconds.")
                         .font(.system(size: 16, weight: .medium, design: .rounded))
                         .foregroundStyle(Color.white.opacity(0.66))
                         .fixedSize(horizontal: false, vertical: true)
@@ -179,7 +179,7 @@ struct EntryStarterActionPage: View {
                             .font(.system(size: 13, weight: .black, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(Color.white.opacity(0.5))
-                            .contentTransition(.numericText())
+                            .fallingDigits()
                     }
                     .padding(.horizontal, 4)
                     .padding(.bottom, 2)
@@ -330,6 +330,45 @@ struct EntryStarterProgressPage: View {
 private struct EntryMewingDemoCard: View {
     let isComplete: Bool
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Matches the animation's own clock (it starts when it appears), so the caption and the
+    /// tongue stay on the same step.
+    @State private var startDate: Date?
+
+    /// One caption at a time: the shared animation's own caption cross-fades two lines on top
+    /// of each other, so it's hidden here and the current step is swapped in without a fade.
+    private var stageCaption: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { timeline in
+            let index = stageIndex(at: timeline.date)
+            let stage = MewingTongueAnimationView.stages[index]
+            VStack(spacing: 3) {
+                Text("\(index + 1) · \(stage.caption)")
+                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .foregroundStyle(.white)
+                Text(stage.detail)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Color.white.opacity(0.6))
+            }
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .transaction { $0.animation = nil }
+        }
+        .onAppear { startDate = .now }
+        .onDisappear { startDate = nil }
+        .accessibilityHidden(true)
+    }
+
+    private func stageIndex(at date: Date) -> Int {
+        let cycle = MewingTongueAnimationView.cycleDuration
+        guard !reduceMotion, let startDate else {
+            return MewingTongueAnimationView.state(at: reduceMotion ? cycle * 0.6 : 0).stageIndex
+        }
+        let time = max(date.timeIntervalSince(startDate) - MewingTongueAnimationView.startDelay, 0)
+        return MewingTongueAnimationView.state(at: time).stageIndex
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
@@ -349,9 +388,11 @@ private struct EntryMewingDemoCard: View {
                     .background(Capsule().fill(EntryOnboardingStyle.purple.opacity(0.18)))
             }
 
-            MewingTongueAnimationView(accent: EntryOnboardingStyle.purpleSoft)
-                .frame(maxWidth: 280)
+            MewingTongueAnimationView(accent: EntryOnboardingStyle.purpleSoft, showsCaption: false)
+                .frame(maxWidth: 240)
                 .frame(maxWidth: .infinity)
+
+            stageCaption
         }
         .padding(16)
         .background(

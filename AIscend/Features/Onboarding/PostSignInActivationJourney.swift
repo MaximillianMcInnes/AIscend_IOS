@@ -10,6 +10,8 @@ enum PostSignInActivationStage: String, Codable, CaseIterable, Sendable {
     case featureTour
     case premiumTour
     case premiumUpsell
+    /// The five pillars (generic, before any scan), then Cendi's "let's start your scan" beat.
+    case pillarsIntro
     case reviewMoment
     case paywall
     case firstFaceScan
@@ -134,19 +136,38 @@ enum PostSignInActivationProgressStore {
     }
 }
 
+/// Activation stage `.pillarsIntro`: the generic five pillars, then one Cendi beat into the scan.
+struct PostSignInPillarsIntroView: View {
+    let firstName: String?
+    let onStartScan: () -> Void
+
+    @State private var showsScanBeat = false
+
+    var body: some View {
+        if showsScanBeat {
+            CendiSideProfileBridgeView(firstName: firstName, onContinue: onStartScan)
+                .transition(.opacity)
+        } else {
+            // No scan yet: empty scores give the "what the five pillars are" version.
+            CendiPillarsExplainerView(insights: PillarInsights(scores: [:])) {
+                withAnimation(.easeInOut(duration: 0.3)) { showsScanBeat = true }
+            }
+            .transition(.opacity)
+        }
+    }
+}
+
 struct PostSignInFeatureTourView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     let firstName: String?
     let goalTitles: [String]
     let generatedBestVersion: Bool
-    let onSkip: () -> Void
     let onComplete: () -> Void
 
     @State private var pageIndex = 0
     @State private var appeared = false
     @State private var isTalking = false
-    @State private var showsSideProfileBridge = false
 
     // UserDefaults reads only; cheap enough to rebuild with the body.
     private var pages: [PostSignInFeatureTourPage] {
@@ -172,15 +193,6 @@ struct PostSignInFeatureTourView: View {
     }
 
     var body: some View {
-        if showsSideProfileBridge {
-            CendiSideProfileBridgeView(firstName: cleanFirstName, onContinue: onComplete)
-                .transition(.opacity)
-        } else {
-            tour
-        }
-    }
-
-    private var tour: some View {
         GeometryReader { geometry in
             let compactHeight = geometry.size.height < 760
 
@@ -324,23 +336,6 @@ struct PostSignInFeatureTourView: View {
             .accessibilityIdentifier("post-sign-in-feature-back")
 
             Spacer()
-
-            if !isLastPage {
-                Button {
-                    EntryOnboardingHaptics.tap()
-                    onSkip()
-                } label: {
-                    Text("Skip tour")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .foregroundStyle(Color.white.opacity(0.72))
-                        .padding(.horizontal, 14)
-                        .frame(height: 44)
-                        .background(Color.white.opacity(0.07), in: Capsule(style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Continues to your first scan")
-                .accessibilityIdentifier("post-sign-in-feature-skip")
-            }
         }
         .frame(height: 44)
     }
@@ -365,13 +360,7 @@ struct PostSignInFeatureTourView: View {
     private func advance() {
         EntryOnboardingHaptics.advance()
         if isLastPage {
-            // Pro members go straight to the scan, so Cendi sets up the side profile here.
-            // Everyone else meets the same bridge after the plan pitch.
-            if PremiumAccessManager.shared.isPremium {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { showsSideProfileBridge = true }
-            } else {
-                onComplete()
-            }
+            onComplete()
             return
         }
 

@@ -772,14 +772,6 @@ enum CendiRigRenderer {
                 center: center, startRadius: radius * 0.6, endRadius: glow
             )
         )
-        // The slowly orbiting "ascend" spark, kept from the original face.
-        let angle = Angle.radians(time * 0.9)
-        var ring = Path()
-        ring.addArc(center: center, radius: radius * 1.12, startAngle: angle, endAngle: angle + .degrees(70), clockwise: false)
-        var blur = context
-        blur.addFilter(.blur(radius: radius * 0.05))
-        blur.stroke(ring, with: .color(tint.opacity(0.55)), style: StrokeStyle(lineWidth: radius * 0.05, lineCap: .round))
-        context.stroke(ring, with: .color(Color.white.opacity(0.6)), style: StrokeStyle(lineWidth: radius * 0.02, lineCap: .round))
     }
 
     private static func drawHead(in context: inout GraphicsContext, center: CGPoint, radius: CGFloat, yaw: CGFloat) {
@@ -860,15 +852,10 @@ enum CendiRigRenderer {
         let eyeX = Double(frame.eyeX)
         let eyeY = Double(frame.eyeY)
 
-        // Volume: soft plum sockets around the eyes and lighter cheek pads that rise with a smile.
+        // Volume: lighter cheek pads that rise with a smile (no dark eye sockets: they read as dark circles).
         var shape = face
         shape.addFilter(.blur(radius: size * 0.03))
         for side in [-1.0, 1.0] {
-            let socket = project(side * 0.37 + eyeX * 0.08, -0.2)
-            let sw = size * 0.19 * socket.fx
-            let sh = size * 0.27 * socket.fy
-            shape.fill(Path(ellipseIn: CGRect(x: socket.point.x - sw / 2, y: socket.point.y - sh / 2, width: sw, height: sh)),
-                       with: .color(contour.opacity(0.32)))
             let pad = project(side * 0.5 + eyeX * 0.03, 0.17 - Double(p.cheek) * 0.07)
             let pw = size * 0.2 * pad.fx * (1 + 0.15 * p.cheek)
             let ph = size * 0.11 * pad.fy
@@ -1128,8 +1115,8 @@ enum CendiRigRenderer {
             let shimmer = 0.85 + 0.15 * sin(time * 2.4)
             var glow = face
             glow.addFilter(.blur(radius: size * 0.025))
+            // Glow only: a hard white stroke here read as an odd line across his body.
             glow.stroke(jaw, with: .color(rim.opacity(0.55 * j * shimmer)), style: StrokeStyle(lineWidth: size * 0.04, lineCap: .round))
-            face.stroke(jaw, with: .color(Color.white.opacity(0.5 * j)), style: StrokeStyle(lineWidth: size * 0.01, lineCap: .round))
         }
 
         if look.acne > 0.01 {

@@ -429,8 +429,9 @@ struct SkinCareSessionView: View {
     private var bottomBar: some View {
         HStack(spacing: AIscendTheme.Spacing.medium) {
             if let currentStep {
+                let atOwnPace = timer.hasStarted && timer.phase?.isTimed == false && !timer.isFinishedStep
                 Button(action: toggleTimer) {
-                    Image(systemName: timer.isRunning ? "pause.fill" : "play.fill")
+                    Image(systemName: atOwnPace ? "checkmark" : (timer.isRunning ? "pause.fill" : "play.fill"))
                         .font(.system(size: 20, weight: .bold))
                         .foregroundStyle(.white)
                         .contentTransition(.symbolEffect(.replace))
@@ -440,11 +441,11 @@ struct SkinCareSessionView: View {
                         .shadow(color: activeTint.opacity(0.5), radius: timer.isRunning ? 14 : 6)
                 }
                 .buttonStyle(PressableScaleButtonStyle(pressedScale: 0.92, pressedOpacity: 0.9))
-                .accessibilityLabel(timer.isRunning ? "Pause timer" : (timer.hasStarted ? "Resume timer" : "Start timer"))
+                .accessibilityLabel(atOwnPace ? "Done with this part" : (timer.isRunning ? "Pause timer" : (timer.hasStarted ? "Resume timer" : "Start timer")))
                 .accessibilityIdentifier("skin-session-timer-toggle")
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(timer.isRunning ? "Timer running" : (timer.hasStarted ? "Paused" : "Start the timer"))
+                    Text(atOwnPace ? "Your pace, tap ✓ when done" : (timer.isRunning ? "Timer running" : (timer.hasStarted ? "Paused" : "Start the timer")))
                         .font(.system(size: 13, weight: .medium, design: .rounded))
                         .foregroundStyle(AIscendTheme.Colors.textSecondary)
                     Text(currentStep.title)
@@ -561,6 +562,8 @@ final class SkinCareSessionTimer: ObservableObject {
 
     private(set) var stepID: String?
     private var phaseEndDate: Date?
+    /// The first tap on a leave-on phase starts the step; the next one says it's done.
+    private var isFirstUntimedTap = true
     private var tickTask: Task<Void, Never>?
     private let speech: AVSpeechSynthesizer = {
         let synthesizer = AVSpeechSynthesizer()
@@ -606,12 +609,19 @@ final class SkinCareSessionTimer: ObservableObject {
         remaining = plan?.phases.first?.seconds ?? 0
         hasStarted = false
         isFinishedStep = false
+        isFirstUntimedTap = true
     }
 
     func start() {
         guard plan != nil, !isFinishedStep else { return }
         if !hasStarted { announcePhase() }
         hasStarted = true
+        // A leave-on phase has no countdown: the play button confirms it instead.
+        guard phase?.isTimed == true else {
+            if !isFirstUntimedTap { advancePhase() }
+            isFirstUntimedTap = false
+            return
+        }
         isRunning = true
         phaseEndDate = Date.now.addingTimeInterval(TimeInterval(remaining))
         tickTask?.cancel()
@@ -675,7 +685,13 @@ final class SkinCareSessionTimer: ObservableObject {
         AIscendSound.timerPhase.play()
         AIscendHaptics.mediumImpact()
         announcePhase()
-        if isRunning {
+        if plan.phases[phaseIndex].isTimed == false {
+            // Waits for the user instead of counting down from zero.
+            isRunning = false
+            tickTask?.cancel()
+            phaseEndDate = nil
+            isFirstUntimedTap = false
+        } else if isRunning {
             phaseEndDate = Date.now.addingTimeInterval(TimeInterval(remaining))
         }
     }
@@ -948,16 +964,16 @@ private struct SkinCareStepHeroCard: View {
                         .tracking(1.4)
                         .foregroundStyle(AIscendTheme.Colors.textMuted)
                 } else if let phase = timer.phase {
-                    Image(systemName: phase.symbol)
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(phase.tint)
-                        .symbolEffect(.bounce, value: timer.phaseIndex)
-                    Text(Self.clock(timer.remaining))
-                        .font(.system(size: 54, weight: .black, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .contentTransition(.numericText(countsDown: true))
-                    Text(phase.title.uppercased())
+                    SkinCareTechniqueAnimation(technique: phase.technique, tint: phase.tint, size: phase.isTimed ? 84 : 130)
+                        .id(timer.phaseIndex)
+                    if phase.isTimed {
+                        Text(Self.clock(timer.remaining))
+                            .font(.system(size: 44, weight: .black, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                            .contentTransition(.numericText(countsDown: true))
+                    }
+                    Text((phase.isTimed ? phase.title : "\(phase.title) · your pace").uppercased())
                         .font(.system(size: 13, weight: .black, design: .rounded))
                         .tracking(1.4)
                         .foregroundStyle(phase.tint)
@@ -972,6 +988,7 @@ private struct SkinCareStepHeroCard: View {
     private var dialAccessibilityLabel: String {
         if timer.isFinishedStep { return "Step done" }
         if !timer.hasStarted { return "\(step.title), \(timer.plan?.totalSeconds ?? 0) seconds total" }
+        guard timer.phase?.isTimed == true else { return "\(timer.phase?.title ?? ""), at your own pace. Tap play when done." }
         return "\(timer.phase?.title ?? ""), \(timer.remaining) seconds left"
     }
 
@@ -989,7 +1006,7 @@ private struct SkinCareStepHeroCard: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                     }
-                    Text(Self.clock(item.seconds))
+                    Text(item.isTimed ? Self.clock(item.seconds) : "Your pace")
                         .font(.system(size: 10.5, weight: .semibold, design: .rounded))
                         .monospacedDigit()
                         .opacity(0.75)

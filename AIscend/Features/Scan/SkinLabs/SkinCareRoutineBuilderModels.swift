@@ -127,6 +127,7 @@ struct SkinCareRoutinePreferences: Codable, Hashable, Sendable {
     let priceFocus: SkinCarePriceFocus
     let ingredientFocus: SkinCareIngredientFocus
     var tretinoin: SkinCareTretinoinStatus = .notUsing
+    var template: SkinCareRoutineTemplate = .basic
 }
 
 /// A prescription tretinoin block that sits alongside catalog products.
@@ -222,7 +223,8 @@ struct SkinCareRoutineRecommendation: Identifiable, Hashable, Sendable {
     let matchedConcern: String
     let schedule: SkinCareRoutineSchedule
 
-    var id: String { item.id }
+    // A product can appear morning and evening, so the slot is part of the identity.
+    var id: String { "\(item.id)|\(schedule.rawValue)" }
 }
 
 struct BuiltSkinCareRoutine: Hashable, Sendable {
@@ -231,6 +233,9 @@ struct BuiltSkinCareRoutine: Hashable, Sendable {
     let focusLabels: [String]
     let warnings: [String]
     var tretinoinPlan: SkinCareTretinoinPlan?
+    /// Ordered guide steps and the sourced rules behind them (empty for catalog-matched routines).
+    var guideSteps: [SkinCareGuideStep] = []
+    var rules: [SkinCareGuideRule] = []
 
     func recommendations(for schedule: SkinCareRoutineSchedule) -> [SkinCareRoutineRecommendation] {
         recommendations.filter { $0.schedule == schedule }
@@ -360,7 +365,7 @@ enum BuiltSkinCareRoutineTaskAdapter {
             "Builder selection.",
             "Targets \(recommendation.matchedConcern).",
             item.keyIngredients,
-            "\(item.priceTier) tier, \(item.indicativePrice).",
+            item.indicativePrice.isEmpty ? nil : "\(item.priceTier) tier, \(item.indicativePrice).",
             item.frequency,
             item.notes
         ]

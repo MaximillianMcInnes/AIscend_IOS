@@ -15,8 +15,8 @@ struct EntryCelebrityPreferenceOnboardingPage: View {
 
     var body: some View {
         EntryOnboardingPageContainer(
-            title: "Which look is closest to your goal?",
-            subtitle: "Optional. Pick references you like, or skip this and let your scan guide the plan.",
+            title: "Whose look do you love?",
+            subtitle: "Tap anyone you’d like to look a bit more like. No pressure, you can skip this.",
             usesTypewriterSubtitle: false
         ) {
             VStack(spacing: 12) {
@@ -149,7 +149,7 @@ struct EntryCelebrityPreferenceOnboardingPage: View {
                     .font(.system(size: 23, weight: .bold))
                     .foregroundStyle(draft.skippedCelebrityPreferences ? EntryOnboardingStyle.purpleSoft : Color.white.opacity(0.36))
 
-                Text("None of these")
+                Text("No one here, skip")
                     .font(.system(size: 20, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
 

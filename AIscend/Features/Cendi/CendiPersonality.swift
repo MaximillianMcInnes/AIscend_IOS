@@ -40,6 +40,8 @@ struct CendiTone: Equatable {
     static let trainer = CendiTone(pitch: 311, spread: 4, rate: 14, brightness: 0.6, glide: 0.1)
     /// Reviewer Cendi: slow and even, nothing bright or rushed. Taking it seriously.
     static let listener = CendiTone(pitch: 280, spread: 3, rate: 8, brightness: 0.25, glide: -0.08)
+    /// Doctor Cendi: calm, clear and unhurried, like a good bedside manner.
+    static let doctor = CendiTone(pitch: 300, spread: 3, rate: 10, brightness: 0.3, glide: -0.04)
 }
 
 extension CendiOutfit {
@@ -56,6 +58,7 @@ extension CendiOutfit {
         case .voice: .singer
         case .fitness: .trainer
         case .feedback: .listener
+        case .doctor: .doctor
         }
     }
 
@@ -123,6 +126,12 @@ extension CendiOutfit {
             // Still and attentive: a slow head tilt, taking it in.
             p.headRoll += w * 4 * wave(6)
             p.browL += w * 0.1
+        case .doctor:
+            // Reassuring: soft brows, a slow nod, the odd glance down at the clipboard.
+            p.browWorry += w * 0.08
+            p.headPitch += w * 0.05 * max(0, wave(4))
+            p.gazeY += w * 0.2 * max(0, wave(6.5))
+            p.smile += w * 0.05
         }
     }
 }

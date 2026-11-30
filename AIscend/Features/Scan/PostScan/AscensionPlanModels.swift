@@ -19,16 +19,10 @@ enum AscensionPlanStage: String, Codable, CaseIterable, Sendable {
 
   var progress: Double {
     switch self {
-    case .reveal: 0.08
-    case .priorities: 0.22
-    case .goalSelection: 0.36
-    case .buildingPlan: 0.50
-    case .planReady: 0.62
-    case .firstAction: 0.72
-    case .firstActionSetup: 0.80
-    case .firstActionComplete: 0.90
-    case .dayOne: 0.96
-    case .completed: 1
+    // Three pages now: starting line → within reach → first steps.
+    case .reveal: 0.33
+    case .priorities, .goalSelection: 0.66
+    case .buildingPlan, .planReady, .firstAction, .firstActionSetup, .firstActionComplete, .dayOne, .completed: 1
     }
   }
 }

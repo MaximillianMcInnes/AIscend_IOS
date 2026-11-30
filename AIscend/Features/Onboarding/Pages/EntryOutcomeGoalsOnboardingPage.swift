@@ -259,6 +259,8 @@ struct EntryOutcomePlanOnboardingPage: View {
     @State private var story: Task<Void, Never>?
     /// When each issue was fixed, so it visibly clears on Cendi (eyes, skin, posture).
     @State private var fixedAt: [Int: Date] = [:]
+    /// A tap cuts the current beat short, so the demo can be tapped through.
+    @State private var hurry = false
 
     private var selectedGoals: [EntryOutcomeGoal] { selection.ordered }
 
@@ -271,7 +273,7 @@ struct EntryOutcomePlanOnboardingPage: View {
             VStack(spacing: 16) {
                 stage
                 stepStrip
-                principle
+                narration
 
                 if !selectedGoals.isEmpty {
                     Text("Your plan applies this to \(selectedGoals.prefix(3).map(\.shortTitle).joined(separator: ", ").lowercased()).")
@@ -351,8 +353,10 @@ struct EntryOutcomePlanOnboardingPage: View {
         .overlay(shape.stroke(LinearGradient(colors: [EntryOnboardingStyle.purpleSoft.opacity(0.4), Color.white.opacity(0.06)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1))
         .clipShape(shape)
         .contentShape(shape)
-        .onTapGesture { if beat == .done { play() } }
+        .onTapGesture { tapStage() }
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(beat == .done ? "Replays the demo" : "Skips to the next step")
         .accessibilityLabel("Demo: Cendi is scanned, three fixable issues are found and fixed, and his demo score rises from \(Int(demoStart)) to \(Int(demoEnd)).")
     }
 
@@ -458,7 +462,7 @@ struct EntryOutcomePlanOnboardingPage: View {
                 .font(.system(size: 30, weight: .black, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(beat == .done ? EntryOnboardingStyle.mint : .white)
-                .contentTransition(.numericText(value: demoScore))
+                .fallingDigits()
             if beat == .done {
                 Text("+\(Int(demoEnd - demoStart))")
                     .font(.system(size: 11, weight: .black, design: .rounded))
@@ -470,6 +474,29 @@ struct EntryOutcomePlanOnboardingPage: View {
         .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(EntryOnboardingStyle.canvasBottom.opacity(0.8)))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke((beat == .done ? EntryOnboardingStyle.mint : Color.white).opacity(0.25), lineWidth: 1))
+        // Each fix bumps the badge and floats a "+5" off it.
+        .keyframeAnimator(initialValue: 0.0, trigger: fixedCount) { content, p in
+            content.scaleEffect(1 + 0.12 * sin(.pi * p))
+        } keyframes: { _ in
+            LinearKeyframe(0, duration: 0.01)
+            CubicKeyframe(1, duration: 0.35)
+        }
+        .overlay(alignment: .bottom) {
+            let pop = fixedCount > 0 && beat == .fixing
+            Text("+\(Int((demoEnd - demoStart) / Double(issues.count)))")
+                .font(.system(size: 15, weight: .black, design: .rounded))
+                .foregroundStyle(EntryOnboardingStyle.mint)
+                .shadow(color: EntryOnboardingStyle.mint.opacity(0.7), radius: 6)
+                .keyframeAnimator(initialValue: 0.0, trigger: fixedCount) { content, p in
+                    content
+                        .offset(y: 18 - 26 * p)
+                        .opacity(!pop || p >= 1 ? 0 : 1 - p * p)
+                } keyframes: { _ in
+                    LinearKeyframe(0, duration: 0.01)
+                    CubicKeyframe(1, duration: 0.8)
+                }
+                .allowsHitTesting(false)
+        }
         .opacity(beat >= .mapped ? 1 : 0)
         .animation(.easeOut(duration: 0.3), value: beat)
     }
@@ -529,32 +556,78 @@ struct EntryOutcomePlanOnboardingPage: View {
         }
     }
 
-    private var principle: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: "wrench.and.screwdriver.fill")
+    /// Cendi narrates each beat here, then it lands on the takeaway. Fixed height, so the
+    /// page never jumps while the lines change.
+    private var narration: some View {
+        let isDone = beat == .done
+        let line = narrationLine
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: line.symbol)
                 .font(.system(size: 16, weight: .bold))
-                .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                .foregroundStyle(isDone ? EntryOnboardingStyle.mint : EntryOnboardingStyle.purpleSoft)
                 .frame(width: 38, height: 38)
-                .background(Circle().fill(EntryOnboardingStyle.purple.opacity(0.18)))
+                .background(Circle().fill((isDone ? EntryOnboardingStyle.mint : EntryOnboardingStyle.purple).opacity(0.18)))
+                .contentTransition(.symbolEffect(.replace))
             VStack(alignment: .leading, spacing: 4) {
-                Text("Fix issues. Don’t chase perfect.")
+                Text(line.title)
                     .font(.system(size: 16, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
-                Text("Nobody scores 100. Fix what’s holding you back, one thing at a time.")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(line.detail)
                     .font(.system(size: 13.5, weight: .medium, design: .rounded))
                     .foregroundStyle(EntryOnboardingStyle.mutedText)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2, reservesSpace: true)
             }
+            // One line at a time: the old one is gone before the new one shows.
+            .id(line.title)
+            .transition(.opacity.animation(.easeOut(duration: 0.15)))
             Spacer(minLength: 0)
         }
         .padding(16)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(EntryOnboardingStyle.panel))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke((isDone ? EntryOnboardingStyle.mint : Color.white).opacity(isDone ? 0.3 : 0.08), lineWidth: 1))
+        .animation(.easeOut(duration: 0.25), value: isDone)
+        .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .onTapGesture { tapStage() }
         .accessibilityElement(children: .combine)
+    }
+
+    private var narrationLine: (symbol: String, title: String, detail: String) {
+        let step = Int((demoEnd - demoStart) / Double(issues.count))
+        switch beat {
+        case .intro:
+            return ("play.fill", "Watch me go first", "Same four steps you’ll do. Tap to speed it up.")
+        case .scanning, .mapped:
+            return ("viewfinder", beat == .mapped ? "Landmarks mapped" : "Scanning my face…", "Step 1 · Scan. Measure first, don’t guess.")
+        case .flagged:
+            return ("scope", "Found 3 fixable things", "Step 2 · Puffy eyes, breakouts, head posture.")
+        case .fixing:
+            let fixed = ["Better sleep", "A skin routine", "Posture work"]
+            guard fixedCount > 0 else {
+                return ("checkmark.circle.fill", "Fixing them one at a time", "Step 3 · Small fixes, each one measured.")
+            }
+            return ("checkmark.circle.fill", "\(fixed[min(fixedCount, fixed.count) - 1]) · +\(step)", "Step 3 · Fix \(fixedCount) of \(issues.count). One at a time.")
+        case .rescanning:
+            return ("arrow.triangle.2.circlepath", "Re-scanning…", "Step 4 · The scan shows what actually changed.")
+        case .done:
+            return ("wrench.and.screwdriver.fill", "Fix issues. Don’t chase perfect.", "\(Int(demoStart)) → \(Int(demoEnd)). Nobody scores 100. Fix what’s holding you back.")
+        }
+    }
+
+    private func tapStage() {
+        if beat == .done {
+            EntryOnboardingHaptics.tap()
+            play()
+        } else {
+            hurry = true
+        }
     }
 
     /// 0 = the issue is on Cendi, 1 = cleared; each fades over its own beat after the fix.
     private func demoLook(at now: Date) -> CendiLook {
+        // Once the story is done every issue reads as fully fixed, whatever the timeline caught.
+        if beat >= .rescanning { return CendiLook(acne: 0, doubleChin: 0, jawline: 1, eyeBags: 0) }
         func cleared(_ id: Int, over seconds: Double) -> CGFloat {
             guard let fixed = fixedAt[id] else { return 0 }
             return CGFloat(min(max(now.timeIntervalSince(fixed) / seconds, 0), 1))
@@ -581,48 +654,60 @@ struct EntryOutcomePlanOnboardingPage: View {
         fixedAt = [:]
         demoScore = demoStart
         beamProgress = 0
+        hurry = false
         story = Task { @MainActor in
+            // ~6.5 s end to end; a tap ends the current beat early.
             func wait(_ seconds: Double) async -> Bool {
-                try? await Task.sleep(for: .seconds(seconds))
+                let deadline = Date.now.addingTimeInterval(seconds)
+                while Date.now < deadline, !hurry {
+                    try? await Task.sleep(for: .milliseconds(30))
+                    if Task.isCancelled { return false }
+                }
+                hurry = false
                 return !Task.isCancelled
             }
 
             guard await wait(0.5) else { return }
-            cue = CendiCue(.demonstrateScan, then: .attention, id: UUID().uuidString)
+            cue = CendiCue(.demonstrateScan, then: .attention)
             beat = .scanning
-            withAnimation(.easeInOut(duration: 1.3)) { beamProgress = 1 }
+            withAnimation(.easeInOut(duration: 0.9)) { beamProgress = 1 }
             EntryOnboardingHaptics.stage()
 
-            guard await wait(1.4) else { return }
+            guard await wait(1.0) else { return }
             withAnimation(.easeOut(duration: 0.3)) { beat = .mapped }
-
-            guard await wait(0.8) else { return }
-            withAnimation(.easeOut(duration: 0.3)) { beat = .flagged }
             EntryOnboardingHaptics.selection()
 
-            guard await wait(1.1) else { return }
+            guard await wait(0.6) else { return }
+            withAnimation(.easeOut(duration: 0.3)) { beat = .flagged }
+            cue = CendiCue(.lookToward(CGPoint(x: -0.6, y: 0.1)), then: .thoughtfulness)
+            EntryOnboardingHaptics.warning()
+
+            guard await wait(1.0) else { return }
             beat = .fixing
             let step = (demoEnd - demoStart) / Double(issues.count)
+            // A different small win for each fix, so three in a row don't read as one loop.
+            let reactions: [CendiAct] = [.nodYes, .mittenPump, .acknowledge]
             for index in issues.indices {
-                guard await wait(0.8) else { return }
+                guard await wait(index == 0 ? 0.3 : 0.8) else { return }
                 fixedAt[issues[index].id] = .now
                 withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
                     fixedCount = index + 1
                     demoScore = (demoStart + step * Double(index + 1)).rounded()
                 }
-                EntryOnboardingHaptics.selection()
+                cue = CendiCue(reactions[index], then: .happiness)
+                EntryOnboardingHaptics.success()
             }
 
             guard await wait(0.9) else { return }
-            cue = CendiCue(.demonstrateScan, then: .attention, id: UUID().uuidString)
+            cue = CendiCue(.demonstrateScan, then: .attention)
             beamProgress = 0
             beat = .rescanning
-            withAnimation(.easeInOut(duration: 1.1)) { beamProgress = 1 }
+            withAnimation(.easeInOut(duration: 0.8)) { beamProgress = 1 }
             EntryOnboardingHaptics.stage()
 
-            guard await wait(1.2) else { return }
+            guard await wait(0.9) else { return }
             withAnimation(.spring(response: 0.45, dampingFraction: 0.75)) { beat = .done }
-            cue = CendiCue(.celebrate, then: .happiness, id: UUID().uuidString)
+            cue = CendiCue(.jumpCelebrate, then: .happiness)
             EntryOnboardingHaptics.success()
         }
     }

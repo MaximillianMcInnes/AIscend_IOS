@@ -214,8 +214,8 @@ enum SkinCareRoutinePlanner {
                     ],
                     timer: SkinCareStepTimerPlan(productName: "De-puff", phases: [
                         .init(kind: .cool, seconds: 20, instruction: "Splash cold water on your face ten times.", label: "Cold splash"),
-                        .init(kind: .massage, seconds: 40, instruction: "Knuckles from chin to ear along the jawbone, ten strokes per side.", label: "Jaw sweep"),
-                        .init(kind: .massage, seconds: 25, instruction: "Palms from below the ears down to the collarbones.", label: "Neck drain")
+                        .init(kind: .massage, seconds: 40, instruction: "Knuckles from chin to ear along the jawbone, ten strokes per side.", label: "Jaw sweep", demonstration: .sweep),
+                        .init(kind: .massage, seconds: 25, instruction: "Palms from below the ears down to the collarbones.", label: "Neck drain", demonstration: .sweep)
                     ]),
                     isOptional: false
                 )
@@ -298,7 +298,7 @@ enum SkinCareRoutinePlanner {
                     "Reapply every 2 hours if you're outside."
                 ],
                 timer: SkinCareStepTimerPlan(productName: "SPF", phases: [
-                    .init(kind: .apply, seconds: 45, instruction: "Two finger-lengths, face, ears and neck."),
+                    .init(kind: .apply, seconds: 45, instruction: "Two finger-lengths, face, ears and neck.", demonstration: .sunscreen),
                     .init(kind: .wait, seconds: 90, instruction: "Let it set. Head out in about 15 minutes.")
                 ]),
                 isOptional: false
@@ -323,7 +323,7 @@ enum SkinCareRoutinePlanner {
                         "Top up after eating or drinking."
                     ],
                     timer: SkinCareStepTimerPlan(productName: "Lip balm", phases: [
-                        .init(kind: .apply, seconds: 15, instruction: "Centre out, then trace the lip line.")
+                        .init(kind: .apply, seconds: 15, instruction: "Centre out, then trace the lip line.", demonstration: .lips)
                     ]),
                     isOptional: false
                 )
@@ -442,9 +442,9 @@ enum SkinCareRoutinePlanner {
                         "Slow strokes, light pressure. It should never hurt."
                     ],
                     timer: SkinCareStepTimerPlan(productName: "Drainage massage", phases: [
-                        .init(kind: .massage, seconds: 40, instruction: "Knuckles chin to ear, ten slow strokes per side.", label: "Jawline"),
-                        .init(kind: .massage, seconds: 40, instruction: "Nose to temple, under the cheekbone.", label: "Cheekbones"),
-                        .init(kind: .massage, seconds: 25, instruction: "Palms down the neck to the collarbones.", label: "Neck drain")
+                        .init(kind: .massage, seconds: 40, instruction: "Knuckles chin to ear, ten slow strokes per side.", label: "Jawline", demonstration: .sweep),
+                        .init(kind: .massage, seconds: 40, instruction: "Nose to temple, under the cheekbone.", label: "Cheekbones", demonstration: .sweep),
+                        .init(kind: .massage, seconds: 25, instruction: "Palms down the neck to the collarbones.", label: "Neck drain", demonstration: .sweep)
                     ]),
                     isOptional: false
                 )
@@ -469,7 +469,7 @@ enum SkinCareRoutinePlanner {
                         "Wipe any flakes off gently in the morning."
                     ],
                     timer: SkinCareStepTimerPlan(productName: "Lip mask", phases: [
-                        .init(kind: .apply, seconds: 15, instruction: "A thick layer, just past the lip line.")
+                        .init(kind: .apply, seconds: 15, instruction: "A thick layer, just past the lip line.", demonstration: .lips)
                     ]),
                     isOptional: false
                 )
@@ -569,7 +569,7 @@ enum SkinCareRoutinePlanner {
                     "Stay off the lash line."
                 ],
                 timer: SkinCareStepTimerPlan(productName: title, phases: [
-                    .init(kind: .apply, seconds: 30, instruction: "Tap along the orbital bone, inner to outer corner.", label: "Tap in"),
+                    .init(kind: .apply, seconds: 30, instruction: "Tap along the orbital bone, inner to outer corner.", label: "Tap in", demonstration: .eyes),
                     .init(kind: .wait, seconds: 30, instruction: "Let it absorb. Eyes closed, relax the brow.")
                 ]),
                 isOptional: false

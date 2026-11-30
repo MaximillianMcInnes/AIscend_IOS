@@ -131,15 +131,12 @@ struct EntryDayWindowsTests {
         #expect(day.sleepMinutes == 8 * 60)
         #expect(day.morningWindow == 120)
         #expect(day.eveningWindow == 6 * 60)
-        #expect(EntryDayWindows.slices(from: day.bed, to: day.wake).count == 2)
     }
 
     @Test func lateBedtimeWrapsPastMidnight() {
         let day = EntryDayWindows(wake: 8 * 60, bed: 60, workStart: 10 * 60, workEnd: 18 * 60)
         #expect(day.sleepMinutes == 7 * 60)
         #expect(day.eveningWindow == 7 * 60)
-        let expected: ClosedRange<Double> = (60.0 / 1440)...(480.0 / 1440)
-        #expect(EntryDayWindows.slices(from: day.bed, to: day.wake) == [expected])
     }
 
     @Test func workStartingBeforeWakeHasNoMorningWindow() {

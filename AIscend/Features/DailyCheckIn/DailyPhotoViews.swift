@@ -318,7 +318,6 @@ struct DailyPhotoCaptureSheet: View {
     /// Set once camera access is granted; the frame then shows the live front camera.
     @State private var cameraEnabled = false
     @State private var isRetaking = false
-    @AppStorage("dailyPhoto.showsLastPhotoGhost") private var showsGhost = true
 
     private var canUseCamera: Bool {
         UIImagePickerController.isSourceTypeAvailable(.camera)
@@ -336,11 +335,6 @@ struct DailyPhotoCaptureSheet: View {
         store.hasPhotoToday ? "Choose Different Photo" : "Choose Photo"
     }
 
-    /// The most recent earlier photo, ghosted in the frame so today lines up with it.
-    private var lastEntry: DailyPhotoEntry? {
-        store.sortedEntries().first { $0.ymd != store.todayEntry?.ymd }
-    }
-
     /// Live camera in the frame: no photo yet today, or retaking it.
     private var showsLiveCamera: Bool {
         cameraEnabled && (store.todayEntry == nil || isRetaking)
@@ -355,6 +349,7 @@ struct DailyPhotoCaptureSheet: View {
                     VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
                         topBar
                         DailyPhotoTipsRow()
+                        DailyPhotoPrivacyLine(backsUp: store.backsUpPhotos)
                         photoFrame
                             // 3:4 across the card, but short enough to keep the buttons on screen.
                             .frame(maxHeight: max(proxy.size.height * 0.62, 320))
@@ -466,8 +461,7 @@ struct DailyPhotoCaptureSheet: View {
         .padding(.top, AIscendTheme.Spacing.small)
     }
 
-    /// One big frame: today's photo once saved, otherwise a face guide over a ghost of
-    /// the last photo so the angle and distance match.
+    /// One big frame: today's photo once saved, otherwise the camera with an oval face guide.
     private var photoFrame: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 30, style: .continuous)
@@ -484,17 +478,6 @@ struct DailyPhotoCaptureSheet: View {
                         .accessibilityHidden(true)
                 }
 
-                // The preview is mirrored like a mirror, so the ghost is too; saved photos stay unmirrored.
-                if showsGhost, let lastEntry, let url = store.imageURL(for: lastEntry) {
-                    AIscendCachedImage(localURL: url, maxPixelDimension: 700) { Color.clear }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
-                        .scaleEffect(x: showsLiveCamera ? -1 : 1, y: 1)
-                        .opacity(showsLiveCamera ? 0.28 : 0.4)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-
                 Ellipse()
                     .stroke(
                         AIscendTheme.Colors.accentGlow.opacity(0.85),
@@ -505,15 +488,8 @@ struct DailyPhotoCaptureSheet: View {
                     .accessibilityHidden(true)
 
                 VStack {
-                    if lastEntry != nil {
-                        HStack {
-                            ghostToggle
-                            Spacer(minLength: 0)
-                        }
-                        .padding(AIscendTheme.Spacing.medium)
-                    }
                     Spacer()
-                    Text(lastEntry == nil || !showsGhost ? "Fit your face in the oval" : "Line up with your last photo")
+                    Text("Fit your face in the oval")
                         .font(.system(size: 14, weight: .semibold, design: .rounded))
                         .foregroundStyle(AIscendTheme.Colors.textPrimary)
                         .padding(.horizontal, 14)
@@ -547,22 +523,6 @@ struct DailyPhotoCaptureSheet: View {
             guard !store.hasPhotoToday || isRetaking, !isSaving, !showsLiveCamera else { return }
             if canUseCamera { startCameraCapture() } else { openPhotoLibrary() }
         }
-    }
-
-    private var ghostToggle: some View {
-        Button {
-            showsGhost.toggle()
-        } label: {
-            Label("Last photo", systemImage: showsGhost ? "eye.fill" : "eye.slash.fill")
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 32)
-                .background(Capsule().fill(Color.black.opacity(0.45)))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(showsGhost ? "Hide last photo overlay" : "Show last photo overlay")
     }
 
     private var actionBar: some View {
@@ -3043,4 +3003,22 @@ private struct DailyPhotoArchiveMetaPill: View {
 
 #Preview {
     DailyPhotoArchiveView(store: DailyPhotoStore(), onDismiss: {})
+}
+
+/// Says where the photo goes, before it is taken. Must match `DailyPhotoStore.backsUpPhotos`.
+struct DailyPhotoPrivacyLine: View {
+    let backsUp: Bool
+
+    var body: some View {
+        Label(
+            backsUp
+                ? "Backed up privately to your account while backup is on. Turn it off in Routine › My plan › Weekly check-in."
+                : "Stays on this iPhone. AIscend doesn't upload it unless you turn on backup or pick it for Ratings.",
+            systemImage: backsUp ? "icloud.fill" : "iphone"
+        )
+        .font(.system(size: 13, weight: .medium, design: .rounded))
+        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier("daily-photo-privacy-line")
+    }
 }

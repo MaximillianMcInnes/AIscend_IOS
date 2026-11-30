@@ -22,7 +22,9 @@ struct EntryYourPotentialOnboardingPage: View {
         ) {
             EntryResultsReveal(
                 title: "Projecting your potential",
-                steps: ["Starting from your measured score", "Modelling casual effort", "Modelling a structured plan", "Capping projections below 100"],
+                steps: ["Starting from your measured score", "Modelling casual vs structured effort", "Capping projections below 100"],
+                // Loader plus its "done" beat stays under 2 s.
+                duration: 1.0,
                 onRevealed: onRevealed
             ) {
                 content
@@ -127,11 +129,15 @@ struct EntryYourPotentialOnboardingPage: View {
             VStack(spacing: 8) {
                 Spacer(minLength: 0)
 
+                // Reserves the width, then the digits fall in when the column reveals.
                 Text("\(Int(value.rounded()))")
+                    .hidden()
+                    .overlay {
+                        if revealed { EntryFallingNumber(text: "\(Int(value.rounded()))") }
+                    }
                     .font(.system(size: isHero ? 38 : 30, weight: .black, design: .rounded))
                     .foregroundStyle(.white)
                     .monospacedDigit()
-                    .opacity(revealed ? 1 : 0)
 
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(

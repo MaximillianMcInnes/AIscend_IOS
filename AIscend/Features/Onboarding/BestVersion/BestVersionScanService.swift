@@ -139,8 +139,20 @@ actor BestVersionScanService: BestVersionScanServiceProtocol {
         self.uploadService = uploadService
     }
 
-    func uploadBestVersionImage(_ imageData: Data, deviceID _: String) async throws -> String {
-        let authContext = try await uploadService.authContext(fallbackEmail: nil)
+    func uploadBestVersionImage(_ imageData: Data, deviceID: String) async throws -> String {
+        let authContext: FirebaseImageUploadContext
+        do {
+            authContext = try await uploadService.authContext(fallbackEmail: nil)
+        } catch FirebaseImageUploadError.notAuthenticated {
+            // Onboarding runs before sign-in, with no Firebase user: use the preauth/ path the
+            // Storage rules allow. AuthSessionStore moves the preview onto the account at sign-in.
+            return try await uploadService.uploadPreauthJPEGImage(
+                imageData,
+                deviceID: deviceID,
+                folder: "best-version",
+                kind: "face"
+            )
+        }
         return try await uploadService.uploadJPEGImage(
             imageData,
             userID: authContext.userID,
@@ -638,7 +650,7 @@ enum BestVersionScanError: LocalizedError, Equatable {
         case .missingImageURL:
             "We couldn't read that image. Please upload it again."
         case .missingPreauthToken, .preauthStartFailed:
-            "Couldn't start your scan. Please check your connection and try again."
+            "Our preview server didn't open a session for you. That's on our side, not your connection."
         case .invalidImageURL:
             "We couldn't read that image. Please upload it again."
         case .localFaceValidation(let message):
@@ -656,12 +668,14 @@ enum BestVersionScanError: LocalizedError, Equatable {
         }
     }
 
+    /// The photo itself is the problem (local check or the server's 400), so retrying won't help.
     var isFaceDetectionFailure: Bool {
-        if case .localFaceValidation = self {
+        switch self {
+        case .localFaceValidation, .backend(statusCode: 400, message: _):
             return true
+        default:
+            return false
         }
-
-        return false
     }
 
     var isExpiredPreauthToken: Bool {
@@ -686,6 +700,10 @@ enum BestVersionScanError: LocalizedError, Equatable {
         }
 
         if statusCode == 400 {
+            if normalized.contains("face") {
+                return "We couldn't find exactly one clear face in that photo. Try another one."
+            }
+
             if normalized.contains("url must point to an image")
                 || normalized.contains("invalid image")
                 || normalized.contains("cannot be downloaded")
@@ -702,7 +720,11 @@ enum BestVersionScanError: LocalizedError, Equatable {
         }
 
         if statusCode == 401 {
-            return "Couldn't start your scan. Please check your connection and try again."
+            return "Our preview server turned the request down. That's on our side, not your connection."
+        }
+
+        if statusCode >= 500 {
+            return "Our preview server is busy or waking up. That's on our side, not your connection."
         }
 
         return "Something went wrong while generating your result."

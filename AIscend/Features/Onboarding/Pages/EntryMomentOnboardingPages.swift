@@ -74,7 +74,11 @@ struct EntryFirstStepsOnboardingPage: View {
                     typingFinished = true
                     celebrates = true
                     EntryOnboardingHaptics.success()
-                    revealTask = EntryMomentReveal.run(count: steps.count, reduceMotion: reduceMotion) { count in
+                    revealTask = EntryMomentReveal.run(
+                        count: steps.count,
+                        reduceMotion: reduceMotion,
+                        interval: .milliseconds(320)
+                    ) { count in
                         revealedSteps = count
                         EntryOnboardingHaptics.stage()
                         if count == steps.count {
@@ -194,7 +198,7 @@ struct EntryHaloEffectOnboardingPage: View {
                 revealTask = EntryMomentReveal.run(
                     count: stats.count + 1,
                     reduceMotion: reduceMotion,
-                    interval: .milliseconds(900)
+                    interval: .milliseconds(420)
                 ) { count in
                     revealedCards = count
                     if count <= stats.count {
@@ -409,6 +413,8 @@ struct EntryMomentTypedScript: View {
     /// Bumped to show every line in full straight away. The page that owns the
     /// script finishes its own reveals, so `onFinished` is not called for a skip.
     var skipRequest = 0
+    /// Multiplies every typing delay: below 1 types faster.
+    var pace: Double = 1
     var onFinished: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -478,7 +484,7 @@ struct EntryMomentTypedScript: View {
 
         visibleCounts = Array(repeating: 0, count: lines.count)
         typingTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(for: .milliseconds(120 * pace))
 
             for (lineIndex, line) in lines.enumerated() {
                 let isHeadline = line.role == .headline
@@ -497,15 +503,16 @@ struct EntryMomentTypedScript: View {
                         }
                     }
 
+                    // About twice the old speed (Max, 28 Nov: typing read too slow).
                     let pauses = ".,!?"
                     let delay = pauses.contains(character)
-                        ? (isHeadline ? 130 : 100)
-                        : (isHeadline ? 38 : 20)
-                    try? await Task.sleep(for: .milliseconds(delay))
+                        ? (isHeadline ? 70 : 50)
+                        : (isHeadline ? 20 : 10)
+                    try? await Task.sleep(for: .milliseconds(Double(delay) * pace))
                 }
 
                 guard !Task.isCancelled else { return }
-                try? await Task.sleep(for: .milliseconds(140))
+                try? await Task.sleep(for: .milliseconds(90 * pace))
             }
 
             guard !Task.isCancelled else { return }
@@ -530,7 +537,7 @@ private enum EntryMomentReveal {
     static func run(
         count: Int,
         reduceMotion: Bool,
-        interval: Duration = .milliseconds(550),
+        interval: Duration = .milliseconds(320),
         step: @escaping @MainActor (Int) -> Void
     ) -> Task<Void, Never> {
         Task { @MainActor in

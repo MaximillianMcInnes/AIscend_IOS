@@ -150,6 +150,99 @@ struct SkinCareRoutineBuilderTests {
         #expect(routine.tretinoinPlan == nil)
     }
 
+    // MARK: Guide routines
+
+    private static func guideRoutine(
+        _ template: SkinCareRoutineTemplate,
+        metrics: [SkinMetric] = [],
+        tretinoin: SkinCareTretinoinStatus = .notUsing
+    ) -> BuiltSkinCareRoutine {
+        SkinCareGuideRoutineBuilder(
+            preferences: SkinCareRoutinePreferences(
+                depth: .balanced,
+                priceFocus: .balanced,
+                ingredientFocus: .standard,
+                tretinoin: tretinoin,
+                template: template
+            )
+        ).build(metrics: metrics)
+    }
+
+    private static func kinds(_ routine: BuiltSkinCareRoutine, _ time: SkinCareGuideStep.Time) -> [SkinCareStepKind] {
+        routine.guideSteps.filter { $0.time == time }.map(\.kind)
+    }
+
+    @Test func basicRoutineIsSkinHealthFirstInGuideOrder() {
+        let routine = Self.guideRoutine(.basic)
+        #expect(Self.kinds(routine, .morning) == [.cleanse, .moisturiser, .sunscreen])
+        #expect(Self.kinds(routine, .evening) == [.firstCleanse, .cleanse, .moisturiser])
+    }
+
+    @Test func extrasFollowSkinSignalsAndLayerThinToThick() {
+        let routine = Self.guideRoutine(.withExtras, metrics: [
+            SkinMetric(type: .acne, rawSeverityScore: 7, severity: .severe),
+            SkinMetric(type: .hyperpigmentation, rawSeverityScore: 5, severity: .moderate)
+        ])
+        #expect(Self.kinds(routine, .morning) == [.cleanse, .vitaminC, .moisturiser, .sunscreen])
+        #expect(Self.kinds(routine, .evening) == [.firstCleanse, .cleanse, .exfoliantBHA, .moisturiser])
+        // Breakout-prone skin gets micellar water instead of an oil first cleanse.
+        #expect(routine.guideSteps.first { $0.kind == .firstCleanse }?.product.contains("micellar") == true)
+    }
+
+    @Test func rednessKeepsItGentleWithoutAcids() {
+        let metrics = [
+            SkinMetric(type: .redness, rawSeverityScore: 7, severity: .severe),
+            SkinMetric(type: .acne, rawSeverityScore: 5, severity: .moderate)
+        ]
+        let signals = SkinCareGuideRoutineBuilder.signals(from: metrics)
+        #expect(SkinCareGuideRoutineBuilder.recommendedTemplate(for: signals) == .basic)
+        let extras = SkinCareGuideRoutineBuilder.extras(for: signals)
+        #expect(!extras.contains(.exfoliantAHA) && !extras.contains(.exfoliantBHA))
+        #expect(extras.contains(.niacinamide))
+        #expect(extras.count <= 2)
+    }
+
+    @Test func retinoidStarterKeepsAcidsOffRetinoidNights() {
+        let routine = Self.guideRoutine(.retinoidStarter, metrics: [
+            SkinMetric(type: .wrinkles, rawSeverityScore: 6, severity: .moderate)
+        ])
+        #expect(Self.kinds(routine, .evening) == [.firstCleanse, .cleanse, .retinoid, .moisturiser])
+        #expect(Self.kinds(routine, .morning).last == .sunscreen)
+        #expect(routine.rules.contains { $0.id == "retinoid_alone" })
+        #expect(routine.rules.contains { $0.id == "prescription_retinoids" })
+        #expect(routine.tretinoinPlan == nil)
+    }
+
+    @Test func prescribedTretinoinReplacesTheRetinolProduct() {
+        let routine = Self.guideRoutine(.retinoidStarter, tretinoin: .prescribed)
+        #expect(routine.guideSteps.first { $0.kind == .retinoid }?.product == "Your prescribed tretinoin")
+        #expect(routine.tretinoinPlan != nil)
+        // Tretinoin is ignored outside the retinoid template.
+        #expect(Self.guideRoutine(.basic, tretinoin: .prescribed).tretinoinPlan == nil)
+    }
+
+    @Test func everyStepAndRuleLinksAReputableSource() {
+        for template in SkinCareRoutineTemplate.allCases {
+            let routine = Self.guideRoutine(template, metrics: [
+                SkinMetric(type: .acne, rawSeverityScore: 6, severity: .moderate),
+                SkinMetric(type: .texture, rawSeverityScore: 5, severity: .moderate)
+            ])
+            let sources = routine.guideSteps.flatMap(\.sources) + routine.rules.flatMap(\.sources)
+            #expect(routine.guideSteps.allSatisfy { !$0.sources.isEmpty })
+            #expect(routine.rules.allSatisfy { !$0.sources.isEmpty })
+            #expect(sources.allSatisfy { $0.url.hasPrefix("https://") && URL(string: $0.url) != nil })
+        }
+    }
+
+    @Test func guideRoutineSavesAsOrderedMorningAndEveningTasks() {
+        let routine = Self.guideRoutine(.withExtras, metrics: [SkinMetric(type: .acne, rawSeverityScore: 7, severity: .severe)])
+        #expect(Set(routine.recommendations.map(\.id)).count == routine.recommendations.count)
+        let tasks = BuiltSkinCareRoutineTaskAdapter.tasks(from: routine, scanID: nil, userID: "user-a")
+        #expect(tasks.filter { $0.frequency == .am }.count == Self.kinds(routine, .morning).count)
+        #expect(tasks.filter { $0.frequency == .pm }.count == Self.kinds(routine, .evening).count)
+        #expect(tasks.filter { $0.frequency == .am }.sorted { $0.id < $1.id }.last?.title == routine.guideSteps.last { $0.time == .morning }?.product)
+    }
+
     private static func item(
         feature: String,
         score: String = "5",

@@ -90,8 +90,21 @@ enum PendingBestVersionOnboardingStore {
     }
 
     static func clear() {
+        UserDefaults.standard.removeObject(forKey: deferredKey)
         guard let directoryURL else { return }
         try? FileManager.default.removeItem(at: directoryURL)
+    }
+
+    private static let deferredKey = "aiscend.bestVersion.deferredUntilSignIn.v1"
+
+    /// The preview couldn't run before sign-in, so the post-sign-in flow starts it
+    /// on its own instead of asking again.
+    static func markDeferredUntilSignIn(_ deferred: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(deferred, forKey: deferredKey)
+    }
+
+    static func wasDeferredUntilSignIn(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: deferredKey) && hasPendingInput()
     }
 
     private static let skippedKey = "aiscend.bestVersion.skippedDuringOnboarding.v1"
@@ -100,7 +113,10 @@ enum PendingBestVersionOnboardingStore {
     /// post-sign-in flow does not immediately re-ask for the same photo.
     static func markSkippedDuringOnboarding(_ skipped: Bool, defaults: UserDefaults = .standard) {
         defaults.set(skipped, forKey: skippedKey)
-        if skipped { defaults.removeObject(forKey: generatedKey) }
+        if skipped {
+            defaults.removeObject(forKey: generatedKey)
+            defaults.removeObject(forKey: deferredKey)
+        }
     }
 
     static func wasSkippedDuringOnboarding(defaults: UserDefaults = .standard) -> Bool {
@@ -113,7 +129,10 @@ enum PendingBestVersionOnboardingStore {
     /// onboarding stage, so the post-sign-in gate doesn't ask again or nag about it.
     static func markGeneratedDuringOnboarding(_ generated: Bool, defaults: UserDefaults = .standard) {
         defaults.set(generated, forKey: generatedKey)
-        if generated { defaults.removeObject(forKey: skippedKey) }
+        if generated {
+            defaults.removeObject(forKey: skippedKey)
+            defaults.removeObject(forKey: deferredKey)
+        }
     }
 
     static func wasGeneratedDuringOnboarding(defaults: UserDefaults = .standard) -> Bool {
@@ -164,6 +183,7 @@ struct PostSignInBestVersionFlowView: View {
     @State private var showsTuningResults = false
     @State private var tuningFinished = false
     @State private var transitionTask: Task<Void, Never>?
+    @State private var autoStartsPreview = PendingBestVersionOnboardingStore.wasDeferredUntilSignIn()
 
     init(model: AppModel, session: AuthSessionStore, onFinished: @escaping (Bool) -> Void) {
         self.model = model
@@ -216,6 +236,7 @@ struct PostSignInBestVersionFlowView: View {
                     userGoals: resolvedGoals,
                     userLookmodels: userLookmodels,
                     session: session,
+                    autoStart: autoStartsPreview,
                     onComplete: { _ in finish(generatedPreview: true) },
                     onSkip: { finish(generatedPreview: false) },
                     onRetakePhoto: startNewCapture,
@@ -380,6 +401,8 @@ struct EntryBestVersionScanOnboardingPage: View {
     let userGoals: [String]
     let userLookmodels: [String]
     let session: AuthSessionStore
+    /// Starts generating on appear: the preview was promised after sign-in.
+    let autoStart: Bool
     let onComplete: (BestVersionScanResponse) -> Void
     let onSkip: () -> Void
     let onRetakePhoto: () -> Void
@@ -395,6 +418,7 @@ struct EntryBestVersionScanOnboardingPage: View {
     @State private var requestTask: Task<Void, Never>?
     @State private var isShowingAIConsent = false
     @State private var isRecordingAIConsent = false
+    @State private var usedQuietRetry = false
 
     init(
         capture: EntryFaceScanCapture?,
@@ -402,6 +426,7 @@ struct EntryBestVersionScanOnboardingPage: View {
         userGoals: [String],
         userLookmodels: [String],
         session: AuthSessionStore,
+        autoStart: Bool = false,
         service: BestVersionScanServiceProtocol = BestVersionScanService(),
         onComplete: @escaping (BestVersionScanResponse) -> Void,
         onSkip: @escaping () -> Void,
@@ -413,6 +438,7 @@ struct EntryBestVersionScanOnboardingPage: View {
         self.userGoals = userGoals
         self.userLookmodels = userLookmodels
         self.session = session
+        self.autoStart = autoStart
         self.service = service
         self.onComplete = onComplete
         self.onSkip = onSkip
@@ -426,6 +452,7 @@ struct EntryBestVersionScanOnboardingPage: View {
                 EntryOnboardingBackdrop()
 
                 ScrollView(showsIndicators: false) {
+                  ZStack {
                     VStack(alignment: .leading, spacing: 18) {
                         header
 
@@ -442,6 +469,8 @@ struct EntryBestVersionScanOnboardingPage: View {
                             faceDetectionRecoveryState(message: message)
                         case .missingImage:
                             missingImageState
+                        case .deferredUntilSignIn:
+                            deferredState
                         }
                     }
                     .padding(.horizontal, 22)
@@ -450,6 +479,14 @@ struct EntryBestVersionScanOnboardingPage: View {
                     .frame(maxWidth: 560)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .frame(minHeight: geometry.size.height - geometry.safeAreaInsets.top - geometry.safeAreaInsets.bottom, alignment: .center)
+                    // Each screen (choice, loading, result...) leaves before the next arrives,
+                    // so two screens' text never draws on top of each other.
+                    .id(phase.screen)
+                    .transition(.asymmetric(
+                        insertion: .opacity.animation(.easeOut(duration: 0.22).delay(0.18)),
+                        removal: .opacity.animation(.easeIn(duration: 0.16))
+                    ))
+                  }
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
@@ -458,6 +495,7 @@ struct EntryBestVersionScanOnboardingPage: View {
         .onAppear {
             prepareChoice()
             startShimmer()
+            if autoStart { startIfNeeded() }
         }
         .onChange(of: networkMonitor.isOnline) { _, isOnline in
             guard !isOnline, phase.isProcessing else {
@@ -466,7 +504,7 @@ struct EntryBestVersionScanOnboardingPage: View {
 
             requestTask?.cancel()
             requestTask = nil
-            phase = .error(.network)
+            handleFailure(.error(.network))
         }
         .onDisappear {
             requestTask?.cancel()
@@ -510,7 +548,7 @@ struct EntryBestVersionScanOnboardingPage: View {
 
                 Spacer()
 
-                if !showsInitialChoice {
+                if !showsInitialChoice, !phase.isDeferred {
                     Button(action: skipPreview) {
                         Text("Will do later")
                             .font(.system(size: 14, weight: .black, design: .rounded))
@@ -551,6 +589,8 @@ struct EntryBestVersionScanOnboardingPage: View {
             successIsLocked ? "Your best-version preview is ready." : "This could be you with AIscend Premium."
         case .error, .faceDetectionFailed, .missingImage:
             "Preview needs another try"
+        case .deferredUntilSignIn:
+            "I’ll finish this after you sign in"
         case .preparing:
             "Preparing your scan..."
         case .uploading:
@@ -574,6 +614,11 @@ struct EntryBestVersionScanOnboardingPage: View {
             "Your photo is still saved locally for this step, so retrying will not make you choose it again."
         case .missingImage:
             "Return to the previous step and capture or upload a clear front-facing photo."
+        case .deferredUntilSignIn:
+            (networkMonitor.isOnline
+                ? "Our preview server didn’t answer, and that’s on our side, not your connection."
+                : "You’re offline right now.")
+                + " Your photo is saved, and the preview starts on its own right after you sign in."
         case .preparing:
             "AIscend is preparing a temporary secure scan session before the preview runs."
         case .uploading:
@@ -816,6 +861,20 @@ struct EntryBestVersionScanOnboardingPage: View {
         .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 1))
     }
 
+    private var deferredState: some View {
+        VStack(spacing: 16) {
+            previewFrame
+                .frame(maxWidth: 260)
+                .frame(maxWidth: .infinity)
+
+            Button(action: continueAfterDeferring) {
+                EntryOnboardingPrimaryButtonLabel(title: "Continue", isActive: true, progress: 0.92)
+            }
+            .buttonStyle(EntryOnboardingTactileButtonStyle())
+            .accessibilityIdentifier("best-version-deferred-continue")
+        }
+    }
+
     private var missingImageState: some View {
         VStack(spacing: 16) {
             ZStack {
@@ -1002,7 +1061,7 @@ struct EntryBestVersionScanOnboardingPage: View {
         }
 
         guard networkMonitor.isOnline else {
-            phase = .error(.network)
+            handleFailure(.error(.network))
             return
         }
 
@@ -1072,18 +1131,52 @@ struct EntryBestVersionScanOnboardingPage: View {
             } catch {
                 await MainActor.run {
                     guard !Task.isCancelled else { return }
-                    EntryOnboardingHaptics.warning()
                     if let scanError = error as? BestVersionScanError, scanError.isFaceDetectionFailure {
                         AnalyticsManager.logRaw(
                             "face_detection_failed",
                             parameters: ["source": "entry_onboarding_best_version"]
                         )
                     }
-                    phase = Self.phase(for: error)
                     requestTask = nil
+                    handleFailure(Self.phase(for: error))
                 }
             }
         }
+    }
+
+    /// One quiet retry, then: before sign-in, carry on and run it after sign-in;
+    /// after sign-in, the failure card (which always has "Will do later").
+    private func handleFailure(_ failure: EntryBestVersionScanPhase) {
+        if case .faceDetectionFailed = failure {
+            EntryOnboardingHaptics.warning()
+            phase = failure
+            return
+        }
+
+        if !usedQuietRetry, networkMonitor.isOnline {
+            usedQuietRetry = true
+            AnalyticsManager.logRaw("best_version_quiet_retry", parameters: ["source": "entry_onboarding_best_version"])
+            startGeneration()
+            return
+        }
+
+        if session.user == nil {
+            AnalyticsManager.logRaw("best_version_deferred_to_sign_in", parameters: ["source": "entry_onboarding_best_version"])
+            PendingBestVersionOnboardingStore.markDeferredUntilSignIn(true)
+            phase = .deferredUntilSignIn
+            return
+        }
+
+        EntryOnboardingHaptics.warning()
+        phase = failure
+    }
+
+    private func continueAfterDeferring() {
+        EntryOnboardingHaptics.advance()
+        onSkip()
+        // Not a skip: the host marks one, so undo it and leave the deferred flag for after sign-in.
+        PendingBestVersionOnboardingStore.markSkippedDuringOnboarding(false)
+        PendingBestVersionOnboardingStore.markDeferredUntilSignIn(true)
     }
 
     private func startShimmer() {
@@ -1101,7 +1194,7 @@ struct EntryBestVersionScanOnboardingPage: View {
         if let error = error as? FirebaseImageUploadError {
             switch error {
             case .notAuthenticated:
-                return "Couldn't start your scan. Please check your connection and try again."
+                return "The preview needs your account first, so it runs right after you sign in."
             case .offline:
                 return "No internet connection. Reconnect, then try again."
             case .upload(let message):
@@ -1244,6 +1337,17 @@ private enum EntryBestVersionScanPhase {
     case faceDetectionFailed(String)
     case error(BestVersionFailureState)
     case missingImage
+    case deferredUntilSignIn
+
+    /// Which screen this phase draws; the loading steps share one.
+    var screen: String {
+        isProcessing ? "loading" : id
+    }
+
+    var isDeferred: Bool {
+        if case .deferredUntilSignIn = self { return true }
+        return false
+    }
 
     var id: String {
         switch self {
@@ -1265,6 +1369,8 @@ private enum EntryBestVersionScanPhase {
             "error-\(state.id)"
         case .missingImage:
             "missingImage"
+        case .deferredUntilSignIn:
+            "deferredUntilSignIn"
         }
     }
 

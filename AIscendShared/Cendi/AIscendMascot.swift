@@ -498,15 +498,6 @@ struct AIscendMascot: View, Animatable {
             endPoint: CGPoint(x: center.x, y: center.y - radius * 0.1)
         ))
         context.stroke(face, with: .color(Color.white.opacity(0.24)), lineWidth: max(1, radius * 0.025))
-
-        // Slowly orbiting ring segment, the "ascend" spark.
-        let angle = Angle.radians(time * 0.9)
-        var ring = Path()
-        ring.addArc(center: center, radius: radius * 1.12, startAngle: angle, endAngle: angle + .degrees(70), clockwise: false)
-        var glow = context
-        glow.addFilter(.blur(radius: radius * 0.05))
-        glow.stroke(ring, with: .color(tint.opacity(0.9)), style: StrokeStyle(lineWidth: radius * 0.05, lineCap: .round))
-        context.stroke(ring, with: .color(Color.white.opacity(0.85)), style: StrokeStyle(lineWidth: radius * 0.02, lineCap: .round))
     }
 
     /// Soft contour shadow under the cheeks that reads as a defined jaw, plus a thin

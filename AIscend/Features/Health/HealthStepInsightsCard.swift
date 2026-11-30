@@ -17,7 +17,7 @@ struct HealthStepInsightsCard: View {
         if health.isAvailable {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                 RoutineHomeSectionTitle(title: "Steps", detail: sectionDetail)
-                if health.isConnected {
+                if health.hasSteps {
                     connectedContent
                 } else {
                     connectPrompt
@@ -36,7 +36,7 @@ struct HealthStepInsightsCard: View {
     }
 
     private var sectionDetail: String? {
-        guard health.isConnected else { return nil }
+        guard health.hasSteps else { return nil }
         return health.stepGoalIsCustom ? "Your goal" : "Smart goal"
     }
 

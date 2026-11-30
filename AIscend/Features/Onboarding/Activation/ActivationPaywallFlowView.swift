@@ -24,8 +24,6 @@ struct ActivationPaywallFlowView: View {
     @State private var selectedProductID = StoreProductID.defaultPaywallSelection.rawValue
     @State private var isPurchasing = false
     @State private var didFinish = false
-    /// Set once the pitch ends (bought or closed): Cendi sets up the side profile before the scan opens.
-    @State private var bridgeAfterPurchase: Bool?
 
     private var name: String? {
         let trimmed = firstName?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -33,17 +31,6 @@ struct ActivationPaywallFlowView: View {
     }
 
     var body: some View {
-        if let purchased = bridgeAfterPurchase {
-            CendiSideProfileBridgeView(firstName: name) {
-                purchased ? onPurchased() : onDismiss()
-            }
-            .transition(.opacity)
-        } else {
-            pitch
-        }
-    }
-
-    private var pitch: some View {
         GeometryReader { geometry in
             let compact = geometry.size.height < 760
 
@@ -82,7 +69,7 @@ struct ActivationPaywallFlowView: View {
             replayReveal()
         }
         .onChange(of: premium.isPremium) { _, isPremium in
-            if isPremium { finishPurchased() }
+            if isPremium { finish(purchased: true) }
         }
     }
 
@@ -104,7 +91,7 @@ struct ActivationPaywallFlowView: View {
 
             DelayedCloseButton(delay: 3) {
                 ActivationUpsellAnalytics.dismissed(placement)
-                showBridge(purchased: false)
+                finish(purchased: false)
             }
             .accessibilityIdentifier("activation-paywall-close")
         }
@@ -124,7 +111,7 @@ struct ActivationPaywallFlowView: View {
                 ActivationGoldButton(title: "Start my ascent", symbol: "crown.fill", isBusy: isPurchasing, action: purchase)
                     .accessibilityIdentifier("activation-paywall-purchase")
                 ActivationLegalFooter {
-                    Task { if await ActivationPurchase.restore() { finishPurchased() } }
+                    Task { if await ActivationPurchase.restore() { finish(purchased: true) } }
                 }
             }
         }
@@ -212,18 +199,11 @@ struct ActivationPaywallFlowView: View {
     private var memory: CendiJourneyMemory.Snapshot { CendiJourneyMemory.load() }
     private var outcomeGoals: [String] { CendiCompanionStore.onboardingGoals().map(\.shortTitle) }
 
-    private func finishPurchased() {
+    /// Bought or closed: the activation journey moves on to the five pillars, then the scan.
+    private func finish(purchased: Bool) {
         guard !didFinish else { return }
         didFinish = true
-        showBridge(purchased: true)
-    }
-
-    private func showBridge(purchased: Bool) {
-        guard bridgeAfterPurchase == nil else { return }
-        didFinish = true
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
-            bridgeAfterPurchase = purchased
-        }
+        purchased ? onPurchased() : onDismiss()
     }
 
     private func purchase() {
@@ -232,7 +212,7 @@ struct ActivationPaywallFlowView: View {
         Task {
             let success = await ActivationPurchase.buy(selectedProductID, placement: placement)
             isPurchasing = false
-            if success { finishPurchased() }
+            if success { finish(purchased: true) }
         }
     }
 }
@@ -429,6 +409,7 @@ private struct ComparisonStep: View {
                         .frame(width: 54)
                         .foregroundStyle(PremiumOnboardingPalette.textMuted)
                     ActivationProBadge()
+                        .fixedSize() // the 64pt column is narrower than the unscaled pill, which wrapped "PRO"
                         .scaleEffect(0.85)
                         .frame(width: 64)
                 }

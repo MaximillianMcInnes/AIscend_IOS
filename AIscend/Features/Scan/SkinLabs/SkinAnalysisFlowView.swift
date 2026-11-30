@@ -1002,6 +1002,7 @@ private struct SkinAnalysisProcessingScreen: View {
             // Anchors are relative to the Vision face crop, so draw on that once it exists.
             image: facePresentation.map { UIImage(cgImage: $0.displayImage) } ?? selectedImage,
             anchors: facePresentation == nil ? [] : regionAnchors,
+            landmarks: facePresentation?.landmarkContours ?? [],
             steps: Self.steps,
             currentStep: currentStage?.rawValue,
             startedAt: expectedCompletion?.addingTimeInterval(-SkinLabsLiveActivityAttributes.expectedDuration),

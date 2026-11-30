@@ -32,7 +32,8 @@ struct GlassTabBar: View {
         .shadow(color: Color.black.opacity(0.48), radius: 24, x: 0, y: 12)
         .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.08), radius: 20, x: 0, y: 0)
         .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-        .padding(.top, 6)
+        // Room for the raised scan button, so scrolled content ends above it, not under it.
+        .padding(.top, GlassTabBarItem.scanLift)
         .padding(.bottom, 4)
         .animation(
             usesQuickFadeSelection ? .easeOut(duration: 0.18) : .spring(response: 0.34, dampingFraction: 0.86),
