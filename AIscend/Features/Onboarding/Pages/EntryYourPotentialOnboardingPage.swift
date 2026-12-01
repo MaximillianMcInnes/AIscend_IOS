@@ -22,9 +22,9 @@ struct EntryYourPotentialOnboardingPage: View {
         ) {
             EntryResultsReveal(
                 title: "Projecting your potential",
-                steps: ["Starting from your measured score", "Modelling casual vs structured effort", "Capping projections below 100"],
-                // Loader plus its "done" beat stays under 2 s.
-                duration: 1.0,
+                steps: ["Starting from your measured score", "Matching your goals to your weakest areas", "Modelling casual vs structured effort", "Capping projections below 100"],
+                // Long enough to feel like real work (30 Nov walkthrough: 1 s read as fake).
+                duration: 6.0,
                 onRevealed: onRevealed
             ) {
                 content

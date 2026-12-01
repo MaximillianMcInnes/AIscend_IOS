@@ -35,10 +35,15 @@ struct EntrySymmetryOnboardingPage: View {
     /// Scans that ended without a readable face (cancelled, failed, or no face in the frame).
     /// The photo picker is offered only after a retry, never as a first-choice escape.
     @State private var failedScans = 0
+    /// Intro rows shown so far; Start appears once they've all landed.
+    @State private var introRevealed = 0
 
+    /// Long enough to watch the face fold along its midline and get measured.
+    private static let scanSeconds: Double = 8
     private let analysisStages = [
         "Finding your face",
         "Mapping your landmarks",
+        "Folding along your midline",
         "Measuring left vs right",
         "Scoring your balance"
     ]
@@ -172,6 +177,18 @@ struct EntrySymmetryOnboardingPage: View {
 
     // MARK: One scan, both results
 
+    private static let introSteps: [(symbol: String, title: String, detail: String)] = [
+        ("face.smiling", "Look straight at me", "Phone at eye level, arm’s length away."),
+        ("arrow.left.and.right", "Turn slowly left, then right", "Like you’re checking your profile in a mirror."),
+        ("scope", "Back to the centre", "Hold still for a second. That frame is your photo.")
+    ]
+    private static let introFacts: [(symbol: String, title: String, detail: String)] = [
+        ("square.split.2x1", "Your symmetry score", "Left vs right, measured along your real midline."),
+        ("point.3.connected.trianglepath.dotted", "A 3D map you can turn", "Eye spacing, face width, jaw width and length, in millimetres."),
+        ("percent", "Three ratios, free", "Then I’ll tell you what they say about your face shape."),
+        ("lock.fill", "The 3D mesh stays on this phone", "Only the front photo is analysed, with your OK.")
+    ]
+
     private var combinedScanIntro: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 18) {
@@ -181,11 +198,26 @@ struct EntrySymmetryOnboardingPage: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
 
-                CendiCharacter(size: 130, cue: CendiCue(.demonstrateScan, then: .listening, id: "combined-scan"))
+                scanHero
                     .frame(maxWidth: .infinity)
-                    .frame(height: 150)
 
-                EntryCendiMessageBubble(text: "Turn slowly to each side, then look back at me. About 10 seconds, and I get your symmetry and your 3D map in one go.")
+                EntryCendiMessageBubble(text: "This is the fun one. About 10 seconds, and I get your symmetry and your 3D map in one go. Here’s how it works.")
+
+                introCard(title: "HOW IT WORKS", rows: Self.introSteps, offset: 0, numbered: true)
+                introCard(title: "WHAT YOU GET", rows: Self.introFacts, offset: Self.introSteps.count, numbered: false)
+
+                HStack(spacing: 8) {
+                    ForEach(["sun.max.fill", "eyeglasses", "scissors"], id: \.self) { symbol in
+                        Image(systemName: symbol)
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(EntryOnboardingStyle.mint)
+                    }
+                    Text("Good light, glasses off, hair off your forehead.")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(EntryOnboardingStyle.mutedText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .opacity(introRevealed >= introRowCount ? 1 : 0)
 
                 Button {
                     EntryOnboardingHaptics.tap()
@@ -195,6 +227,8 @@ struct EntrySymmetryOnboardingPage: View {
                     EntryOnboardingPrimaryButtonLabel(title: failedScans == 0 ? "Start my face scan" : "Scan again", isActive: true, progress: 1)
                 }
                 .buttonStyle(EntryOnboardingTactileButtonStyle())
+                .opacity(introRevealed >= introRowCount ? 1 : 0.35)
+                .disabled(introRevealed < introRowCount)
                 .accessibilityIdentifier("symmetry-start-combined-scan")
 
                 // The scan is the step. A photo is only the way through when it can't run.
@@ -224,6 +258,95 @@ struct EntrySymmetryOnboardingPage: View {
             .padding(.horizontal, 22)
             .padding(.vertical, 16)
         }
+        .task {
+            // Rows land one by one; a retry after a failed scan shows everything at once.
+            guard introRevealed < introRowCount else { return }
+            guard !reduceMotion, failedScans == 0 else { introRevealed = introRowCount; return }
+            try? await Task.sleep(for: .seconds(1.2))
+            for count in 1...introRowCount {
+                guard !Task.isCancelled else { return }
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { introRevealed = count }
+                EntryOnboardingHaptics.selection()
+                try? await Task.sleep(for: .seconds(0.7))
+            }
+        }
+        // Tap anywhere to show the rest now.
+        .simultaneousGesture(TapGesture().onEnded {
+            guard introRevealed < introRowCount else { return }
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { introRevealed = introRowCount }
+        })
+    }
+
+    private var introRowCount: Int { Self.introSteps.count + Self.introFacts.count }
+
+    private func introCard(title: String, rows: [(symbol: String, title: String, detail: String)], offset: Int, numbered: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title)
+                .font(.system(size: 12, weight: .black, design: .rounded))
+                .tracking(1.4)
+                .foregroundStyle(EntryOnboardingStyle.mint)
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                HStack(alignment: .top, spacing: 12) {
+                    ZStack {
+                        Circle().fill(EntryOnboardingStyle.purple.opacity(0.28))
+                        if numbered {
+                            Text("\(index + 1)")
+                                .font(.system(size: 13, weight: .black, design: .rounded))
+                                .foregroundStyle(.white)
+                        } else {
+                            Image(systemName: row.symbol)
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(EntryOnboardingStyle.mint)
+                        }
+                    }
+                    .frame(width: 28, height: 28)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(row.title)
+                            .font(.system(size: 15, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white)
+                        Text(row.detail)
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(EntryOnboardingStyle.mutedText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .opacity(introRevealed > offset + index ? 1 : 0)
+                .offset(y: introRevealed > offset + index ? 0 : 10)
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(EntryOnboardingStyle.panelStrong))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(EntryOnboardingStyle.panelStroke, lineWidth: 1))
+        .opacity(introRevealed > offset ? 1 : 0.4)
+    }
+
+    /// Cendi demonstrating the scan inside counter-rotating rings.
+    private var scanHero: some View {
+        ZStack {
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
+                let t = reduceMotion ? 0 : timeline.date.timeIntervalSinceReferenceDate
+                ZStack {
+                    Circle()
+                        .fill(RadialGradient(colors: [EntryOnboardingStyle.purple.opacity(0.4), .clear], center: .center, startRadius: 6, endRadius: 110))
+                        .frame(width: 220, height: 220)
+                    Circle()
+                        .stroke(EntryOnboardingStyle.purpleSoft.opacity(0.35), style: StrokeStyle(lineWidth: 1.4, dash: [2, 6]))
+                        .frame(width: 184, height: 184)
+                        .rotationEffect(.degrees(t * 16))
+                    Circle()
+                        .trim(from: 0, to: 0.2)
+                        .stroke(EntryOnboardingStyle.mint, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                        .shadow(color: EntryOnboardingStyle.mint.opacity(0.8), radius: 6)
+                        .frame(width: 160, height: 160)
+                        .rotationEffect(.degrees(-t * 120))
+                }
+            }
+            CendiCharacter(size: 118, cue: CendiCue(.demonstrateScan, then: .listening, id: "combined-scan"), showsHalo: false)
+        }
+        .frame(height: 190)
+        .accessibilityHidden(true)
     }
 
     private var showsPhotoFallback: Bool {
@@ -399,9 +522,9 @@ struct EntrySymmetryOnboardingPage: View {
                     Text("SYMMETRY SCAN")
                         .tracking(1.6)
                     Spacer(minLength: 0)
-                    // Tracks the 5 s presentation; holds just short of 100 if the server is slower.
+                    // Tracks the presentation; holds just short of 100 if the server is slower.
                     TimelineView(.animation(minimumInterval: 0.05, paused: reduceMotion)) { context in
-                        let fraction = reduceMotion ? 1 : min(context.date.timeIntervalSince(scanStart) / 5, 0.97)
+                        let fraction = reduceMotion ? 1 : min(context.date.timeIntervalSince(scanStart) / Self.scanSeconds, 0.97)
                         Text("\(Int((fraction * 100).rounded()))%")
                             .monospacedDigit()
                             .foregroundStyle(.white)
@@ -411,7 +534,7 @@ struct EntrySymmetryOnboardingPage: View {
                 .foregroundStyle(EntryOnboardingStyle.purpleSoft)
                 .frame(maxWidth: 320)
 
-                FaceScanPhotoScanner(image: image, progress: scanProgress, cornerRadius: 32)
+                FaceScanPhotoScanner(image: image, progress: scanProgress, cornerRadius: 32, showsSymmetryMirror: true)
                     .frame(maxWidth: 320, maxHeight: 430)
 
                 VStack(alignment: .leading, spacing: 16) {
@@ -752,7 +875,7 @@ struct EntrySymmetryOnboardingPage: View {
 
         do {
             async let analysis = Self.analyzeWithRetry(imageData)
-            async let minimumPresentation: Void = Task.sleep(for: .seconds(5))
+            async let minimumPresentation: Void = Task.sleep(for: .seconds(Self.scanSeconds))
             let analyzedResult = try await analysis
             try await minimumPresentation
             withAnimation(.easeInOut(duration: 0.35)) { isCrunching = true }
@@ -784,7 +907,7 @@ struct EntrySymmetryOnboardingPage: View {
         if reduceMotion {
             scanProgress = 1
         } else {
-            withAnimation(.linear(duration: 5)) {
+            withAnimation(.linear(duration: Self.scanSeconds)) {
                 scanProgress = 1
             }
         }
@@ -792,7 +915,7 @@ struct EntrySymmetryOnboardingPage: View {
         stageTask?.cancel()
         stageTask = Task { @MainActor in
             for stage in 1..<analysisStages.count {
-                try? await Task.sleep(for: .seconds(1.25))
+                try? await Task.sleep(for: .seconds(Self.scanSeconds / Double(analysisStages.count)))
                 guard !Task.isCancelled else { return }
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) { analysisStage = stage }
                 EntryOnboardingHaptics.selection()
@@ -871,7 +994,7 @@ private enum SymmetryFailure: Equatable {
 /// Full-screen beat between the scan and the results: Cendi in his researcher glasses
 /// "doing the maths". Purely presentational and fixed-length; the score is already computed.
 struct EntrySymmetryCrunchOverlay: View {
-    static let duration: Double = 4.2
+    static let duration: Double = 5.5
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lineIndex = 0

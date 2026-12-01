@@ -129,17 +129,15 @@ struct SkinCareStepTimerView: View {
                     value: isRunning
                 )
                 .allowsHitTesting(false)
-            Circle()
-                .stroke(Color.white.opacity(0.08), lineWidth: 18)
-            Circle()
-                .trim(from: 0, to: isFinished ? 1 : progress)
-                .stroke(
-                    AngularGradient(colors: [phase.tint.opacity(0.4), phase.tint, .white], center: .center),
-                    style: StrokeStyle(lineWidth: 18, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
-                .shadow(color: phase.tint.opacity(0.6), radius: 14)
-                .animation(reduceMotion ? nil : .linear(duration: 1), value: remaining)
+            SkinCarePlanRing(
+                plan: plan,
+                phaseIndex: phaseIndex,
+                phaseProgress: progress,
+                hasStarted: hasStarted,
+                isFinished: isFinished,
+                isRunning: isRunning,
+                lineWidth: 18
+            )
 
             VStack(spacing: 6) {
                 if isFinished {
@@ -170,12 +168,17 @@ struct SkinCareStepTimerView: View {
     }
 
     private var instruction: some View {
-        Text(isFinished ? "Move on to your next product." : phase.instruction)
-            .font(.system(size: 16, weight: .semibold, design: .rounded))
-            .foregroundStyle(AIscendTheme.Colors.textSecondary)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(minHeight: 48)
+        VStack(spacing: AIscendTheme.Spacing.xSmall) {
+            Text(isFinished ? "Move on to your next product." : phase.instruction)
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: 48)
+            if !isFinished {
+                SkinCareTechniqueCaption(technique: phase.technique)
+            }
+        }
     }
 
     private var controls: some View {

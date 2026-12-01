@@ -126,7 +126,7 @@ struct GlassTabBarItem: View {
 
     static let scanDiameter: CGFloat = 72
     /// How far the scan button rises above the bar's centre line.
-    static let scanLift: CGFloat = 22
+    static let scanLift: CGFloat = 14
 
     private func label(for tab: MainTabDestination) -> String {
         switch tab {

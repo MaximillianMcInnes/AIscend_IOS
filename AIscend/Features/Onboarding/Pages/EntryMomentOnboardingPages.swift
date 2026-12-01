@@ -76,8 +76,7 @@ struct EntryFirstStepsOnboardingPage: View {
                     EntryOnboardingHaptics.success()
                     revealTask = EntryMomentReveal.run(
                         count: steps.count,
-                        reduceMotion: reduceMotion,
-                        interval: .milliseconds(320)
+                        reduceMotion: reduceMotion
                     ) { count in
                         revealedSteps = count
                         EntryOnboardingHaptics.stage()
@@ -198,7 +197,7 @@ struct EntryHaloEffectOnboardingPage: View {
                 revealTask = EntryMomentReveal.run(
                     count: stats.count + 1,
                     reduceMotion: reduceMotion,
-                    interval: .milliseconds(420)
+                    interval: .milliseconds(900)
                 ) { count in
                     revealedCards = count
                     if count <= stats.count {
@@ -503,16 +502,16 @@ struct EntryMomentTypedScript: View {
                         }
                     }
 
-                    // About twice the old speed (Max, 28 Nov: typing read too slow).
+                    // Between the 28 Nov speed-up and the original: 30 Nov walkthrough read too fast.
                     let pauses = ".,!?"
                     let delay = pauses.contains(character)
-                        ? (isHeadline ? 70 : 50)
-                        : (isHeadline ? 20 : 10)
+                        ? (isHeadline ? 110 : 80)
+                        : (isHeadline ? 30 : 16)
                     try? await Task.sleep(for: .milliseconds(Double(delay) * pace))
                 }
 
                 guard !Task.isCancelled else { return }
-                try? await Task.sleep(for: .milliseconds(90 * pace))
+                try? await Task.sleep(for: .milliseconds(140 * pace))
             }
 
             guard !Task.isCancelled else { return }
@@ -537,7 +536,7 @@ private enum EntryMomentReveal {
     static func run(
         count: Int,
         reduceMotion: Bool,
-        interval: Duration = .milliseconds(320),
+        interval: Duration = .milliseconds(550),
         step: @escaping @MainActor (Int) -> Void
     ) -> Task<Void, Never> {
         Task { @MainActor in

@@ -2,8 +2,8 @@
 //  CendiWelcomeView.swift
 //  AIscend
 //
-//  The Cendi intro after "Get started" on the welcome slides, about 8 seconds
-//  long ("Let’s go" is live from the first role, so it never has to be waited out). Cendi says hi in a typed speech bubble (no audio; his mouth moves while
+//  The Cendi intro after "Get started" on the welcome slides, about 20 seconds
+//  long (a Skip pill is up from the first frame, "Let’s go" at the end). Cendi says hi in a typed speech bubble (no audio; his mouth moves while
 //  the text types), then pops through each of his expert roles: he crouches into
 //  a bright squash, the outfit swaps at the flash, and he springs up already in the
 //  role's signature pose (`CendiAct.strike`) with a colour shockwave. Tapping anywhere
@@ -72,8 +72,8 @@ struct CendiWelcomeView: View {
     @State private var isLeaving = false
     @State private var actTask: Task<Void, Never>?
 
-    /// Characters per second for the bubble: brisker than Cendi's default read.
-    private static let typingSpeed = 85.0
+    /// Characters per second for the bubble: slow enough to read every role.
+    private static let typingSpeed = 42.0
 
     var body: some View {
         GeometryReader { geometry in
@@ -129,14 +129,7 @@ struct CendiWelcomeView: View {
 
                 Spacer(minLength: 0)
 
-                Button {
-                    // Reject repeats: taps during the exit transition must not finish twice.
-                    guard !isLeaving else { return }
-                    isLeaving = true
-                    actTask?.cancel()
-                    AIscendHaptics.mediumImpact()
-                    onFinish()
-                } label: {
+                Button(action: finish) {
                     Text("Let’s go")
                         .font(.system(size: 19, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
@@ -154,6 +147,20 @@ struct CendiWelcomeView: View {
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 12)
+            .overlay(alignment: .topTrailing) {
+                // Skippable from the first frame; "Let’s go" waits for the whole intro.
+                Button("Skip", action: finish)
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .padding(.horizontal, 14)
+                    .frame(height: 34)
+                    .background(Capsule().fill(Color.white.opacity(0.1)))
+                    .padding(.top, 8)
+                    .padding(.trailing, 20)
+                    .opacity(canFinish ? 0 : 1)
+                    .allowsHitTesting(!canFinish)
+                    .accessibilityIdentifier("cendi-welcome-skip")
+            }
         }
         .background(background)
         .contentShape(Rectangle())
@@ -238,20 +245,21 @@ struct CendiWelcomeView: View {
     @MainActor
     private func perform() async {
         cue = CendiCue(.wave, then: .happiness)
-        guard await hold(0.25) else { return }
-        guard await say("Hey! I’m Cendi. And I’m not just one expert. Watch.", hold: 0.2) else { return }
+        guard await hold(0.4) else { return }
+        guard await say("Hey! I’m Cendi.", hold: 0.9) else { return }
+        cue = CendiCue(.settle(.curiosity))
+        guard await say("But I’m not just one expert. Watch.", hold: 0.5) else { return }
 
-        for (index, item) in Self.personas.enumerated() {
+        for item in Self.personas {
             await swap(to: item)
-            // "Let’s go" is live once the first role has landed: the rest is a bonus.
-            if index == 0 { withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { canFinish = true } }
-            guard await say(item.line, hold: 0.15) else { return }
+            guard await say(item.line, hold: 0.75) else { return }
         }
 
         await swap(to: nil)
         cue = CendiCue(.celebrate, then: .happiness)
         AIscendSound.unlock.play()
-        guard await say("All of them, in one app. I teach you the why, with real sources like the NHS.", hold: 0.4) else { return }
+        guard await say("All of them, in one app. I teach you the why, with real sources like Harvard Medical School.", hold: 1.0) else { return }
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.75)) { canFinish = true }
         cue = CendiCue(.introduce(toward: CGPoint(x: 0, y: 0.9)))
         _ = await say("Let’s find out where you’re starting.", hold: 0)
     }
@@ -301,6 +309,15 @@ struct CendiWelcomeView: View {
             if item != nil { collected += 1 }
         }
         _ = await hold(0.2, hurriable: false)
+    }
+
+    private func finish() {
+        // Reject repeats: taps during the exit transition must not finish twice.
+        guard !isLeaving else { return }
+        isLeaving = true
+        actTask?.cancel()
+        AIscendHaptics.mediumImpact()
+        onFinish()
     }
 
     /// Shows a line in the bubble, moves Cendi's mouth while it types, then holds it.

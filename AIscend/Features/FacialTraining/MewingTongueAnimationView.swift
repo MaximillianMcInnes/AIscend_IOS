@@ -17,6 +17,8 @@ struct MewingTongueAnimationView: View {
     var accent: Color = AIscendTheme.Colors.accentGlow
     /// Hides the step captions for small thumbnails.
     var showsCaption: Bool = true
+    /// Freezes the demo, e.g. while a training session is paused.
+    var isPaused: Bool = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.aiscendIsScrolling) private var isScrolling
@@ -41,7 +43,7 @@ struct MewingTongueAnimationView: View {
     ]
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: reduceMotion ? 1.0 : 1.0 / 30.0, paused: startDate == nil || isScrolling)) { timeline in
+        TimelineView(.animation(minimumInterval: reduceMotion ? 1.0 : 1.0 / 30.0, paused: startDate == nil || isScrolling || isPaused)) { timeline in
             let time = reduceMotion ? Self.cycleDuration * 0.6 : elapsed(at: timeline.date)
             let state = Self.state(at: time)
 

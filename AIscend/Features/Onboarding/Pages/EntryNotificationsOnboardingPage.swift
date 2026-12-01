@@ -57,8 +57,9 @@ struct EntryNotificationsOnboardingPage: View {
                         )
                     }
                     .buttonStyle(EntryOnboardingTactileButtonStyle())
-                    .disabled(isRequestingPermission || draft.notificationChoice == .allowed)
-                    .accessibilityHint(draft.notificationChoice == .denied ? "Opens Settings" : "iOS asks for permission next")
+                    // Never disabled: the footer is hidden here, so this button is the way on once nudges are already allowed.
+                    .disabled(isRequestingPermission)
+                    .accessibilityHint(draft.notificationChoice == .denied ? "Opens Settings" : draft.notificationChoice == .allowed ? "Moves to the next step" : "iOS asks for permission next")
 
                     if draft.notificationChoice != .allowed {
                         Button {
@@ -101,7 +102,7 @@ struct EntryNotificationsOnboardingPage: View {
 
     private var primaryTitle: String {
         switch draft.notificationChoice {
-        case .allowed: "Nudges on"
+        case .allowed: "Nudges on · Continue"
         case .denied: "Turn on in Settings"
         case .skipped, nil: "Yes, nudge me"
         }
@@ -219,6 +220,13 @@ struct EntryNotificationsOnboardingPage: View {
 
     private func requestNotifications() {
         guard !isRequestingPermission else {
+            return
+        }
+
+        // Already allowed (an earlier install or the refresh found it on): just move on.
+        if draft.notificationChoice == .allowed {
+            EntryOnboardingHaptics.advance()
+            onDecision()
             return
         }
 

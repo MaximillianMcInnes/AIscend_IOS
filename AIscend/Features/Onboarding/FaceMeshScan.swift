@@ -851,6 +851,12 @@ struct FaceMeshRatio: Identifiable, Equatable {
     let summary: String
     /// Cendi's longer read on the explainer page.
     let meaning: String
+    /// The two measurements the ratio compares, in metres, drawn as bars on the map page.
+    var bars: [(label: String, metres: Float)] = []
+
+    static func == (lhs: FaceMeshRatio, rhs: FaceMeshRatio) -> Bool {
+        lhs.id == rhs.id && lhs.value == rhs.value
+    }
 }
 
 extension FaceMeshLandmarks {
@@ -881,21 +887,24 @@ extension FaceMeshLandmarks {
                 title: "Jaw to cheek width",
                 value: "\(jawPercent)%",
                 summary: jawSummary,
-                meaning: "Your jaw is \(jawPercent)% as wide as your cheekbones, so \(jawShape). Neither end is better, it’s shape. Bone width barely moves, but leaner cheeks and a sharper jaw edge can shift how this reads, so it’s the one I’ll keep an eye on."
+                meaning: "Your jaw is \(jawPercent)% as wide as your cheekbones, so \(jawShape). Neither end is better, it’s shape. Bone width barely moves, but leaner cheeks and a sharper jaw edge can shift how this reads, so it’s the one I’ll keep an eye on.",
+                bars: [("Cheeks", cheekWidth), ("Jaw", jawWidth)]
             ),
             FaceMeshRatio(
                 id: "length-width",
                 title: "Length to width",
                 value: String(format: "%.2f×", length),
                 summary: length >= 1 ? "Longer than it is wide" : "Wider than it is long",
-                meaning: "From mid-forehead to chin you’re \(String(format: "%.2f", length))× as long as you are wide at the cheeks. The 3D mesh stops below the hairline, so this isn’t your full face length. Shape like this is handy when we pick hair and beard styles later."
+                meaning: "From mid-forehead to chin you’re \(String(format: "%.2f", length))× as long as you are wide at the cheeks. The 3D mesh stops below the hairline, so this isn’t your full face length. Shape like this is handy when we pick hair and beard styles later.",
+                bars: [("Width", cheekWidth), ("Length", faceLength)]
             ),
             FaceMeshRatio(
                 id: "eyes-width",
                 title: "Eye spacing to width",
                 value: "\(Int((eyes * 100).rounded()))%",
                 summary: "Pupil to pupil, as a share of face width",
-                meaning: "Your pupils sit \(Int((eyes * 100).rounded()))% of your face width apart. That’s bone structure, so it shouldn’t change. I use it as an anchor: if it jumps between scans, the scan was off, not your face."
+                meaning: "Your pupils sit \(Int((eyes * 100).rounded()))% of your face width apart. That’s bone structure, so it shouldn’t change. I use it as an anchor: if it jumps between scans, the scan was off, not your face.",
+                bars: [("Face", cheekWidth), ("Pupils", eyeSpacing)]
             )
         ]
     }
@@ -963,7 +972,23 @@ struct FaceMeshLandmarkMapView: View {
         solid.emission.contents = UIColor(red: 0.12, green: 0.05, blue: 0.28, alpha: 1)
         solid.isDoubleSided = true
         surface.materials = [solid]
-        face.addChildNode(SCNNode(geometry: surface))
+        let surfaceNode = SCNNode(geometry: surface)
+        face.addChildNode(surfaceNode)
+
+        // Hologram point cloud: every mesh vertex as a glowing dot.
+        let pointElement = SCNGeometryElement(indices: Array(0..<Int32(positions.count)), primitiveType: .point)
+        pointElement.pointSize = 3
+        pointElement.minimumPointScreenSpaceRadius = 1
+        pointElement.maximumPointScreenSpaceRadius = 2.2
+        let cloud = SCNGeometry(sources: [SCNGeometrySource(vertices: positions)], elements: [pointElement])
+        let cloudMaterial = SCNMaterial()
+        cloudMaterial.lightingModel = .constant
+        cloudMaterial.diffuse.contents = noseColor
+        cloudMaterial.blendMode = .add
+        cloud.materials = [cloudMaterial]
+        let cloudNode = SCNNode(geometry: cloud)
+        cloudNode.scale = SCNVector3(1.004, 1.004, 1.004)
+        face.addChildNode(cloudNode)
 
         let wire = SCNGeometry(sources: sources, elements: [element])
         let wireMaterial = SCNMaterial()
@@ -974,6 +999,32 @@ struct FaceMeshLandmarkMapView: View {
         let wireNode = SCNNode(geometry: wire)
         wireNode.scale = SCNVector3(1.002, 1.002, 1.002)
         face.addChildNode(wireNode)
+
+        // Builds up like a scan: dots first, then the wireframe, then the solid surface.
+        if animated {
+            cloudNode.opacity = 0
+            wireNode.opacity = 0
+            surfaceNode.opacity = 0
+            cloudNode.runAction(.sequence([.fadeIn(duration: 0.6), .wait(duration: 1.6), .fadeOpacity(to: 0.35, duration: 0.8)]))
+            wireNode.runAction(.sequence([.wait(duration: 0.6), .fadeIn(duration: 0.8)]))
+            surfaceNode.runAction(.sequence([.wait(duration: 1.4), .fadeIn(duration: 1.0)]))
+        }
+
+        // A glowing scan band sweeping up and down the face.
+        if animated, let minY = capture.vertices.map(\.y).min(), let maxY = capture.vertices.map(\.y).max() {
+            let band = SCNBox(width: 0.2, height: 0.0016, length: 0.16, chamferRadius: 0)
+            let bandMaterial = SCNMaterial()
+            bandMaterial.lightingModel = .constant
+            bandMaterial.diffuse.contents = noseColor.withAlphaComponent(0.55)
+            bandMaterial.blendMode = .add
+            band.materials = [bandMaterial]
+            let bandNode = SCNNode(geometry: band)
+            bandNode.position = SCNVector3(0, minY, 0.03)
+            let up = SCNAction.moveBy(x: 0, y: CGFloat(maxY - minY), z: 0, duration: 1.8)
+            up.timingMode = .easeInEaseOut
+            bandNode.runAction(.repeatForever(.sequence([up, up.reversed()])))
+            face.addChildNode(bandNode)
+        }
 
         // Lines and markers always draw on top, so they read through the surface.
         let overlays = SCNNode()

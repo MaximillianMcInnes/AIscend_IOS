@@ -73,8 +73,16 @@ struct SleepCoachPreferences: Codable, Equatable, Sendable {
     var windDownMinutes: Int = 45
     var windDownReminderEnabled = false
     var bedtimeReminderEnabled = false
+    /// Morning "log last night" prompt, about 30 minutes after the wake time.
+    var morningLogReminderEnabled = false
+    /// Sunday evening "your sleep week" notification.
+    var weeklyRecapEnabled = false
 
     static let windDownChoices = [30, 45, 60]
+
+    var anyReminderEnabled: Bool {
+        windDownReminderEnabled || bedtimeReminderEnabled || morningLogReminderEnabled || weeklyRecapEnabled
+    }
 
     func wakeMinutes(onWeekday weekday: Int) -> Int {
         if let freeDayWakeMinutes, freeWeekdays.contains(weekday) { return freeDayWakeMinutes }
@@ -93,6 +101,22 @@ struct SleepCoachPreferences: Codable, Equatable, Sendable {
 
     static func normalized(_ minutes: Int) -> Int {
         ((minutes % 1440) + 1440) % 1440
+    }
+}
+
+extension SleepCoachPreferences {
+    /// Missing keys fall back to defaults, so schedules saved before a field existed
+    /// (and backups from older app versions) still load instead of being dropped.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(wakeMinutes: try container.decode(Int.self, forKey: .wakeMinutes))
+        freeDayWakeMinutes = try container.decodeIfPresent(Int.self, forKey: .freeDayWakeMinutes)
+        freeWeekdays = try container.decodeIfPresent(Set<Int>.self, forKey: .freeWeekdays) ?? freeWeekdays
+        windDownMinutes = try container.decodeIfPresent(Int.self, forKey: .windDownMinutes) ?? windDownMinutes
+        windDownReminderEnabled = try container.decodeIfPresent(Bool.self, forKey: .windDownReminderEnabled) ?? false
+        bedtimeReminderEnabled = try container.decodeIfPresent(Bool.self, forKey: .bedtimeReminderEnabled) ?? false
+        morningLogReminderEnabled = try container.decodeIfPresent(Bool.self, forKey: .morningLogReminderEnabled) ?? false
+        weeklyRecapEnabled = try container.decodeIfPresent(Bool.self, forKey: .weeklyRecapEnabled) ?? false
     }
 }
 

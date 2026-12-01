@@ -5,13 +5,18 @@
 //  Steps section on the routine Insights tab: the last 7 days against the
 //  (smart) goal, goal hits, typical day and a one-line insight, plus the
 //  MyFitnessPal link guide. Shows a connect prompt until Health is connected.
+//  With Motion & Fitness access: a live count while the card is on screen and
+//  walking/running minutes. Also today's hourly strip and the opt-in step reminders.
 //
 
 import SwiftUI
 
 struct HealthStepInsightsCard: View {
     @ObservedObject private var health = HealthDataManager.shared
+    @ObservedObject private var reminders = MotionReminders.shared
     @State private var showingHealthConnect = false
+    @State private var isUpdatingReminders = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         if health.isAvailable {
@@ -22,11 +27,16 @@ struct HealthStepInsightsCard: View {
                 } else {
                     connectPrompt
                 }
+                if health.hasSteps {
+                    remindersSection
+                }
                 MyFitnessPalLinkButton()
             }
             .task {
                 await health.refresh()
             }
+            .onAppear { health.startLiveSteps() }
+            .onDisappear { health.stopLiveSteps() }
             .sheet(isPresented: $showingHealthConnect) {
                 HealthConnectView(onDismiss: { showingHealthConnect = false })
                     .presentationDetents([.large])
@@ -44,6 +54,7 @@ struct HealthStepInsightsCard: View {
     private var connectedContent: some View {
         if let insight = health.stepInsight {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                todayHeader
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(health.stepGoal.formatted())
                         .font(.system(size: 26, weight: .bold, design: .rounded))
@@ -55,6 +66,10 @@ struct HealthStepInsightsCard: View {
                 }
 
                 StepWeekBars(days: insight.lastSevenDays, goal: health.stepGoal)
+
+                if health.stepsByHour.contains(where: { $0 > 0 }) {
+                    StepHourStrip(hours: health.stepsByHour)
+                }
 
                 HStack(spacing: AIscendTheme.Spacing.small) {
                     metric("Goal hit", "\(insight.goalHitsLast7)/7")
@@ -89,8 +104,135 @@ struct HealthStepInsightsCard: View {
         }
     }
 
+    private var todayHeader: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(health.stepsTodayShown.formatted())
+                    .font(.system(size: 34, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: health.stepsTodayShown)
+                Text("steps today")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                Spacer()
+                if health.liveStepsToday != nil {
+                    Label("Live", systemImage: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.success)
+                        .accessibilityLabel("Counting live from this iPhone")
+                }
+            }
+            if let minutes = health.activeMinutesToday {
+                Text("\(minutes) \(minutes == 1 ? "minute" : "minutes") walking or running today, as your iPhone saw it")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Reminders
+
+    private var remindersSection: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            RoutineHomeSectionTitle(title: "Step reminders", detail: "Off until you turn them on")
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+                reminderToggle(
+                    title: "Goal reached",
+                    subtitle: health.isConnected
+                        ? "Once a day, when Apple Health passes AIscend new steps. That can be up to an hour after you hit it."
+                        : "Needs Apple Health: without it, AIscend only sees steps while it's open.",
+                    isOn: reminders.preferences.goalReached
+                ) { on in
+                    var next = reminders.preferences
+                    next.goalReached = on
+                    return next
+                }
+                .disabled(!health.isConnected && !reminders.preferences.goalReached)
+
+                reminderToggle(
+                    title: "Evening steps check",
+                    subtitle: "A nudge at your time to look at today's steps. Skipped once today's goal is reached.",
+                    isOn: reminders.preferences.evening
+                ) { on in
+                    var next = reminders.preferences
+                    next.evening = on
+                    return next
+                }
+
+                if reminders.preferences.evening {
+                    DatePicker(
+                        "Time",
+                        selection: Binding(
+                            get: { RoutineReminderClock.date(minutes: reminders.preferences.eveningMinutes) },
+                            set: { date in
+                                var next = reminders.preferences
+                                next.eveningMinutes = RoutineReminderClock.minutes(from: date)
+                                applyReminders(next)
+                            }
+                        ),
+                        displayedComponents: .hourAndMinute
+                    )
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                }
+
+                if let status = reminderStatus {
+                    Text(status)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("motion-reminder-status")
+                }
+            }
+            .routineHomeCard(padding: AIscendTheme.Spacing.mediumLarge)
+            .disabled(isUpdatingReminders)
+        }
+    }
+
+    private var reminderStatus: String? {
+        if reminders.blocked {
+            return "Notifications are off for AIscend. Turn them on in iPhone Settings → Notifications → AIscend."
+        }
+        guard reminders.preferences.evening, let count = reminders.confirmedEvenings else { return nil }
+        return count > 0
+            ? "Scheduled for the next \(count) \(count == 1 ? "evening" : "evenings")."
+            : "Not scheduled. Check that AIscend notifications are on and reminders aren't paused."
+    }
+
+    private func reminderToggle(
+        title: String,
+        subtitle: String,
+        isOn: Bool,
+        change: @escaping (Bool) -> MotionReminderPreferences
+    ) -> some View {
+        Toggle(isOn: Binding(get: { isOn }, set: { applyReminders(change($0)) })) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textPrimary)
+                Text(subtitle)
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .tint(AIscendTheme.Colors.accentGlow)
+    }
+
+    private func applyReminders(_ next: MotionReminderPreferences) {
+        isUpdatingReminders = true
+        Task {
+            await reminders.apply(next)
+            isUpdatingReminders = false
+        }
+    }
+
     private var connectPrompt: some View {
         VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            let saved = health.savedStepDays()
+            if saved.contains(where: { $0.steps > 0 }) {
+                StepWeekBars(days: saved, goal: health.stepGoal)
+                Text("Saved on this iPhone from before. Reconnect to add new days.")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+            }
             Text("Connect Apple Health and AIscend sets a daily step goal from your own walking, then tracks how often you hit it.")
                 .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -184,5 +326,48 @@ private struct StepWeekBars: View {
             "\(day.date.formatted(.dateTime.weekday(.wide))) \(day.steps.formatted()) steps"
         }
         return "Last 7 days against a goal of \(goal.formatted()) steps. " + parts.joined(separator: ", ")
+    }
+}
+
+/// Today's steps by hour, midnight → midnight, so the user can see when they moved.
+private struct StepHourStrip: View {
+    let hours: [Int]
+
+    private let height: CGFloat = 36
+
+    var body: some View {
+        let peak = Double(max(hours.max() ?? 0, 1))
+        let currentHour = Calendar.current.component(.hour, from: .now)
+        VStack(alignment: .leading, spacing: 4) {
+            Text("When you moved today")
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(Array(hours.enumerated()), id: \.offset) { hour, count in
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(hour > currentHour ? Color.white.opacity(0.06) : AIscendTheme.Colors.success.opacity(count > 0 ? 0.85 : 0.18))
+                        .frame(height: max(3, height * CGFloat(Double(count) / peak)))
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            .frame(height: height, alignment: .bottom)
+            HStack {
+                ForEach(["12am", "6am", "12pm", "6pm"], id: \.self) { label in
+                    Text(label)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilitySummary)
+    }
+
+    private var accessibilitySummary: String {
+        guard let busiest = hours.indices.max(by: { hours[$0] < hours[$1] }), hours[busiest] > 0 else {
+            return "No steps by hour yet today."
+        }
+        let start = Calendar.current.date(bySettingHour: busiest, minute: 0, second: 0, of: .now) ?? .now
+        return "Steps by hour today. Most steps in the hour from \(start.formatted(date: .omitted, time: .shortened)): \(hours[busiest].formatted())."
     }
 }

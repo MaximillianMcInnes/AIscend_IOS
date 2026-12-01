@@ -308,6 +308,140 @@ enum FacialMovementPattern: String, Codable, CaseIterable, Sendable {
     case lymphaticMassage
 }
 
+/// How a form guide moves through one exercise. The animation and the rep counter both
+/// read it with the same session seconds, so the counter ticks when the movement ends.
+struct FacialRepRhythm: Equatable, Sendable {
+    enum Sides: Equatable, Sendable {
+        case none
+        /// Left on odd reps, right on even ones ("6 each side").
+        case alternateEachRep
+        /// Left for the first half of the time, then right ("45s each side").
+        case halves
+    }
+
+    let cycleSeconds: Double
+    /// nil for holds, which ease into position and stay there.
+    let totalReps: Int?
+    /// Share of each rep spent holding the end position.
+    let holdFraction: Double
+    let sides: Sides
+    /// Breathing: rise over 40% of the cycle (4 s in), fall over 60% (6 s out).
+    let isBreath: Bool
+    let durationSeconds: Int
+
+    static func rhythm(for pattern: FacialMovementPattern, durationSeconds: Int) -> FacialRepRhythm {
+        let duration = max(durationSeconds, 1)
+        // Rep counts match the library's labels; the tempo stretches with the prescribed time.
+        func reps(_ count: Int, hold: Double, sides: Sides = .none) -> FacialRepRhythm {
+            FacialRepRhythm(cycleSeconds: Double(duration) / Double(count), totalReps: count, holdFraction: hold, sides: sides, isBreath: false, durationSeconds: duration)
+        }
+        func hold(cycle: Double = 6, sides: Sides = .none) -> FacialRepRhythm {
+            FacialRepRhythm(cycleSeconds: cycle, totalReps: nil, holdFraction: 1, sides: sides, isBreath: false, durationSeconds: duration)
+        }
+        switch pattern {
+        case .neckCurl: return reps(10, hold: 0)                            // 8-12 reps, 2 s up / 2 s down
+        case .neckExtension: return reps(8, hold: 0.2)                      // 8 slow reps
+        case .sideNeckRaise: return reps(12, hold: 0.2, sides: .alternateEachRep) // 6 each side
+        case .scmBrace: return reps(8, hold: 0.5, sides: .alternateEachRep)       // 4 holds each side
+        case .chinTuck: return reps(8, hold: 0.3)                           // 8 clean reps
+        case .hyoidEngagement: return reps(6, hold: 0.4)                    // 6 light holds
+        case .jawResistance: return reps(6, hold: 0.3)                      // 5-8 light reps
+        case .scapularRetraction: return reps(10, hold: 0.3)                // 10 slow reps
+        case .thoracicExtension: return reps(6, hold: 0.3)                  // 6 extensions
+        case .lymphaticMassage: return reps(10, hold: 0, sides: .alternateEachRep) // 5 sweeps each side
+        case .breathingReset:
+            return FacialRepRhythm(cycleSeconds: 10, totalReps: max(duration / 10, 1), holdFraction: 0, sides: .none, isBreath: true, durationSeconds: duration)
+        case .chewingProtocol: return hold(cycle: 1.2, sides: .halves)
+        case .facialRelaxation: return hold(cycle: 6)
+        case .deepNeckFlexor, .tonguePosture, .wallPosture: return hold()
+        }
+    }
+
+    /// The 1-based rep under way at `seconds`, or nil for holds.
+    func rep(at seconds: Double) -> Int? {
+        totalReps.map { min(Int(max(seconds, 0) / cycleSeconds) + 1, $0) }
+    }
+
+    /// -1 = left, 1 = right, 0 = both.
+    func side(at seconds: Double) -> Int {
+        switch sides {
+        case .none: 0
+        case .alternateEachRep: Int(max(seconds, 0) / cycleSeconds) % 2 == 0 ? -1 : 1
+        case .halves: seconds < Double(durationSeconds) / 2 ? -1 : 1
+        }
+    }
+
+    /// Fraction of the current rep, 0..<1.
+    func phase(at seconds: Double) -> Double {
+        let t = max(seconds, 0)
+        return t.truncatingRemainder(dividingBy: cycleSeconds) / cycleSeconds
+    }
+
+    /// 0 = start position, 1 = end position.
+    func pose(at seconds: Double) -> Double {
+        let u = phase(at: seconds)
+        if isBreath {
+            return u < 0.4 ? Self.ease(u / 0.4) : Self.ease(1 - (u - 0.4) / 0.6)
+        }
+        if totalReps == nil {
+            // Chewing keeps a steady open-close; other holds settle in over 1.5 s and stay.
+            return sides == .halves ? (1 - cos(2 * .pi * u)) / 2 : Self.ease(min(max(seconds, 0) / 1.5, 1))
+        }
+        let rise = (1 - holdFraction) / 2
+        if u < rise { return Self.ease(u / rise) }
+        if u < rise + holdFraction { return 1 }
+        return Self.ease(1 - (u - rise - holdFraction) / rise)
+    }
+
+    func isInhaling(at seconds: Double) -> Bool {
+        isBreath && phase(at: seconds) < 0.4
+    }
+
+    /// The counter shown beside the guide.
+    func counterLabel(at seconds: Double) -> String {
+        if isBreath, let rep = rep(at: seconds), let totalReps {
+            return "\(isInhaling(at: seconds) ? "In" : "Out") \(rep)/\(totalReps)"
+        }
+        guard let rep = rep(at: seconds), let totalReps else {
+            return sides == .halves ? (side(at: seconds) < 0 ? "Left side" : "Right side") : "Hold"
+        }
+        guard sides == .alternateEachRep else { return "\(rep)/\(totalReps)" }
+        return "\(side(at: seconds) < 0 ? "L" : "R") \((rep + 1) / 2)/\(totalReps / 2)"
+    }
+
+    private static func ease(_ x: Double) -> Double {
+        let x = min(max(x, 0), 1)
+        return x * x * (3 - 2 * x)
+    }
+}
+
+/// Seconds the current exercise or rest has run, paused with the session.
+struct FacialSessionClock: Equatable, Sendable {
+    var banked: Double = 0
+    var runningSince: Date?
+
+    var isRunning: Bool { runningSince != nil }
+
+    func seconds(at date: Date) -> Double {
+        banked + (runningSince.map { max(date.timeIntervalSince($0), 0) } ?? 0)
+    }
+
+    mutating func pause(at date: Date = .now) {
+        banked = seconds(at: date)
+        runningSince = nil
+    }
+
+    mutating func run(at date: Date = .now) {
+        guard runningSince == nil else { return }
+        runningSince = date
+    }
+
+    mutating func reset(to seconds: Double = 0, running: Bool, at date: Date = .now) {
+        banked = seconds
+        runningSince = running ? date : nil
+    }
+}
+
 struct ExerciseAnimation: Codable, Hashable, Sendable {
     let pattern: FacialMovementPattern
     let primaryMuscleLabel: String

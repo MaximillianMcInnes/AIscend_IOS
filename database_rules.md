@@ -1136,7 +1136,7 @@ service cloud.firestore {
         allow read, delete: if signedIn() && request.auth.uid == uid;
         allow create, update: if signedIn()
                               && request.auth.uid == uid
-                              && kind in ['sleepLog', 'careRoutine', 'supplements', 'learnProgress', 'todayPlan', 'knowledgeTasks']
+                              && kind in ['sleepLog', 'careRoutine', 'supplements', 'learnProgress', 'todayPlan', 'knowledgeTasks', 'facialTraining', 'skinCareSessions']
                               && onlyIncoming(['payload', 'schemaVersion', 'updatedAt'])
                               && requires(['payload', 'schemaVersion', 'updatedAt'])
                               && request.resource.data.payload is bytes

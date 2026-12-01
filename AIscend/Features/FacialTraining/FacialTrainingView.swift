@@ -9,18 +9,32 @@ import SwiftUI
 
 struct FacialTrainingView: View {
     @ObservedObject var store: FacialTrainingStore
+    @ObservedObject var notificationManager: NotificationManager
     let onDismiss: () -> Void
 
     @State private var activeRoutine: FacialRoutine?
     @State private var showingPlan = false
     @State private var showingOnboarding = false
 
+    /// DEBUG `--facial-guide-gallery`: every form guide on one screen, for checking them.
+    private static var showsGuideGallery: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains("--facial-guide-gallery")
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         ZStack {
             AIscendBackdrop()
             DashboardAmbientLayer()
 
-            if store.hasGeneratedPlan {
+            if Self.showsGuideGallery {
+                #if DEBUG
+                FacialTrainingGuideGallery()
+                #endif
+            } else if store.hasGeneratedPlan {
                 trainingDashboard
             } else {
                 FacialTrainingOnboardingView(store: store)
@@ -37,12 +51,19 @@ struct FacialTrainingView: View {
         .fullScreenCover(item: $activeRoutine) { routine in
             FacialTrainingSessionView(routine: routine, store: store)
         }
+        .task {
+            await store.refreshReminder(appNotificationsEnabled: notificationManager.preferences.notificationsEnabled)
+        }
         .preferredColorScheme(.dark)
     }
 
     private var topBar: some View {
         HStack {
-            AIscendBadge(title: store.syncState.title, symbol: "bolt.horizontal.circle.fill", style: .neutral)
+            AIscendBadge(
+                title: store.isSignedIn ? "Backed up to your account" : "Saved on this iPhone",
+                symbol: store.isSignedIn ? "checkmark.icloud.fill" : "iphone",
+                style: .neutral
+            )
             Spacer(minLength: 0)
             AIscendTopBarButton(symbol: "xmark", highlighted: false, action: onDismiss)
                 .accessibilityLabel("Close Facial Training")
@@ -59,9 +80,10 @@ struct FacialTrainingView: View {
                 header
                 if let routine = store.todayRoutine {
                     todayHero(routine)
-                    weeklySnapshot
+                    FacialTrainingWeekStrip(store: store)
                     planActions(routine)
                     exerciseStack(routine)
+                    FacialTrainingReminderPanel(store: store, notificationManager: notificationManager)
                 }
                 safetyPanel
             }
@@ -145,48 +167,9 @@ struct FacialTrainingView: View {
         }
     }
 
-    private var weeklySnapshot: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            AIscendSectionHeader(
-                eyebrow: "Adaptive plan",
-                title: store.currentWeek?.phase ?? "Calibration",
-                subtitle: store.plan?.adaptationState.coachingSummary ?? store.currentWeek?.improvementGoal ?? "Generate your six-week protocol to begin."
-            )
-
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                ForEach(0..<7, id: \.self) { day in
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(dayFill(day))
-                        .frame(height: 42)
-                        .overlay(alignment: .bottom) {
-                            if day == Calendar.current.component(.weekday, from: .now) - 1 {
-                                Capsule()
-                                    .fill(AIscendTheme.Colors.accentGlow)
-                                    .frame(width: 18, height: 3)
-                                    .padding(.bottom, 5)
-                            }
-                        }
-                }
-            }
-        }
-        .padding(AIscendTheme.Spacing.large)
-        .aiscendPanel(.elevated)
-    }
-
-    private func dayFill(_ day: Int) -> AnyShapeStyle {
-        guard let currentWeek = store.currentWeek else {
-            return AnyShapeStyle(AIscendTheme.Colors.surfaceHighlight.opacity(0.68))
-        }
-
-        if currentWeek.deloadDays.contains(day) {
-            return AnyShapeStyle(RoutineAccent.mint.gradient.opacity(0.38))
-        }
-
-        if let todayRoutine = store.todayRoutine, todayRoutine.dayIndex == day {
-            return AnyShapeStyle(RoutineAccent.sky.gradient)
-        }
-
-        return AnyShapeStyle(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
+    private func startTitle(_ routine: FacialRoutine) -> String {
+        if store.hasCompletedToday { return "Do Today's Session Again" }
+        return store.resumePoint(for: routine) == nil ? "Start Today's Session" : "Resume Today's Session"
     }
 
     private func planActions(_ routine: FacialRoutine) -> some View {
@@ -195,7 +178,7 @@ struct FacialTrainingView: View {
                 UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                 activeRoutine = routine
             } label: {
-                AIscendButtonLabel(title: store.hasCompletedToday ? "Review Today's Session" : "Start Today's Session", leadingSymbol: "play.fill")
+                AIscendButtonLabel(title: startTitle(routine), leadingSymbol: "play.fill")
             }
             .buttonStyle(AIscendButtonStyle(variant: .primary))
 
@@ -237,6 +220,173 @@ struct FacialTrainingView: View {
         }
         .padding(AIscendTheme.Spacing.large)
         .aiscendPanel(.muted)
+    }
+}
+
+/// The current plan week as real dates: done days, today, recovery days. A day without a
+/// session is just left plain; gaps aren't marked as failures.
+struct FacialTrainingWeekStrip: View {
+    @ObservedObject var store: FacialTrainingStore
+
+    private let calendar = Calendar.current
+
+    var body: some View {
+        let progress = store.planProgress
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Week \(store.currentWeek?.weekIndex ?? 1) of 6")
+                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                    Text(store.currentWeek?.phase ?? "Calibration")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                }
+                Spacer(minLength: 0)
+                if store.currentStreak > 0 {
+                    Label("\(store.currentStreak)-day streak", systemImage: "flame.fill")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(RoutineAccent.dawn.tint)
+                }
+            }
+
+            HStack(spacing: AIscendTheme.Spacing.xSmall) {
+                ForEach(days, id: \.self) { day in
+                    dayCell(day)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
+                SwiftUI.ProgressView(value: Double(progress.done), total: Double(max(progress.target, 1)))
+                    .tint(AIscendTheme.Colors.accentGlow)
+                Text("\(progress.done) of \(progress.target) plan sessions done")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                    .monospacedDigit()
+            }
+        }
+        .padding(AIscendTheme.Spacing.large)
+        .aiscendPanel(.elevated)
+    }
+
+    private var days: [Date] {
+        guard let start = store.planWeekStart() else { return [] }
+        return (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
+    }
+
+    private func dayCell(_ day: Date) -> some View {
+        let isToday = calendar.isDateInToday(day)
+        let done = store.didTrain(on: day)
+        let isFuture = day > .now && !isToday
+        let recovery = store.routine(on: day).map { $0.dayType == .recovery || $0.dayType == .deload } ?? false
+        let symbol = done ? "checkmark" : (recovery ? "leaf.fill" : nil)
+
+        return VStack(spacing: 6) {
+            Text(day.formatted(.dateTime.weekday(.narrow)))
+                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textMuted)
+            ZStack {
+                Circle()
+                    .fill(done ? AnyShapeStyle(RoutineAccent.sky.gradient) : AnyShapeStyle(AIscendTheme.Colors.surfaceHighlight.opacity(isFuture ? 0.35 : 0.7)))
+                if isToday && !done {
+                    Circle().stroke(AIscendTheme.Colors.accentGlow, lineWidth: 2)
+                }
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(done ? AIscendTheme.Colors.textPrimary : RoutineAccent.mint.tint.opacity(isFuture ? 0.6 : 0.9))
+                } else {
+                    Text(day.formatted(.dateTime.day()))
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(isFuture ? AIscendTheme.Colors.textMuted : AIscendTheme.Colors.textPrimary)
+                        .monospacedDigit()
+                }
+            }
+            .frame(width: 34, height: 34)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(dayLabel(day, done: done, recovery: recovery, isToday: isToday))
+    }
+
+    private func dayLabel(_ day: Date, done: Bool, recovery: Bool, isToday: Bool) -> String {
+        var parts = [day.formatted(.dateTime.weekday(.wide).day().month(.wide))]
+        if isToday { parts.append("today") }
+        if done { parts.append("session done") } else if recovery { parts.append("lighter recovery day") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// Opt-in daily reminder at a chosen time. Says "Scheduled" only once iOS confirms it.
+struct FacialTrainingReminderPanel: View {
+    @ObservedObject var store: FacialTrainingStore
+    @ObservedObject var notificationManager: NotificationManager
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            Toggle(isOn: Binding(get: { store.reminder.enabled }, set: setEnabled)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Daily reminder")
+                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
+                    Text("One nudge at a time you pick. Skipped on days you've already trained.")
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .tint(AIscendTheme.Colors.accentGlow)
+
+            if store.reminder.enabled {
+                DatePicker("Time", selection: Binding(get: { time }, set: setTime), displayedComponents: .hourAndMinute)
+                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textPrimary)
+                statusLine
+            }
+        }
+        .padding(AIscendTheme.Spacing.large)
+        .aiscendPanel(.standard)
+    }
+
+    private var time: Date {
+        Calendar.current.date(bySettingHour: store.reminder.minutesOfDay / 60, minute: store.reminder.minutesOfDay % 60, second: 0, of: .now) ?? .now
+    }
+
+    @ViewBuilder
+    private var statusLine: some View {
+        switch store.reminderStatus {
+        case nil:
+            status("Checking with iOS…", symbol: "hourglass", tint: AIscendTheme.Colors.textMuted)
+        case .scheduled(_, let next):
+            status(next.map { "Scheduled. Next one \($0.formatted(.relative(presentation: .named)))." } ?? "Scheduled.", symbol: "checkmark.circle.fill", tint: RoutineAccent.mint.tint)
+        case .off:
+            EmptyView()
+        case .blockedInSettings:
+            status("Notifications are off for AIscend in iOS Settings, so this won’t arrive.", symbol: "bell.slash.fill", tint: AIscendTheme.Colors.warning)
+        case .offInApp:
+            status("All AIscend notifications are switched off in More › Notifications, so this won’t arrive.", symbol: "bell.slash.fill", tint: AIscendTheme.Colors.warning)
+        case .notConfirmed:
+            status("iOS didn’t confirm the reminder. Try switching it off and on again.", symbol: "exclamationmark.triangle.fill", tint: AIscendTheme.Colors.warning)
+        }
+    }
+
+    private func status(_ text: String, symbol: String, tint: Color) -> some View {
+        Label {
+            Text(text).aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(tint)
+        }
+    }
+
+    private func setEnabled(_ enabled: Bool) {
+        var settings = store.reminder
+        settings.enabled = enabled
+        Task {
+            if enabled { _ = await notificationManager.requestPermission() }
+            await store.setReminder(settings, appNotificationsEnabled: notificationManager.preferences.notificationsEnabled)
+            AnalyticsManager.logEvent(enabled ? "facial_training_reminder_on" : "facial_training_reminder_off")
+        }
+    }
+
+    private func setTime(_ date: Date) {
+        let parts = Calendar.current.dateComponents([.hour, .minute], from: date)
+        var settings = store.reminder
+        settings.minutesOfDay = (parts.hour ?? 18) * 60 + (parts.minute ?? 0)
+        Task { await store.setReminder(settings, appNotificationsEnabled: notificationManager.preferences.notificationsEnabled) }
     }
 }
 

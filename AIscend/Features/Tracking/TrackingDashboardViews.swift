@@ -48,6 +48,8 @@ struct TrackingSummaryRow: View {
     var action: (() -> Void)?
     let onOpen: () -> Void
     let identifier: String
+    /// Small glanceable graphic drawn before the chevron/action (the sleep sparkline).
+    var accessory: AnyView?
 
     var body: some View {
         HStack(spacing: AIscendTheme.Spacing.small) {
@@ -71,6 +73,9 @@ struct TrackingSummaryRow: View {
                         }
                     }
                     Spacer(minLength: 0)
+                    if let accessory {
+                        accessory
+                    }
                     if action == nil {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 12, weight: .bold))
@@ -190,7 +195,8 @@ struct SleepTrackingCard: View {
                 store: store,
                 entry: store.lastNight(now: now),
                 suggestedBedMinutes: store.coach?.bedMinutes(eveningOf: eveningWeekday, goalMinutes: store.goalMinutes) ?? profileBedMinutes ?? 23 * 60,
-                suggestedWakeMinutes: store.coach?.wakeMinutes(onWeekday: Calendar.current.component(.weekday, from: now)) ?? profileWakeMinutes ?? 7 * 60
+                suggestedWakeMinutes: store.coach?.wakeMinutes(onWeekday: Calendar.current.component(.weekday, from: now)) ?? profileWakeMinutes ?? 7 * 60,
+                healthPrefill: SleepCoach.healthPrefill(from: health.sleepNights, now: now)
             ) { saved, isNew in
                 showingCheckIn = false
                 if saved {
@@ -219,7 +225,8 @@ struct SleepTrackingCard: View {
             actionLabel: "Log last night",
             action: lastNight == nil ? { showingCheckIn = true } : nil,
             onOpen: onOpen,
-            identifier: "tracking-sleep-row"
+            identifier: "tracking-sleep-row",
+            accessory: AnyView(SleepSparkline(nights: SleepCoach.chartNights(entries: store.entries, health: health.sleepNights, now: now)))
         )
     }
 
@@ -385,6 +392,40 @@ struct SleepTrackingCard: View {
         .padding(10)
         .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// 14 mornings of logged time in bed as a tiny line. Unlogged mornings break the
+/// line instead of dropping to zero; a lone night is a dot.
+struct SleepSparkline: View {
+    let nights: [SleepCoach.ChartNight]
+
+    var body: some View {
+        let logged = nights.compactMap(\.inBedMinutes)
+        if logged.count >= 2 {
+            Canvas { context, size in
+                let low = Double(logged.min() ?? 0) - 30
+                let high = Double(logged.max() ?? 0) + 30
+                let step = size.width / CGFloat(max(nights.count - 1, 1))
+                func point(_ index: Int, _ minutes: Int) -> CGPoint {
+                    CGPoint(x: CGFloat(index) * step, y: size.height * (1 - CGFloat((Double(minutes) - low) / (high - low))))
+                }
+                var path = Path()
+                var previousLogged = false
+                for (index, night) in nights.enumerated() {
+                    guard let minutes = night.inBedMinutes else { previousLogged = false; continue }
+                    let p = point(index, minutes)
+                    if previousLogged { path.addLine(to: p) } else { path.move(to: p) }
+                    context.fill(Path(ellipseIn: CGRect(x: p.x - 1.5, y: p.y - 1.5, width: 3, height: 3)), with: .color(Color(hex: "8DA2FF")))
+                    previousLogged = true
+                }
+                context.stroke(path, with: .color(Color(hex: "8DA2FF")), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            }
+            .frame(width: 64, height: 26)
+            .accessibilityElement()
+            .accessibilityLabel("Time in bed, last \(nights.count) mornings")
+            .accessibilityValue("\(logged.count) logged, average \(SleepCoach.duration(logged.reduce(0, +) / logged.count))")
+        }
     }
 }
 

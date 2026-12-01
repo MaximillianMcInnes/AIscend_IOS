@@ -124,6 +124,7 @@ struct SleepCoachInsight: Identifiable, Equatable {
     enum Kind: String {
         case duration
         case consistency
+        case bedtime
         case freeDayShift
         case qualityAndTime
         case roughStretch
@@ -247,6 +248,19 @@ enum SleepCoach {
             }
         }
 
+        // Bedtime consistency: typical bedtime and how far nights usually sit from it.
+        if let bedtime = bedtimeConsistency(progress.nights) {
+            let steady = bedtime.typicalDeviationMinutes <= 45
+            insights.append(SleepCoachInsight(
+                kind: .bedtime,
+                title: "Bedtime rhythm",
+                observation: "Across \(nightsPhrase) you usually got into bed around \(clock(SleepCoachPreferences.normalized(bedtime.typicalBedMinutes))), typically within \(duration(max(bedtime.typicalDeviationMinutes, 1))) of that.",
+                possibleReason: nil,
+                suggestion: steady ? nil : "Try getting into bed at a similar time most nights, days off included.",
+                sourceIDs: steady ? [] : ["nhs-sleep-tips", "cdc-about-sleep"]
+            ))
+        }
+
         // Free days vs work days, only with enough of each.
         if let preferences {
             let free = progress.nights.filter { preferences.freeWeekdays.contains($0.wakeWeekday) }
@@ -334,7 +348,7 @@ enum SleepCoach {
             return NextStep(text: "Log last night. It takes ten seconds and helps me spot your rhythm.", action: .logNight, sourceIDs: [])
         }
         let insights = insights(progress: progress, goalMinutes: goalMinutes, preferences: preferences)
-        let priority: [SleepCoachInsight.Kind] = [.roughStretch, .consistency, .duration, .freeDayShift, .qualityAndTime]
+        let priority: [SleepCoachInsight.Kind] = [.roughStretch, .consistency, .bedtime, .duration, .freeDayShift, .qualityAndTime]
         for kind in priority {
             if let insight = insights.first(where: { $0.kind == kind }), let suggestion = insight.suggestion {
                 return NextStep(text: suggestion, action: .none, sourceIDs: insight.sourceIDs)
@@ -345,6 +359,85 @@ enum SleepCoach {
             return NextStep(text: "Log \(CendiDialogue.count(left, "more morning").lowercased()) and I can start describing your nights.", action: .logNight, sourceIDs: [])
         }
         return NextStep(text: "Keep tomorrow’s wake time the same as today’s.", action: .none, sourceIDs: ["nhs-sleep-tips"])
+    }
+
+    // MARK: Bedtime consistency
+
+    struct BedtimeConsistency: Equatable {
+        /// Median bedtime, minutes from the wake day's midnight (23:00 is -60).
+        let typicalBedMinutes: Int
+        /// Mean distance of each night's bedtime from the median, in minutes.
+        let typicalDeviationMinutes: Int
+        let nights: Int
+    }
+
+    /// Nil under `minimumForPatterns` nights. Median and mean distance from it, so one
+    /// late night moves the read-out a little instead of doubling a range.
+    static func bedtimeConsistency(_ nights: [SleepLogEntry]) -> BedtimeConsistency? {
+        guard nights.count >= minimumForPatterns else { return nil }
+        let beds = nights.map(\.bedMinutesRelativeToWakeDay).sorted()
+        let middle = beds.count / 2
+        let median = beds.count.isMultiple(of: 2) ? (beds[middle - 1] + beds[middle]) / 2 : beds[middle]
+        let deviation = Double(beds.map { abs($0 - median) }.reduce(0, +)) / Double(beds.count)
+        return BedtimeConsistency(typicalBedMinutes: median, typicalDeviationMinutes: Int(deviation.rounded()), nights: beds.count)
+    }
+
+    // MARK: Apple Health
+
+    /// One morning on the coach's chart: reported time in bed and Health's measured
+    /// sleep side by side, never mixed. Either can be missing.
+    struct ChartNight: Identifiable, Equatable {
+        let id: String
+        let date: Date
+        let inBedMinutes: Int?
+        let measuredMinutes: Int?
+        let quality: Int?
+    }
+
+    /// The last `days` mornings, oldest first, joining logs and Health nights by wake day.
+    static func chartNights(
+        entries: [SleepLogEntry],
+        health: [HealthSleepNight],
+        days: Int = windowDays,
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> [ChartNight] {
+        let today = calendar.startOfDay(for: now)
+        var measured: [String: Int] = [:]
+        for night in health where night.asleepSeconds >= 60 {
+            measured[PlanDay.key(for: night.wakeDay, calendar: calendar)] = Int(night.asleepSeconds / 60)
+        }
+        return (0..<days).reversed().compactMap { offset in
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
+            let key = PlanDay.key(for: day, calendar: calendar)
+            let entry = entries.first { $0.wakeDayKey == key }
+            return ChartNight(id: key, date: day, inBedMinutes: entry?.timeInBedMinutes, measuredMinutes: measured[key], quality: entry?.quality)
+        }
+    }
+
+    /// Bed and wake times to prefill this morning's log: the longest block of in-bed or
+    /// asleep samples (gaps under an hour joined), so a nap doesn't move the wake time.
+    /// Nil unless Health has a block of 2–16 hours ending today.
+    static func healthPrefill(
+        from nights: [HealthSleepNight],
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> DateInterval? {
+        guard let night = nights.first(where: { calendar.isDate($0.wakeDay, inSameDayAs: now) }) else { return nil }
+        var blocks: [DateInterval] = []
+        for interval in night.inBedOrAsleep.sorted(by: { $0.start < $1.start }) {
+            if let last = blocks.last, interval.start.timeIntervalSince(last.end) < 3600 {
+                blocks[blocks.count - 1] = DateInterval(start: last.start, end: max(last.end, interval.end))
+            } else {
+                blocks.append(interval)
+            }
+        }
+        guard let main = blocks.max(by: { $0.duration < $1.duration }),
+              (2 * 3600...16 * 3600).contains(main.duration),
+              main.end <= now.addingTimeInterval(300),
+              calendar.isDate(main.end, inSameDayAs: now)
+        else { return nil }
+        return main
     }
 
     // MARK: Formatting
@@ -447,21 +540,28 @@ enum SleepCoachDialogue {
 
 // MARK: - Reminders
 
-/// Wind-down and bedtime notifications. Off until the user turns them on, scheduled
-/// with local calendar triggers, and checked against what iOS actually has pending
-/// before the screen says they're set.
+/// The sleep coach's notifications. Each one is off until the user turns it on,
+/// scheduled with local calendar triggers at times the user set (or that follow
+/// from their schedule), and checked against what iOS has pending before the
+/// screen says it's set.
 enum SleepReminderScheduler {
     enum Kind: String, CaseIterable {
         case windDown
         case bedtime
+        /// "How did last night go?" with Log now / Skip, one per upcoming morning.
+        case morningLog
+        /// Sunday evening pointer to the week's nights.
+        case weeklyRecap
     }
 
     struct Plan: Equatable {
         let identifier: String
         let kind: Kind
-        /// Calendar weekday (1 = Sunday) of the evening, or nil for every day.
+        /// Calendar weekday (1 = Sunday) it fires on, or nil for every day.
         let weekday: Int?
         let minutesOfDay: Int
+        /// Set for one-off reminders (morning prompts); nil means it repeats.
+        var fireDate: Date?
     }
 
     enum Status: Equatable {
@@ -477,6 +577,25 @@ enum SleepReminderScheduler {
 
     static let deepLink = "aiscend://sleep"
     private static let prefix = "aiscend.sleepcoach."
+    static let morningCategoryID = "aiscend.sleepcoach.morning"
+    static let logNowActionID = "aiscend.sleepcoach.logNow"
+    static let skipActionID = "aiscend.sleepcoach.skip"
+    /// Minutes after the wake time that the morning prompt arrives.
+    static let morningPromptDelay = 30
+    static let weeklyRecapMinutes = 18 * 60
+
+    /// Log now opens the app on the sleep screen; Skip just clears the notification.
+    static var morningCategory: UNNotificationCategory {
+        UNNotificationCategory(
+            identifier: morningCategoryID,
+            actions: [
+                UNNotificationAction(identifier: logNowActionID, title: "Log now", options: [.foreground]),
+                UNNotificationAction(identifier: skipActionID, title: "Skip", options: [])
+            ],
+            intentIdentifiers: [],
+            options: []
+        )
+    }
 
     static var allIdentifiers: [String] {
         Kind.allCases.flatMap { kind in
@@ -484,10 +603,20 @@ enum SleepReminderScheduler {
         }
     }
 
-    /// One daily trigger when every evening matches, otherwise one per weekday.
-    static func plans(preferences: SleepCoachPreferences, goalMinutes: Int) -> [Plan] {
+    static func morningIdentifier(weekday: Int) -> String { "\(prefix)\(Kind.morningLog.rawValue).\(weekday)" }
+
+    /// Wind-down and bedtime: one daily trigger when every evening matches, otherwise one
+    /// per weekday. Morning prompts: one-offs for the next 7 mornings that aren't logged
+    /// yet, refreshed whenever the app re-applies. Weekly recap: Sundays at 18:00.
+    static func plans(
+        preferences: SleepCoachPreferences,
+        goalMinutes: Int,
+        loggedMornings: Set<String> = [],
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> [Plan] {
         var plans: [Plan] = []
-        for kind in Kind.allCases {
+        for kind in [Kind.windDown, .bedtime] {
             let enabled = kind == .windDown ? preferences.windDownReminderEnabled : preferences.bedtimeReminderEnabled
             guard enabled else { continue }
             let times = (1...7).map { weekday in
@@ -506,15 +635,36 @@ enum SleepReminderScheduler {
                 }
             }
         }
+        if preferences.morningLogReminderEnabled {
+            let today = calendar.startOfDay(for: now)
+            for offset in 0..<7 {
+                guard let day = calendar.date(byAdding: .day, value: offset, to: today) else { continue }
+                let weekday = calendar.component(.weekday, from: day)
+                let minutes = min(preferences.wakeMinutes(onWeekday: weekday) + morningPromptDelay, 23 * 60 + 59)
+                guard !loggedMornings.contains(PlanDay.key(for: day, calendar: calendar)),
+                      let fire = calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: day),
+                      fire > now
+                else { continue }
+                plans.append(Plan(identifier: morningIdentifier(weekday: weekday), kind: .morningLog, weekday: weekday, minutesOfDay: minutes, fireDate: fire))
+            }
+        }
+        if preferences.weeklyRecapEnabled {
+            plans.append(Plan(identifier: "\(prefix)\(Kind.weeklyRecap.rawValue).1", kind: .weeklyRecap, weekday: 1, minutesOfDay: weeklyRecapMinutes))
+        }
         return plans
     }
 
     /// Replaces any pending sleep reminders with `preferences`, then reports what iOS confirms.
     @MainActor
-    static func apply(preferences: SleepCoachPreferences?, goalMinutes: Int, appNotificationsEnabled: Bool) async -> Status {
+    static func apply(
+        preferences: SleepCoachPreferences?,
+        goalMinutes: Int,
+        appNotificationsEnabled: Bool,
+        loggedMornings: Set<String> = []
+    ) async -> Status {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: allIdentifiers)
-        guard let preferences, preferences.windDownReminderEnabled || preferences.bedtimeReminderEnabled else { return .off }
+        guard let preferences, preferences.anyReminderEnabled else { return .off }
         guard appNotificationsEnabled else { return .offInApp }
 
         let settings = await center.notificationSettings()
@@ -525,9 +675,9 @@ enum SleepReminderScheduler {
             return .blockedInSettings
         }
 
-        let plans = plans(preferences: preferences, goalMinutes: goalMinutes)
+        let plans = plans(preferences: preferences, goalMinutes: goalMinutes, loggedMornings: loggedMornings)
         for plan in plans {
-            try? await center.add(request(for: plan, preferences: preferences, goalMinutes: goalMinutes))
+            try? await center.add(request(for: plan, preferences: preferences))
         }
         return await currentStatus(expecting: plans.count)
     }
@@ -547,11 +697,25 @@ enum SleepReminderScheduler {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: allIdentifiers)
     }
 
-    private static func request(for plan: Plan, preferences: SleepCoachPreferences, goalMinutes: Int) -> UNNotificationRequest {
+    /// Once a morning is logged its prompt isn't needed. Only today's id is touched: a past
+    /// morning's weekday id already points at next week.
+    static func clearMorningPrompt(forWakeDay wakeDay: Date, now: Date = .now, calendar: Calendar = .current) {
+        guard calendar.isDate(wakeDay, inSameDayAs: now) else { return }
+        let id = morningIdentifier(weekday: calendar.component(.weekday, from: wakeDay))
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [id])
+        center.removeDeliveredNotifications(withIdentifiers: [id])
+    }
+
+    private static func request(for plan: Plan, preferences: SleepCoachPreferences) -> UNNotificationRequest {
         var components = DateComponents()
-        components.hour = plan.minutesOfDay / 60
-        components.minute = plan.minutesOfDay % 60
-        components.weekday = plan.weekday
+        if let fireDate = plan.fireDate {
+            components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
+        } else {
+            components.hour = plan.minutesOfDay / 60
+            components.minute = plan.minutesOfDay % 60
+            components.weekday = plan.weekday
+        }
 
         let content = UNMutableNotificationContent()
         switch plan.kind {
@@ -562,13 +726,20 @@ enum SleepReminderScheduler {
         case .bedtime:
             content.title = "Bedtime"
             content.body = "This is the bedtime you planned. Sleep well, and log the night in the morning."
+        case .morningLog:
+            content.title = "Morning check-in"
+            content.body = "How did last night go? Logging takes ten seconds, or skip today."
+            content.categoryIdentifier = morningCategoryID
+        case .weeklyRecap:
+            content.title = "Your sleep week"
+            content.body = "See the nights you logged this week and how steady your timing was."
         }
         content.sound = .default
         content.userInfo = ["deep_link": deepLink]
         return UNNotificationRequest(
             identifier: plan.identifier,
             content: content,
-            trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: true)
+            trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: plan.fireDate == nil)
         )
     }
 }

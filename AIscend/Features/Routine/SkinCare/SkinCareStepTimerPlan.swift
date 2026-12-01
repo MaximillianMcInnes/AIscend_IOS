@@ -67,7 +67,7 @@ struct SkinCareStepTimerPlan: Equatable, Identifiable {
     static var sunscreen: Phase {
         Phase(
             kind: .apply,
-            instruction: "Cover exposed skin, including ears and neck. Apply about 15 minutes before going outside, or as directed on the label.",
+            instruction: "At least 1 teaspoon for your face, about two finger-lengths, plus ears and neck. Apply about 15 minutes before going outside, or as the label directs.",
             demonstration: .sunscreen
         )
     }
@@ -106,10 +106,17 @@ struct SkinCareStepTimerPlan: Equatable, Identifiable {
             phases = [.init(kind: .apply, instruction: "Check the label for application, contact time and whether to rinse.",
                             demonstration: .label)]
         case _ where has("eye", "caffeine solution"):
-            phases = [.init(kind: .apply, instruction: "Use the label amount and gently apply where directed.",
+            phases = [.init(kind: .apply, instruction: "A small amount, ring finger, gently pat around the eye. Follow the label.",
                             demonstration: .eyes)]
+        case _ where has("retinol", "retinal", "retinoid", "adapalene"):
+            phases = [.init(kind: .apply, instruction: "About a pea-sized amount on clean, dry skin at bedtime, or as the label directs.",
+                            demonstration: .peaSize)]
+        case _ where has("serum", "essence"):
+            phases = [.init(kind: .apply, instruction: "Gently apply with your fingertips, following the label. Don't scrub.",
+                            demonstration: .pressIn)]
         case _ where has("moisturiser", "moisturizer", "moisturising", "moisturizing", "cream", "balm", "lotion"):
-            phases = [.init(kind: .apply, instruction: "Gently smooth on an even layer, following the product directions.")]
+            phases = [.init(kind: .apply, instruction: "Dot it on, then smooth it down gently without rubbing. Follow the product directions.",
+                            demonstration: .dotSpread)]
         default:
             phases = [.init(kind: .apply, instruction: "Apply as directed on the product label.",
                             demonstration: .label)]

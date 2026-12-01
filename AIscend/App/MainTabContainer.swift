@@ -2244,7 +2244,8 @@ struct MainTabContainer: View {
         _ = await SleepReminderScheduler.apply(
             preferences: store.coach,
             goalMinutes: store.goalMinutes,
-            appNotificationsEnabled: notificationManager.preferences.notificationsEnabled
+            appNotificationsEnabled: notificationManager.preferences.notificationsEnabled,
+            loggedMornings: Set(store.entries.map(\.wakeDayKey))
         )
         // Pausing all reminders clears supplement ones too; resuming brings them back here.
         _ = await SupplementReminderScheduler.apply(

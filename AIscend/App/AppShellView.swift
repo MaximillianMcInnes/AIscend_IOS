@@ -121,9 +121,11 @@ struct RoutineCleanSlateView: View {
     /// Bumped at midnight and on returning to the app so "today" is re-read.
     @State private var dayRolloverToken = 0
     @ObservedObject private var careStore = CareRoutineStore.shared
+    @ObservedObject private var facialTrainingStore = FacialTrainingStore.shared
     @StateObject private var knowledgeStore = KnowledgeTaskStore()
     @ObservedObject private var wakeUpStore = WakeUpStore.shared
     @State private var activeCareLaunch: CareSessionLaunch?
+    @State private var facialSessionRoutine: FacialRoutine?
     @State private var showingWakeUpSession = false
     @State private var showingLearning = false
     @State private var showingActivities = false
@@ -484,6 +486,10 @@ struct RoutineCleanSlateView: View {
                     activeSkinCareSession = nil
                     onRequestPremiumFeature(.glowUpProgress, "routine-widget-picker")
                 },
+                eveningNightPlan: skinCareSessionSection(for: .evening).steps.contains(where: \.isGenerated)
+                    ? nil : skinCareRoutinePlan(for: .evening).brief.nightPlan,
+                userID: authenticatedUserID,
+                notificationManager: notificationManager,
                 onClose: { activeSkinCareSession = nil }
             )
         }
@@ -515,10 +521,12 @@ struct RoutineCleanSlateView: View {
             todayRoutineStore.applyAuthenticatedUserID(authenticatedUserID)
             todayPlanStore.applyAuthenticatedUserID(authenticatedUserID)
             careStore.applyAuthenticatedUserID(authenticatedUserID)
+            facialTrainingStore.applyAuthenticatedUserID(authenticatedUserID)
             knowledgeStore.applyAuthenticatedUserID(authenticatedUserID)
             routineLongTermStore.applyAuthenticatedUserID(authenticatedUserID)
             loopStore.applyAuthenticatedUserID(authenticatedUserID)
             weeklyCheckIn.notifier = notificationManager
+            MotionReminders.shared.notifier = notificationManager
             weeklyCheckIn.applyAuthenticatedUserID(authenticatedUserID)
             myRoutine.applyAuthenticatedUserID(authenticatedUserID)
             refreshLongTermSummary()
@@ -3562,7 +3570,7 @@ extension RoutineCleanSlateView {
     fileprivate var todayPlanSummary: TodayPlanSummary {
         _ = dayRolloverToken
         let allItems = todayRoutinePlanItems + todaySkinCarePlanItems + todayGlowPlanItems
-            + todayCarePlanItems + todayKnowledgePlanItems
+            + todayCarePlanItems + todayFacialTrainingPlanItems + todayKnowledgePlanItems
         let curated = TodayPlanCuration.curate(
             allItems,
             goals: model.analysisGoals,
@@ -3873,8 +3881,61 @@ extension RoutineCleanSlateView {
         }
     }
 
+    /// Today's session from the 6-week plan in More › Facial Training, once there is a plan.
+    private var todayFacialTrainingPlanItems: [TodayStep] {
+        guard let routine = facialTrainingStore.todayRoutine else { return [] }
+        let id = FacialTrainingStore.todayOccurrenceID
+        let status: TodayStepStatus = facialTrainingStore.hasCompletedToday
+            ? .done
+            : (careStore.isSkipped(id, on: todayDateKey) ? .skipped : .open)
+        var summary = routine.focus
+        if status == .open, let resume = facialTrainingStore.resumePoint(for: routine) {
+            summary = "Paused at move \(resume.index + 1) of \(routine.prescriptions.count). " + summary
+        }
+        let reminder = facialTrainingStore.reminder
+        let period: TodayPlanPeriod = !reminder.enabled ? .daytime
+            : reminder.minutesOfDay < 12 * 60 ? .morning
+            : reminder.minutesOfDay < 17 * 60 ? .daytime : .evening
+        return [TodayStep(
+            id: "care:\(id)",
+            kind: .care,
+            sourceID: id,
+            title: "Facial training",
+            summary: summary,
+            instructions: routine.prescriptions.map(\.exercise.name),
+            why: TodayPlanWhy(
+                basis: .preference,
+                text: "Week \(routine.weekIndex), day \(routine.dayIndex + 1) of the 6-week plan you set up in Facial Training: \(routine.title.lowercased())."
+            ),
+            period: period,
+            order: 40,
+            estimatedSeconds: routine.estimatedDurationSeconds,
+            timerSeconds: nil,
+            status: status,
+            analyticsCategory: "movement",
+            isEssential: false,
+            isOptional: true,
+            safetyNote: "Skip loaded neck or chewing work if you have pain, jaw (TMJ) symptoms, dizziness or headaches.",
+            focusAreas: TodayPlanFocusAreas.care(section: .movement),
+            section: .movement
+        )]
+    }
+
+    /// The session's save goes through the same path as a checklist tick, so it counts once.
+    fileprivate func completeFacialTraining() {
+        let id = "care:\(FacialTrainingStore.todayOccurrenceID)"
+        let summary = todayPlanSummary
+        if let item = summary.item(id: id) ?? summary.setAside.first(where: { $0.id == id }) {
+            _ = completeTodayPlanItem(item, mode: .guided)
+        }
+    }
+
     fileprivate func openCareSession(_ item: TodayStep) {
         AIscendHaptics.mediumImpact()
+        if item.sourceID == FacialTrainingStore.todayOccurrenceID {
+            facialSessionRoutine = facialTrainingStore.todayRoutine
+            return
+        }
         if item.sourceID == CareRoutineStore.wakeUpOccurrenceID {
             showingWakeUpSession = true
             return
@@ -3973,6 +4034,10 @@ extension RoutineCleanSlateView {
             glowPlanStore.complete(occurrence)
             saved = glowPlanStore.plan?.records[occurrence.id]?.status == .completed
             if saved { TodayPlanAnalytics.step(.taskCompleted, item: item, mode: mode, summary: before) }
+        case .care where item.sourceID == FacialTrainingStore.todayOccurrenceID:
+            if careStore.isSkipped(item.sourceID, on: todayDateKey) { careStore.reopen(item.sourceID, on: todayDateKey) }
+            saved = facialTrainingStore.completeToday()
+            if saved { TodayPlanAnalytics.step(.taskCompleted, item: item, mode: mode, summary: before) }
         case .care:
             careStore.complete(item.sourceID, on: todayDateKey)
             saved = careStore.isDone(item.sourceID, on: todayDateKey)
@@ -4037,6 +4102,9 @@ extension RoutineCleanSlateView {
             }
         case .care:
             careStore.reopen(item.sourceID, on: todayDateKey)
+            if item.sourceID == FacialTrainingStore.todayOccurrenceID, item.status == .done {
+                facialTrainingStore.undoToday()
+            }
         case .knowledge:
             knowledgeStore.reopen(item.sourceID, on: todayDateKey)
         }
@@ -4405,6 +4473,9 @@ extension RoutineCleanSlateView {
                     onComplete: { completeCare(launch.occurrenceID) },
                     onClose: { activeCareLaunch = nil }
                 )
+            }
+            .fullScreenCover(item: $facialSessionRoutine, onDismiss: loopLegClosed) { routine in
+                FacialTrainingSessionView(routine: routine, store: facialTrainingStore, onCompleted: completeFacialTraining)
             }
             .fullScreenCover(isPresented: $showingWakeUpSession) {
                 WakeUpSessionView(
@@ -5826,8 +5897,9 @@ struct MoreHubView: View {
     let onOpenLearn: () -> Void
     @State private var isVoiceMaxxingPresented = false
     @State private var isFacialTrainingPresented = false
-    // Loaded only when opened, so the More tab costs no Firestore read.
-    @StateObject private var facialTrainingStore = FacialTrainingStore()
+    // Shared with Routine › Today. Its one-time import of the old Firestore copy only runs
+    // when Facial Training opens, so the More tab costs no Firestore read.
+    @ObservedObject private var facialTrainingStore = FacialTrainingStore.shared
     @AppStorage(AppPath.storageKey) private var appPathRaw = AppPath.face.rawValue
 
     private var isSkinPath: Bool {
@@ -5968,10 +6040,13 @@ struct MoreHubView: View {
             )
         }
         .fullScreenCover(isPresented: $isFacialTrainingPresented) {
-            FacialTrainingView(store: facialTrainingStore) {
+            FacialTrainingView(store: facialTrainingStore, notificationManager: notificationManager) {
                 isFacialTrainingPresented = false
             }
-            .task { await facialTrainingStore.applyAuthenticatedUserID(session.user?.id) }
+            .task {
+                facialTrainingStore.applyAuthenticatedUserID(session.user?.id)
+                await facialTrainingStore.importLegacyRemoteIfNeeded()
+            }
         }
         .fullScreenCover(isPresented: $isProtocolTrackerPresented) {
             ProtocolTrackerRootView(
@@ -8093,6 +8168,8 @@ struct AccountView: View {
             SleepReminderScheduler.cancelAll()
             SupplementStore.clearStoredData(userID: deletingUser?.id)
             Task { await SupplementReminderScheduler.cancelAll() }
+            FacialTrainingStore.clearStoredData(userID: deletingUser?.id)
+            FacialTrainingReminderScheduler.cancelAll()
             model.clearLocalAccountData()
         }
         if didDelete {

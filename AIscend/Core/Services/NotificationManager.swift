@@ -523,6 +523,16 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         configureNotificationCategories()
     }
 
+    /// The app-wide "notifications on" switch as saved, for code that runs before any
+    /// manager exists (a background HealthKit wake).
+    static func storedNotificationsEnabled(defaults: UserDefaults = .standard) -> Bool {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return defaults.data(forKey: Keys.preferences)
+            .flatMap { try? decoder.decode(AIScendNotificationPreferences.self, from: $0) }?
+            .notificationsEnabled ?? AIScendNotificationPreferences().notificationsEnabled
+    }
+
     static var allAIScendNotificationIdentifiers: [String] {
         AIScendNotificationCategory.allCases.map(\.identifier)
             + AIScendReminderKind.allCases.map(\.legacyIdentifier)
@@ -532,12 +542,13 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             + CareReminderScheduler.identifiers
             + [WeeklyCheckInStore.reminderID]
             + WakeUpScheduler.notificationIdentifiers
+            + FacialTrainingReminderScheduler.identifiers
     }
 
     /// Everything `rescheduleSmartNotifications` rebuilds. The sleep coach's reminders are
     /// left alone: they're user-set and only re-applied by the coach (or after a pause).
     static var smartRebuildIdentifiers: [String] {
-        let sleepCoach = Set(SleepReminderScheduler.allIdentifiers)
+        let sleepCoach = Set(SleepReminderScheduler.allIdentifiers + FacialTrainingReminderScheduler.identifiers)
         return allAIScendNotificationIdentifiers.filter { !sleepCoach.contains($0) }
     }
 
@@ -821,6 +832,10 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: Self.allAIScendNotificationIdentifiers)
         // Supplement reminder ids are per supplement, so they're cleared by prefix.
         Task { await SupplementReminderScheduler.cancelAll() }
+        // Step reminders (aiscend.motion.) are dated per day, so also by prefix.
+        Task { await MotionReminders.cancelAll() }
+        // Skin care reminders (aiscend.skincare.) are per weekday on retinoid plans, so by prefix.
+        Task { await SkinCareReminderScheduler.cancelAll() }
         trackNotificationEvent("notification_cancelled")
     }
 
@@ -1202,6 +1217,8 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
         let identifier = response.notification.request.identifier
         let deepLink = response.notification.request.content.userInfo["deep_link"] as? String
         let categoryIdentifier = response.notification.request.content.categoryIdentifier
+        // "Skip" on the sleep morning prompt just dismisses; it must not open a screen later.
+        let opensDeepLink = response.actionIdentifier != SleepReminderScheduler.skipActionID
         Task { @MainActor in
             let category = AIScendNotificationCategory(rawValue: categoryIdentifier)
                 ?? AIScendNotificationCategory.allCases.first { identifier.contains($0.rawValue) }
@@ -1209,7 +1226,7 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             if let category {
                 self.recordEffectiveness(category: category, outcome: .opened)
             }
-            if let deepLink, let url = URL(string: deepLink) {
+            if opensDeepLink, let deepLink, let url = URL(string: deepLink) {
                 // Kept until handled, in case the tab shell isn't listening yet.
                 PendingNotificationDeepLink.hold(url)
                 NotificationCenter.default.post(name: .aiscendDeepLinkRequested, object: url)
@@ -1574,7 +1591,7 @@ final class NotificationManager: NSObject, ObservableObject, UNUserNotificationC
             AIScendNotificationCategory.allCases.map {
                 UNNotificationCategory(identifier: $0.rawValue, actions: [], intentIdentifiers: [], options: [])
             }
-        )
+        ).union([SleepReminderScheduler.morningCategory])
         UNUserNotificationCenter.current().setNotificationCategories(categories)
     }
 

@@ -2,93 +2,138 @@
 //  EntryAIAdvantageOnboardingPage.swift
 //  AIscend
 //
-//  Opens the "Your face" chapter in one stage (~1.5 s, Next is live from the start):
-//  a generic face app's tilted-selfie score gets stamped out next to Cendi in nerd mode
-//  (researcher outfit, glasses), then five "them vs me" rows land. Every AIscend line is a
-//  feature the app really has (lessons with sources, photo + 3D scan, angle check, the
-//  daily plan, caveats on photo scores).
-//  The "photo" is an illustrated face, never a real person: a stranger's looks are not
+//  Opens the "Your face" chapter as a quick (~4 s) Cendi skit. Cendi tries what generic
+//  face apps do (scoring a tilted selfie, a number then nothing, a big claim from one
+//  pic) and is let down by each. Then he pops into nerd mode (researcher
+//  outfit, glasses) and lists what AIscend does instead. Every AIscend line is a feature
+//  the app really has (lessons with sources, photo + 3D scan, angle check, the daily
+//  plan, caveats on photo scores). Tap anywhere skips, straight away.
+//  The "photos" are an illustrated face, never a real person: a stranger's looks are not
 //  ours to score, even as a joke.
 //
 
 import SwiftUI
 
 struct EntryAIAdvantageOnboardingPage: View {
-    /// Bumped by the flow to show everything at once.
+    /// Bumped by the flow to jump to the end of the skit.
     var skipRequest = 0
     let onReady: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private struct Row: Identifiable {
-        let them: String
-        let me: String
+    private struct GenericTry {
+        let tried: String
         let symbol: String
-        let tint: Color
-        var id: String { me }
+        let tilt: Double
+        let result: String
+        let detail: String
+        let line: String
     }
 
-    /// Optional photo from Assets.xcassets; the illustrated selfie shows until one is added.
-    private static let genericPhoto = "AdvantageSelfie1"
+    private struct Strength: Identifiable {
+        let title: String
+        let symbol: String
+        let tint: Color
+        var id: String { title }
+    }
 
-    private static let rows: [Row] = [
-        Row(them: "Scores tilted selfies", me: "Checks your angle first", symbol: "viewfinder", tint: EntryOnboardingStyle.purpleSoft),
-        Row(them: "One flat photo", me: FaceMeshScan.isSupported ? "Photo + 3D face scan" : "Aligned photo scan", symbol: "cube.transparent", tint: EntryOnboardingStyle.cyan),
-        Row(them: "A number, then nothing", me: "A daily plan built for you", symbol: "calendar.badge.checkmark", tint: Color(hex: "FFD166")),
-        Row(them: "Guesswork", me: "Built on published research", symbol: "book.closed.fill", tint: EntryOnboardingStyle.mint),
-        Row(them: "“Top 1%” from one pic", me: "Honest caveats, always", symbol: "checkmark.shield.fill", tint: EntryOnboardingStyle.mint)
+    private static let tries: [GenericTry] = [
+        GenericTry(tried: "Scores tilted selfies", symbol: "person.crop.square", tilt: -14, result: "8.9?!", detail: "tilted selfie", line: "A tilted selfie? Scored."),
+        GenericTry(tried: "A number, then nothing", symbol: "number.square", tilt: 0, result: "7.4", detail: "…and nothing else", line: "A number. Then nothing."),
+        GenericTry(tried: "Overclaims from one pic", symbol: "flame.fill", tilt: 6, result: "Top 1%!!", detail: "from one pic", line: "Top 1% from one pic? No.")
     ]
 
-    @State private var cue: CendiCue? = CendiCue(.pushGlasses, then: .happiness, id: "advantage-open")
+    private static let strengths: [Strength] = [
+        Strength(title: "Built on published research", symbol: "book.closed.fill", tint: EntryOnboardingStyle.mint),
+        Strength(title: FaceMeshScan.isSupported ? "Photo + 3D face scan" : "Aligned photo scan", symbol: "cube.transparent", tint: EntryOnboardingStyle.cyan),
+        Strength(title: "Checks your angle first", symbol: "viewfinder", tint: EntryOnboardingStyle.purpleSoft),
+        Strength(title: "A daily plan built for you", symbol: "calendar.badge.checkmark", tint: Color(hex: "FFD166")),
+        Strength(title: "Honest caveats, always", symbol: "checkmark.shield.fill", tint: EntryOnboardingStyle.mint)
+    ]
+
+    /// Cendi's nerd-mode lines; each lands with the strengths at the same index range.
+    private static let nerdLines: [(line: String, reveals: Int)] = [
+        (FaceMeshScan.isSupported ? "Research, a 3D scan, your angle checked." : "Research, a lined-up photo, angle checked.", 3),
+        ("Then a plan that's yours. Honest, always.", 5)
+    ]
+
+    @State private var cue: CendiCue? = CendiCue(.lookToward(CGPoint(x: -0.8, y: 0.2)), id: "advantage-open")
+    @State private var line = ""
+    @State private var isTalking = false
+    /// Which generic try is on the card; nil before the first and after nerd mode.
+    @State private var round: Int?
     @State private var rejected = false
+    @State private var triedCount = 0
+    @State private var isNerd = false
+    @State private var shownStrengths = 0
+    @State private var flash: Double = 0
+    @State private var burst = 0
     @State private var shake = 0
-    @State private var shownRows = 0
     @State private var story: Task<Void, Never>?
+    @State private var isDone = false
 
     var body: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 14) {
-                header
-                stage
-                compareList
+        GeometryReader { geometry in
+            // Header, bubble, the five rows and gaps take ~420 pt; Cendi gets what is left.
+            let cendiSize = min(max((geometry.size.height - 420) / 1.35, 100), 170)
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 10) {
+                    header
+                    stage(cendiSize: cendiSize)
+                        .frame(height: cendiSize * 1.35)
+                    bubble
+                    ZStack(alignment: .top) {
+                        triedGrid
+                            .opacity(isNerd ? 0 : 1)
+                        strengthList
+                            .opacity(isNerd ? 1 : 0)
+                    }
+                }
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 22)
+                .padding(.bottom, 16)
+                .frame(minHeight: geometry.size.height, alignment: .top)
             }
-            .frame(maxWidth: 560)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 22)
-            .padding(.bottom, 16)
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .scrollBounceBehavior(.basedOnSize)
         .background(alignment: .center) {
-            RadialGradient(colors: [EntryOnboardingStyle.mint.opacity(0.14), .clear], center: UnitPoint(x: 0.5, y: 0.3), startRadius: 10, endRadius: 360)
-                // The page starts under the progress row: fade the glow in from its top edge
-                // so it never stops at a hard line under the heading.
-                .mask(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.3)))
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
+            RadialGradient(
+                colors: [(isNerd ? EntryOnboardingStyle.mint : Color(hex: "FF7A90")).opacity(round == nil && !isNerd ? 0 : 0.16), .clear],
+                center: UnitPoint(x: 0.5, y: 0.32), startRadius: 10, endRadius: 360
+            )
+            .ignoresSafeArea()
+            .animation(.easeOut(duration: 0.5), value: isNerd)
+            .allowsHitTesting(false)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("entry-onboarding-ai-advantage")
         .onAppear {
-            // One stage: nothing to wait for, so Next is live straight away.
-            onReady()
-            guard story == nil else { return }
+            guard story == nil, !isDone else { return }
             story = Task { await perform() }
         }
         .onDisappear {
             story?.cancel()
             story = nil
         }
-        .onChange(of: skipRequest) { _, _ in showAll() }
+        .onChange(of: skipRequest) { _, _ in finishNow() }
     }
 
     // MARK: Layout
 
     private var header: some View {
         VStack(spacing: 6) {
-            Label("NERD MODE", systemImage: "graduationcap.fill")
-                .font(.system(size: 12, weight: .heavy, design: .rounded))
-                .tracking(1.6)
-                .foregroundStyle(EntryOnboardingStyle.mint)
+            Group {
+                if isNerd {
+                    Label("NERD MODE", systemImage: "graduationcap.fill").id("nerd")
+                } else {
+                    Label("CENDI TRIED THE OTHERS", systemImage: "magnifyingglass").id("tried")
+                }
+            }
+            .font(.system(size: 12, weight: .heavy, design: .rounded))
+            .tracking(1.6)
+            .foregroundStyle(isNerd ? EntryOnboardingStyle.mint : EntryOnboardingStyle.purpleSoft)
+            .transition(.blurReplace)
 
             Text("Why I beat generic face apps")
                 .font(.system(size: 25, weight: .black, design: .rounded))
@@ -101,61 +146,78 @@ struct EntryAIAdvantageOnboardingPage: View {
         .padding(.top, 6)
     }
 
-    /// The generic app's score on the left gets stamped out; Cendi in nerd mode on the right.
-    private var stage: some View {
-        HStack(alignment: .center, spacing: 18) {
-            genericCard
-                .frame(width: 118)
-                .rotationEffect(.degrees(rejected ? -6 : -3))
-                .modifier(EntryShakeEffect(shakes: CGFloat(shake)))
+    private func stage(cendiSize: CGFloat) -> some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let showsCard = round != nil && !isNerd
+            ZStack {
+                if let round, !isNerd {
+                    genericCard(Self.tries[round])
+                        .frame(width: min(w * 0.38, 140))
+                        .rotationEffect(.degrees(rejected ? -6 : -3))
+                        .modifier(EntryShakeEffect(shakes: CGFloat(shake)))
+                        .id(round)
+                        .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
+                        .position(x: w * 0.22, y: h * 0.48)
+                }
 
-            Text("vs")
-                .font(.system(size: 15, weight: .black, design: .rounded))
-                .foregroundStyle(Color.white.opacity(0.4))
-
-            CendiCharacter(size: 118, cue: cue, expression: .happiness, showsHalo: false, outfit: .peptide)
-                .frame(width: 130, height: 140)
+                ZStack {
+                    morphBurst(size: cendiSize)
+                    Circle()
+                        .fill(RadialGradient(colors: [.white.opacity(0.9), EntryOnboardingStyle.mint.opacity(0.5), .clear], center: .center, startRadius: 0, endRadius: cendiSize * 0.55))
+                        .frame(width: cendiSize * 1.1, height: cendiSize * 1.1)
+                        .scaleEffect(0.6 + 0.5 * max(flash, 0))
+                        .opacity(max(flash, 0))
+                    CendiCharacter(
+                        size: cendiSize,
+                        cue: cue,
+                        expression: isNerd ? .happiness : .attention,
+                        showsHalo: false,
+                        outfit: isNerd ? .peptide : .none,
+                        isTalking: isTalking
+                    )
+                    .scaleEffect(x: 1 + 0.1 * flash, y: 1 - 0.16 * flash, anchor: .bottom)
+                    .brightness(0.55 * max(flash, 0))
+                }
+                .frame(width: cendiSize * 1.4, height: cendiSize * 1.3)
+                .position(x: showsCard ? w * 0.66 : w * 0.5, y: h * 0.52)
+                .animation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.82), value: showsCard)
                 .accessibilityHidden(true)
+            }
         }
-        .frame(maxWidth: .infinity)
     }
 
     /// A stand-in for "some other face app": deliberately plain, never a real brand.
-    private var genericCard: some View {
-        VStack(spacing: 6) {
+    private func genericCard(_ item: GenericTry) -> some View {
+        VStack(spacing: 8) {
             Text("GENERIC APP")
                 .font(.system(size: 9, weight: .black, design: .rounded))
                 .tracking(1)
                 .foregroundStyle(Color.white.opacity(0.45))
-            Group {
-                if let photo = UIImage(named: Self.genericPhoto) {
-                    Image(uiImage: photo)
-                        .resizable()
-                        .scaledToFill()
-                        .rotationEffect(.degrees(-14))
-                        .scaleEffect(1 + 14.0 / 60)
-                } else {
-                    EntrySelfiePhoto(tilt: -14)
-                }
-            }
-            .aspectRatio(0.82, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .frame(maxHeight: 74)
-            Text("8.9?!")
-                .font(.system(size: 22, weight: .black, design: .rounded))
+            EntrySelfiePhoto(tilt: item.tilt)
+                .aspectRatio(0.82, contentMode: .fit)
+                .frame(maxHeight: 88)
+            Text(item.result)
+                .font(.system(size: 24, weight: .black, design: .rounded))
                 .foregroundStyle(.white)
-            Text("tilted selfie")
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(item.detail)
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .foregroundStyle(Color.white.opacity(0.5))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
-        .padding(.vertical, 12)
+        .padding(.vertical, 14)
         .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(hex: "241B33")))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.12), lineWidth: 1))
         .overlay {
             // The "nope" stamp.
             Image(systemName: "xmark")
-                .font(.system(size: 50, weight: .black))
+                .font(.system(size: 54, weight: .black))
                 .foregroundStyle(Color(hex: "FF7A90"))
                 .shadow(color: Color(hex: "FF7A90").opacity(0.6), radius: 10)
                 .scaleEffect(rejected ? 1 : 1.8)
@@ -164,71 +226,108 @@ struct EntryAIAdvantageOnboardingPage: View {
         }
         .saturation(rejected ? 0.3 : 1)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("A generic app scoring a tilted selfie 8.9.")
+        .accessibilityLabel("A generic app: \(item.result), \(item.detail).")
     }
 
-    private var compareList: some View {
-        VStack(spacing: 6) {
-            HStack {
-                Text("THEM")
-                    .foregroundStyle(Color(hex: "FF7A90").opacity(0.8))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text("ME")
-                    .foregroundStyle(EntryOnboardingStyle.mint)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+    private var bubble: some View {
+        ZStack(alignment: .top) {
+            if !line.isEmpty {
+                CendiBubble(text: line, tint: isNerd ? EntryOnboardingStyle.mint : EntryOnboardingStyle.purpleSoft, fontSize: 18, tailEdge: .top, alignment: .center)
+                    .accessibilityLabel("Cendi says: \(line)")
             }
-            .font(.system(size: 11, weight: .black, design: .rounded))
-            .tracking(1.4)
-            .padding(.horizontal, 12)
-            .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, minHeight: 84, alignment: .top)
+    }
 
-            ForEach(Array(Self.rows.enumerated()), id: \.element.id) { index, row in
-                let shown = index < shownRows
-                HStack(spacing: 8) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .black))
-                            .foregroundStyle(Color(hex: "FF7A90"))
-                        Text(row.them)
-                            .font(.system(size: 12, weight: .bold, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.45))
-                            .strikethrough(shown, color: Color.white.opacity(0.3))
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.85)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity)
+    private var triedGrid: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+            ForEach(Array(Self.tries.enumerated()), id: \.offset) { index, item in
+                let done = index < triedCount
+                HStack(spacing: 7) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .black))
+                        .foregroundStyle(Color(hex: "FF7A90"))
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(Color(hex: "FF7A90").opacity(0.14)))
+                    Text(item.tried)
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(Color.white.opacity(0.5))
+                        .strikethrough(done, color: Color.white.opacity(0.35))
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.85)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 9)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.05)))
+                .opacity(done ? 1 : 0)
+                .scaleEffect(done || reduceMotion ? 1 : 0.9)
+                .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.75), value: done)
+                .accessibilityHidden(!done)
+            }
+        }
+    }
 
-                    HStack(spacing: 6) {
-                        Image(systemName: row.symbol)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(row.tint)
-                            .frame(width: 22, height: 22)
-                            .background(Circle().fill(row.tint.opacity(0.16)))
-                        Text(row.me)
-                            .font(.system(size: 13, weight: .heavy, design: .rounded))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                            .minimumScaleFactor(0.8)
-                        Spacer(minLength: 0)
-                    }
-                    .frame(maxWidth: .infinity)
+    private var strengthList: some View {
+        VStack(spacing: 6) {
+            ForEach(Array(Self.strengths.enumerated()), id: \.element.id) { index, item in
+                let shown = index < shownStrengths
+                HStack(spacing: 10) {
+                    Image(systemName: item.symbol)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(item.tint)
+                        .frame(width: 26, height: 26)
+                        .background(Circle().fill(item.tint.opacity(0.16)))
+                        .shadow(color: item.tint.opacity(shown ? 0.5 : 0), radius: 8)
+                    Text(item.title)
+                        .font(.system(size: 14, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Spacer(minLength: 0)
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(EntryOnboardingStyle.mint)
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                .padding(.vertical, 5)
                 .background(
                     RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .fill(LinearGradient(colors: [Color.white.opacity(0.03), row.tint.opacity(0.12)], startPoint: .leading, endPoint: .trailing))
+                        .fill(LinearGradient(colors: [item.tint.opacity(0.12), Color.white.opacity(0.04)], startPoint: .leading, endPoint: .trailing))
                 )
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(row.tint.opacity(0.22), lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(item.tint.opacity(0.25), lineWidth: 1))
                 .opacity(shown ? 1 : 0)
                 .offset(x: shown || reduceMotion ? 0 : 24)
-                .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.78), value: shown)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Them: \(row.them). Me: \(row.me).")
+                .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78), value: shown)
                 .accessibilityHidden(!shown)
             }
         }
+    }
+
+    /// The colour ring and sparks that blast off Cendi as he lands in nerd mode.
+    private func morphBurst(size: CGFloat) -> some View {
+        let hasFired = burst != 0
+        let tint = EntryOnboardingStyle.mint
+        return ZStack {
+            Circle().stroke(tint, lineWidth: 3)
+            ForEach(0..<12, id: \.self) { index in
+                Circle()
+                    .fill(index.isMultiple(of: 3) ? Color.white : tint)
+                    .frame(width: index.isMultiple(of: 2) ? 8 : 5, height: index.isMultiple(of: 2) ? 8 : 5)
+                    .offset(x: size * (index.isMultiple(of: 2) ? 0.5 : 0.4))
+                    .rotationEffect(.degrees(Double(index) * 30))
+            }
+        }
+        .frame(width: size, height: size)
+        .keyframeAnimator(initialValue: 0.0, trigger: burst) { content, p in
+            content
+                .scaleEffect(0.5 + 1.3 * p)
+                .opacity(!hasFired || p >= 1 ? 0 : 1 - p * p)
+        } keyframes: { _ in
+            LinearKeyframe(0, duration: 0.01)
+            CubicKeyframe(1, duration: 0.5)
+        }
+        .allowsHitTesting(false)
     }
 
     // MARK: Performance
@@ -236,30 +335,105 @@ struct EntryAIAdvantageOnboardingPage: View {
     @MainActor
     private func perform() async {
         guard !reduceMotion else {
-            showAll()
+            showFinalState()
+            guard await hold(1.2) else { return }
+            finish()
             return
         }
-        guard await hold(0.35) else { return }
-        rejected = true
-        withAnimation(.linear(duration: 0.3)) { shake += 1 }
-        cue = CendiCue(.shakeNo, then: .happiness)
-        EntryOnboardingHaptics.warning()
 
-        guard await hold(0.3) else { return }
-        for _ in Self.rows.indices {
-            withAnimation { shownRows += 1 }
-            EntryOnboardingHaptics.selection()
-            guard await hold(0.14) else { return }
+        // The header already says Cendi tried the others, so the first card comes straight in.
+        guard await hold(0.15) else { return }
+
+        // Each generic try: card lands, Cendi reads it out, shakes his head, X stamp. ~2 s each.
+        for index in Self.tries.indices {
+            cue = CendiCue(.lookToward(CGPoint(x: -0.85, y: 0.15)))
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) {
+                rejected = false
+                round = index
+            }
+            EntryOnboardingHaptics.stage()
+            line = Self.tries[index].line
+            isTalking = true
+            guard await hold(max(0.9, Double(line.count) / CendiTypewriterText.defaultSpeed)) else { return }
+
+            cue = CendiCue(.shakeNo, then: .attention)
+            rejected = true
+            withAnimation(.linear(duration: 0.3)) { shake += 1 }
+            EntryOnboardingHaptics.warning()
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.75)) { triedCount = index + 1 }
+            guard await hold(1.0) else { return }
+            isTalking = false
         }
-        cue = CendiCue(.pushGlasses, then: .happiness)
+
+        await becomeNerd()
+
+        for item in Self.nerdLines {
+            line = item.line
+            isTalking = true
+            let newCount = item.reveals - shownStrengths
+            // The new rows land while the line types.
+            for _ in 0..<max(newCount, 0) {
+                guard await hold(0.3) else { return }
+                withAnimation { shownStrengths += 1 }
+                EntryOnboardingHaptics.selection()
+            }
+            guard await hold(Double(item.line.count) / CendiTypewriterText.defaultSpeed) else { return }
+            isTalking = false
+            guard await hold(0.8) else { return }
+        }
+
+        cue = CendiCue(.celebrate, then: .happiness)
         EntryOnboardingHaptics.success()
+        finish()
     }
 
-    private func showAll() {
+    /// Same pop as the welcome's role swap: crouch into a bright squash, swap at the flash,
+    /// spring up already in the researcher's signature pose.
+    @MainActor
+    private func becomeNerd() async {
+        AIscendHaptics.softImpact()
+        withAnimation(.easeIn(duration: 0.16)) { flash = 1 }
+        guard await hold(0.16) else { return }
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            round = nil
+            cue = CendiCue(.pushGlasses, then: .happiness)
+        }
+        burst += 1
+        AIscendHaptics.mediumImpact()
+        AIscendSound.unlock.play()
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.5)) {
+            flash = 0
+            isNerd = true
+        }
+        _ = await hold(0.3)
+    }
+
+    private func finishNow() {
+        guard !isDone else { return }
         story?.cancel()
         story = nil
-        rejected = true
-        withAnimation(reduceMotion ? nil : .spring(response: 0.45, dampingFraction: 0.8)) { shownRows = Self.rows.count }
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.8)) { showFinalState() }
+        cue = CendiCue(.pushGlasses, then: .happiness)
+        finish()
+    }
+
+    private func showFinalState() {
+        round = nil
+        triedCount = Self.tries.count
+        isNerd = true
+        flash = 0
+        isTalking = false
+        shownStrengths = Self.strengths.count
+        line = Self.nerdLines.last?.line ?? ""
+    }
+
+    private func finish() {
+        guard !isDone else { return }
+        isDone = true
+        isTalking = false
+        onReady()
     }
 
     @MainActor

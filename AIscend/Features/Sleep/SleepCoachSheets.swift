@@ -24,12 +24,15 @@ struct SleepCheckInSheet: View {
     @State private var note: String
     @State private var errorMessage: String?
     @State private var confirmingDelete = false
+    /// True when a new log opened with Apple Health's times filled in.
+    private let prefilledFromHealth: Bool
 
     init(
         store: SleepLogStore,
         entry: SleepLogEntry?,
         suggestedBedMinutes: Int,
         suggestedWakeMinutes: Int,
+        healthPrefill: DateInterval? = nil,
         onFinish: @escaping (_ saved: Bool, _ isNew: Bool) -> Void
     ) {
         self.store = store
@@ -43,10 +46,13 @@ struct SleepCheckInSheet: View {
         func today(at minutes: Int) -> Date {
             calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: now) ?? now
         }
-        _wakeDay = State(initialValue: entry?.wakeTime ?? now)
-        _bedTime = State(initialValue: entry?.bedtime ?? today(at: suggestedBedMinutes))
+        // A new log starts from what Apple Health recorded last night, when it has it.
+        let prefill = entry == nil ? healthPrefill : nil
+        prefilledFromHealth = prefill != nil
+        _wakeDay = State(initialValue: entry?.wakeTime ?? prefill?.end ?? now)
+        _bedTime = State(initialValue: entry?.bedtime ?? prefill?.start ?? today(at: suggestedBedMinutes))
         // Logging before the usual wake time (an early start) defaults to now.
-        _wakeTime = State(initialValue: entry?.wakeTime ?? min(today(at: suggestedWakeMinutes), now))
+        _wakeTime = State(initialValue: entry?.wakeTime ?? prefill?.end ?? min(today(at: suggestedWakeMinutes), now))
         _quality = State(initialValue: entry?.quality)
         _note = State(initialValue: entry?.note ?? "")
     }
@@ -87,8 +93,14 @@ struct SleepCheckInSheet: View {
                     DatePicker("Woke up", selection: $wakeTime, displayedComponents: .hourAndMinute)
                         .accessibilityIdentifier("sleep-checkin-waketime")
                 } footer: {
-                    if let resolved {
-                        Text("\(SleepCoach.duration(max(Int(resolved.wakeTime.timeIntervalSince(resolved.bedtime) / 60), 0))) in bed, \(resolved.bedtime.formatted(dayTime)) to \(resolved.wakeTime.formatted(dayTime)). Time in bed, not time asleep.")
+                    VStack(alignment: .leading, spacing: 6) {
+                        if let resolved {
+                            Text("\(SleepCoach.duration(max(Int(resolved.wakeTime.timeIntervalSince(resolved.bedtime) / 60), 0))) in bed, \(resolved.bedtime.formatted(dayTime)) to \(resolved.wakeTime.formatted(dayTime)). Time in bed, not time asleep.")
+                        }
+                        if prefilledFromHealth {
+                            Label("Filled in from Apple Health’s record of last night. Change them if you got into bed or up at other times.", systemImage: "applewatch")
+                                .accessibilityIdentifier("sleep-checkin-health-prefill")
+                        }
                     }
                 }
 
@@ -116,7 +128,7 @@ struct SleepCheckInSheet: View {
                 } header: {
                     Text("Note (optional)")
                 } footer: {
-                    Text("\(note.count)/\(SleepLogStore.maxNoteLength). Saved on this iPhone only.")
+                    Text("\(note.count)/\(SleepLogStore.maxNoteLength). Saved on this iPhone and backed up to your account.")
                 }
 
                 if replacesExisting {
@@ -218,6 +230,7 @@ struct SleepCheckInSheet: View {
             } else {
                 try store.logNight(bedtime: resolved.bedtime, wakeTime: resolved.wakeTime, quality: quality, note: note, timeZone: timeZone)
             }
+            SleepReminderScheduler.clearMorningPrompt(forWakeDay: resolved.wakeTime)
             AIscendHaptics.success()
             onFinish(true, entry == nil)
         } catch {

@@ -8,6 +8,9 @@
 //  Without Apple Health, steps come from the iPhone's motion sensor (CMPedometer).
 //  Values stay on device: they feed in-app cards, the hydration target and the
 //  App Group widget snapshot, and are never sent to Firestore or analytics.
+//  Daily step totals are also kept on this iPhone (StepDayLog) so history outlasts a
+//  Health disconnect. With Motion & Fitness access, steps cards get a live count and
+//  walking/running minutes.
 //
 
 import CoreMotion
@@ -34,6 +37,16 @@ struct HealthWorkoutSummary: Identifiable, Equatable {
 struct HealthWeightPoint: Equatable {
     let date: Date
     let kg: Double
+}
+
+/// One night of Apple Health sleep: the 18:00 → 18:00 window ending on `wakeDay`.
+struct HealthSleepNight: Equatable, Sendable {
+    /// Start of the local day the night ends on.
+    let wakeDay: Date
+    /// Measured asleep time, overlapping sources merged.
+    let asleepSeconds: TimeInterval
+    /// In-bed and asleep samples (awake left out), clipped to the window.
+    let inBedOrAsleep: [DateInterval]
 }
 
 extension Notification.Name {
@@ -66,8 +79,16 @@ final class HealthDataManager: ObservableObject {
     @Published private(set) var stepsWeek = Array(repeating: 0, count: 7)
     /// Last `stepHistoryDays` completed days plus today, oldest → newest.
     @Published private(set) var stepHistory: [HealthStepDay] = []
+    /// Today's steps per hour, 0 = midnight. Empty until steps are read.
+    @Published private(set) var stepsByHour: [Int] = []
+    /// The iPhone's live count while a steps card is open; nil otherwise.
+    @Published private(set) var liveStepsToday: Int?
+    /// Walking and running minutes today; nil without Motion & Fitness access.
+    @Published private(set) var activeMinutesToday: Int?
     @Published private(set) var sleepLastNight: TimeInterval?
     @Published private(set) var sleepWeekAverage: TimeInterval?
+    /// Last 14 nights of measured sleep, most recent first (the sleep coach's chart and prefill).
+    @Published private(set) var sleepNights: [HealthSleepNight] = []
     @Published private(set) var activeEnergyToday = 0.0
     /// Resting (basal) energy burned so far today, kcal.
     @Published private(set) var restingEnergyToday = 0.0
@@ -106,6 +127,7 @@ final class HealthDataManager: ObservableObject {
     private var observersStarted = false
     private var refreshTask: Task<Void, Never>?
     private var isApplyingSmartGoal = false
+    private var isStreamingSteps = false
 
     private init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -251,8 +273,11 @@ final class HealthDataManager: ObservableObject {
         steps = 0
         stepsWeek = Array(repeating: 0, count: 7)
         stepHistory = []
+        stepsByHour = []
+        activeMinutesToday = nil
         sleepLastNight = nil
         sleepWeekAverage = nil
+        sleepNights = []
         activeEnergyToday = 0
         restingEnergyToday = 0
         dietaryEnergyToday = nil
@@ -339,10 +364,11 @@ final class HealthDataManager: ObservableObject {
         async let energyResult = dailySums(.activeEnergyBurned, unit: .kilocalorie(), from: today, to: now, store: healthStore)
         async let restingResult = dailySums(.basalEnergyBurned, unit: .kilocalorie(), from: today, to: now, store: healthStore)
         async let eatenResult = dailySums(.dietaryEnergyConsumed, unit: .kilocalorie(), from: today, to: now, store: healthStore)
-        async let sleepResult = sleepDurations(nights: 7, endingOn: now, store: healthStore)
+        async let sleepResult = sleepDurations(nights: 14, endingOn: now, store: healthStore)
         async let workoutsResult = workouts(since: Self.startOfWeek(for: now), store: healthStore)
         async let weightResult = weights(days: 30, now: now, store: healthStore)
         async let latestWeightResult = latestWeight(store: healthStore)
+        async let hourlyResult = dailySums(.stepCount, unit: .count(), from: today, to: now, interval: DateComponents(hour: 1), store: healthStore)
 
         let stepDays = await stepsResult
         let energyDays = await energyResult
@@ -353,23 +379,19 @@ final class HealthDataManager: ObservableObject {
         let weights = await weightResult
         let latestWeight = await latestWeightResult
 
-        let monday = Self.startOfWeek(for: now)
-        stepsWeek = (0..<7).map { offset in
-            guard let day = calendar.date(byAdding: .day, value: offset, to: monday) else { return 0 }
-            return Int(stepDays[calendar.startOfDay(for: day)] ?? 0)
+        applyStepDays(stepDays.mapValues { Int($0) }, now: now)
+        let hourly = await hourlyResult
+        stepsByHour = (0..<24).map { hour in
+            calendar.date(byAdding: .hour, value: hour, to: today).flatMap { hourly[$0] }.map { Int($0) } ?? 0
         }
-        stepHistory = (0...Self.stepHistoryDays).compactMap { offset in
-            guard let day = calendar.date(byAdding: .day, value: offset, to: historyStart) else { return nil }
-            let key = calendar.startOfDay(for: day)
-            return HealthStepDay(date: key, steps: Int(stepDays[key] ?? 0))
-        }
-        steps = Int(stepDays[today] ?? 0)
+        await refreshActiveMinutes(now: now)
         activeEnergyToday = energyDays[today] ?? 0
         restingEnergyToday = restingDays[today] ?? 0
         dietaryEnergyToday = eatenDays[today]
 
-        sleepLastNight = nights.first.flatMap { $0 > 0 ? $0 : nil }
-        let recordedNights = nights.filter { $0 > 0 }
+        sleepNights = nights
+        sleepLastNight = nights.first.flatMap { $0.asleepSeconds > 0 ? $0.asleepSeconds : nil }
+        let recordedNights = nights.prefix(7).map(\.asleepSeconds).filter { $0 > 0 }
         sleepWeekAverage = recordedNights.isEmpty ? nil : recordedNights.reduce(0, +) / Double(recordedNights.count)
 
         workoutsThisWeek = workouts
@@ -380,6 +402,7 @@ final class HealthDataManager: ObservableObject {
         applySmartStepGoalIfNeeded()
         publishToWidgets()
         NotificationCenter.default.post(name: .aiscendHealthDataRefreshed, object: nil)
+        await MotionReminders.shared.stepsDidUpdate(steps: steps, goal: stepGoal, fromHealth: true)
     }
 
     /// Day keys ("yyyy-MM-dd") with at least one workout this week, for the hydration target.
@@ -445,20 +468,110 @@ final class HealthDataManager: ObservableObject {
         let calendar = Calendar.current
         let now = Date.now
         let today = calendar.startOfDay(for: now)
-        var days: [HealthStepDay] = []
+        var days: [Date: Int] = [:]
         for offset in stride(from: Self.motionHistoryDays, through: 0, by: -1) {
             guard let start = calendar.date(byAdding: .day, value: -offset, to: today) else { continue }
             let end = offset == 0 ? now : (calendar.date(byAdding: .day, value: 1, to: start) ?? now)
-            days.append(HealthStepDay(date: start, steps: await motionSteps(from: start, to: end) ?? 0))
+            days[start] = await motionSteps(from: start, to: end) ?? 0
+        }
+        applyStepDays(days, now: now)
+        var hours: [Int] = []
+        for hour in 0..<24 {
+            guard let start = calendar.date(byAdding: .hour, value: hour, to: today), start < now,
+                  let end = calendar.date(byAdding: .hour, value: 1, to: start) else { hours.append(0); continue }
+            hours.append(await motionSteps(from: start, to: min(end, now)) ?? 0)
+        }
+        stepsByHour = hours
+        await refreshActiveMinutes(now: now)
+        applySmartStepGoalIfNeeded()
+        await MotionReminders.shared.stepsDidUpdate(steps: steps, goal: stepGoal, fromHealth: false)
+    }
+
+    /// Saves what was read, then shows the larger of read and saved per day, so days read
+    /// before a Health disconnect (or beyond the motion sensor's week) still show.
+    private func applyStepDays(_ read: [Date: Int], now: Date) {
+        let calendar = Calendar.current
+        let saved = StepDayLog.record(
+            Dictionary(read.map { (AIscendDayKey.string(for: $0.key), $0.value) }, uniquingKeysWith: max),
+            defaults: defaults
+        )
+        let today = calendar.startOfDay(for: now)
+        func total(dayOffset: Int, from start: Date) -> HealthStepDay? {
+            guard let day = calendar.date(byAdding: .day, value: dayOffset, to: start) else { return nil }
+            let key = calendar.startOfDay(for: day)
+            return HealthStepDay(date: key, steps: max(read[key] ?? 0, saved[AIscendDayKey.string(for: key)] ?? 0))
         }
         let monday = Self.startOfWeek(for: now)
-        stepsWeek = (0..<7).map { offset in
-            guard let day = calendar.date(byAdding: .day, value: offset, to: monday) else { return 0 }
-            return days.first { $0.date == calendar.startOfDay(for: day) }?.steps ?? 0
+        stepsWeek = (0..<7).map { total(dayOffset: $0, from: monday)?.steps ?? 0 }
+        let historyStart = calendar.date(byAdding: .day, value: -Self.stepHistoryDays, to: today) ?? today
+        stepHistory = (0...Self.stepHistoryDays).compactMap { total(dayOffset: $0, from: historyStart) }
+        steps = total(dayOffset: 0, from: today)?.steps ?? 0
+    }
+
+    /// Saved days, oldest → newest, ending today; shown after Health is disconnected.
+    func savedStepDays(_ count: Int = 7, now: Date = .now) -> [HealthStepDay] {
+        let calendar = Calendar.current
+        let saved = StepDayLog.load(defaults: defaults)
+        let today = calendar.startOfDay(for: now)
+        return (0..<count).reversed().compactMap { back in
+            calendar.date(byAdding: .day, value: -back, to: today).map {
+                HealthStepDay(date: $0, steps: saved[AIscendDayKey.string(for: $0)] ?? 0)
+            }
         }
-        stepHistory = days
-        steps = days.last?.steps ?? 0
-        applySmartStepGoalIfNeeded()
+    }
+
+    // MARK: - Live steps and active minutes (Motion & Fitness access)
+
+    /// Motion & Fitness access is granted, so the pedometer and activity data can be read.
+    var hasMotionAccess: Bool {
+        CMPedometer.isStepCountingAvailable() && CMPedometer.authorizationStatus() == .authorized
+    }
+
+    /// Today's steps for display: the read total, or the iPhone's live count while a
+    /// steps card is open if that's higher.
+    var stepsTodayShown: Int { max(steps, liveStepsToday ?? 0) }
+
+    /// Streams the iPhone's step count while a steps card is on screen. The card calls
+    /// `stopLiveSteps()` when it goes away, so the sensor isn't kept running.
+    func startLiveSteps() {
+        guard hasMotionAccess, !isStreamingSteps else { return }
+        isStreamingSteps = true
+        let today = Calendar.current.startOfDay(for: .now)
+        pedometer.startUpdates(from: today) { [weak self] data, _ in
+            guard let count = data?.numberOfSteps.intValue else { return }
+            Task { @MainActor [weak self] in
+                // shortcut: a stream left open past midnight keeps counting from yesterday; the next refresh corrects it.
+                guard let self, self.isStreamingSteps else { return }
+                self.liveStepsToday = count
+            }
+        }
+    }
+
+    func stopLiveSteps() {
+        guard isStreamingSteps else { return }
+        isStreamingSteps = false
+        pedometer.stopUpdates()
+        liveStepsToday = nil
+    }
+
+    private let activityManager = CMMotionActivityManager()
+
+    /// Walking and running minutes today. Left nil without Motion access, so the card hides it.
+    private func refreshActiveMinutes(now: Date) async {
+        guard CMMotionActivityManager.isActivityAvailable(),
+              CMMotionActivityManager.authorizationStatus() == .authorized else {
+            activeMinutesToday = nil
+            return
+        }
+        let start = Calendar.current.startOfDay(for: now)
+        let samples: [ActiveMinutes.Sample]? = await withCheckedContinuation { continuation in
+            activityManager.queryActivityStarting(from: start, to: now, to: .main) { activities, _ in
+                continuation.resume(returning: activities?.map {
+                    ActiveMinutes.Sample(start: $0.startDate, isActive: ($0.walking || $0.running) && $0.confidence != .low)
+                })
+            }
+        }
+        activeMinutesToday = samples.map { ActiveMinutes.minutes($0, end: now) }
     }
 
     private func motionSteps(from start: Date, to end: Date) async -> Int? {
@@ -476,6 +589,7 @@ final class HealthDataManager: ObservableObject {
         unit: HKUnit,
         from start: Date,
         to end: Date,
+        interval: DateComponents = DateComponents(day: 1),
         store: HKHealthStore
     ) async -> [Date: Double] {
         let calendar = Calendar.current
@@ -484,13 +598,14 @@ final class HealthDataManager: ObservableObject {
             predicate: .quantitySample(type: HKQuantityType(identifier), predicate: predicate),
             options: .cumulativeSum,
             anchorDate: calendar.startOfDay(for: start),
-            intervalComponents: DateComponents(day: 1)
+            intervalComponents: interval
         )
         guard let collection = try? await descriptor.result(for: store) else { return [:] }
         var sums: [Date: Double] = [:]
         collection.enumerateStatistics(from: start, to: end) { statistics, _ in
             if let value = statistics.sumQuantity()?.doubleValue(for: unit) {
-                sums[calendar.startOfDay(for: statistics.startDate)] = value
+                // Intervals are anchored at midnight, so a daily bucket starts at the start of its day.
+                sums[statistics.startDate] = value
             }
         }
         return sums
@@ -499,7 +614,7 @@ final class HealthDataManager: ObservableObject {
     /// Seconds asleep for each of the last `nights` nights, most recent first. A night is
     /// the 18:00 → 18:00 window ending on that day; overlapping samples from several
     /// sources (iPhone + Watch) are merged so time isn't double counted.
-    private func sleepDurations(nights: Int, endingOn now: Date, store: HKHealthStore) async -> [TimeInterval] {
+    private func sleepDurations(nights: Int, endingOn now: Date, store: HKHealthStore) async -> [HealthSleepNight] {
         let calendar = Calendar.current
         guard let windowEnd = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: now),
               let windowStart = calendar.date(byAdding: .day, value: -nights, to: windowEnd) else { return [] }
@@ -516,16 +631,27 @@ final class HealthDataManager: ObservableObject {
         let intervals = samples
             .filter { asleepValues.contains($0.value) }
             .map { DateInterval(start: $0.startDate, end: max($0.startDate, $0.endDate)) }
+        // In bed or asleep (not awake): the coach prefills bed and wake times from these.
+        let inBedOrAsleep = samples
+            .filter { $0.value != HKCategoryValueSleepAnalysis.awake.rawValue }
+            .map { DateInterval(start: $0.startDate, end: max($0.startDate, $0.endDate)) }
 
-        return (0..<nights).map { index in
-            guard let nightEnd = calendar.date(byAdding: .day, value: -index, to: windowEnd),
-                  let nightStart = calendar.date(byAdding: .day, value: -1, to: nightEnd) else { return 0 }
-            let clipped = intervals.compactMap { interval -> DateInterval? in
-                let start = max(interval.start, nightStart)
-                let end = min(interval.end, nightEnd)
+        func clip(_ list: [DateInterval], to night: DateInterval) -> [DateInterval] {
+            list.compactMap { interval in
+                let start = max(interval.start, night.start)
+                let end = min(interval.end, night.end)
                 return end > start ? DateInterval(start: start, end: end) : nil
             }
-            return Self.mergedDuration(of: clipped)
+        }
+        return (0..<nights).compactMap { index in
+            guard let nightEnd = calendar.date(byAdding: .day, value: -index, to: windowEnd),
+                  let nightStart = calendar.date(byAdding: .day, value: -1, to: nightEnd) else { return nil }
+            let night = DateInterval(start: nightStart, end: nightEnd)
+            return HealthSleepNight(
+                wakeDay: calendar.startOfDay(for: nightEnd),
+                asleepSeconds: Self.mergedDuration(of: clip(intervals, to: night)),
+                inBedOrAsleep: clip(inBedOrAsleep, to: night)
+            )
         }
     }
 

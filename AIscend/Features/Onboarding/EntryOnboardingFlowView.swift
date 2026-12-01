@@ -1314,10 +1314,9 @@ struct EntryOnboardingFlowView: View {
         }
     }
 
-    /// Streamlined moment pages can be tapped through at once: a tap finishes the typing.
+    /// Streamlined moment pages can be tapped through instead of waited out, 5 s in.
     private var canSkipMoment: Bool {
-        guard isStreamlined else { return false }
-        // The skit is short already; it can be tapped through straight away.
+        guard isStreamlined, momentSkipUnlocked else { return false }
         if currentPage == .analysisAdvantage { return !analysisAdvantageReady }
         return currentPage.showsMomentGlow && !momentAnimationFinished
     }
@@ -1326,8 +1325,7 @@ struct EntryOnboardingFlowView: View {
         momentSkipLockTask?.cancel()
         momentSkipUnlocked = false
         revealedPage = nil
-        // Short: typing finishing unlocks Next on its own; this only stops a reflex double-tap.
-        let seconds: Double = 2
+        let seconds: Double = currentPage == .outcomePlan ? 4 : 5
         var reset = Transaction()
         reset.disablesAnimations = true
         withTransaction(reset) { lockFill = 0 }

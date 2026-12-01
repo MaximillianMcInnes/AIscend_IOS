@@ -110,6 +110,8 @@ struct EntryResultsReveal<Content: View>: View {
                     .fill(RadialGradient(colors: [accent.opacity(0.26), .clear], center: .center, startRadius: 10, endRadius: Self.ringSize * 0.7))
                     .frame(width: Self.ringSize * 1.35, height: Self.ringSize * 1.35)
 
+                orbit(accent: accent)
+
                 Circle()
                     .stroke(Color.white.opacity(0.08), lineWidth: 8)
                     .frame(width: Self.ringSize, height: Self.ringSize)
@@ -129,7 +131,7 @@ struct EntryResultsReveal<Content: View>: View {
                 percentPill(accent: accent)
                     .offset(y: Self.ringSize / 2)
             }
-            .frame(height: Self.ringSize + 18)
+            .frame(height: Self.ringSize + 44)
             .padding(.top, 6)
 
             VStack(alignment: .leading, spacing: 12) {
@@ -159,6 +161,42 @@ struct EntryResultsReveal<Content: View>: View {
         .accessibilityLabel(title)
         .accessibilityHint("Double-tap to show results now")
         .accessibilityAddTraits(.isButton)
+    }
+
+    /// Counter-rotating dashed and tick rings with sparks orbiting the progress ring.
+    /// One TimelineView for the whole orbit, paused once done or with Reduce Motion.
+    private func orbit(accent: Color) -> some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || isFinished)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            ZStack {
+                Circle()
+                    .stroke(accent.opacity(0.35), style: StrokeStyle(lineWidth: 1.2, dash: [2, 7]))
+                    .frame(width: Self.ringSize + 30, height: Self.ringSize + 30)
+                    .rotationEffect(.degrees(t * 22))
+                Circle()
+                    .trim(from: 0, to: 0.12)
+                    .stroke(EntryOnboardingStyle.mint.opacity(0.8), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .frame(width: Self.ringSize + 30, height: Self.ringSize + 30)
+                    .rotationEffect(.degrees(-t * 140))
+                    .shadow(color: EntryOnboardingStyle.mint.opacity(0.7), radius: 5)
+                Circle()
+                    .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: 6, dash: [1, 9]))
+                    .frame(width: Self.ringSize - 26, height: Self.ringSize - 26)
+                    .rotationEffect(.degrees(-t * 12))
+                ForEach(0..<6, id: \.self) { index in
+                    let angle = t * (0.9 + Double(index) * 0.17) + Double(index) * .pi / 3
+                    let radius = Self.ringSize / 2 + 16 + 10 * sin(t * 1.3 + Double(index))
+                    Circle()
+                        .fill(index.isMultiple(of: 2) ? EntryOnboardingStyle.mint : accent)
+                        .frame(width: 4, height: 4)
+                        .shadow(color: accent, radius: 4)
+                        .offset(x: cos(angle) * radius, y: sin(angle) * radius)
+                        .opacity(0.5 + 0.5 * sin(t * 2 + Double(index)))
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func percentPill(accent: Color) -> some View {

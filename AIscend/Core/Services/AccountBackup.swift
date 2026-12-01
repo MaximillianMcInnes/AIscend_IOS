@@ -28,6 +28,8 @@ enum AccountBackupKind: String, CaseIterable, Sendable {
     case learnProgress
     case todayPlan
     case knowledgeTasks
+    case facialTraining
+    case skinCareSessions
 
     func localKey(_ namespace: String) -> String {
         switch self {
@@ -37,6 +39,8 @@ enum AccountBackupKind: String, CaseIterable, Sendable {
         case .learnProgress: LearnProgressStore.key(namespace)
         case .todayPlan: TodayPlanStore.storageKey(namespace)
         case .knowledgeTasks: KnowledgeTaskStore.storageKey(namespace)
+        case .facialTraining: FacialTrainingStore.storageKey(namespace)
+        case .skinCareSessions: SkinCareSessionStore.storageKey(namespace)
         }
     }
 
@@ -49,6 +53,8 @@ enum AccountBackupKind: String, CaseIterable, Sendable {
         case .learnProgress: LearnProgressStore.mergedBackup(local: local, remote: remote)
         case .todayPlan: TodayPlanStore.mergedBackup(local: local, remote: remote)
         case .knowledgeTasks: KnowledgeTaskStore.mergedBackup(local: local, remote: remote)
+        case .facialTraining: FacialTrainingStore.mergedBackup(local: local, remote: remote)
+        case .skinCareSessions: SkinCareSessionStore.mergedBackup(local: local, remote: remote)
         }
     }
 
@@ -59,7 +65,7 @@ enum AccountBackupKind: String, CaseIterable, Sendable {
         case .sleepLog: SleepLogStore.reloadAll(namespace: namespace)
         case .careRoutine: CareRoutineStore.shared.reload(namespace: namespace)
         // Learn's store is rebuilt each time Learn opens, so it reads the restored copy then.
-        case .supplements, .learnProgress, .todayPlan, .knowledgeTasks:
+        case .supplements, .learnProgress, .todayPlan, .knowledgeTasks, .facialTraining, .skinCareSessions:
             NotificationCenter.default.post(name: AccountBackup.didRestore, object: rawValue, userInfo: ["namespace": namespace])
         }
     }

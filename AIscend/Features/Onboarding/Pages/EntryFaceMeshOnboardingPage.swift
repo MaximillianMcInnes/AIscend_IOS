@@ -184,23 +184,28 @@ struct EntryFaceMeshOnboardingPage: View {
     }
 
     private func ratioRow(_ ratio: FaceMeshRatio) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(ratio.title)
-                    .font(.system(size: 15, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                Text(ratio.summary)
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                    .foregroundStyle(EntryOnboardingStyle.mutedText)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(ratio.title)
+                        .font(.system(size: 15, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text(ratio.summary)
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .foregroundStyle(EntryOnboardingStyle.mutedText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Text(ratio.value)
+                    .font(.system(size: 24, weight: .black, design: .rounded))
+                    .foregroundStyle(EntryOnboardingStyle.mint)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            Spacer(minLength: 8)
-            Text(ratio.value)
-                .font(.system(size: 24, weight: .black, design: .rounded))
-                .foregroundStyle(EntryOnboardingStyle.mint)
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize()
+            if !ratio.bars.isEmpty {
+                EntryFaceMeshRatioBars(bars: ratio.bars)
+            }
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(EntryOnboardingStyle.panelStrong))
@@ -260,5 +265,48 @@ private extension View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 22)
             .padding(.bottom, 20)
+    }
+}
+
+
+/// The two measurements behind a ratio, side by side in millimetres, filling in on appear.
+private struct EntryFaceMeshRatioBars: View {
+    let bars: [(label: String, metres: Float)]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var filled = false
+
+    var body: some View {
+        let longest = bars.map(\.metres).max() ?? 1
+        VStack(spacing: 6) {
+            ForEach(Array(bars.enumerated()), id: \.offset) { index, bar in
+                HStack(spacing: 8) {
+                    Text(bar.label)
+                        .font(.system(size: 11, weight: .heavy, design: .rounded))
+                        .foregroundStyle(EntryOnboardingStyle.mutedText)
+                        .frame(width: 48, alignment: .leading)
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Color.white.opacity(0.07))
+                            Capsule()
+                                .fill(index == 0
+                                      ? AnyShapeStyle(Color.white.opacity(0.35))
+                                      : AnyShapeStyle(EntryOnboardingStyle.primaryGradient))
+                                .frame(width: geo.size.width * CGFloat(longest > 0 ? bar.metres / longest : 0) * (filled ? 1 : 0))
+                        }
+                    }
+                    .frame(height: 7)
+                    Text("\(Int((bar.metres * 1000).rounded())) mm")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .monospacedDigit()
+                        .frame(width: 48, alignment: .trailing)
+                }
+            }
+        }
+        .onAppear {
+            withAnimation(reduceMotion ? nil : .spring(response: 0.9, dampingFraction: 0.85).delay(0.2)) { filled = true }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(bars.map { "\($0.label) \(Int(($0.metres * 1000).rounded())) millimetres" }.joined(separator: ", "))
     }
 }

@@ -36,7 +36,8 @@ struct EntryNameOnboardingPage: View {
                     .foregroundStyle(.white)
                     .tint(EntryOnboardingStyle.purpleSoft)
                     .textInputAutocapitalization(.words)
-                    .autocorrectionDisabled()
+                    // Autocorrect stays on: turning it off hides the QuickType bar the Apple name autofill lives in.
+                    .textContentType(.givenName)
                     .submitLabel(.next)
                     .focused($isNameFocused)
                     .onSubmit {

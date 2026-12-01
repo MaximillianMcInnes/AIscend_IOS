@@ -70,6 +70,11 @@ struct SkinCareSessionView: View {
     let onPersonalise: () -> Void
     var isPremium = false
     var onUnlockWidgets: () -> Void = {}
+    /// The evening night plan, so reminders can say which nights are retinoid nights.
+    var eveningNightPlan: SkinCareNightPlan? = nil
+    /// Account for the saved resume point, product names and history.
+    var userID: String? = nil
+    var notificationManager: NotificationManager? = nil
     let onClose: () -> Void
 
     @State private var showingWidgetPicker = false
@@ -81,6 +86,17 @@ struct SkinCareSessionView: View {
     /// Set when a step finished on the timer, so the next one starts by itself.
     @State private var autoStartNextStep = false
     @StateObject private var timer = SkinCareSessionTimer()
+    @State private var saved = SkinCareSessionSaved()
+    @State private var hasLoadedSaved = false
+    @State private var showingResumedNote = false
+    @State private var editingProductStepID: String?
+    @State private var productDraft = ""
+    @State private var showingReminders = false
+
+    private var namespace: String { HydrationDayKey.namespace(for: userID) }
+    private var nightPlanForReminders: SkinCareNightPlan? {
+        eveningNightPlan ?? (period == .evening ? brief?.nightPlan : nil)
+    }
 
     private var completedCount: Int { steps.filter(\.isComplete).count }
     private var isAllComplete: Bool { !steps.isEmpty && completedCount == steps.count }
@@ -115,6 +131,7 @@ struct SkinCareSessionView: View {
                     stepCount: steps.count,
                     duration: finishedAt.timeIntervalSince(startedAt),
                     focuses: brief?.focuses ?? [],
+                    weekCount: SkinCareSessionStore.countThisWeek(period, in: saved),
                     doneTitle: RoutineWidgetPickerView.hasPicked ? "Back to routine" : "Continue",
                     onDone: {
                         // First finished routine: pick a Home Screen widget before leaving.
@@ -149,6 +166,7 @@ struct SkinCareSessionView: View {
             // The phone usually sits on the counter during a routine; keep it awake.
             UIApplication.shared.isIdleTimerDisabled = true
             timer.load(step: currentStep)
+            loadSavedAndResume()
             // First time this routine is seen (or it changed): walk through it before step one.
             if let brief, completedCount == 0,
                UserDefaults.standard.string(forKey: guideSeenKey) != brief.signature {
@@ -156,13 +174,45 @@ struct SkinCareSessionView: View {
             }
         }
         .onDisappear {
+            saveProgress()
             UIApplication.shared.isIdleTimerDisabled = false
             timer.stop()
+        }
+        .onChange(of: timer.phaseIndex) { _, _ in saveProgress() }
+        .onChange(of: timer.isRunning) { _, _ in saveProgress() }
+        .onChange(of: timer.hasStarted) { _, _ in saveProgress() }
+        .task {
+            guard let notificationManager else { return }
+            await SkinCareReminderScheduler.refreshIfEnabled(nightPlan: nightPlanForReminders, notificationManager: notificationManager)
+        }
+        .sheet(isPresented: $showingReminders) {
+            if let notificationManager {
+                SkinCareRemindersSheet(nightPlan: nightPlanForReminders, notificationManager: notificationManager) {
+                    showingReminders = false
+                }
+            }
+        }
+        .alert("Your product", isPresented: Binding(
+            get: { editingProductStepID != nil },
+            set: { if !$0 { editingProductStepID = nil } }
+        )) {
+            TextField("e.g. CeraVe Hydrating Cleanser", text: $productDraft)
+            Button("Save") { saveProductName() }
+            if let id = editingProductStepID, saved.productNames[id] != nil {
+                Button("Remove", role: .destructive) {
+                    productDraft = ""
+                    saveProductName()
+                }
+            }
+            Button("Cancel", role: .cancel) { editingProductStepID = nil }
+        } message: {
+            Text("Saved for this step, so you know which bottle to reach for.")
         }
         .onChange(of: currentStep?.id) { _, _ in
             withAnimation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.85)) {
                 timer.load(step: currentStep)
             }
+            saveProgress()
             guard autoStartNextStep else { return }
             autoStartNextStep = false
             guard autoAdvance, let step = currentStep else { return }
@@ -178,7 +228,7 @@ struct SkinCareSessionView: View {
             if finished { completeCurrentStepFromTimer() }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { timer.syncWithClock() }
+            if phase == .active { timer.syncWithClock() } else { saveProgress() }
         }
     }
 
@@ -192,9 +242,23 @@ struct SkinCareSessionView: View {
                     guideEntry(brief)
                 }
 
+                if showingResumedNote {
+                    Label("Picked up where you left off", systemImage: "arrow.uturn.forward.circle.fill")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(period.tint)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Capsule().fill(period.tint.opacity(0.14)))
+                        .frame(maxWidth: .infinity)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("skin-session-resumed")
+                }
+
                 if let currentStep {
                     SkinCareStepHeroCard(
                         step: currentStep,
+                        productName: saved.productNames[currentStep.id],
+                        onEditProduct: { editProduct(for: currentStep) },
                         stepNumber: currentIndex + 1,
                         stepCount: steps.count,
                         nextStep: nextStep,
@@ -216,6 +280,8 @@ struct SkinCareSessionView: View {
                     allDoneCard
                         .transition(.scale(scale: 0.92).combined(with: .opacity))
                 }
+
+                SkinCareLayeringStrip(steps: steps, currentID: currentStep?.id, tint: period.tint)
 
                 if !isPersonalised {
                     essentialsBanner
@@ -304,6 +370,14 @@ struct SkinCareSessionView: View {
                 }
                 Toggle(isOn: $autoAdvance) {
                     Label("Auto-start next step", systemImage: "forward.end")
+                }
+                if notificationManager != nil {
+                    Button {
+                        if timer.isRunning { timer.pause() }
+                        showingReminders = true
+                    } label: {
+                        Label("Reminders", systemImage: "bell")
+                    }
                 }
             } label: {
                 Image(systemName: timer.voiceCoach ? "waveform.circle.fill" : "slider.horizontal.3")
@@ -527,7 +601,48 @@ struct SkinCareSessionView: View {
         timer.stop()
         AIscendSound.unlock.play()
         AIscendHaptics.success()
-        finishedAt = .now
+        let now = Date.now
+        SkinCareSessionStore.recordFinish(period, stepsDone: completedCount, stepCount: steps.count, startedAt: startedAt, in: &saved, now: now)
+        SkinCareSessionStore.save(saved, namespace: namespace)
+        finishedAt = now
+    }
+
+    // MARK: Saving
+
+    /// Today's resume point: the session's start time, and the timer if it's still on that step.
+    private func loadSavedAndResume() {
+        saved = SkinCareSessionStore.load(namespace: namespace)
+        hasLoadedSaved = true
+        guard let progress = SkinCareSessionStore.resumable(period, in: saved) else { return }
+        startedAt = progress.startedAt
+        guard progress.stepID == currentStep?.id, progress.hasStarted else { return }
+        timer.restore(progress)
+        showingResumedNote = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) { showingResumedNote = false }
+        }
+    }
+
+    /// Keeps the resume point current. Nothing is saved until the user starts or ticks something.
+    private func saveProgress() {
+        guard hasLoadedSaved, finishedAt == nil, let step = currentStep,
+              timer.hasStarted || completedCount > 0 || saved.progress[period.rawValue] != nil else { return }
+        saved.progress[period.rawValue] = timer.progress(stepID: step.id, startedAt: startedAt)
+        SkinCareSessionStore.save(saved, namespace: namespace)
+    }
+
+    private func editProduct(for step: SkinCareSessionStep) {
+        AIscendHaptics.lightTap()
+        productDraft = saved.productNames[step.id] ?? ""
+        editingProductStepID = step.id
+    }
+
+    private func saveProductName() {
+        guard let id = editingProductStepID else { return }
+        saved.productNames[id] = SkinCareSessionStore.cleanProductName(productDraft)
+        SkinCareSessionStore.save(saved, namespace: namespace)
+        editingProductStepID = nil
     }
 
     static func clock(_ interval: TimeInterval) -> String {
@@ -622,8 +737,12 @@ final class SkinCareSessionTimer: ObservableObject {
             isFirstUntimedTap = false
             return
         }
+        run(until: Date.now.addingTimeInterval(TimeInterval(remaining)))
+    }
+
+    private func run(until end: Date) {
         isRunning = true
-        phaseEndDate = Date.now.addingTimeInterval(TimeInterval(remaining))
+        phaseEndDate = end
         tickTask?.cancel()
         tickTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
@@ -631,6 +750,35 @@ final class SkinCareSessionTimer: ObservableObject {
                 guard !Task.isCancelled else { return }
                 self?.syncWithClock()
             }
+        }
+    }
+
+    /// Where this step's timer is, for the saved resume point.
+    func progress(stepID: String, startedAt: Date, now: Date = .now) -> SkinCareSessionProgress {
+        SkinCareSessionProgress(
+            dayKey: HydrationDayKey.value(for: now),
+            startedAt: startedAt,
+            stepID: stepID,
+            phaseIndex: phaseIndex,
+            remaining: remaining,
+            phaseEndDate: isRunning ? phaseEndDate : nil,
+            hasStarted: hasStarted
+        )
+    }
+
+    /// Puts the timer back where a saved session left it. A countdown that was running
+    /// keeps its wall-clock end, so time spent away counts (and an elapsed phase moves on).
+    func restore(_ progress: SkinCareSessionProgress, now: Date = .now) {
+        guard progress.stepID == stepID, let plan, plan.phases.indices.contains(progress.phaseIndex) else { return }
+        phaseIndex = progress.phaseIndex
+        hasStarted = progress.hasStarted
+        isFirstUntimedTap = !progress.hasStarted
+        let seconds = plan.phases[progress.phaseIndex].seconds
+        if let end = progress.phaseEndDate, seconds > 0 {
+            remaining = min(max(Int(ceil(end.timeIntervalSince(now))), 0), seconds)
+            run(until: end)
+        } else {
+            remaining = min(max(progress.remaining, 0), seconds)
         }
     }
 
@@ -720,6 +868,8 @@ extension SkinCareSessionTimer {
 
 private struct SkinCareStepHeroCard: View {
     let step: SkinCareSessionStep
+    var productName: String? = nil
+    var onEditProduct: () -> Void = {}
     let stepNumber: Int
     let stepCount: Int
     let nextStep: SkinCareSessionStep?
@@ -746,9 +896,16 @@ private struct SkinCareStepHeroCard: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                 metaRow
+                productRow
             }
 
             dial
+
+            if timer.hasStarted, !timer.isFinishedStep, let technique = timer.phase?.technique {
+                SkinCareTechniqueCaption(technique: technique)
+                    .id(technique)
+                    .transition(.opacity)
+            }
 
             if let plan = timer.plan, plan.phases.count > 1 {
                 phaseChips(plan)
@@ -817,6 +974,19 @@ private struct SkinCareStepHeroCard: View {
         if timer.isFinishedStep { return nextStep == nil ? "Last step done. Finish your routine." : "Nice. Moving to your next step…" }
         if !timer.hasStarted { return step.detail }
         return timer.phase?.instruction ?? step.detail
+    }
+
+    private var productRow: some View {
+        Button(action: onEditProduct) {
+            Label(productName ?? "Add your product", systemImage: productName == nil ? "plus.circle" : "pencil")
+                .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                .foregroundStyle(productName == nil ? AIscendTheme.Colors.textMuted : AIscendTheme.Colors.textSecondary)
+                .lineLimit(1)
+                .frame(minHeight: 32)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(productName.map { "Your product: \($0). Edit" } ?? "Add the product you use for this step")
+        .accessibilityIdentifier("skin-session-product")
     }
 
     @ViewBuilder
@@ -933,21 +1103,17 @@ private struct SkinCareStepHeroCard: View {
                     value: timer.isRunning
                 )
 
-            Circle()
-                .stroke(Color.white.opacity(0.08), lineWidth: 14)
-                .frame(width: 210, height: 210)
-
-            Circle()
-                .trim(from: 0, to: timer.phaseProgress)
-                .stroke(
-                    AngularGradient(colors: [phaseTint.opacity(0.35), phaseTint, .white], center: .center),
-                    style: StrokeStyle(lineWidth: 14, lineCap: .round)
-                )
-                .rotationEffect(.degrees(-90))
-                .frame(width: 210, height: 210)
-                .shadow(color: phaseTint.opacity(0.6), radius: 12)
-                // Only sweep while counting; resets for a new phase or step snap instead of rewinding.
-                .animation(reduceMotion || !timer.isRunning ? nil : .linear(duration: 1), value: timer.remaining)
+            // One arc per phase of the step plan, sized by its time.
+            SkinCarePlanRing(
+                plan: timer.plan,
+                phaseIndex: timer.phaseIndex,
+                phaseProgress: timer.phaseProgress,
+                hasStarted: timer.hasStarted,
+                isFinished: timer.isFinishedStep,
+                isRunning: timer.isRunning,
+                lineWidth: 14
+            )
+            .frame(width: 210, height: 210)
 
             VStack(spacing: 4) {
                 if timer.isFinishedStep {
@@ -1187,6 +1353,8 @@ private struct SkinCareSessionCompleteView: View {
     let stepCount: Int
     let duration: TimeInterval
     var focuses: [SkinCareFocus] = []
+    /// Finished sessions for this period in the last 7 days, today included.
+    var weekCount = 0
     var doneTitle = "Back to routine"
     let onDone: () -> Void
 
@@ -1227,7 +1395,9 @@ private struct SkinCareSessionCompleteView: View {
                 HStack(spacing: AIscendTheme.Spacing.small) {
                     statPill(value: "\(stepCount)", label: "steps")
                     statPill(value: SkinCareSessionView.clock(duration), label: "time")
-                    if !focuses.isEmpty {
+                    if weekCount > 0 {
+                        statPill(value: "\(weekCount)", label: "this week")
+                    } else if !focuses.isEmpty {
                         statPill(value: "\(focuses.count)", label: "targets hit")
                     }
                 }
@@ -1296,5 +1466,148 @@ private struct SkinCareSessionCompleteView: View {
         .frame(width: 96, height: 60)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.white.opacity(0.06)))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(period.tint.opacity(0.3), lineWidth: 1))
+    }
+}
+
+// MARK: - Plan ring
+
+/// The step's timer ring, split into one arc per phase of its `SkinCareStepTimerPlan`
+/// (arc length follows the phase's seconds), so the ring shows the whole step plan.
+struct SkinCarePlanRing: View {
+    let plan: SkinCareStepTimerPlan?
+    let phaseIndex: Int
+    let phaseProgress: Double
+    var hasStarted = true
+    let isFinished: Bool
+    let isRunning: Bool
+    var lineWidth: CGFloat = 14
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Start and end (0...1 of the circle) of each phase's arc, with small gaps between.
+    static func segments(for plan: SkinCareStepTimerPlan) -> [ClosedRange<Double>] {
+        guard plan.phases.count > 1 else { return plan.phases.isEmpty ? [] : [0...1] }
+        // Untimed phases get a fixed slice so they're visible on the ring.
+        let untimed = max(Double(plan.totalSeconds) * 0.15, 10)
+        let weights = plan.phases.map { $0.isTimed ? Double($0.seconds) : untimed }
+        let total = weights.reduce(0, +)
+        let gap = 0.014
+        var start = 0.0
+        return weights.map { weight in
+            let length = weight / total
+            defer { start += length }
+            return (start + gap / 2)...(start + length - gap / 2)
+        }
+    }
+
+    var body: some View {
+        let phases = plan?.phases ?? []
+        let segments = plan.map(Self.segments) ?? []
+        ZStack {
+            if segments.isEmpty {
+                Circle().stroke(Color.white.opacity(0.08), lineWidth: lineWidth)
+            }
+            ForEach(Array(segments.enumerated()), id: \.offset) { index, range in
+                let phase = phases[index]
+                let isCurrent = index == phaseIndex && hasStarted && !isFinished
+                let fill: Double = isFinished || index < phaseIndex ? 1 : (isCurrent ? (phase.isTimed ? phaseProgress : 1) : 0)
+                Circle()
+                    .trim(from: range.lowerBound, to: range.upperBound)
+                    .stroke(Color.white.opacity(0.08), style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt))
+                if fill > 0 {
+                    Circle()
+                        .trim(from: range.lowerBound, to: range.lowerBound + (range.upperBound - range.lowerBound) * fill)
+                        .stroke(
+                            (isFinished ? AIscendTheme.Colors.success : phase.tint)
+                                // An untimed phase in progress is shown faint: it waits for the user.
+                                .opacity(isCurrent && !phase.isTimed ? 0.4 : 1),
+                            style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt)
+                        )
+                        .shadow(color: phase.tint.opacity(isCurrent ? 0.6 : 0.25), radius: isCurrent ? 10 : 4)
+                }
+            }
+        }
+        .rotationEffect(.degrees(-90))
+        // Only sweep while counting; resets for a new phase or step snap instead of rewinding.
+        .animation(reduceMotion || !isRunning ? nil : .linear(duration: 1), value: phaseProgress)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Layering
+
+/// Leave-on steps stacked the way they go on the skin: thinnest first, thickest last
+/// (Cleveland Clinic). Each layer is drawn thicker than the one under it.
+struct SkinCareLayeringStrip: View {
+    let steps: [SkinCareSessionStep]
+    let currentID: String?
+    let tint: Color
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var pulse = false
+
+    /// Steps that leave a product on the face (no rinse, massage or lip-only steps).
+    static func layers(_ steps: [SkinCareSessionStep]) -> [SkinCareSessionStep] {
+        steps.filter { step in
+            let plan = step.guide?.timer ?? SkinCareStepTimerPlan.plan(for: step.title)
+            let kinds = plan.phases.map(\.kind)
+            return kinds.contains(.apply)
+                && !kinds.contains { $0 == .washOff || $0 == .massage || $0 == .cool }
+                && !plan.phases.contains { $0.technique == .lips }
+        }
+    }
+
+    var body: some View {
+        let layers = Self.layers(steps)
+        if layers.count >= 2 {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("LAYERS · THIN TO THICK")
+                    .font(.system(size: 12, weight: .black, design: .rounded))
+                    .tracking(1.4)
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                VStack(spacing: 3) {
+                    // Last on sits on top, nearest the skin at the bottom.
+                    ForEach(Array(layers.enumerated()).reversed(), id: \.element.id) { index, step in
+                        layer(step, thickness: 8 + CGFloat(index) * 4, isLast: index == layers.count - 1, isFirst: index == 0)
+                    }
+                    Capsule()
+                        .fill(Color(hex: "E9B9A0").opacity(0.35))
+                        .frame(height: 6)
+                        .overlay(Text("SKIN").font(.system(size: 8, weight: .black, design: .rounded)).foregroundStyle(.white.opacity(0.7)))
+                }
+                SkinCareSourceLinks(sources: [SkinCareSources.thinToThick])
+            }
+            .padding(12)
+            .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Layer order, thinnest to thickest: \(layers.map(\.title).joined(separator: ", "))")
+            .onAppear { if !reduceMotion { pulse = true } }
+        }
+    }
+
+    private func layer(_ step: SkinCareSessionStep, thickness: CGFloat, isLast: Bool, isFirst: Bool) -> some View {
+        let isCurrent = step.id == currentID
+        return HStack(spacing: 8) {
+            RoundedRectangle(cornerRadius: thickness / 2, style: .continuous)
+                .fill(step.isComplete ? tint : (isCurrent ? tint.opacity(0.55) : Color.white.opacity(0.1)))
+                .overlay(
+                    RoundedRectangle(cornerRadius: thickness / 2, style: .continuous)
+                        .stroke(isCurrent ? tint : Color.clear, lineWidth: 1.5)
+                        .opacity(isCurrent && pulse ? 0.3 : 1)
+                        .animation(isCurrent && pulse ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true) : nil, value: pulse)
+                )
+                .frame(width: 96, height: thickness)
+            Text(step.title)
+                .font(.system(size: 12.5, weight: isCurrent ? .bold : .medium, design: .rounded))
+                .foregroundStyle(isCurrent ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textSecondary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if isFirst || isLast {
+                Text(isFirst ? "thinnest" : "thickest")
+                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+            }
+        }
+        .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8), value: step.isComplete)
     }
 }

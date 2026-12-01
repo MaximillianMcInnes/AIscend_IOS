@@ -80,7 +80,13 @@ struct SleepCoachView: View {
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .checkIn(let entry):
-                SleepCheckInSheet(store: store, entry: entry, suggestedBedMinutes: suggestedBed(forWakeDay: .now), suggestedWakeMinutes: suggestedWake(on: .now)) { saved, isNew in
+                SleepCheckInSheet(
+                    store: store,
+                    entry: entry,
+                    suggestedBedMinutes: suggestedBed(forWakeDay: .now),
+                    suggestedWakeMinutes: suggestedWake(on: .now),
+                    healthPrefill: SleepCoach.healthPrefill(from: health.sleepNights)
+                ) { saved, isNew in
                     self.sheet = nil
                     if saved {
                         cendiEvent = CendiEvent(.smallSuccess)
@@ -115,6 +121,7 @@ struct SleepCoachView: View {
         }
         .task {
             await refreshReminders()
+            await health.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             now = .now
@@ -403,45 +410,47 @@ struct SleepCoachView: View {
         SleepCoach.progress(entries: store.entries, now: now)
     }
 
-    private struct ChartDay: Identifiable {
-        let id: String
-        let date: Date
-        let hours: Double?
-        let quality: Int?
+    private var chartDays: [SleepCoach.ChartNight] {
+        SleepCoach.chartNights(entries: store.entries, health: health.sleepNights, now: now)
     }
 
-    private var chartDays: [ChartDay] {
-        let calendar = Calendar.current
-        let today = calendar.startOfDay(for: now)
-        return (0..<SleepCoach.windowDays).reversed().compactMap { offset in
-            guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
-            let key = PlanDay.key(for: day)
-            let entry = store.entries.first { $0.wakeDayKey == key }
-            return ChartDay(id: key, date: day, hours: entry.map { Double($0.timeInBedMinutes) / 60 }, quality: entry?.quality)
-        }
-    }
+    private static let measuredColor = Color(hex: "8DA2FF")
 
     private var progressSection: some View {
         let progress = progress
         return VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
             RoutineHomeSectionTitle(title: "Last two weeks", detail: "\(progress.loggedCount) of \(SleepCoach.windowDays) logged")
 
-            if progress.loggedCount == 0 {
+            let days = chartDays
+            let hasMeasured = days.contains { $0.measuredMinutes != nil }
+            if progress.loggedCount == 0 && !hasMeasured {
                 Text("Your nights will show up here as you log them. Days you skip stay blank, they don’t count against you.")
                     .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 Chart {
-                    ForEach(chartDays) { day in
-                        if let hours = day.hours {
+                    ForEach(days) { day in
+                        if let minutes = day.inBedMinutes {
                             BarMark(
                                 x: .value("Morning", day.date, unit: .day),
-                                y: .value("Hours in bed", hours)
+                                y: .value("Hours", Double(minutes) / 60)
                             )
+                            .position(by: .value("Kind", "In bed"))
                             .foregroundStyle(barColor(day.quality))
-                            .cornerRadius(5)
+                            .cornerRadius(3)
                             .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide).day().month()))
-                            .accessibilityValue("\(SleepCoach.duration(Int(hours * 60))) in bed\(SleepCoach.qualityLabel(day.quality).map { ", felt \($0)" } ?? "")")
+                            .accessibilityValue("\(SleepCoach.duration(minutes)) in bed, reported\(SleepCoach.qualityLabel(day.quality).map { ", felt \($0)" } ?? "")")
+                        }
+                        if let minutes = day.measuredMinutes {
+                            BarMark(
+                                x: .value("Morning", day.date, unit: .day),
+                                y: .value("Hours", Double(minutes) / 60)
+                            )
+                            .position(by: .value("Kind", "Asleep"))
+                            .foregroundStyle(Self.measuredColor.opacity(0.55))
+                            .cornerRadius(3)
+                            .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide).day().month()))
+                            .accessibilityValue("\(SleepCoach.duration(minutes)) asleep, measured by Apple Health")
                         }
                     }
                     RuleMark(y: .value("Goal", Double(store.goalMinutes) / 60))
@@ -449,7 +458,7 @@ struct SleepCoachView: View {
                         .foregroundStyle(Color.white.opacity(0.45))
                         .accessibilityLabel("Goal \(SleepCoach.duration(store.goalMinutes))")
                 }
-                .chartXScale(domain: (chartDays.first?.date ?? now)...(Calendar.current.date(byAdding: .day, value: 1, to: chartDays.last?.date ?? now) ?? now))
+                .chartXScale(domain: (days.first?.date ?? now)...(Calendar.current.date(byAdding: .day, value: 1, to: days.last?.date ?? now) ?? now))
                 .chartXAxis {
                     AxisMarks(values: .stride(by: .day)) { _ in
                         AxisValueLabel(format: .dateTime.weekday(.narrow), centered: true)
@@ -483,7 +492,9 @@ struct SleepCoachView: View {
                         missing: "Rate \(SleepCoach.minimumForAverages) nights"
                     )
                 }
-                Text("Bars are colour-coded by how the night felt; grey means not rated. Blank days weren’t logged.")
+                Text(hasMeasured
+                     ? "Left bar: time in bed you logged, coloured by how it felt (grey if not rated). Right blue bar: sleep Apple Health measured. Blank days have no data."
+                     : "Bars are colour-coded by how the night felt; grey means not rated. Blank days weren’t logged.")
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -702,6 +713,8 @@ struct SleepCoachView: View {
             VStack(spacing: AIscendTheme.Spacing.xSmall) {
                 reminderToggle(.windDown)
                 reminderToggle(.bedtime)
+                reminderToggle(.morningLog)
+                reminderToggle(.weeklyRecap)
                 reminderStatusLine
             }
             .routineHomeCard()
@@ -718,15 +731,31 @@ struct SleepCoachView: View {
     private func reminderToggle(_ kind: SleepReminderScheduler.Kind) -> some View {
         let coach = store.coach
         let weekday = Calendar.current.component(.weekday, from: eveningDate)
-        let time = coach.map {
-            kind == .windDown
-                ? $0.windDownMinutes(eveningOf: weekday, goalMinutes: store.goalMinutes)
-                : $0.bedMinutes(eveningOf: weekday, goalMinutes: store.goalMinutes)
-        }
-        let isOn = kind == .windDown ? (coach?.windDownReminderEnabled ?? false) : (coach?.bedtimeReminderEnabled ?? false)
-        let title = kind == .windDown ? "Wind-down notification" : "Bedtime notification"
         let varies = coach?.freeDayWakeMinutes != nil
-        let subtitle = time.map { "Tonight at \(SleepCoach.clock($0))\(varies ? ", later before free days" : "")" } ?? "Set a schedule first"
+        let title: String
+        let isOn: Bool
+        let subtitle: String
+        switch kind {
+        case .windDown, .bedtime:
+            let time = coach.map {
+                kind == .windDown
+                    ? $0.windDownMinutes(eveningOf: weekday, goalMinutes: store.goalMinutes)
+                    : $0.bedMinutes(eveningOf: weekday, goalMinutes: store.goalMinutes)
+            }
+            title = kind == .windDown ? "Wind-down notification" : "Bedtime notification"
+            isOn = kind == .windDown ? (coach?.windDownReminderEnabled ?? false) : (coach?.bedtimeReminderEnabled ?? false)
+            subtitle = time.map { "Tonight at \(SleepCoach.clock($0))\(varies ? ", later before free days" : "")" } ?? "Set a schedule first"
+        case .morningLog:
+            title = "Morning check-in"
+            isOn = coach?.morningLogReminderEnabled ?? false
+            subtitle = coach.map {
+                "\(SleepCoach.clock($0.wakeMinutes + SleepReminderScheduler.morningPromptDelay))\(varies ? " on usual days" : ""), only if you haven’t logged yet. Log now or Skip."
+            } ?? "Set a schedule first"
+        case .weeklyRecap:
+            title = "Sunday recap"
+            isOn = coach?.weeklyRecapEnabled ?? false
+            subtitle = "Sundays at \(SleepCoach.clock(SleepReminderScheduler.weeklyRecapMinutes)): a pointer to your week’s nights"
+        }
         return Toggle(isOn: Binding(get: { isOn }, set: { setReminder(kind, enabled: $0) })) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -746,14 +775,14 @@ struct SleepCoachView: View {
     private var reminderStatusLine: some View {
         switch reminderStatus {
         case nil:
-            if store.coach?.windDownReminderEnabled == true || store.coach?.bedtimeReminderEnabled == true {
+            if store.coach?.anyReminderEnabled == true {
                 statusLabel("Checking with iOS…", symbol: "hourglass", tint: AIscendTheme.Colors.textMuted)
             }
         case .off:
             EmptyView()
         case .scheduled(let count, let next):
             statusLabel(
-                "Scheduled with iOS: \(count == 1 ? "daily" : "\(count) weekly reminders")\(next.map { ", next \($0.formatted(.dateTime.weekday(.abbreviated).hour().minute()))" } ?? "").",
+                "Scheduled with iOS: \(count) upcoming\(next.map { ", next \($0.formatted(.dateTime.weekday(.abbreviated).hour().minute()))" } ?? "").",
                 symbol: "checkmark.seal.fill",
                 tint: AIscendTheme.Colors.accentMint
             )
@@ -791,6 +820,8 @@ struct SleepCoachView: View {
         switch kind {
         case .windDown: coach.windDownReminderEnabled = enabled
         case .bedtime: coach.bedtimeReminderEnabled = enabled
+        case .morningLog: coach.morningLogReminderEnabled = enabled
+        case .weeklyRecap: coach.weeklyRecapEnabled = enabled
         }
         store.saveCoach(coach)
         AnalyticsManager.logEvent("sleep_reminder_toggled", parameters: ["kind": kind.rawValue, "enabled": enabled])
@@ -799,8 +830,8 @@ struct SleepCoachView: View {
             defer { isUpdatingReminders = false }
             if enabled {
                 _ = await notificationManager.requestPermission()
-                // Cendi's reminders replace the older pre-bed sleep nudge, so nobody gets both.
-                if notificationManager.preferences.sleepAccountabilityRemindersEnabled {
+                // Cendi's evening reminders replace the older pre-bed sleep nudge, so nobody gets both.
+                if kind == .windDown || kind == .bedtime, notificationManager.preferences.sleepAccountabilityRemindersEnabled {
                     await notificationManager.setCategoryEnabled(false, for: .sleepAccountability)
                 }
             }
@@ -812,7 +843,8 @@ struct SleepCoachView: View {
         reminderStatus = await SleepReminderScheduler.apply(
             preferences: store.coach,
             goalMinutes: store.goalMinutes,
-            appNotificationsEnabled: notificationManager.preferences.notificationsEnabled
+            appNotificationsEnabled: notificationManager.preferences.notificationsEnabled,
+            loggedMornings: Set(store.entries.map(\.wakeDayKey))
         )
     }
 
@@ -863,6 +895,13 @@ struct SleepCoachView: View {
         return style
     }
 
+    /// Apple Health's measured sleep for the same morning, when it has one.
+    private func measuredMinutes(for entry: SleepLogEntry) -> Int? {
+        health.sleepNights
+            .first { PlanDay.key(for: $0.wakeDay) == entry.wakeDayKey && $0.asleepSeconds >= 60 }
+            .map { Int($0.asleepSeconds / 60) }
+    }
+
     private func historyRow(_ entry: SleepLogEntry) -> some View {
         HStack(spacing: AIscendTheme.Spacing.small) {
             VStack(alignment: .leading, spacing: 2) {
@@ -880,12 +919,20 @@ struct SleepCoachView: View {
                 }
             }
             Spacer(minLength: 0)
-            Text(SleepCoach.duration(entry.timeInBedMinutes))
-                .font(.system(size: 16, weight: .heavy, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("\(SleepCoach.duration(entry.timeInBedMinutes)) in bed")
+                    .font(.system(size: 15, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                if let measured = measuredMinutes(for: entry) {
+                    Text("\(SleepCoach.duration(measured)) asleep")
+                        .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .foregroundStyle(Self.measuredColor)
+                        .accessibilityLabel("\(SleepCoach.duration(measured)) asleep, measured by Apple Health")
+                }
+            }
+            .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize()
             Image(systemName: "chevron.right")
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(AIscendTheme.Colors.textMuted)

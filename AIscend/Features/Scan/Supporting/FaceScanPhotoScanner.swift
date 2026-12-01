@@ -17,6 +17,9 @@ struct FaceScanLandmarks: Equatable, Sendable {
     var contours: [[CGPoint]]
     var points: [CGPoint]
     var midline: (top: CGPoint, bottom: CGPoint)?
+    /// Left/right feature pairs (brows, eyes, nose wings, mouth corners), top to bottom,
+    /// for the symmetry mask's measuring lines.
+    var pairs: [(left: CGPoint, right: CGPoint)] = []
 
     static func == (lhs: FaceScanLandmarks, rhs: FaceScanLandmarks) -> Bool {
         lhs.points == rhs.points
@@ -73,7 +76,22 @@ struct FaceScanLandmarks: Equatable, Sendable {
                 top: CGPoint(x: midX, y: 1 - box.maxY - box.height * 0.08),
                 bottom: CGPoint(x: midX, y: 1 - box.minY + box.height * 0.04)
             )
-            return FaceScanLandmarks(contours: contours, points: dots, midline: midline)
+            func centroid(_ points: [CGPoint]) -> CGPoint? {
+                guard !points.isEmpty else { return nil }
+                return CGPoint(x: points.map(\.x).reduce(0, +) / CGFloat(points.count), y: points.map(\.y).reduce(0, +) / CGFloat(points.count))
+            }
+            func extremes(_ points: [CGPoint]) -> (left: CGPoint, right: CGPoint)? {
+                guard let l = points.min(by: { $0.x < $1.x }), let r = points.max(by: { $0.x < $1.x }) else { return nil }
+                return (l, r)
+            }
+            var pairs: [(left: CGPoint, right: CGPoint)] = []
+            for (a, b) in [(landmarks.leftEyebrow, landmarks.rightEyebrow), (landmarks.leftEye, landmarks.rightEye)] {
+                if let l = centroid(normalized(a)), let r = centroid(normalized(b)) { pairs.append((l, r)) }
+            }
+            if let nose = extremes(normalized(landmarks.nose)) { pairs.append(nose) }
+            if let lips = extremes(normalized(landmarks.outerLips)) { pairs.append(lips) }
+            pairs = pairs.map { $0.left.x <= $0.right.x ? $0 : ($0.right, $0.left) }
+            return FaceScanLandmarks(contours: contours, points: dots, midline: midline, pairs: pairs)
         }.value
     }
 }
@@ -83,6 +101,9 @@ struct FaceScanPhotoScanner: View {
     /// 0...1, how far the mapping has got. Drives which landmarks are lit.
     let progress: CGFloat
     var cornerRadius: CGFloat = 30
+    /// Symmetry loader: the left half mirrored over the right along the real midline,
+    /// split tints, and left/right measuring lines.
+    var showsSymmetryMirror = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var landmarks: FaceScanLandmarks?
@@ -104,15 +125,21 @@ struct FaceScanPhotoScanner: View {
                         .saturation(0.85)
                         .overlay(
                             // Dims the photo; the dim lifts as the mapping progresses.
-                            LinearGradient(
+                            // Rectangle().fill keeps this a View: on the iOS 27.2 SDK
+                            // `.opacity` on a bare gradient is ambiguous (View vs ShapeStyle).
+                            Rectangle().fill(LinearGradient(
                                 colors: [Color(hex: "100822").opacity(0.15), Color(hex: "100822").opacity(0.55)],
                                 startPoint: .top,
                                 endPoint: .bottom
-                            )
+                            ))
                             .opacity(1 - Double(progress) * 0.5)
                         )
                 } else {
                     AIscendTheme.Colors.tertiaryBackground
+                }
+
+                if showsSymmetryMirror, let landmarks, let image, let midline = landmarks.midline {
+                    mirrorLayer(image, landmarks: landmarks, midline: midline, viewSize: size)
                 }
 
                 if let landmarks, let image {
@@ -195,6 +222,74 @@ struct FaceScanPhotoScanner: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: progress > 0.55)
+    }
+
+    /// Folds the face along its midline: a mirrored ghost of the left half sweeps over the
+    /// right, the halves take mint/violet tints, then feature pairs get measured across.
+    private func mirrorLayer(_ image: UIImage, landmarks: FaceScanLandmarks, midline: (top: CGPoint, bottom: CGPoint), viewSize: CGSize) -> some View {
+        let midX = project(midline.top, imageSize: image.size, viewSize: viewSize).x
+        let fold = min(1, max(0, (progress - 0.3) / 0.3))
+        let measure = min(1, max(0, (progress - 0.55) / 0.4))
+        let violet = AIscendTheme.Colors.accentPrimary
+        return ZStack {
+            // Split tints, each fading out toward the midline.
+            HStack(spacing: 0) {
+                LinearGradient(colors: [mint.opacity(0.28), mint.opacity(0.04)], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: max(midX, 0))
+                LinearGradient(colors: [violet.opacity(0.04), violet.opacity(0.32)], startPoint: .leading, endPoint: .trailing)
+            }
+            .blendMode(.screen)
+            .opacity(fold)
+
+            // The mirrored left half, revealed outward from the midline as it folds over.
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: viewSize.width, height: viewSize.height)
+                .scaleEffect(x: -1, y: 1, anchor: UnitPoint(x: viewSize.width > 0 ? midX / viewSize.width : 0.5, y: 0.5))
+                .clipped()
+                .colorMultiply(mint)
+                .opacity(0.42)
+                .blendMode(.screen)
+                .mask(
+                    HStack(spacing: 0) {
+                        Color.clear.frame(width: max(midX, 0))
+                        Rectangle()
+                            .frame(width: max(viewSize.width - midX, 0) * fold)
+                        Spacer(minLength: 0)
+                    }
+                )
+
+            // Measuring lines across each feature pair, top to bottom.
+            ForEach(Array(landmarks.pairs.enumerated()), id: \.offset) { index, pair in
+                let start = CGFloat(index) / CGFloat(max(landmarks.pairs.count, 1))
+                let local = min(1, max(0, (measure - start * 0.7) / 0.3))
+                let l = project(pair.left, imageSize: image.size, viewSize: viewSize)
+                let r = project(pair.right, imageSize: image.size, viewSize: viewSize)
+                let y = (l.y + r.y) / 2
+                ZStack {
+                    Path { path in
+                        path.move(to: CGPoint(x: midX, y: y))
+                        path.addLine(to: CGPoint(x: l.x, y: y))
+                        path.move(to: CGPoint(x: midX, y: y))
+                        path.addLine(to: CGPoint(x: r.x, y: y))
+                    }
+                    .trim(from: 0, to: local)
+                    .stroke(Color.white.opacity(0.85), style: StrokeStyle(lineWidth: 1, lineCap: .round))
+                    .shadow(color: glow, radius: 4)
+                    ForEach([l.x, r.x], id: \.self) { x in
+                        Capsule()
+                            .fill(x < midX ? mint : glow)
+                            .frame(width: 2, height: 10)
+                            .position(x: x, y: y)
+                            .opacity(local >= 1 ? 1 : 0)
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: local >= 1)
+            }
+        }
+        .frame(width: viewSize.width, height: viewSize.height)
+        .allowsHitTesting(false)
     }
 
     @ViewBuilder

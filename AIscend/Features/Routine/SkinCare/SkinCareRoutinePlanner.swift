@@ -235,13 +235,13 @@ enum SkinCareRoutinePlanner {
                 why: serum.why,
                 focusID: serum.focusID,
                 howTo: [
-                    "Drop it into your palm, not straight onto the face.",
-                    "Press it in with both palms, centre of the face outwards.",
-                    "Include the neck. Skip the eyelids.",
+                    "A few drops on your fingertips.",
+                    "Gently press it over the face and neck. Don't scrub.",
+                    "Skip the eyelids.",
                     "Let it sink in before the next layer."
                 ],
                 timer: SkinCareStepTimerPlan(productName: serum.title, phases: [
-                    .init(kind: .apply, seconds: 25, instruction: "Press into the skin with your palms."),
+                    .init(kind: .apply, seconds: 25, instruction: "Gently press it in with your fingertips.", demonstration: .pressIn),
                     .init(kind: .wait, seconds: 45, instruction: "Let it absorb before the next layer.")
                 ]),
                 isOptional: !s.hasData
@@ -267,11 +267,11 @@ enum SkinCareRoutinePlanner {
                 focusID: nil,
                 howTo: [
                     "Dot it on forehead, cheeks, nose and chin.",
-                    "Spread with upward strokes, then down the neck.",
+                    "Smooth it down gently, then down the neck. Don't rub it in.",
                     "Give it a minute so SPF doesn't pill on top."
                 ],
                 timer: SkinCareStepTimerPlan(productName: moisturiser.title, phases: [
-                    .init(kind: .apply, seconds: 30, instruction: "Dot it on, then spread with upward strokes."),
+                    .init(kind: .apply, seconds: 30, instruction: "Dot it on, then smooth it down gently.", demonstration: .dotSpread),
                     .init(kind: .wait, seconds: 60, instruction: "Let it settle so your SPF goes on smooth.")
                 ]),
                 isOptional: false
@@ -286,19 +286,19 @@ enum SkinCareRoutinePlanner {
             symbol: "sun.max.fill",
             accent: .dawn,
             guide: SkinCareStepGuide(
-                amount: "Two finger-lengths for face and neck",
+                amount: "At least 1 teaspoon for your face",
                 why: s.hasData
                     ? "UV is the biggest driver of uneven tone, texture and early lines. It protects every gain your next scan measures\(s.hasPigment ? ", and dark spots fade far faster when UV can't re-darken them" : "")."
                     : "UV is the biggest driver of uneven tone, texture and early lines.",
                 focusID: s.hasPigment ? "tone" : nil,
                 howTo: [
-                    "Squeeze two finger-lengths. Less than that won't reach the label's SPF.",
-                    "Dot it over the whole face, then spread evenly.",
-                    "Don't miss ears, hairline, the sides of the neck.",
+                    "At least 1 teaspoon for your face: about the length of your index and middle fingers.",
+                    "Spread it evenly over the whole face.",
+                    "Then ears, hairline and the sides of the neck.",
                     "Reapply every 2 hours if you're outside."
                 ],
                 timer: SkinCareStepTimerPlan(productName: "SPF", phases: [
-                    .init(kind: .apply, seconds: 45, instruction: "Two finger-lengths, face, ears and neck.", demonstration: .sunscreen),
+                    .init(kind: .apply, seconds: 45, instruction: "At least 1 teaspoon for your face, then ears and neck.", demonstration: .sunscreen),
                     .init(kind: .wait, seconds: 90, instruction: "Let it set. Head out in about 15 minutes.")
                 ]),
                 isOptional: false
@@ -411,12 +411,12 @@ enum SkinCareRoutinePlanner {
                 why: moisturiser.why,
                 focusID: nil,
                 howTo: [
-                    "Warm it between your fingertips.",
-                    "Press over the face, then sweep down the neck.",
+                    "Dot it on forehead, cheeks, nose and chin.",
+                    "Smooth it down gently, then down the neck. Don't rub it in.",
                     "A slightly thicker layer around the nose and mouth on actives nights."
                 ],
                 timer: SkinCareStepTimerPlan(productName: moisturiser.title, phases: [
-                    .init(kind: .apply, seconds: 30, instruction: "Warm it up, then press it in."),
+                    .init(kind: .apply, seconds: 30, instruction: "Dot it on, then smooth it down gently.", demonstration: .dotSpread),
                     .init(kind: .wait, seconds: 30, instruction: "Let it settle.")
                 ]),
                 isOptional: false
@@ -493,11 +493,11 @@ enum SkinCareRoutinePlanner {
                     focusID: nil,
                     howTo: [
                         "Make sure your face is completely dry.",
-                        "Pea-sized amount, dotted then spread thinly.",
+                        "About a pea-sized amount, dotted then spread thinly.",
                         "Keep away from the eye corners and mouth."
                     ],
                     timer: SkinCareStepTimerPlan(productName: "Treatment", phases: [
-                        .init(kind: .apply, seconds: 30, instruction: "Pea-sized, spread thinly on dry skin."),
+                        .init(kind: .apply, seconds: 30, instruction: "About a pea-sized amount, spread thinly on dry skin.", demonstration: .peaSize),
                         .init(kind: .wait, seconds: 120, instruction: "Let it absorb before moisturiser.")
                     ]),
                     isOptional: true
@@ -518,11 +518,11 @@ enum SkinCareRoutinePlanner {
                     focusID: nil,
                     howTo: [
                         "Mist or splash so the skin is slightly damp.",
-                        "Press in a hyaluronic acid or centella serum.",
+                        "Gently apply a hyaluronic acid or centella serum with your fingertips.",
                         "No exfoliants or retinoids tonight."
                     ],
                     timer: SkinCareStepTimerPlan(productName: "Hydrating serum", phases: [
-                        .init(kind: .apply, seconds: 25, instruction: "Press into slightly damp skin."),
+                        .init(kind: .apply, seconds: 25, instruction: "Gently press it into slightly damp skin.", demonstration: .pressIn),
                         .init(kind: .wait, seconds: 45, instruction: "Let it sink in.")
                     ]),
                     isOptional: false
@@ -543,7 +543,8 @@ enum SkinCareRoutinePlanner {
                 focusID: treatment.focusID,
                 howTo: treatment.howTo,
                 timer: SkinCareStepTimerPlan(productName: treatment.title, phases: [
-                    .init(kind: .apply, seconds: 30, instruction: treatment.applyInstruction),
+                    .init(kind: .apply, seconds: 30, instruction: treatment.applyInstruction,
+                          demonstration: treatment == .retinol ? .peaSize : nil),
                     .init(kind: .wait, seconds: treatment.waitSeconds, instruction: treatment.waitInstruction, label: "Absorb")
                 ]),
                 isOptional: false
@@ -555,21 +556,21 @@ enum SkinCareRoutinePlanner {
         StepDraft(
             id: id,
             title: title,
-            detail: "Ring finger, tap along the orbital bone. Never rub.",
+            detail: "Ring finger, gentle pats along the bone. No tugging.",
             symbol: "eye.fill",
             accent: evening ? .mint : .sky,
             guide: SkinCareStepGuide(
-                amount: "A rice grain per eye",
+                amount: "A small amount",
                 why: why,
                 focusID: "eyes",
                 howTo: [
-                    "Rice-grain amount on your ring finger: it presses the lightest.",
-                    "Tap along the bone under the eye, inner to outer corner.",
-                    "Finish with a light upward press at the outer corner.",
+                    "A small amount on your ring finger: it's the weakest finger, so it won't pull.",
+                    "Gently pat along the bone under the eye, inner to outer corner.",
+                    "No pulling or tugging.",
                     "Stay off the lash line."
                 ],
                 timer: SkinCareStepTimerPlan(productName: title, phases: [
-                    .init(kind: .apply, seconds: 30, instruction: "Tap along the orbital bone, inner to outer corner.", label: "Tap in", demonstration: .eyes),
+                    .init(kind: .apply, seconds: 30, instruction: "Ring finger, gentle pats along the bone, inner to outer corner.", label: "Pat in", demonstration: .eyes),
                     .init(kind: .wait, seconds: 30, instruction: "Let it absorb. Eyes closed, relax the brow.")
                 ]),
                 isOptional: false
@@ -706,8 +707,8 @@ enum SkinCareActive: String {
             ]
         case .retinol:
             [
-                "Completely dry skin. Wait a few minutes after washing.",
-                "Pea-sized for the whole face, dot then spread thin.",
+                "Completely dry skin. Dermatologists suggest waiting 20–30 minutes after washing.",
+                "About a pea-sized amount for the whole face, dot then spread thin.",
                 "Keep clear of eye corners, nostrils and lip edges.",
                 "Flaky or tight? Put moisturiser on first (the sandwich method)."
             ]

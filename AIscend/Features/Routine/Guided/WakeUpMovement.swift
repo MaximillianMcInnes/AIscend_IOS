@@ -346,18 +346,44 @@ struct OpenWakeUpSessionIntent: LiveActivityIntent {
 /// and `minInterval` must pass before the next one, so a single landing's
 /// ringing never counts twice.
 struct JumpDetector {
-    var highThreshold = 1.2
-    var rearmThreshold = 0.35
-    var minInterval: TimeInterval = 0.28
+    /// Every number the counter depends on, in one place. Checked against synthetic
+    /// jump, jack, walking and bump traces in WakeUpMovementTuningTests; the
+    /// device-only checks are listed there too.
+    struct Tuning: Equatable, Sendable {
+        /// g of user acceleration (gravity removed) that counts as a landing.
+        var highThreshold: Double
+        /// g the signal must drop below (the take-off moment) before the next landing.
+        var rearmThreshold: Double
+        /// Shortest gap between two landings; quicker spikes are one landing's bounce.
+        var minInterval: TimeInterval
+        /// Device-motion samples per second.
+        var sampleRate: Double
+        /// Seconds with no landing before the screen says nothing is being detected.
+        var noSignalAfter: TimeInterval
+
+        static let standard = Tuning(
+            highThreshold: 1.2,
+            rearmThreshold: 0.35,
+            minInterval: 0.28,
+            sampleRate: 50,
+            noSignalAfter: 6
+        )
+    }
+
+    let tuning: Tuning
     private(set) var landings = 0
     private var armed = true
     private var lastLanding: TimeInterval = -.greatestFiniteMagnitude
 
+    init(tuning: Tuning = .standard) {
+        self.tuning = tuning
+    }
+
     /// `magnitude` is user acceleration (gravity removed), in g.
     @discardableResult
     mutating func process(time: TimeInterval, magnitude: Double) -> Bool {
-        if magnitude < rearmThreshold { armed = true }
-        guard armed, magnitude >= highThreshold, time - lastLanding >= minInterval else { return false }
+        if magnitude < tuning.rearmThreshold { armed = true }
+        guard armed, magnitude >= tuning.highThreshold, time - lastLanding >= tuning.minInterval else { return false }
         armed = false
         lastLanding = time
         landings += 1
@@ -400,7 +426,7 @@ final class MotionRepCounter: ObservableObject {
         detector = JumpDetector()
         lastSignal = .now
         status = .tracking
-        manager.deviceMotionUpdateInterval = 1.0 / 50.0
+        manager.deviceMotionUpdateInterval = 1.0 / detector.tuning.sampleRate
         manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
             guard let self, let motion else { return }
             let a = motion.userAcceleration
@@ -416,7 +442,7 @@ final class MotionRepCounter: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, self.status == .tracking else { continue }
-                if Date.now.timeIntervalSince(self.lastSignal) > 6 { self.status = .noSignal }
+                if Date.now.timeIntervalSince(self.lastSignal) > self.detector.tuning.noSignalAfter { self.status = .noSignal }
             }
         }
     }
