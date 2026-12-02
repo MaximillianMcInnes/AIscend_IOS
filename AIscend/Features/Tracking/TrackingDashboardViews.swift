@@ -213,7 +213,7 @@ struct SleepTrackingCard: View {
     private func compactRow(_ onOpen: @escaping () -> Void) -> some View {
         let lastNight = store.lastNight(now: now)
         let reported = lastNight.map { "Reported in bed: \(SleepCoach.duration($0.timeInBedMinutes))" } ?? "Last night not logged"
-        let measured: String? = health.sleepLastNight.map { "Measured asleep: \(SleepCoach.duration(Int($0 / 60))) (Apple Health)" }
+        let measured: String? = health.sleepLastNight.map { "Measured asleep: \(SleepCoach.duration(Int($0 / 60))) (\(health.sleepSourceTitle))" }
             ?? (health.isConnected ? "Measured asleep: no Apple Health data" : nil)
         return TrackingSummaryRow(
             symbol: "moon.fill",
@@ -313,7 +313,7 @@ struct SleepTrackingCard: View {
                 .accessibilityIdentifier("tracking-sleep-open")
             }
 
-            Text("Logged times are time in bed you report. Only Apple Health shows measured sleep.")
+            Text("Logged times are time in bed you report. Only Apple Health or Fitbit shows measured sleep.")
                 .routineText(.metadata)
                 .fixedSize(horizontal: false, vertical: true)
         }

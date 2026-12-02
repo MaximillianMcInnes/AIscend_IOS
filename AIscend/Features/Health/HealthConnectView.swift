@@ -3,7 +3,8 @@
 //  AIscend
 //
 //  Connect / manage Apple Health. Reached from Account → Apple Health, the
-//  dashboard Health card and the `aiscend://health` widget deep link.
+//  dashboard Health card and the `aiscend://health` widget deep link. Links on to
+//  Connected apps (Fitbit, food and fitness apps).
 //
 
 import SwiftUI
@@ -45,7 +46,7 @@ struct HealthConnectView: View {
                         stepGoalCard
                     }
                     dataList
-                    MyFitnessPalLinkButton()
+                    ConnectedAppsLinkButton()
                     actions
                     privacyNote
                 }
