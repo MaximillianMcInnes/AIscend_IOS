@@ -479,8 +479,9 @@ struct MainTabContainer: View {
         }
         .onChange(of: isSettingUpAfterLaunch) { _, isSettingUp in
             guard !isSettingUp else { return }
-            if !maybePresentDontRenewPrompt(), !maybePresentCendiIntro(), !maybeStartAppTour() {
-                maybePresentMotionStepsPrimer()
+            if !maybePresentDontRenewPrompt(), !maybePresentCendiIntro(), !maybeStartAppTour(),
+               !maybePresentMotionStepsPrimer() {
+                maybePresentDailyPhotoPrompt(.firstOpen)
             }
         }
         .onChange(of: hasPremiumAccess) { _, isPremium in
@@ -1803,18 +1804,15 @@ struct MainTabContainer: View {
             return
         }
 
-        guard !isPresentingBlockingModal else {
-            return
-        }
+        guard !isPresentingBlockingModal, !isSettingUpAfterLaunch, !dailyPhotoStore.hasPhotoToday else { return }
 
-        guard dailyPhotoStore.shouldPresentPrompt(for: trigger) else {
-            return
-        }
-
-        // A cover requested while the scene is still becoming active (or a tab
-        // switch is animating) can be dropped by SwiftUI, so settle first.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-            guard !isPresentingBlockingModal, !dailyPhotoStore.hasPhotoToday else { return }
+        // Let launch, foregrounding and tab switches settle, then only show it if nothing else
+        // (including sheets child screens present) is up. The slot is spent only when it shows.
+        Task { @MainActor in
+            await AIscendPresentationGate.waitUntilIdle(minimumDelay: 2.5)
+            guard UIApplication.shared.applicationState == .active, !isPresentingBlockingModal,
+                  !isSettingUpAfterLaunch, !AIscendPresentationGate.hasPresentedController,
+                  dailyPhotoStore.shouldPresentPrompt(for: trigger) else { return }
             showingDailyPhotoCapture = true
         }
     }

@@ -21,15 +21,22 @@ enum AIscendPresentationGate {
         }
     }
 
-    private static var isPresentingOrDismissing: Bool {
-        let roots = UIApplication.shared.connectedScenes
+    /// True while any sheet or cover is on screen, wherever in the view tree it was presented.
+    static var hasPresentedController: Bool {
+        keyRoots.contains { $0.presentedViewController != nil }
+    }
+
+    private static var keyRoots: [UIViewController] {
+        UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .filter { $0.activationState == .foregroundActive }
             .flatMap(\.windows)
             .filter(\.isKeyWindow)
             .compactMap(\.rootViewController)
+    }
 
-        for root in roots {
+    private static var isPresentingOrDismissing: Bool {
+        for root in keyRoots {
             var controller: UIViewController? = root
             while let current = controller {
                 if current.isBeingPresented || current.isBeingDismissed || current.transitionCoordinator != nil {

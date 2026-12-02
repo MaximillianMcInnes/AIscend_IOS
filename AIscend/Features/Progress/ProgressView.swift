@@ -29,6 +29,7 @@ struct ProgressView: View {
     @State private var lastComparisonKind: ProgressComparisonKind?
     @State private var calendarMode: ProgressCalendarMode = .dailyPhotos
     @State private var visibleCalendarMonth = Calendar.current.progressStartOfMonth(for: .now)
+    @State private var showingPhotoArchive = false
 
     private let scanRepository: any ScanResultsRepositoryProtocol
 
@@ -142,7 +143,8 @@ struct ProgressView: View {
                                 entries: dailyPhotoEntries,
                                 selectedIDs: Set(selectedDailyPhotos.map(\.id)),
                                 onSelect: handleDailyPhotoSelection,
-                                onCompareLatest: compareLatestDailyPhotos
+                                onCompareLatest: compareLatestDailyPhotos,
+                                onSeeAll: { showingPhotoArchive = true }
                             )
                             .progressEntrance(appeared, index: 5)
                         } else {
@@ -185,6 +187,14 @@ struct ProgressView: View {
             ProgressComparisonView(item: item)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
+        }
+        .fullScreenCover(isPresented: $showingPhotoArchive) {
+            DailyPhotoArchiveView(
+                store: dailyPhotoStore,
+                isPremium: isPremium,
+                onRequestPremiumFeature: onRequestPremiumFeature,
+                onDismiss: { showingPhotoArchive = false }
+            )
         }
         .fullScreenCover(item: $paywallRouter.activePaywall) { route in
             PaywallView(presentation: route.presentation) {
@@ -1245,6 +1255,7 @@ struct DailyPhotoProgressGrid: View {
     let selectedIDs: Set<String>
     let onSelect: (ProgressDailyPhotoEntry) -> Void
     let onCompareLatest: () -> Void
+    var onSeeAll: () -> Void = {}
     @State private var revealCards = false
 
     var body: some View {
@@ -1293,7 +1304,8 @@ struct DailyPhotoProgressGrid: View {
                     ],
                     spacing: AIscendTheme.Spacing.small
                 ) {
-                    ForEach(Array(entries.reversed().enumerated()), id: \.element.id) { index, entry in
+                    // The latest nine; the full archive is one tap away and keeps this page light.
+                    ForEach(Array(entries.reversed().prefix(9).enumerated()), id: \.element.id) { index, entry in
                         Button {
                             onSelect(entry)
                         } label: {
@@ -1310,6 +1322,14 @@ struct DailyPhotoProgressGrid: View {
                         .accessibilityLabel("Select daily photo from \(entry.dateLabel)")
                     }
                 }
+
+                Button(action: onSeeAll) {
+                    AIscendButtonLabel(
+                        title: entries.count == 1 ? "Open Progress Photos" : "See All \(entries.count) Photos",
+                        leadingSymbol: "square.grid.3x3.fill"
+                    )
+                }
+                .buttonStyle(AIscendButtonStyle(variant: .secondary))
             }
         }
         .onAppear {
@@ -1358,18 +1378,18 @@ struct ProgressComparisonView: View {
                         }
                     }
 
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-                            comparisonColumn(image: item.oldImage, label: item.oldLabel, detail: item.oldDetail, highlighted: false)
-                            comparisonColumn(image: item.newImage, label: item.newLabel, detail: item.newDetail, highlighted: true)
-                        }
-
-                        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                            comparisonColumn(image: item.oldImage, label: item.oldLabel, detail: item.oldDetail, highlighted: false)
-                            comparisonColumn(image: item.newImage, label: item.newLabel, detail: item.newDetail, highlighted: true)
-                        }
+                    AIscendBeforeAfterSlider(beforeDate: item.oldDate, afterDate: item.newDate) {
+                        ProgressImageCard(asset: item.oldImage, cornerRadius: 0, maxPixelDimension: 1_400)
+                    } after: {
+                        ProgressImageCard(asset: item.newImage, cornerRadius: 0, maxPixelDimension: 1_400)
                     }
                     .progressEntrance(appeared, index: 1, distance: 12)
+
+                    HStack(alignment: .top) {
+                        comparisonCaption(label: item.oldLabel, detail: item.oldDetail, alignment: .leading)
+                        Spacer(minLength: AIscendTheme.Spacing.medium)
+                        comparisonCaption(label: item.newLabel, detail: item.newDetail, alignment: .trailing)
+                    }
 
                     if let scanDelta = item.scanDelta {
                         HStack(spacing: AIscendTheme.Spacing.small) {
@@ -1416,45 +1436,18 @@ struct ProgressComparisonView: View {
         .preferredColorScheme(.dark)
     }
 
-    private func comparisonColumn(
-        image: ProgressImageAsset,
-        label: String,
-        detail: String,
-        highlighted: Bool
-    ) -> some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(label)
-                    .aiscendTextStyle(.caption, color: highlighted ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-
-                Text(detail)
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
-            }
-
-            ProgressImageCard(
-                asset: image,
-                label: nil,
-                isHighlighted: highlighted,
-                isSelected: false,
-                cornerRadius: 24
-            )
+    private func comparisonCaption(label: String, detail: String, alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 3) {
+            Text(label)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
+            Text(detail)
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.72)
         }
-        .frame(minWidth: 220)
-        .padding(AIscendTheme.Spacing.small)
-        .background(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceMuted.opacity(0.92))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .stroke(highlighted ? AIscendTheme.Colors.accentGlow.opacity(0.32) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-        .shadow(color: highlighted ? AIscendTheme.Colors.accentPrimary.opacity(0.26) : Color.black.opacity(0.24), radius: highlighted ? 24 : 14, x: 0, y: 12)
     }
 }
 
@@ -1579,6 +1572,8 @@ struct ProgressImageCard: View {
     var isHighlighted = false
     var isSelected = false
     var cornerRadius: CGFloat = 24
+    /// Grid and card thumbnails decode small; the compare sheet passes full size.
+    var maxPixelDimension: CGFloat = 480
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -1589,7 +1584,7 @@ struct ProgressImageCard: View {
                     AIscendCachedImage(
                         localURL: asset.localURL,
                         remoteURL: asset.remoteURL,
-                        maxPixelDimension: 1_400,
+                        maxPixelDimension: maxPixelDimension,
                         contentMode: .fill
                     ) {
                         imagePlaceholder
