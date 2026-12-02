@@ -44,4 +44,12 @@ struct SymmetryBaselineTests {
         #expect((best ?? 0) > baseline.score)
         #expect((best ?? 100) <= 95)
     }
+
+    @Test func freeStepFollowsTheGoalThenTheWeakestPoint() {
+        #expect(SymmetryFreeStep.action(goal: .skin, weakestPoint: "jaw") == SymmetryFreeStep.skinBasics)
+        #expect(SymmetryFreeStep.action(goal: .hair, weakestPoint: nil) == GlowupSharedAction.levelGroomingLines)
+        #expect(SymmetryFreeStep.action(goal: .symmetry, weakestPoint: "Eye symmetry") == GlowupSharedAction.matchBrows)
+        #expect(SymmetryFreeStep.action(goal: nil, weakestPoint: "Jaw symmetry") == GlowupSharedAction.chinTucks)
+        #expect(SymmetryFreeStep.action(goal: .overallAttractiveness, weakestPoint: "nose") == GlowupSharedAction.levelGroomingLines)
+    }
 }

@@ -236,7 +236,6 @@ struct EntryOnboardingFlowView: View {
         .outcomePlan,
         .goals,
         .celebrities,
-        .haloEffect,
         .dedication,
         // Celebrate the start right before the first photo upload.
         .firstSteps,
@@ -278,7 +277,6 @@ struct EntryOnboardingFlowView: View {
         .outcomePlan,
         .celebrities,
         // Fitness Cendi and the five pillars run after sign-in (Routine tab, first scan).
-        .haloEffect,
         .dedication,
         // Chapter 3: Your face. Why AIscend reads faces differently, right before the first photo.
         .analysisAdvantage,
@@ -449,7 +447,7 @@ struct EntryOnboardingFlowView: View {
         case .appReview:
             .notifications
         // Moved to after sign-in.
-        case .fitnessCendi:
+        case .fitnessCendi, .haloEffect:
             .dedication
         case .pillars:
             .firstSteps
@@ -1031,6 +1029,7 @@ struct EntryOnboardingFlowView: View {
         case .symmetry:
             EntrySymmetryOnboardingPage(
                 result: $draft.symmetryResult,
+                goal: draft.goals.first,
                 onContinue: { moveForward() },
                 onSkip: { skipSymmetryBaseline() }
             )
@@ -1609,10 +1608,17 @@ struct EntryOnboardingFlowView: View {
 
         beginPageTransition(duration: 0.34) {
             pageDirection = .backward
-            pageIndex -= 1
+            pageIndex = neighbourIndex(-1)
         }
 
         EntryOnboardingHaptics.stage()
+    }
+
+    /// The celebrity grid only shows men, so anyone who didn't pick Male skips it.
+    private func neighbourIndex(_ delta: Int) -> Int {
+        let next = pageIndex + delta
+        guard pages.indices.contains(next), pages[next] == .celebrities, draft.gender != .male else { return next }
+        return next + delta
     }
 
     private func moveForward() {
@@ -1625,6 +1631,13 @@ struct EntryOnboardingFlowView: View {
             return
         }
 
+        // Skin-only goal: go to the skin path (breakout map, no face scores), the same as picking Skin in More.
+        if currentPage == .goals, draft.goals == [.skin] {
+            AppPath.choose(.skin)
+            completeJourney()
+            return
+        }
+
         if let milestone = milestone(after: currentPage) {
             presentMilestone(milestone, after: currentPage)
             return
@@ -1633,7 +1646,7 @@ struct EntryOnboardingFlowView: View {
         beginPageTransition(duration: 0.34) {
             applyLowFrictionDefaultsIfNeeded()
             pageDirection = .forward
-            pageIndex += 1
+            pageIndex = neighbourIndex(1)
         }
 
         EntryOnboardingHaptics.stage()
@@ -1776,7 +1789,7 @@ struct EntryOnboardingFlowView: View {
         // Swap the page while the break still covers it, so its insertion never plays under the fading overlay.
         var swap = Transaction()
         swap.disablesAnimations = true
-        withTransaction(swap) { pageIndex += 1 }
+        withTransaction(swap) { pageIndex = neighbourIndex(1) }
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.30)) {
             milestoneTransition = nil
         }

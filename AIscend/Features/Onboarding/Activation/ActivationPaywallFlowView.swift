@@ -89,7 +89,7 @@ struct ActivationPaywallFlowView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Step \(step + 1) of \(stepCount)")
 
-            DelayedCloseButton(delay: 3) {
+            UpsellCloseButton {
                 ActivationUpsellAnalytics.dismissed(placement)
                 finish(purchased: false)
             }

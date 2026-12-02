@@ -46,7 +46,7 @@ struct ActivationFinalUpsellView: View {
     /// The one promise on the screen.
     private var cendiLine: String {
         if let gap {
-            return "I found +\(gap) points in your scan. Pro shows you exactly where, and builds the plan to get them."
+            return "Your scan suggests room for about +\(gap). Pro builds your week-by-week plan to work on it."
         }
         return "Pro opens your full report and builds a plan from your face. I’ll coach you through it."
     }
@@ -58,7 +58,7 @@ struct ActivationFinalUpsellView: View {
             VStack(spacing: 0) {
                 HStack {
                     Spacer()
-                    DelayedCloseButton(delay: 3) {
+                    UpsellCloseButton {
                         ActivationUpsellAnalytics.dismissed(placement)
                         onContinueFree()
                     }
@@ -93,6 +93,11 @@ struct ActivationFinalUpsellView: View {
                                 }
                             }
                             .activationReveal(visible, index: 2, reduceMotion: reduceMotion)
+                        }
+
+                        if let steps = record.map({ FirstWeekPlan.steps(in: $0.payload) }), !steps.isEmpty {
+                            FirstWeekPreviewCard(steps: steps)
+                                .activationReveal(visible, index: 2, reduceMotion: reduceMotion)
                         }
 
                         ActivationPlanPicker(selection: $selectedProductID, compact: true)
@@ -191,3 +196,55 @@ struct PostScanClosingScreensPreview: View {
     }
 }
 #endif
+
+/// The user's own first week, from their scan's findings, shown before they pay.
+enum FirstWeekPlan {
+    /// Up to three distinct steps, most important first.
+    static func steps(in payload: ScanPayload) -> [GlowupAction] {
+        var seen = Set<String>()
+        return Array(
+            ScanGlowupFindings.findings(in: payload)
+                .filter { $0.kind == .improve }
+                .compactMap { $0.daily ?? $0.weekly }
+                .filter { seen.insert($0.dedupeKey).inserted }
+                .prefix(3)
+        )
+    }
+}
+
+/// Step one is open in full; the rest show their title and cadence so buyers see their plan, not a promise.
+private struct FirstWeekPreviewCard: View {
+    let steps: [GlowupAction]
+
+    var body: some View {
+        PremiumGlassCard {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("YOUR FIRST WEEK, FROM YOUR SCAN")
+                    .font(.system(size: 11, weight: .black, design: .rounded))
+                    .tracking(0.8)
+                    .foregroundStyle(PremiumOnboardingPalette.goldSoft)
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: index == 0 ? "checkmark.circle.fill" : "lock.fill")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(index == 0 ? PremiumOnboardingPalette.goldSoft : PremiumOnboardingPalette.textMuted)
+                            .frame(width: 18)
+                            .padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(step.title)
+                                .font(.system(size: 15, weight: .bold, design: .rounded))
+                                .foregroundStyle(PremiumOnboardingPalette.textPrimary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(index == 0 ? step.howTo : (step.cadence ?? "In your daily plan"))
+                                .font(.system(size: 13, weight: .medium, design: .rounded))
+                                .foregroundStyle(PremiumOnboardingPalette.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityHint(index == 0 ? "Free" : "Included with Pro")
+                }
+            }
+        }
+    }
+}

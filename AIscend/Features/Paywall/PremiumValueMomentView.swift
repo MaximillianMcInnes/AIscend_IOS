@@ -217,7 +217,7 @@ struct PremiumValueMomentView: View {
         switch climbPhase {
         case .waiting: "Hold on. Look what I found in your scan."
         case .climbing: "This is where your scan says you could land…"
-        case .arrived: "+\(gap.points) points. I'll show you exactly where they're hiding."
+        case .arrived: "Roughly +\(gap.points), as an estimate. Pro gives you the plan to work on it."
         }
     }
 

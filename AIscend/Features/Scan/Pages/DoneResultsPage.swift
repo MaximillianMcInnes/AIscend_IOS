@@ -308,17 +308,8 @@ struct DoneResultsPage: View {
         )
     }
 
-    private var premiumHeadline: String {
-        if let overall = overallScore,
-           let potential = result?.potentialScoreValue,
-           potential.isFinite {
-            let gain = Int(min(max(potential, 0), 100).rounded()) - Int(overall.rounded())
-            if gain > 0 {
-                return "See exactly how to gain your +\(gain) points."
-            }
-        }
-        return "You've only seen part of your scan."
-    }
+    // Lead with the plan, not a points promise: the score shifts with light and angle.
+    private let premiumHeadline = "Your plan for this week, built from your scan."
 
     private func premiumBenefit(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
@@ -517,7 +508,7 @@ struct DoneResultsPage: View {
         else { return nil }
         let rounded = Int(min(max(potential, 0), 100).rounded())
         let gain = rounded - Int(overall.rounded())
-        return gain > 0 ? "Potential \(rounded) · +\(gain) to unlock" : "Potential \(rounded)"
+        return gain > 0 ? "Potential \(rounded) · an estimate" : "Potential \(rounded)"
     }
 
     private var highlights: [DoneHighlight] {

@@ -95,13 +95,13 @@ struct PremiumAccessPolicyTests {
 
     @Test func productPresentationUsesSubscriptionsOnlyInConversionOrder() {
         #expect(StoreProductID.premiumSubscriptions == [.weekly, .yearly, .monthly, .yearly1499, .monthly199])
-        #expect(StoreProductID.defaultPaywallSelection == .weekly)
+        #expect(StoreProductID.defaultPaywallSelection == .yearly)
         #expect(StoreProductID.weekly.paywallBadge == "Most Popular")
         #expect(StoreProductID.yearly.paywallBadge == "Best Value")
         #expect(StoreProductID.monthly.paywallBadge == nil)
         #expect(!StoreProductID.premiumSubscriptions.contains(.singleReport))
         #expect(PaywallOffering.control.plans == [.weekly, .yearly, .monthly])
-        #expect(PaywallOffering.control.defaultSelection == .weekly)
+        #expect(PaywallOffering.control.defaultSelection == .yearly)
     }
 
     @Test func paywallOfferingShowsOnlyTheOfferingsPlans() throws {

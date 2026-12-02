@@ -5,6 +5,8 @@ struct EntrySymmetryOnboardingPage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Binding var result: SymmetryAnalysisResult?
+    /// The goal picked on the goals page; it chooses the free step.
+    var goal: AnalysisGoal? = nil
     let onContinue: () -> Void
     /// Continues onboarding without a baseline when analysis can't run.
     var onSkip: (() -> Void)? = nil
@@ -606,13 +608,23 @@ struct EntrySymmetryOnboardingPage: View {
                         .frame(width: 40, height: 40)
                         .background(Circle().fill(EntryOnboardingStyle.purple.opacity(0.18)))
 
+                    let step = SymmetryFreeStep.action(goal: goal, weakestPoint: result.weakest_point?.name)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("One small action")
+                        Text("YOUR FIRST STEP, FREE")
+                            .font(.system(size: 10.5, weight: .black, design: .rounded))
+                            .tracking(0.8)
+                            .foregroundStyle(EntryOnboardingStyle.mint)
+                        Text(step.title)
                             .font(.system(size: 16, weight: .heavy, design: .rounded))
                             .foregroundStyle(.white)
-                        Text("Keep your head stacked over your shoulders, and try alternating sleep sides. It may ease morning puffiness, though it won’t change bone structure.")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(step.howTo)
                             .font(.system(size: 14, weight: .medium, design: .rounded))
                             .foregroundStyle(EntryOnboardingStyle.mutedText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(step.benefit)
+                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Color.white.opacity(0.5))
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
@@ -1085,5 +1097,31 @@ struct EntrySymmetryCrunchOverlay: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+/// The one free step on the symmetry baseline: the user's goal first, then their weakest symmetry point.
+enum SymmetryFreeStep {
+    static let skinBasics = GlowupAction(
+        "Cleanse, moisturise, SPF every morning",
+        how: "Rinse or use a gentle cleanser, apply a plain moisturiser, then SPF 30+ as the last step, even when it's cloudy. Keep the products you already use if they don't sting.",
+        cadence: "Each morning",
+        done: "All three steps done this morning.",
+        benefit: "Daily SPF and moisture are the best-evidenced ways to keep skin even and calm. Results build over weeks, not days.",
+        category: .skincareAM
+    )
+
+    static func action(goal: AnalysisGoal?, weakestPoint: String?) -> GlowupAction {
+        switch goal {
+        case .skin: return skinBasics
+        case .hair: return GlowupSharedAction.levelGroomingLines
+        case .eyes: return GlowupSharedAction.matchBrows
+        case .jawline: return GlowupSharedAction.chinTucks
+        case .symmetry, .overallAttractiveness, nil: break
+        }
+        let point = weakestPoint?.lowercased() ?? ""
+        if point.contains("eye") || point.contains("brow") { return GlowupSharedAction.matchBrows }
+        if point.contains("jaw") || point.contains("chin") { return GlowupSharedAction.chinTucks }
+        return GlowupSharedAction.levelGroomingLines
     }
 }

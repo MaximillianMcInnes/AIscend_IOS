@@ -15,8 +15,8 @@ enum StoreProductID: String, CaseIterable, Codable, Hashable, Sendable {
     case yearly1499 = "AIscend_Pro_Yearly_1499"
     case singleReport = "aiscend_single_ai_report"
 
-    /// Display order everywhere: weekly is the default "Most Popular" plan, then yearly
-    /// ("Best Value"), then monthly. Which plans a user sees comes from the RevenueCat offering (`PaywallOffering`).
+    /// Display order everywhere: weekly ("Most Popular"), then yearly ("Best Value"), then monthly.
+    /// Yearly is ticked by default (buyers read a pre-ticked weekly plan as a trap). Which plans a user sees comes from the RevenueCat offering (`PaywallOffering`).
     /// Weekly's price (£2.49) is set in App Store Connect, never here.
     static let premiumSubscriptions: [StoreProductID] = [
         .weekly,
@@ -26,7 +26,7 @@ enum StoreProductID: String, CaseIterable, Codable, Hashable, Sendable {
         .monthly199
     ]
 
-    static let defaultPaywallSelection: StoreProductID = .weekly
+    static let defaultPaywallSelection: StoreProductID = .yearly
 
     var paywallBadge: String? {
         switch self {
@@ -71,8 +71,10 @@ struct PaywallOffering: Equatable, Sendable {
         self.init(identifier: identifier, plans: plans)
     }
 
-    /// Plans follow `premiumSubscriptions` order, so weekly leads whenever the offering has it.
-    var defaultSelection: StoreProductID { plans.first ?? StoreProductID.defaultPaywallSelection }
+    /// The offering's yearly plan when it has one, otherwise its first plan.
+    var defaultSelection: StoreProductID {
+        plans.first { $0.plan == .yearly } ?? plans.first ?? StoreProductID.defaultPaywallSelection
+    }
 }
 
 enum UserEntitlement: String, Codable, Hashable, Sendable {

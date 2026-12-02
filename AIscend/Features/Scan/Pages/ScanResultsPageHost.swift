@@ -47,13 +47,24 @@ struct ScanResultsPageHost: View, Equatable {
         isUserPremium && viewModel.canViewSection(page)
     }
 
+    /// Colour-first users get their season free; undertone, contrast and the palette stay locked.
+    private var freeReveal: (label: String, value: String)? {
+        guard page == .colourAnalysis,
+              let season = viewModel.result?.payload.result.colouring.seasonalColour?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !season.isEmpty else { return nil }
+        return ("Your colour season", season)
+    }
+
     var body: some View {
         if viewModel.shouldBlurSection(page) {
             LockedPremiumSectionPage(
                 page: page,
                 title: viewModel.title(for: page),
                 subtitle: viewModel.subtitle(for: page),
-                lockedItems: LockedSectionTeaser.items(for: page, result: viewModel.result?.payload.result),
+                lockedItems: LockedSectionTeaser.items(for: page, result: viewModel.result?.payload.result)
+                    .filter { freeReveal == nil || !$0.localizedCaseInsensitiveContains("season") },
+                freeReveal: freeReveal,
                 nextTitle: nextPageShortTitle,
                 step: pageIndex + 1,
                 total: viewModel.pageCount,
@@ -245,6 +256,7 @@ private struct LockedPremiumSectionPage: View {
     let title: String
     let subtitle: String
     let lockedItems: [String]
+    var freeReveal: (label: String, value: String)?
     let nextTitle: String
     let step: Int
     let total: Int
@@ -268,6 +280,7 @@ private struct LockedPremiumSectionPage: View {
                     LockedSectionTeaserCard(
                         page: page,
                         items: lockedItems,
+                        freeReveal: freeReveal,
                         onUpgrade: onUpgrade
                     )
                     .resultsCardEntrance(index: 0)
@@ -316,6 +329,7 @@ enum LockedSectionTeaser {
 private struct LockedSectionTeaserCard: View {
     let page: ScanResultsPageID
     let items: [String]
+    var freeReveal: (label: String, value: String)?
     let onUpgrade: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -349,6 +363,9 @@ private struct LockedSectionTeaserCard: View {
             }
 
             VStack(spacing: 8) {
+                if let freeReveal {
+                    freeLine(freeReveal.label, value: freeReveal.value)
+                }
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                     lockedLine(item, index: index)
                 }
@@ -397,6 +414,30 @@ private struct LockedSectionTeaserCard: View {
             // of the results session on every locked page visited.
             withAnimation(.easeInOut(duration: 1.8).repeatCount(3, autoreverses: true)) { glow = true }
         }
+    }
+
+    private func freeLine(_ label: String, value: String) -> some View {
+        HStack(spacing: AIscendTheme.Spacing.small) {
+            Text(label)
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(.system(size: 15, weight: .heavy, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.accentMint)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(AIscendTheme.Colors.accentMint)
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 46)
+        .background(AIscendTheme.Colors.accentMint.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(AIscendTheme.Colors.accentMint.opacity(0.25), lineWidth: 1))
+        .accessibilityElement(children: .combine)
     }
 
     private func lockedLine(_ item: String, index: Int) -> some View {

@@ -55,7 +55,7 @@ struct ScanReportUnlockView: View {
                                 .tracking(1.8)
                                 .foregroundStyle(PremiumOnboardingPalette.goldSoft)
                             Spacer()
-                            DelayedCloseButton(delay: 3, action: seeFree)
+                            UpsellCloseButton(action: seeFree)
                         }
 
                         scoreHero

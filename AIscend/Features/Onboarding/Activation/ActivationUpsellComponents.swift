@@ -146,7 +146,7 @@ struct ActivationPlanPicker: View {
         }
         .task { await premium.ensureProductsLoaded() }
         .onChange(of: premium.paywallOffering, initial: true) { _, offering in
-            // Screens start on weekly; an offering without it starts on its own default.
+            // Screens start on yearly; an offering without it starts on its own default.
             if !offering.plans.contains(where: { $0.rawValue == selection }) {
                 selection = offering.defaultSelection.rawValue
             }
@@ -289,11 +289,9 @@ struct ActivationGoldButton: View {
 
 /// A close button that fades in after a short delay so the offer gets a moment,
 /// while the user can always leave the paywall.
-struct DelayedCloseButton: View {
-    var delay: Double = 3
+/// Shown from the first frame: buyers read a late X as a trap.
+struct UpsellCloseButton: View {
     let action: () -> Void
-
-    @State private var visible = false
 
     var body: some View {
         Button {
@@ -308,16 +306,7 @@ struct DelayedCloseButton: View {
                 .frame(width: 44, height: 44)
         }
         .buttonStyle(.plain)
-        .opacity(visible ? 1 : 0)
-        .allowsHitTesting(visible)
         .accessibilityLabel("Close")
-        .accessibilityHidden(!visible)
-        .task {
-            try? await Task.sleep(for: .seconds(delay))
-            withAnimation(.easeIn(duration: 0.4)) {
-                visible = true
-            }
-        }
     }
 }
 

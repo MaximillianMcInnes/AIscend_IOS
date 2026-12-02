@@ -126,15 +126,15 @@ struct EntryOnboardingProgressStoreTests {
         #expect(!pages.contains(.routineWorkout))
         #expect(!pages.contains(.routineMeals))
         #expect(pages.last == .bestVersion)
-        #expect(pages.count == 31)
+        #expect(pages.count == 30)
         #expect(!pages.contains(.confidence))
         #expect(!pages.contains(.blindspots))
         #expect(!pages.contains(.journeyStartsNow))
-        #expect(page(.haloEffect, follows: .celebrities, in: pages))
+        #expect(!pages.contains(.haloEffect))
         // Fitness Cendi and the five pillars moved to after sign-in.
         #expect(!pages.contains(.fitnessCendi))
         #expect(!pages.contains(.pillars))
-        #expect(page(.dedication, follows: .haloEffect, in: pages))
+        #expect(page(.dedication, follows: .celebrities, in: pages))
         #expect(page(.firstSteps, follows: .dedication, in: pages))
         #expect(page(.symmetry, follows: .firstSteps, in: pages))
         #expect(page(.everythingNeeded, follows: .routineWorkEnd, in: pages))
@@ -154,7 +154,7 @@ struct EntryOnboardingProgressStoreTests {
         let streamlined = EntryOnboardingFlowView.streamlinedPages
 
         // Gender/name/age and the goal pages are back to one question per page; only Your day stays merged.
-        #expect(streamlined.count == 28)
+        #expect(streamlined.count == 27)
         #expect(streamlined.first == .gender)
         #expect(streamlined.last == .bestVersion)
         #expect(Set(streamlined).count == streamlined.count)

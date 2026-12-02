@@ -74,7 +74,7 @@ enum AIScendPremiumPaywallVariant: String, CaseIterable, Identifiable, Sendable 
         case .transformation:
             "Your free results stay yours. Premium opens the full report and turns it into a plan that closes the gap to your potential."
         case .diagnostics:
-            "Your preview shows a few scores. Premium shows every feature, every ratio, and exactly what is holding you back."
+            "Your preview shows a few scores. Premium shows every feature, every ratio, and what to work on first."
         case .progress:
             "Connect routines, history, and progress comparisons so your next action stays clear."
         case .chat:
@@ -483,7 +483,7 @@ struct AIScendPremiumPaywallView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { stickyCTA }
         .interactiveDismissDisabled(false)
         .onChange(of: availableProductIDs, initial: true) { _, available in
-            // The offering's default (weekly in control) once it loads, unless the user chose.
+            // The offering's default (yearly in control) once it loads, unless the user chose.
             let preferred = offering.defaultSelection
             if !userPickedPlan, available.contains(preferred) {
                 selectedProductID = preferred

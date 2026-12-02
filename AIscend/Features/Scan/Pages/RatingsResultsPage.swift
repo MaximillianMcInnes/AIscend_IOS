@@ -49,7 +49,7 @@ struct RatingsResultsPage: View {
                 }
 
                 if !isPaid, let area = weakestLockedArea {
-                    ResultsWeakestAreaRow(area: area, onTap: onUpgrade)
+                    ResultsWeakestAreaRow(area: area, step: weakestAreaStep(area), onTap: onUpgrade)
                 }
 
                 if let insight = overviewInsight {
@@ -70,6 +70,15 @@ struct RatingsResultsPage: View {
         guard let scores = result?.payload.result.scores else { return nil }
         // Lips and colour come back as descriptive traits with no score, so only jaw and side profile can be ranked.
         return ResultsWeakestLockedArea.pick([("jaw", scores.jaw), ("side profile", scores.sideProfile)])
+    }
+
+    /// One free thing to do about the weakest area, from this scan's findings; its measurements stay locked.
+    private func weakestAreaStep(_ area: String) -> GlowupAction {
+        let categories: Set<ScanRoutineTaskCategory> = area == "jaw" ? [.jaw] : [.sideProfile, .nose]
+        let finding = result.flatMap { record in
+            ScanGlowupFindings.findings(in: record.payload).first { $0.kind == .improve && categories.contains($0.category) && ($0.daily ?? $0.weekly) != nil }
+        }
+        return finding.flatMap { $0.daily ?? $0.weekly } ?? GlowupSharedAction.chinTucks
     }
 
     private var potentialItem: ResultsOverviewScoreItem? {
@@ -123,9 +132,10 @@ enum ResultsWeakestLockedArea {
     }
 }
 
-/// Free-only teaser: names the weakest locked area without its number, and opens the locked-results paywall.
+/// Free-only: names the weakest locked area with one free step; its numbers and full breakdown open the paywall.
 private struct ResultsWeakestAreaRow: View {
     let area: String
+    let step: GlowupAction
     let onTap: () -> Void
 
     var body: some View {
@@ -143,8 +153,15 @@ private struct ResultsWeakestAreaRow: View {
                             .font(.system(size: 17, weight: .black, design: .rounded))
                             .foregroundStyle(AIscendTheme.Colors.textPrimary)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text("I'll show you why, and how to lift it.")
+                        Text("Try this free: \(step.title)")
+                            .font(.system(size: 14, weight: .heavy, design: .rounded))
+                            .foregroundStyle(AIscendTheme.Colors.accentMint)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(step.howTo)
                             .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Premium shows the measurements behind it.")
+                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
@@ -163,8 +180,8 @@ private struct ResultsWeakestAreaRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Your \(area) is your lowest area")
-        .accessibilityHint("Opens Premium to see why and how to improve it.")
+        .accessibilityLabel("Your \(area) is your lowest area. Try this free: \(step.title). \(step.howTo)")
+        .accessibilityHint("Opens Premium for the measurements behind it.")
     }
 }
 

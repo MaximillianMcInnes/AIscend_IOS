@@ -34,9 +34,17 @@ struct PremiumCarouselSlide: Identifiable {
 extension PremiumCarouselSlide {
     static let scanResults: [PremiumCarouselSlide] = [
         PremiumCarouselSlide(
+            eyebrow: "YOUR PLAN",
+            title: "A routine built from your face",
+            detail: "Premium turns your weakest areas into daily actions — skin, jaw, posture, grooming — sized to the time you have.",
+            bullets: ["Unlimited routine tasks", "Mewing and jaw training", "Reminders that keep you consistent"],
+            visual: .symbol("wand.and.stars"),
+            tint: AIscendTheme.Colors.accentMint
+        ),
+        PremiumCarouselSlide(
             eyebrow: "AISCEND PREMIUM",
-            title: "See every flaw and every strength",
-            detail: "Your full report breaks your face down feature by feature, so you know exactly what is holding you back.",
+            title: "Every area, and what to do about it",
+            detail: "Your full report goes feature by feature and turns each one into steps you can actually do.",
             bullets: ["Jaw, chin and lower third", "Side profile and lips", "Placement against others"],
             visual: .mascot(.scanning)
         ),
@@ -47,14 +55,6 @@ extension PremiumCarouselSlide {
             bullets: ["Every ratio and percentile", "Ideal ranges for each measurement", "Weakest contributors first"],
             visual: .pillars,
             tint: AIscendTheme.Colors.accentCyan
-        ),
-        PremiumCarouselSlide(
-            eyebrow: "YOUR PLAN",
-            title: "A routine built from your face",
-            detail: "Premium turns your weakest areas into daily actions — skin, jaw, posture, grooming — sized to the time you have.",
-            bullets: ["Unlimited routine tasks", "Mewing and jaw training", "Reminders that keep you consistent"],
-            visual: .symbol("wand.and.stars"),
-            tint: AIscendTheme.Colors.accentMint
         ),
         PremiumCarouselSlide(
             eyebrow: "THE 60-DAY PLAN",
