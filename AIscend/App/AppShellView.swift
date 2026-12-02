@@ -6067,6 +6067,9 @@ struct MoreHubView: View {
             onOpenNotifications()
         case .widgets:
             onOpenWidgets()
+        case .connectedApps:
+            // MainTabContainer presents it from the deep link, like the widget/notification routes.
+            if let url = URL(string: "aiscend://connected-apps") { UIApplication.shared.open(url) }
         default:
             break
         }
@@ -6116,7 +6119,7 @@ struct MoreHubView: View {
             PremiumFeatureLockGate(feature: .advancedRatings, content: .ratings) {
                 RatingsView()
             }
-        case .voiceMaxxing, .preferences, .notifications, .widgets, .learn, .facialTraining:
+        case .voiceMaxxing, .preferences, .notifications, .widgets, .connectedApps, .learn, .facialTraining:
             EmptyView()
         }
     }
@@ -6212,11 +6215,12 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
     case preferences = "Preferences"
     case notifications = "Notifications"
     case widgets = "Widgets"
+    case connectedApps = "Connected apps"
 
     var id: String { rawValue }
 
     /// Opened as sheets from the "Your settings" group, not pushed.
-    static let settingsTabs: [MoreHubTab] = [.preferences, .notifications, .widgets]
+    static let settingsTabs: [MoreHubTab] = [.preferences, .notifications, .widgets, .connectedApps]
 
     static var availableTabs: [MoreHubTab] {
         // Unreleased sections stay hidden: App Review rejects "coming soon"
@@ -6282,6 +6286,8 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
             "bell.badge.fill"
         case .widgets:
             "square.grid.2x2.fill"
+        case .connectedApps:
+            "link"
         }
     }
 
@@ -6319,6 +6325,8 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
             "Pick which reminders you get, when they arrive and how many."
         case .widgets:
             "Put your scan progress, streak and water on your Home and Lock Screen."
+        case .connectedApps:
+            "Apple Health and your calorie or fitness app. Read-only, stays on your iPhone."
         }
     }
 
@@ -6360,6 +6368,8 @@ private enum MoreHubTab: String, CaseIterable, Identifiable {
             Color(hex: "F59E0B")
         case .widgets:
             Color(hex: "22D3EE")
+        case .connectedApps:
+            Color(hex: "34D399")
         }
     }
 }
