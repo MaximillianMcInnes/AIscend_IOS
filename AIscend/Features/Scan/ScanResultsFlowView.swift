@@ -11,6 +11,8 @@ import UIKit
 struct ScanResultsFlowView: View {
     private enum PostScanExperience: Equatable {
         case report
+        /// The one full-page App Store ask, once, after the first fresh report is read.
+        case reviewAsk
         /// "Well done, you've taken another step" between the report and the routine builder.
         case affirmation
         case ascensionPlan
@@ -293,6 +295,11 @@ struct ScanResultsFlowView: View {
         case .report:
             resultsPager
                 .transition(Self.stepTransition)
+        case .reviewAsk:
+            ScanReviewAskPage(moment: .scanResultsRead) {
+                withAnimation(Self.stepAnimation) { postScanExperience = .affirmation }
+            }
+            .transition(Self.stepTransition)
         case .affirmation:
             ScanStepAffirmationView(
                 name: userFirstName,
@@ -340,8 +347,8 @@ struct ScanResultsFlowView: View {
     private func startPostScanFlow() {
         didStartPostScanFlow = true
         AIscendHaptics.mediumImpact()
-        ReviewMoments.shared.celebrate(.scanResultsRead)
-        withAnimation(Self.stepAnimation) { postScanExperience = .affirmation }
+        let asksForReview = ReviewMoments.shared.claimPage(.scanResultsRead, appArea: "scan_results")
+        withAnimation(Self.stepAnimation) { postScanExperience = asksForReview ? .reviewAsk : .affirmation }
     }
 
     /// Report → "Well done" → routine builder share one soft cross-fade.

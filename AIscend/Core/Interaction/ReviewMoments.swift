@@ -8,6 +8,10 @@
 //  the native review sheet does the rest: no custom stars, no gating on the
 //  answer, nothing asked in return (App Review 5.6.1).
 //
+//  After the first face scan (onboarding 3D read, or a fresh in-app report) the ask is a
+//  whole Cendi page instead (`ScanReviewAskPage`): one "Rate AIscend" button that calls
+//  the same system sheet and a quiet "Not now", same caps, same answer-blind rules.
+//
 //  Caps: one ask per moment ever, 30 days between asks, three a year, and none
 //  in the session where an error showed or the one after it.
 //
@@ -29,7 +33,8 @@ enum ReviewMoment: String, CaseIterable {
     case streak7
     case improvedRescan
     case skinLabsScan
-    /// Right after a scan report is fully read, before the "Well done" routine-builder beat.
+    /// Right after a scan report is fully read, before the "Well done" routine-builder beat
+    /// (shown as the full review page).
     case scanResultsRead
 
     var cendiLine: CendiLine {
@@ -134,6 +139,17 @@ final class ReviewMoments: ObservableObject {
         policy.recordAsk(moment, now: now)
         AnalyticsManager.logRaw("review_requested", parameters: ["moment": moment.rawValue, "app_area": appArea])
         requestReview()
+        return true
+    }
+
+    /// For the full-page ask after a face scan (`ScanReviewAskPage`): true when the caps allow
+    /// it right now. Records the ask up front, so "Not now" counts too and the page never
+    /// returns inside the caps. The page calls the system sheet only if the user taps Rate.
+    func claimPage(_ moment: ReviewMoment, appArea: String, now: Date = .now) -> Bool {
+        guard !ProcessInfo.processInfo.arguments.contains("--uitest-disable-system-review"),
+              policy.canAsk(moment, now: now) else { return false }
+        policy.recordAsk(moment, now: now)
+        AnalyticsManager.logRaw("review_page_shown", parameters: ["moment": moment.rawValue, "app_area": appArea])
         return true
     }
 

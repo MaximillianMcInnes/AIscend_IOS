@@ -1551,12 +1551,6 @@ private struct ScanAnalysisLoadingView: View {
     }
 
     private var headline: String { isDone ? "Your results are ready" : activeStep.title }
-    private var subline: String { isDone ? "Opening them now" : activeStep.shortDetail }
-
-    /// How much of the face the scanner shows as mapped for each stage.
-    private func mapping(for index: Int) -> CGFloat {
-        [0.14, 0.42, 0.68, 0.88, 1][min(max(index, 0), 4)]
-    }
 
     var body: some View {
         ZStack {
@@ -1577,16 +1571,6 @@ private struct ScanAnalysisLoadingView: View {
                                 sideThumbnail(sideImage)
                                     .offset(x: 26, y: 18)
                             }
-                        }
-                        .overlay(alignment: .topLeading) {
-                            CendiCharacter(
-                                size: 58,
-                                cue: isDone ? CendiCue(.celebrate, then: .happiness, id: "scan-analysis-done") : nil,
-                                expression: isDone ? .happiness : .thoughtfulness,
-                                showsHalo: false
-                            )
-                            .offset(x: -30, y: -22)
-                            .accessibilityHidden(true)
                         }
                         .padding(.top, 8)
 
@@ -1613,13 +1597,12 @@ private struct ScanAnalysisLoadingView: View {
                                         )
                                 )
 
-                            Text(subline)
-                                .font(.system(size: 15, weight: .medium, design: .rounded))
-                                .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                                .multilineTextAlignment(.center)
-                                .contentTransition(.opacity)
                         }
                         .animation(.easeInOut(duration: 0.3), value: activeStepIndex)
+
+                        TimelineView(.periodic(from: analysisStartedAt, by: 1)) { context in
+                            cendiRow(progress: ScanAnalysisTiming.progress(phase: phase, elapsed: context.date.timeIntervalSince(analysisStartedAt)))
+                        }
 
                         VStack(alignment: .leading, spacing: 14) {
                             TimelineView(.periodic(from: analysisStartedAt, by: 1)) { context in
@@ -1665,7 +1648,18 @@ private struct ScanAnalysisLoadingView: View {
                                 }
                             }
 
-                            FaceScanStageList(titles: steps.map(\.title), activeIndex: activeStepIndex)
+                            TimelineView(.periodic(from: analysisStartedAt, by: 1)) { context in
+                                let progress = ScanAnalysisTiming.progress(phase: phase, elapsed: context.date.timeIntervalSince(analysisStartedAt))
+                                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                                    ForEach(ScanMeasurementReadout.all.indices, id: \.self) { index in
+                                        ScanMeasurementTile(
+                                            readout: ScanMeasurementReadout.all[index],
+                                            fill: ScanMeasurementReadout.fill(index: index, progress: progress),
+                                            reduceMotion: reduceMotion
+                                        )
+                                    }
+                                }
+                            }
                         }
                         .padding(18)
                         .background(
@@ -1732,15 +1726,15 @@ private struct ScanAnalysisLoadingView: View {
             // The ETA counts down the whole scan, so the clock keeps running across phases.
             updateAnalysisStage(for: newPhase)
         }
-        .onChange(of: activeStepIndex) { _, index in
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 1.4)) {
-                mappingProgress = mapping(for: index)
-            }
-        }
-        .task {
-            // Ease into the first stage instead of starting fully lit.
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 1.6)) {
-                mappingProgress = mapping(for: activeStepIndex)
+        .task(id: phase) {
+            // The mesh draws in with the scan clock (one cheap update a second), not in stage jumps.
+            while !Task.isCancelled {
+                let target = CGFloat(ScanAnalysisTiming.progress(phase: phase, elapsed: Date().timeIntervalSince(analysisStartedAt)))
+                withAnimation(reduceMotion ? nil : .linear(duration: phase == .complete ? 0.6 : 1)) {
+                    mappingProgress = max(mappingProgress, target)
+                }
+                if phase == .complete { return }
+                try? await Task.sleep(for: .seconds(1))
             }
         }
         .onDisappear {
@@ -1749,6 +1743,49 @@ private struct ScanAnalysisLoadingView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(headline)
+    }
+
+    /// Cendi narrates what the scanner is on, following the same clock as the readouts.
+    private func cendiRow(progress: Double) -> some View {
+        let line: String
+        if isDone {
+            line = "Done! Let's see what we found."
+        } else if phase == .preparing || phase == .uploading {
+            line = "Locking your photos down first."
+        } else if let index = ScanMeasurementReadout.all.indices.first(where: { ScanMeasurementReadout.fill(index: $0, progress: progress) < 1 }) {
+            line = ScanMeasurementReadout.all[index].cendiLine
+        } else {
+            line = "Nearly there. Putting it all together."
+        }
+        return HStack(alignment: .center, spacing: 10) {
+            CendiCharacter(
+                size: 54,
+                cue: isDone ? CendiCue(.celebrate, then: .happiness, id: "scan-analysis-done") : nil,
+                expression: isDone ? .happiness : .thoughtfulness,
+                showsHalo: false
+            )
+            .accessibilityHidden(true)
+
+            Text(line)
+                .font(.system(size: 15, weight: .bold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .id(line)
+                .transition(.opacity)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 18, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous)
+                        .fill(AIscendTheme.Colors.surfaceGlass.opacity(0.85))
+                )
+                .overlay(
+                    UnevenRoundedRectangle(topLeadingRadius: 6, bottomLeadingRadius: 18, bottomTrailingRadius: 18, topTrailingRadius: 18, style: .continuous)
+                        .stroke(AIscendTheme.Colors.accentGlow.opacity(0.3), lineWidth: 1)
+                )
+                .accessibilityLabel("Cendi: \(line)")
+        }
+        .animation(.easeInOut(duration: 0.35), value: line)
     }
 
     private func sideThumbnail(_ image: UIImage) -> some View {
@@ -1802,11 +1839,12 @@ private struct ScanAnalysisLoadingView: View {
 
 #if DEBUG
 /// DEBUG screenshots: `--scan-briefing-preview` shows the pre-scan sheet alone;
-/// `--scan-loader-preview` runs the loader (add `--scan-loader-done` to finish after a few seconds).
+/// `--scan-loader-preview` runs the loader (add `--scan-loader-done` to finish after a few seconds);
+/// `--review-ask-preview` shows the full-page review ask.
 struct ScanFlowDebugPreview: View {
     static var isRequested: Bool {
         let args = ProcessInfo.processInfo.arguments
-        return args.contains("--scan-briefing-preview") || args.contains("--scan-loader-preview")
+        return args.contains("--scan-briefing-preview") || args.contains("--scan-loader-preview") || args.contains("--review-ask-preview")
     }
 
     @State private var phase: ScanAnalysisRequestPhase = .uploading
@@ -1815,6 +1853,11 @@ struct ScanFlowDebugPreview: View {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("--scan-briefing-preview") {
             ScanPrelaunchBriefingView(onStart: {})
+        } else if args.contains("--review-ask-preview") {
+            ZStack {
+                AIscendBackdrop()
+                ScanReviewAskPage(moment: .scanResultsRead, onFinish: {})
+            }
         } else {
             ScanAnalysisLoadingView(
                 frontImage: UIImage(named: "AppIcon"),
@@ -1882,6 +1925,78 @@ private struct ScanNotifyWhenReadyCard: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .stroke(AIscendTheme.Colors.accentGlow.opacity(0.28), lineWidth: 1)
         )
+    }
+}
+
+/// What the loader shows being measured. Paced on the scan clock (the API reports one
+/// "analysing" phase), so these are progress readouts, never scores.
+struct ScanMeasurementReadout {
+    let title: String
+    let symbol: String
+    let cendiLine: String
+
+    static let all: [ScanMeasurementReadout] = [
+        ScanMeasurementReadout(title: "Jawline", symbol: "chevron.down", cendiLine: "Tracing your jawline and chin."),
+        ScanMeasurementReadout(title: "Eyes", symbol: "eye", cendiLine: "Lining up your eyes and brows."),
+        ScanMeasurementReadout(title: "Symmetry", symbol: "square.split.2x1", cendiLine: "Checking left against right."),
+        ScanMeasurementReadout(title: "Proportions", symbol: "ruler", cendiLine: "Measuring your thirds and ratios.")
+    ]
+
+    /// 0...1 for readout `index` at overall loader `progress` (`ScanAnalysisTiming.progress`):
+    /// they run one after another after the upload and all finish around the ~90 s estimate.
+    static func fill(index: Int, progress: Double) -> Double {
+        let start = 0.12, span = 0.19
+        return min(1, max(0, (progress - start - Double(index) * span) / span))
+    }
+}
+
+private struct ScanMeasurementTile: View {
+    let readout: ScanMeasurementReadout
+    let fill: Double
+    let reduceMotion: Bool
+
+    private var status: String { fill >= 1 ? "Mapped" : fill > 0 ? "Measuring" : "Queued" }
+    private var tint: Color { fill >= 1 ? AIscendTheme.Colors.accentMint : AIscendTheme.Colors.accentGlow }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: fill >= 1 ? "checkmark" : readout.symbol)
+                    .font(.system(size: 11, weight: .black))
+                    .foregroundStyle(fill > 0 ? tint : AIscendTheme.Colors.textMuted)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill((fill > 0 ? tint : Color.white).opacity(0.12)))
+                    .contentTransition(.symbolEffect(.replace))
+                Text(readout.title)
+                    .font(.system(size: 14, weight: .heavy, design: .rounded))
+                    .foregroundStyle(fill > 0 ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+            }
+            Capsule()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 4)
+                .overlay(alignment: .leading) {
+                    Capsule()
+                        .fill(tint)
+                        .scaleEffect(x: fill, anchor: .leading)
+                }
+                .animation(reduceMotion ? nil : .linear(duration: 1), value: fill)
+            Text(status)
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundStyle(fill > 0 ? tint : AIscendTheme.Colors.textMuted)
+                .contentTransition(.opacity)
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(fill > 0 && fill < 1 ? 0.07 : 0.04)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(fill > 0 && fill < 1 ? tint.opacity(0.4) : Color.white.opacity(0.06), lineWidth: 1)
+        )
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: status)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(readout.title), \(status)")
     }
 }
 
