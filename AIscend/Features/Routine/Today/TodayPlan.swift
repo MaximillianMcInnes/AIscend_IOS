@@ -456,13 +456,16 @@ struct TodayPlanSummary: Equatable, Sendable {
             if lhs.order != rhs.order { return lhs.order < rhs.order }
             return lhs.id < rhs.id
         }
+        // A short version with no essentials would hide the whole day, so it only applies
+        // when at least one step survives it.
+        let isShort = shortVersion && ordered.contains(where: \.survivesShortVersion)
         // Finished steps stay visible in the short version so the day's record is honest.
-        let kept = shortVersion ? ordered.filter { $0.survivesShortVersion || !$0.isOpen } : ordered
-        let setAside = shortVersion ? ordered.filter { !$0.survivesShortVersion && $0.isOpen } : []
+        let kept = isShort ? ordered.filter { $0.survivesShortVersion || !$0.isOpen } : ordered
+        let setAside = isShort ? ordered.filter { !$0.survivesShortVersion && $0.isOpen } : []
         return TodayPlanSummary(
             items: kept,
             setAside: setAside,
-            isShortVersion: shortVersion,
+            isShortVersion: isShort,
             currentPeriod: .current(at: now, calendar: calendar)
         )
     }

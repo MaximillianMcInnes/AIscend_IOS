@@ -156,6 +156,7 @@ struct RoutineCleanSlateView: View {
     @State private var showingLoopDone = false
     @State private var showingLoopRundown = false
     @State private var showingMyPlan = false
+    @State private var showingFacialTraining = false
     @AppStorage("aiscend.loop60.shortPathDay") private var loopShortPathDay = ""
 
     private var hydrationDrinkSummary: HydrationDaySummary {
@@ -644,7 +645,8 @@ struct RoutineCleanSlateView: View {
                 ) { openQuickLog(.hydration) }
             }
             Section {
-                if summary.isShortVersion || summary.items.contains(where: { $0.isOpen && !$0.survivesShortVersion }) {
+                if summary.isShortVersion || (summary.items.contains(where: \.survivesShortVersion)
+                    && summary.items.contains(where: { $0.isOpen && !$0.survivesShortVersion })) {
                     Button(
                         summary.isShortVersion ? "Back to the full routine" : "Short on time? Essentials only",
                         systemImage: "bolt.heart.fill",
@@ -2304,7 +2306,7 @@ struct RoutineCleanSlateView: View {
         if let focus, CendiCompanionStore.shared.memory.introCompleted {
             CendiCompanionStore.shared.completeIntro(focus: focus)
         }
-        if shortVersion != todayPlanSummary.isShortVersion { toggleShortVersion() }
+        if shortVersion != todayPlanStore.isShortVersion(on: todayDateKey) { toggleShortVersion() }
         // The growth system's own fresh start discards stale backlog; history stays.
         if let userID = authenticatedUserID, growthJourneyCoordinator.newChapterOffer?.shouldOffer == true {
             Task { _ = try? await growthJourneyCoordinator.startNewChapter(userID: userID, goals: [], reason: "restart_gently") }
@@ -9481,7 +9483,8 @@ extension RoutineCleanSlateView {
             cendiEvent: todayCendiEvent,
             groups: LoopFocusPlan.groups(
                 items: summary.items.filter {
-                    $0.period.sortRank >= current && (!$0.isOptional || !$0.isOpen)
+                    // Steps past the minute budget still show; only open schedule anchors stay hidden.
+                    $0.period.sortRank >= current && !($0.isScheduleAnchor && $0.isOpen)
                 },
                 goals: model.analysisGoals,
                 isPremium: isPremium
@@ -9489,7 +9492,7 @@ extension RoutineCleanSlateView {
             earlierItems: summary.items.filter {
                 $0.period.sortRank < current
                     && unlockedIDs.contains($0.id)
-                    && (!$0.isOptional || !$0.isOpen)
+                    && !($0.isScheduleAnchor && $0.isOpen)
             },
             primary: loopPrimaryAction,
             onPrimary: runLoopPrimary,
@@ -9498,7 +9501,68 @@ extension RoutineCleanSlateView {
             onOpenMyPlan: { showingMyPlan = true }
         )
 
+        loopRoutinesSection
+
+        SleepTrackingCard(
+            store: sleepStore,
+            profileWakeMinutes: model.profile.lifestyle.wakeMinutes,
+            profileBedMinutes: model.profile.lifestyle.bedMinutes,
+            onOpenCoach: onOpenSleep
+        )
+
         routineScheduleSection
+    }
+
+    /// Skin care, facial training, tracking and the guide, one tap from the Routine page
+    /// rather than two levels down in My plan.
+    private var loopRoutinesSection: some View {
+        let period: SkinCareSessionPeriod = todayPlanSummary.currentPeriod == .morning ? .morning : .evening
+        let skinSteps = skinCareSessionSection(for: period).steps
+        let facial = facialTrainingStore.todayRoutine
+        return VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            Text("Your routines").routineText(.section)
+            RoutinePlanList {
+                planButton(
+                    title: period.title,
+                    detail: "\(skinSteps.filter(\.isComplete).count) of \(skinSteps.count) steps done. Built from your skin guide.",
+                    symbol: period.symbol,
+                    action: { openSkinCareSession(period) }
+                )
+                RoutinePlanDivider()
+                planButton(
+                    title: "Facial training",
+                    detail: facial.map { "Week \($0.weekIndex), day \($0.dayIndex + 1): \($0.title)" }
+                        ?? "Jaw, face massage and posture. Set up your 6-week plan.",
+                    symbol: "face.smiling",
+                    action: { showingFacialTraining = true }
+                )
+                RoutinePlanDivider()
+                NavigationLink {
+                    ZStack {
+                        AIscendBackdrop()
+                        ScrollView(showsIndicators: false) {
+                            habitFirstProgressTab
+                                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                                .padding(.vertical, AIscendTheme.Spacing.medium)
+                                .padding(.bottom, AIscendTheme.Layout.floatingTabBarClearance)
+                        }
+                    }
+                    .navigationTitle("Tracking")
+                    .toolbar(.visible, for: .navigationBar)
+                } label: {
+                    RoutinePlanRow(title: "Tracking", detail: "Sleep, water, steps and supplements.", symbol: "chart.bar.fill")
+                }
+                .buttonStyle(.plain)
+                RoutinePlanDivider()
+                planButton(
+                    title: "Looksmaxxing guide",
+                    detail: "Lessons on skin, jaw, sleep and more, with sources.",
+                    symbol: "book.pages.fill",
+                    action: { showingLearning = true }
+                )
+            }
+        }
+        .accessibilityIdentifier("loop-routines")
     }
 
     private func runLoopPrimary() {
@@ -9595,6 +9659,11 @@ extension RoutineCleanSlateView {
         return Color.clear
             .frame(width: 0, height: 0)
             .accessibilityHidden(true)
+            .fullScreenCover(isPresented: $showingFacialTraining) {
+                FacialTrainingView(store: facialTrainingStore, notificationManager: notificationManager) {
+                    showingFacialTraining = false
+                }
+            }
             .fullScreenCover(isPresented: $showingLoopPhoto, onDismiss: loopPhotoClosed) {
                 DailyPhotoCaptureSheet(store: dailyPhotoStore, onDismiss: { showingLoopPhoto = false })
             }
