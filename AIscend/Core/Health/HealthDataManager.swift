@@ -2,8 +2,8 @@
 //  HealthDataManager.swift
 //  AIscend
 //
-//  Reads steps, sleep, active energy, calories eaten (e.g. synced from MyFitnessPal),
-//  workouts and body mass from Apple Health,
+//  Reads steps, sleep, active energy, calories and macros eaten (e.g. synced from
+//  MyFitnessPal), resting heart rate, workouts and body mass from Apple Health,
 //  and keeps the daily step goal in line with the user's recent steps.
 //  Without Apple Health, steps come from the iPhone's motion sensor (CMPedometer).
 //  Values stay on device: they feed in-app cards, the hydration target and the
@@ -11,6 +11,8 @@
 //  Daily step totals are also kept on this iPhone (StepDayLog) so history outlasts a
 //  Health disconnect. With Motion & Fitness access, steps cards get a live count and
 //  walking/running minutes.
+//  Fitbit data (FitbitConnection, via Google Health) is merged in here, one source per
+//  metric per day (FitnessMerge), so every screen reading this manager gets both.
 //
 
 import CoreMotion
@@ -66,7 +68,8 @@ final class HealthDataManager: ObservableObject {
     }
 
     /// v2 added dietary energy (calories eaten), resting energy and protein.
-    private static let currentPermissionsVersion = 2
+    /// v3 added carbs, fat and resting heart rate (Connected apps).
+    private static let currentPermissionsVersion = 3
 
     static let defaultStepGoal = 10_000
     static let stepGoalRange = 2_000...30_000
@@ -93,8 +96,16 @@ final class HealthDataManager: ObservableObject {
     /// Resting (basal) energy burned so far today, kcal.
     @Published private(set) var restingEnergyToday = 0.0
     /// Calories eaten today as logged in Apple Health (MyFitnessPal, Lose It!, etc.).
-    /// Nil when no app has written any food today.
+    /// Nil when no app has written any food today. Falls back to Fitbit's food log.
     @Published private(set) var dietaryEnergyToday: Double?
+    /// Today's calories with protein/carbs/fat, from the same source as `dietaryEnergyToday`.
+    @Published private(set) var nutritionToday: NutritionDay?
+    /// Most recent resting heart rate from the last week, bpm.
+    @Published private(set) var restingHeartRate: Double?
+    /// Where today's value for each metric came from, when it came from somewhere.
+    @Published private(set) var todaySources: [FitnessMetric: FitnessDataSource] = [:]
+    /// Apps that wrote steps, food, sleep, workouts or heart rate to Health in the last 30 days.
+    @Published private(set) var healthSources: Set<HealthSourceInfo> = []
     @Published private(set) var workoutsThisWeek: [HealthWorkoutSummary] = []
     @Published private(set) var latestWeightKg: Double?
     /// Oldest → newest, one point per day with a weigh-in, last 30 days.
@@ -129,6 +140,16 @@ final class HealthDataManager: ObservableObject {
     private var isApplyingSmartGoal = false
     private var isStreamingSteps = false
 
+    /// Apple Health / motion values as read, before Fitbit is merged in.
+    private struct RawReads {
+        var stepDays: [Date: Int] = [:]
+        var activeMinutes: Int?
+        var nutrition: NutritionDay?
+        var sleepNights: [HealthSleepNight] = []
+        var restingHeartRate: Double?
+    }
+    private var raw = RawReads()
+
     private init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         let available = HKHealthStore.isHealthDataAvailable()
@@ -154,6 +175,9 @@ final class HealthDataManager: ObservableObject {
     var needsPermissionUpgrade: Bool {
         isConnected && defaults.integer(forKey: Keys.permissionsVersion) < Self.currentPermissionsVersion
     }
+
+    /// Who measured last night's sleep, for "measured by" copy.
+    var sleepSourceTitle: String { (todaySources[.sleep] ?? .appleHealth).title }
 
     /// Total burned today (resting + active), kcal.
     var totalEnergyBurnedToday: Double {
@@ -224,6 +248,9 @@ final class HealthDataManager: ObservableObject {
             HKQuantityType(.basalEnergyBurned),
             HKQuantityType(.dietaryEnergyConsumed),
             HKQuantityType(.dietaryProtein),
+            HKQuantityType(.dietaryCarbohydrates),
+            HKQuantityType(.dietaryFatTotal),
+            HKQuantityType(.restingHeartRate),
             HKQuantityType(.bodyMass),
             HKCategoryType(.sleepAnalysis),
             HKObjectType.workoutType()
@@ -280,11 +307,13 @@ final class HealthDataManager: ObservableObject {
         sleepNights = []
         activeEnergyToday = 0
         restingEnergyToday = 0
-        dietaryEnergyToday = nil
+        raw = RawReads()
+        healthSources = []
         workoutsThisWeek = []
         latestWeightKg = nil
         weightTrend = []
         lastRefreshed = nil
+        applyMerged()
         WidgetBridge.shared.updateHealth(nil)
         AnalyticsManager.shared.logEvent("health_disconnected")
     }
@@ -335,8 +364,11 @@ final class HealthDataManager: ObservableObject {
     /// Re-reads everything. Calls within 60s of the last refresh are skipped unless forced,
     /// because observer queries tend to fire in bursts.
     func refresh(force: Bool = false) async {
+        // Fitbit re-merges through fitbitDidChange() when its read lands.
+        Task { await FitbitConnection.shared.sync() }
         guard isConnected, healthStore != nil else {
             await refreshMotionSteps()
+            applyMerged()
             return
         }
         if let refreshTask {
@@ -364,6 +396,11 @@ final class HealthDataManager: ObservableObject {
         async let energyResult = dailySums(.activeEnergyBurned, unit: .kilocalorie(), from: today, to: now, store: healthStore)
         async let restingResult = dailySums(.basalEnergyBurned, unit: .kilocalorie(), from: today, to: now, store: healthStore)
         async let eatenResult = dailySums(.dietaryEnergyConsumed, unit: .kilocalorie(), from: today, to: now, store: healthStore)
+        async let proteinResult = dailySums(.dietaryProtein, unit: .gram(), from: today, to: now, store: healthStore)
+        async let carbsResult = dailySums(.dietaryCarbohydrates, unit: .gram(), from: today, to: now, store: healthStore)
+        async let fatResult = dailySums(.dietaryFatTotal, unit: .gram(), from: today, to: now, store: healthStore)
+        async let heartResult = latestQuantity(.restingHeartRate, unit: .count().unitDivided(by: .minute()), since: calendar.date(byAdding: .day, value: -7, to: today) ?? today, store: healthStore)
+        async let sourcesResult = writingSources(since: calendar.date(byAdding: .day, value: -30, to: today) ?? today, store: healthStore)
         async let sleepResult = sleepDurations(nights: 14, endingOn: now, store: healthStore)
         async let workoutsResult = workouts(since: Self.startOfWeek(for: now), store: healthStore)
         async let weightResult = weights(days: 30, now: now, store: healthStore)
@@ -374,12 +411,17 @@ final class HealthDataManager: ObservableObject {
         let energyDays = await energyResult
         let restingDays = await restingResult
         let eatenDays = await eatenResult
+        let proteinDays = await proteinResult
+        let carbsDays = await carbsResult
+        let fatDays = await fatResult
+        raw.restingHeartRate = await heartResult
+        healthSources = await sourcesResult
         let nights = await sleepResult
         let workouts = await workoutsResult
         let weights = await weightResult
         let latestWeight = await latestWeightResult
 
-        applyStepDays(stepDays.mapValues { Int($0) }, now: now)
+        raw.stepDays = stepDays.mapValues { Int($0) }
         let hourly = await hourlyResult
         stepsByHour = (0..<24).map { hour in
             calendar.date(byAdding: .hour, value: hour, to: today).flatMap { hourly[$0] }.map { Int($0) } ?? 0
@@ -387,12 +429,11 @@ final class HealthDataManager: ObservableObject {
         await refreshActiveMinutes(now: now)
         activeEnergyToday = energyDays[today] ?? 0
         restingEnergyToday = restingDays[today] ?? 0
-        dietaryEnergyToday = eatenDays[today]
-
-        sleepNights = nights
-        sleepLastNight = nights.first.flatMap { $0.asleepSeconds > 0 ? $0.asleepSeconds : nil }
-        let recordedNights = nights.prefix(7).map(\.asleepSeconds).filter { $0 > 0 }
-        sleepWeekAverage = recordedNights.isEmpty ? nil : recordedNights.reduce(0, +) / Double(recordedNights.count)
+        raw.nutrition = eatenDays[today].map {
+            NutritionDay(kcal: $0, proteinGrams: proteinDays[today], carbsGrams: carbsDays[today], fatGrams: fatDays[today])
+        }
+        raw.sleepNights = nights
+        applyMerged(now: now)
 
         workoutsThisWeek = workouts
         weightTrend = weights
@@ -474,7 +515,7 @@ final class HealthDataManager: ObservableObject {
             let end = offset == 0 ? now : (calendar.date(byAdding: .day, value: 1, to: start) ?? now)
             days[start] = await motionSteps(from: start, to: end) ?? 0
         }
-        applyStepDays(days, now: now)
+        raw.stepDays = days
         var hours: [Int] = []
         for hour in 0..<24 {
             guard let start = calendar.date(byAdding: .hour, value: hour, to: today), start < now,
@@ -483,6 +524,7 @@ final class HealthDataManager: ObservableObject {
         }
         stepsByHour = hours
         await refreshActiveMinutes(now: now)
+        applyMerged(now: now)
         applySmartStepGoalIfNeeded()
         await MotionReminders.shared.stepsDidUpdate(steps: steps, goal: stepGoal, fromHealth: false)
     }
@@ -560,7 +602,7 @@ final class HealthDataManager: ObservableObject {
     private func refreshActiveMinutes(now: Date) async {
         guard CMMotionActivityManager.isActivityAvailable(),
               CMMotionActivityManager.authorizationStatus() == .authorized else {
-            activeMinutesToday = nil
+            raw.activeMinutes = nil
             return
         }
         let start = Calendar.current.startOfDay(for: now)
@@ -571,7 +613,57 @@ final class HealthDataManager: ObservableObject {
                 })
             }
         }
-        activeMinutesToday = samples.map { ActiveMinutes.minutes($0, end: now) }
+        raw.activeMinutes = samples.map { ActiveMinutes.minutes($0, end: now) }
+    }
+
+    // MARK: - Merging Fitbit
+
+    /// FitbitConnection calls this after it reads or is disconnected.
+    func fitbitDidChange() {
+        applyMerged()
+        publishToWidgets()
+        NotificationCenter.default.post(name: .aiscendHealthDataRefreshed, object: nil)
+    }
+
+    /// Folds Fitbit into what Health and the motion sensor read: one source per metric per day.
+    private func applyMerged(now: Date = .now) {
+        let fitbit = FitbitConnection.shared.snapshot
+        let today = Calendar.current.startOfDay(for: now)
+        var sources: [FitnessMetric: FitnessDataSource] = [:]
+
+        let fitbitSteps = fitbit?.steps ?? [:]
+        if !raw.stepDays.isEmpty || !fitbitSteps.isEmpty {
+            applyStepDays(FitnessMerge.stepDays(health: raw.stepDays, fitbit: fitbitSteps), now: now)
+            sources[.steps] = FitnessMerge.larger(
+                health: raw.stepDays[today].map(Double.init), fitbit: fitbitSteps[today].map(Double.init)
+            )?.source
+        }
+
+        let active = FitnessMerge.larger(health: raw.activeMinutes.map(Double.init), fitbit: fitbit?.activeMinutesToday.map(Double.init))
+        activeMinutesToday = active.map { Int($0.value) }
+        sources[.activeMinutes] = active?.source
+
+        let food = FitnessMerge.healthFirst(health: raw.nutrition, fitbit: fitbit?.nutritionToday)
+        nutritionToday = food?.value
+        dietaryEnergyToday = food?.value.kcal
+        sources[.caloriesEaten] = food?.source
+
+        let heart = FitnessMerge.healthFirst(health: raw.restingHeartRate, fitbit: fitbit?.restingHeartRate)
+        restingHeartRate = heart?.value
+        sources[.restingHeartRate] = heart?.source
+
+        let nights = FitnessMerge.sleepNights(health: raw.sleepNights, fitbit: fitbit?.nights ?? [])
+        sleepNights = nights
+        if let last = nights.first, last.wakeDay == today, last.asleepSeconds > 0 {
+            sleepLastNight = last.asleepSeconds
+            sources[.sleep] = raw.sleepNights.first(where: { $0.wakeDay == last.wakeDay && $0.asleepSeconds > 0 }) != nil ? .appleHealth : .fitbit
+        } else {
+            sleepLastNight = nil
+        }
+        let recordedNights = nights.prefix(7).map(\.asleepSeconds).filter { $0 > 0 }
+        sleepWeekAverage = recordedNights.isEmpty ? nil : recordedNights.reduce(0, +) / Double(recordedNights.count)
+
+        todaySources = sources
     }
 
     private func motionSteps(from start: Date, to end: Date) async -> Int? {
@@ -653,6 +745,35 @@ final class HealthDataManager: ObservableObject {
                 inBedOrAsleep: clip(inBedOrAsleep, to: night)
             )
         }
+    }
+
+    private func latestQuantity(_ identifier: HKQuantityTypeIdentifier, unit: HKUnit, since start: Date, store: HKHealthStore) async -> Double? {
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.quantitySample(type: HKQuantityType(identifier), predicate: HKQuery.predicateForSamples(withStart: start, end: nil))],
+            sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)],
+            limit: 1
+        )
+        return try? await descriptor.result(for: store).first?.quantity.doubleValue(for: unit)
+    }
+
+    /// Apps writing the data AIscend reads, for the Connected apps "Connected" badges.
+    /// HealthKit only lists sources for types the user let AIscend read.
+    private func writingSources(since start: Date, store: HKHealthStore) async -> Set<HealthSourceInfo> {
+        let types: [HKSampleType] = [
+            HKQuantityType(.dietaryEnergyConsumed), HKQuantityType(.stepCount), HKQuantityType(.activeEnergyBurned),
+            HKQuantityType(.restingHeartRate), HKCategoryType(.sleepAnalysis), HKObjectType.workoutType()
+        ]
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: nil)
+        var found: Set<HealthSourceInfo> = []
+        for type in types {
+            let sources: Set<HKSource> = await withCheckedContinuation { continuation in
+                store.execute(HKSourceQuery(sampleType: type, samplePredicate: predicate) { _, sources, _ in
+                    continuation.resume(returning: sources ?? [])
+                })
+            }
+            found.formUnion(sources.map { HealthSourceInfo(name: $0.name, bundleIdentifier: $0.bundleIdentifier) })
+        }
+        return found
     }
 
     private func workouts(since start: Date, store: HKHealthStore) async -> [HealthWorkoutSummary] {

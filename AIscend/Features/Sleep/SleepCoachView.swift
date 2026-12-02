@@ -276,7 +276,7 @@ struct SleepCoachView: View {
 
             if let measured = health.sleepLastNight {
                 Label {
-                    Text("Apple Health measured \(SleepCoach.duration(Int(measured / 60))) asleep last night.")
+                    Text("\(health.sleepSourceTitle) measured \(SleepCoach.duration(Int(measured / 60))) asleep last night.")
                 } icon: {
                     Image(systemName: "applewatch")
                 }
@@ -450,7 +450,7 @@ struct SleepCoachView: View {
                             .foregroundStyle(Self.measuredColor.opacity(0.55))
                             .cornerRadius(3)
                             .accessibilityLabel(day.date.formatted(.dateTime.weekday(.wide).day().month()))
-                            .accessibilityValue("\(SleepCoach.duration(minutes)) asleep, measured by Apple Health")
+                            .accessibilityValue("\(SleepCoach.duration(minutes)) measured asleep")
                         }
                     }
                     RuleMark(y: .value("Goal", Double(store.goalMinutes) / 60))
@@ -493,7 +493,7 @@ struct SleepCoachView: View {
                     )
                 }
                 Text(hasMeasured
-                     ? "Left bar: time in bed you logged, coloured by how it felt (grey if not rated). Right blue bar: sleep Apple Health measured. Blank days have no data."
+                     ? "Left bar: time in bed you logged, coloured by how it felt (grey if not rated). Right blue bar: sleep Apple Health or Fitbit measured. Blank days have no data."
                      : "Bars are colour-coded by how the night felt; grey means not rated. Blank days weren’t logged.")
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -927,7 +927,7 @@ struct SleepCoachView: View {
                     Text("\(SleepCoach.duration(measured)) asleep")
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .foregroundStyle(Self.measuredColor)
-                        .accessibilityLabel("\(SleepCoach.duration(measured)) asleep, measured by Apple Health")
+                        .accessibilityLabel("\(SleepCoach.duration(measured)) measured asleep")
                 }
             }
             .monospacedDigit()

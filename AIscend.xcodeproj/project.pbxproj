@@ -690,7 +690,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = AIscend;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
 				INFOPLIST_KEY_NSCameraUsageDescription = "AIscend uses the camera to take daily progress photos and the face or skin photos you choose to analyse.";
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "AIscend reads steps, sleep, workouts, weight, calories burned and the food you log in apps like MyFitnessPal to personalise your routine, calorie target, reminders and progress widgets.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "AIscend reads steps, sleep, workouts, weight, resting heart rate, calories burned and the calories and macros you log in apps like MyFitnessPal to personalise your routine, reminders and progress widgets. This data stays on your iPhone.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "AIscend saves the water and electrolytes you log to Apple Health.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "AIscend uses the microphone only when you choose to record a voice sample. Analysis runs on your device; audio is uploaded only if you choose to save it to your account.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "AIscend saves premium share cards to your photo library when you choose Save Image.";
@@ -748,7 +748,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = AIscend;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.lifestyle";
 				INFOPLIST_KEY_NSCameraUsageDescription = "AIscend uses the camera to take daily progress photos and the face or skin photos you choose to analyse.";
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "AIscend reads steps, sleep, workouts, weight, calories burned and the food you log in apps like MyFitnessPal to personalise your routine, calorie target, reminders and progress widgets.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "AIscend reads steps, sleep, workouts, weight, resting heart rate, calories burned and the calories and macros you log in apps like MyFitnessPal to personalise your routine, reminders and progress widgets. This data stays on your iPhone.";
 				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "AIscend saves the water and electrolytes you log to Apple Health.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "AIscend uses the microphone only when you choose to record a voice sample. Analysis runs on your device; audio is uploaded only if you choose to save it to your account.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "AIscend saves premium share cards to your photo library when you choose Save Image.";

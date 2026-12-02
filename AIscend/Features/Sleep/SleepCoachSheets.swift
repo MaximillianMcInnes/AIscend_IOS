@@ -98,7 +98,7 @@ struct SleepCheckInSheet: View {
                             Text("\(SleepCoach.duration(max(Int(resolved.wakeTime.timeIntervalSince(resolved.bedtime) / 60), 0))) in bed, \(resolved.bedtime.formatted(dayTime)) to \(resolved.wakeTime.formatted(dayTime)). Time in bed, not time asleep.")
                         }
                         if prefilledFromHealth {
-                            Label("Filled in from Apple Health’s record of last night. Change them if you got into bed or up at other times.", systemImage: "applewatch")
+                            Label("Filled in from last night’s measured sleep. Change them if you got into bed or up at other times.", systemImage: "applewatch")
                                 .accessibilityIdentifier("sleep-checkin-health-prefill")
                         }
                     }
@@ -396,7 +396,7 @@ struct SleepSourcesSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Text("Cendi only describes what your logs show: averages after \(SleepCoach.minimumForAverages) nights, rhythm after \(SleepCoach.minimumForPatterns), and how nights felt after \(SleepCoach.minimumRatedForQuality) rated ones. Skipped days are left out, not counted as bad nights. Logged times are time in bed; only Apple Health data is measured sleep.")
+                    Text("Cendi only describes what your logs show: averages after \(SleepCoach.minimumForAverages) nights, rhythm after \(SleepCoach.minimumForPatterns), and how nights felt after \(SleepCoach.minimumRatedForQuality) rated ones. Skipped days are left out, not counted as bad nights. Logged times are time in bed; only Apple Health or Fitbit data is measured sleep.")
                         .font(.subheadline)
                 } header: {
                     Text("How observations work")

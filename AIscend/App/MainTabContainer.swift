@@ -106,6 +106,7 @@ struct MainTabContainer: View {
     @State private var showingWakeUpSession = false
     @State private var showingLearn = false
     @State private var showingNotificationSettings = false
+    @State private var showingConnectedApps = false
     /// Covers the shell after launch until home has rendered and the main thread settles.
     @State private var isSettingUpAfterLaunch = AppLaunchSetupGate.shouldShowOverlay
     @State private var showingCendiIntro = false
@@ -709,6 +710,11 @@ struct MainTabContainer: View {
         }
         .sheet(isPresented: $showingPreferences) {
             PreferencesView(model: model, notificationManager: notificationManager)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showingConnectedApps) {
+            ConnectedAppsView()
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
@@ -1383,6 +1389,7 @@ struct MainTabContainer: View {
             || showingWakeUpSession
             || showingLearn
             || showingNotificationSettings
+            || showingConnectedApps
             || showingWidgetGallery
             || showingContextualNotificationChoice
             || isProtocolTrackerPresented
@@ -1564,6 +1571,8 @@ struct MainTabContainer: View {
         case ["nutrition"], ["health"]:
             // Old calorie reminders still point at nutrition; calories now come from Apple Health.
             showingHealthConnect = true
+        case ["connected-apps"]:
+            showingConnectedApps = true
         case ["widgets"]:
             showingWidgetGallery = true
         case ["sleep"]:
