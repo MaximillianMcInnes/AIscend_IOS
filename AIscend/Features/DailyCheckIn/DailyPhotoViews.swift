@@ -473,10 +473,11 @@ struct DailyPhotoCaptureSheet: View {
                 if showsLiveCamera {
                     ScanFaceGuidedCameraPreview(session: camera.session, isMirrored: true)
                         .aiscendReplayMask()
-                        .opacity(camera.isRunning ? 1 : 0)
+                        .opacity(camera.isRunning && camera.problem == nil ? 1 : 0)
                         .animation(.easeOut(duration: 0.2), value: camera.isRunning)
                         .accessibilityHidden(true)
                 }
+
 
                 Ellipse()
                     .stroke(
@@ -497,6 +498,8 @@ struct DailyPhotoCaptureSheet: View {
                         .background(Capsule().fill(Color.black.opacity(0.45)))
                         .padding(.bottom, AIscendTheme.Spacing.medium)
                 }
+
+                cameraStatus
             }
         }
         .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
@@ -523,6 +526,70 @@ struct DailyPhotoCaptureSheet: View {
             guard !store.hasPhotoToday || isRetaking, !isSaving, !showsLiveCamera else { return }
             if canUseCamera { startCameraCapture() } else { openPhotoLibrary() }
         }
+    }
+
+    /// What the frame says when the live camera isn't showing, so it's never just black.
+    @ViewBuilder
+    private var cameraStatus: some View {
+        if !canUseCamera {
+            cameraMessage(symbol: "camera.metering.unknown", title: "No camera available",
+                          detail: "Choose today's photo from your library instead.")
+        } else if [AVAuthorizationStatus.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video)) {
+            cameraMessage(symbol: "video.slash.fill", title: "Camera access is off",
+                          detail: "Turn on Camera for AIscend in Settings, or choose a photo.",
+                          actionTitle: "Open Settings", action: openAppSettings)
+        } else if !showsLiveCamera {
+            cameraMessage(symbol: "camera.fill", title: "Camera is off",
+                          detail: "Turn it on to line up today's photo.",
+                          actionTitle: "Turn On Camera", action: startCameraCapture)
+        } else if camera.problem == .interrupted {
+            cameraMessage(symbol: "pause.circle.fill", title: "Camera paused",
+                          detail: "A call or another app is using the camera. It comes back when that ends.")
+        } else if camera.problem == .failed {
+            cameraMessage(symbol: "exclamationmark.triangle.fill", title: "The camera didn't start",
+                          detail: "Try again, or choose a photo from your library.",
+                          actionTitle: "Retry", action: camera.start)
+        } else if !camera.isRunning {
+            SwiftUI.ProgressView()
+                .tint(AIscendTheme.Colors.textPrimary)
+                .accessibilityLabel("Starting camera")
+        }
+    }
+
+    private func cameraMessage(
+        symbol: String,
+        title: String,
+        detail: String,
+        actionTitle: String? = nil,
+        action: @escaping () -> Void = {}
+    ) -> some View {
+        VStack(spacing: AIscendTheme.Spacing.small) {
+            Image(systemName: symbol)
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+            Text(title)
+                .font(.system(size: 18, weight: .bold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            Text(detail)
+                .font(.system(size: 14, weight: .medium, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if let actionTitle {
+                Button(actionTitle, action: action)
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .padding(.horizontal, 18)
+                    .frame(minHeight: 44)
+                    .background(Capsule().fill(AIscendTheme.Colors.accentPrimary.opacity(0.9)))
+                    .buttonStyle(.plain)
+                    .padding(.top, AIscendTheme.Spacing.xSmall)
+            }
+        }
+        .padding(.horizontal, 44)
+        .padding(.vertical, 24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AIscendTheme.Colors.deepPurpleBlack.opacity(0.82))
     }
 
     private var actionBar: some View {
@@ -624,7 +691,7 @@ struct DailyPhotoCaptureSheet: View {
 
         switch AVCaptureDevice.authorizationStatus(for: .video) {
         case .authorized:
-            if showsLiveCamera && camera.isRunning {
+            if showsLiveCamera && camera.isRunning && camera.problem == nil {
                 AIscendHaptics.lightTap()
                 camera.capture { image in
                     guard let image else {
@@ -633,6 +700,8 @@ struct DailyPhotoCaptureSheet: View {
                     }
                     Task { await saveCapturedImage(image) }
                 }
+            } else if showsLiveCamera {
+                camera.start()
             } else {
                 cameraEnabled = true
             }
@@ -729,40 +798,86 @@ struct DailyPhotoCaptureSheet: View {
 /// Live front camera for the daily photo frame. Every session call runs on `sessionQueue`
 /// and the photo is decoded on AVFoundation's queue, so the main thread only draws.
 final class DailyPhotoCameraModel: NSObject, ObservableObject {
+    enum Problem: Equatable {
+        /// The session could not be set up or hit a runtime error; Retry starts it again.
+        case failed
+        /// A call, Siri or another app holds the camera; iOS resumes it on its own.
+        case interrupted
+    }
+
     let session = AVCaptureSession()
     @Published private(set) var isRunning = false
     @Published private(set) var isCapturing = false
+    @Published private(set) var problem: Problem?
 
-    private let sessionQueue = DispatchQueue(label: "uk.co.aiscend.daily-photo.camera")
+    /// One queue for every sheet, so a re-presented sheet's start waits for the old sheet's stop.
+    private static let sessionQueue = DispatchQueue(label: "uk.co.aiscend.daily-photo.camera")
+    private var sessionQueue: DispatchQueue { Self.sessionQueue }
     private let photoOutput = AVCapturePhotoOutput()
     private var didConfigure = false
     private var onPhoto: ((UIImage?) -> Void)?
+    private var observers: [NSObjectProtocol] = []
 
+    override init() {
+        super.init()
+        let center = NotificationCenter.default
+        observers = [
+            center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: .main) { [weak self] _ in
+                self?.problem = .interrupted
+            },
+            center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: .main) { [weak self] _ in
+                if self?.problem == .interrupted { self?.problem = nil }
+            },
+            center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: .main) { [weak self] _ in
+                self?.isRunning = false
+                self?.problem = .failed
+            }
+        ]
+    }
+
+    deinit {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
+    /// Call on the main thread; startRunning itself runs on the session queue.
     func start() {
+        problem = nil
         sessionQueue.async { [weak self] in
             guard let self else { return }
             dispatchPrecondition(condition: .notOnQueue(.main))
-            guard self.configureIfNeeded() else { return }
-            if !self.session.isRunning { self.session.startRunning() }
+            if self.configureIfNeeded(), !self.session.isRunning { self.session.startRunning() }
             let running = self.session.isRunning
-            DispatchQueue.main.async { self.isRunning = running }
+            DispatchQueue.main.async {
+                self.isRunning = running
+                if !running, self.problem == nil { self.problem = .failed }
+            }
         }
     }
 
     func stop() {
-        sessionQueue.async { [weak self] in
-            guard let self, self.session.isRunning else { return }
-            self.session.stopRunning()
+        // Strong capture: the sheet drops the model on dismiss, and a skipped stopRunning
+        // left the camera held, so the next sheet's session came up black.
+        sessionQueue.async { [self] in
+            if session.isRunning { session.stopRunning() }
             DispatchQueue.main.async { self.isRunning = false }
         }
     }
 
     func capture(_ completion: @escaping (UIImage?) -> Void) {
-        guard isRunning, !isCapturing else { return }
+        guard isRunning, !isCapturing, problem == nil else { return }
         isCapturing = true
         onPhoto = completion
         sessionQueue.async { [weak self] in
             guard let self else { return }
+            // capturePhoto throws an exception without a live video connection (e.g. mid-interruption).
+            guard self.photoOutput.connection(with: .video)?.isActive == true else {
+                DispatchQueue.main.async {
+                    self.isCapturing = false
+                    self.onPhoto?(nil)
+                    self.onPhoto = nil
+                }
+                return
+            }
             self.photoOutput.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
         }
     }
@@ -861,47 +976,6 @@ private struct DailyPhotoHeroPreview: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-    }
-}
-
-private struct DailyPhotoThumbnailTile: View {
-    let entry: DailyPhotoEntry
-    @ObservedObject var store: DailyPhotoStore
-
-    private var label: String {
-        if let date = DailyPhotoStore.date(from: entry.ymd) {
-            return date.formatted(.dateTime.day().month(.abbreviated))
-        }
-
-        return entry.ymd
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.62))
-
-                if let url = store.imageURL(for: entry) {
-                    AIscendCachedImage(localURL: url, maxPixelDimension: 360) {
-                        Color.clear
-                    }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
-                } else {
-                    Image(systemName: "camera.aperture")
-                        .font(.system(size: 24, weight: .medium))
-                        .foregroundStyle(AIscendTheme.Colors.textMuted)
-                }
-            }
-            .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-
-            Text(label)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                .lineLimit(1)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -1441,1015 +1515,511 @@ private final class ScanCameraGuideOverlayView: UIView {
     }
 }
 
-private enum DailyPhotoArchiveMode: String, CaseIterable, Identifiable {
-    case timeline
-    case grid
-    case compare
-    case progress
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .timeline: "Timeline"
-        case .grid: "Grid"
-        case .compare: "Compare"
-        case .progress: "Progress"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .timeline: "point.3.connected.trianglepath.dotted"
-        case .grid: "square.grid.2x2.fill"
-        case .compare: "rectangle.split.2x1.fill"
-        case .progress: "chart.xyaxis.line"
-        }
-    }
-}
-
-private struct DailyPhotoTimelineDay: Identifiable {
-    enum State {
-        case today
-        case uploaded(DailyPhotoEntry)
-        case missed
-        case future
-    }
-
-    let date: Date
-    let state: State
-
-    var id: String {
-        DailyPhotoStore.ymd(for: date)
-    }
-}
-
+/// Progress photos: before/after on top, then every saved day grouped by week.
+/// Images come from disk through `AIscendCachedImage` (downsampled + memory cached), so no
+/// Firestore reads happen here; the store already restored the entries.
 struct DailyPhotoArchiveView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
     @ObservedObject var store: DailyPhotoStore
     var isPremium: Bool = false
     var onRequestPremiumFeature: (AIScendPremiumFeature, String) -> Void = { _, _ in }
     let onDismiss: () -> Void
 
-    @State private var selectedEntryID: DailyPhotoEntry.ID?
-    @State private var selectedDetailEntry: DailyPhotoEntry?
+    @State private var viewerEntryID: DailyPhotoEntry.ID?
     @State private var showingCaptureSheet = false
-    @State private var sortOrder: DailyPhotoSortOrder = .newestFirst
-    @State private var mode: DailyPhotoArchiveMode = .timeline
-    @State private var comparisonStartID: DailyPhotoEntry.ID?
-    @State private var comparisonEndID: DailyPhotoEntry.ID?
-    @State private var comparisonReveal: Double = 0.5
+    @State private var beforeID: DailyPhotoEntry.ID?
+    @State private var afterID: DailyPhotoEntry.ID?
+    @State private var choosingComparison = false
 
-    private let columns = [
-        GridItem(.flexible(), spacing: AIscendTheme.Spacing.medium),
-        GridItem(.flexible(), spacing: AIscendTheme.Spacing.medium)
-    ]
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
 
-    private var sortedEntries: [DailyPhotoEntry] {
-        store.sortedEntries(order: sortOrder)
+    private var newestFirst: [DailyPhotoEntry] { store.sortedEntries(order: .newestFirst) }
+
+    private var beforeEntry: DailyPhotoEntry? {
+        newestFirst.first { $0.id == beforeID } ?? newestFirst.last
     }
 
-    private var featuredEntry: DailyPhotoEntry? {
-        if let selectedEntryID,
-           let selectedEntry = sortedEntries.first(where: { $0.id == selectedEntryID })
-        {
-            return selectedEntry
-        }
-
-        return sortedEntries.first
+    private var afterEntry: DailyPhotoEntry? {
+        newestFirst.first { $0.id == afterID } ?? newestFirst.first
     }
 
-    private var timelineDays: [DailyPhotoTimelineDay] {
+    /// A streak isn't broken until today ends, so count from yesterday while today is open.
+    private var streakDays: Int {
+        let today = store.currentStreakDays()
+        guard today == 0, let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: .now) else { return today }
+        return store.currentStreakDays(now: yesterday)
+    }
+
+    private var weeks: [DailyPhotoWeek] {
         let calendar = Calendar.current
-        let today = calendar.startOfDay(for: .now)
-        let oldestDate = sortedEntries.compactMap(\.date).min() ?? today
-        let startDate = max(calendar.date(byAdding: .day, value: -29, to: today) ?? today, calendar.startOfDay(for: oldestDate))
-        let dayCount = calendar.dateComponents([.day], from: startDate, to: today).day ?? 0
-        let pastDays = (0...max(dayCount, 0)).compactMap { offset -> DailyPhotoTimelineDay? in
-            guard let date = calendar.date(byAdding: .day, value: offset, to: startDate) else {
-                return nil
-            }
-            let key = DailyPhotoStore.ymd(for: date)
-            if let entry = store.entry(for: date) {
-                return DailyPhotoTimelineDay(date: date, state: .uploaded(entry))
-            }
-            if key == DailyPhotoStore.ymd(for: today) {
-                return DailyPhotoTimelineDay(date: date, state: .today)
-            }
-            return DailyPhotoTimelineDay(date: date, state: .missed)
+        let grouped = Dictionary(grouping: newestFirst) { entry in
+            calendar.dateInterval(of: .weekOfYear, for: entry.date ?? entry.createdAt)?.start ?? .distantPast
         }
-
-        let futureDays = (1...3).compactMap { offset -> DailyPhotoTimelineDay? in
-            guard let date = calendar.date(byAdding: .day, value: offset, to: today) else {
-                return nil
-            }
-            return DailyPhotoTimelineDay(date: date, state: .future)
-        }
-
-        return (pastDays + futureDays).reversed()
-    }
-
-    private var uploadCompletionText: String {
-        let failedCount = sortedEntries.filter { $0.uploadState == .failed }.count
-        if failedCount > 0 {
-            return "\(failedCount) waiting"
-        }
-        if store.isSyncing {
-            return "Syncing"
-        }
-        return "Synced"
-    }
-
-    private var consistencyPercent: Int {
-        guard !timelineDays.isEmpty else { return 0 }
-        let trackedDays = timelineDays.filter {
-            if case .future = $0.state { return false }
-            return true
-        }
-        guard !trackedDays.isEmpty else { return 0 }
-        let uploaded = trackedDays.filter {
-            if case .uploaded = $0.state { return true }
-            return false
-        }
-        return Int((Double(uploaded.count) / Double(trackedDays.count) * 100).rounded())
-    }
-
-    private var comparisonStartEntry: DailyPhotoEntry? {
-        guard let comparisonStartID else {
-            return sortedEntries.last
-        }
-
-        return sortedEntries.first(where: { $0.id == comparisonStartID }) ?? sortedEntries.last
-    }
-
-    private var comparisonEndEntry: DailyPhotoEntry? {
-        guard let comparisonEndID else {
-            return sortedEntries.first
-        }
-
-        return sortedEntries.first(where: { $0.id == comparisonEndID }) ?? sortedEntries.first
-    }
-
-    private var captureButtonTitle: String {
-        store.hasPhotoToday ? "Update Today's Photo" : "Take Today's Photo"
-    }
-
-    private var captureButtonSymbol: String {
-        store.hasPhotoToday ? "camera.fill" : "camera.aperture"
-    }
-
-    private var captureCountLabel: String {
-        store.captureCount == 1 ? "1 capture" : "\(store.captureCount) captures"
-    }
-
-    private var streakLabel: String {
-        "\(store.currentStreakDays())-day run"
-    }
-
-    private var timelineLead: String {
-        switch sortOrder {
-        case .newestFirst:
-            return "Newest photos stay on top so today's momentum is easiest to read."
-        case .oldestFirst:
-            return "Oldest photos rise first so you can watch the archive build from day one."
-        }
+        return grouped.keys.sorted(by: >).map { DailyPhotoWeek(start: $0, entries: grouped[$0] ?? []) }
     }
 
     var body: some View {
         ZStack {
             AIscendBackdrop()
-            DashboardAmbientLayer()
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xLarge) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                     topBar
 
-                    if let featuredEntry {
-                        heroCard(featuredEntry)
-                        modeSwitcher
-
-                        switch mode {
-                        case .timeline:
-                            timelineCard
-                        case .grid:
-                            gridCard(selectedEntryID: featuredEntry.id)
-                        case .compare:
-                            comparisonCard
-                        case .progress:
-                            progressDashboard
-                        }
+                    if newestFirst.isEmpty {
+                        emptyState
                     } else {
-                        emptyStateCard
+                        statsRow
+                        compareSection
+                        ForEach(weeks) { week in
+                            weekSection(start: week.start, entries: week.entries)
+                        }
                     }
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                .padding(.top, AIscendTheme.Spacing.large)
+                .padding(.top, AIscendTheme.Spacing.medium)
                 .padding(.bottom, AIscendTheme.Spacing.xxLarge)
             }
         }
         .toolbar(.hidden, for: .navigationBar)
         .preferredColorScheme(.dark)
-        .onAppear {
-            if selectedEntryID == nil {
-                selectedEntryID = sortedEntries.first?.id
-            }
-            comparisonStartID = comparisonStartID ?? sortedEntries.last?.id
-            comparisonEndID = comparisonEndID ?? sortedEntries.first?.id
-        }
-        .onChange(of: sortOrder) { _, _ in
-            guard let currentSelection = selectedEntryID,
-                  sortedEntries.contains(where: { $0.id == currentSelection }) else {
-                selectedEntryID = sortedEntries.first?.id
-                return
-            }
-
-            selectedEntryID = currentSelection
-        }
         .fullScreenCover(isPresented: $showingCaptureSheet) {
-            DailyPhotoCaptureSheet(
-                store: store,
-                onDismiss: {
-                    selectedEntryID = store.todayEntry?.id ?? selectedEntryID
-                    comparisonEndID = store.todayEntry?.id ?? comparisonEndID
-                    showingCaptureSheet = false
-                }
-            )
+            DailyPhotoCaptureSheet(store: store, onDismiss: { showingCaptureSheet = false })
         }
-        .sheet(item: $selectedDetailEntry) { entry in
-            DailyPhotoEntryDetailView(
-                entry: entry,
-                store: store,
-                onDelete: {
-                    selectedDetailEntry = nil
-                    store.deleteEntry(entry)
-                }
-            )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
+        .fullScreenCover(item: Binding(
+            get: { viewerEntryID.map(DailyPhotoViewerSelection.init) },
+            set: { viewerEntryID = $0?.id }
+        )) { selection in
+            DailyPhotoFullScreenViewer(store: store, selection: selection.id) { viewerEntryID = nil }
         }
     }
 
     private var topBar: some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    AIscendTopBarButton(symbol: "chevron.left", action: onDismiss)
+        HStack(spacing: AIscendTheme.Spacing.medium) {
+            AIscendTopBarButton(symbol: "chevron.left", action: onDismiss)
+                .accessibilityLabel("Back")
 
-                    AIscendBadge(
-                        title: "Daily Photos",
-                        symbol: "camera.aperture",
-                        style: .accent
-                    )
-                }
-
-                Text("Your visual streak, comparisons, and progress signals in one calm timeline.")
-                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Progress photos")
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .accessibilityAddTraits(.isHeader)
+                Text(store.hasPhotoToday ? "Today's photo is in" : "Today's photo is still open")
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
             }
 
             Spacer(minLength: 0)
 
             AIscendTopBarButton(
                 symbol: store.hasPhotoToday ? "camera.rotate.fill" : "camera.fill",
-                highlighted: true,
+                highlighted: !store.hasPhotoToday,
                 action: { showingCaptureSheet = true }
             )
+            .accessibilityLabel(store.hasPhotoToday ? "Retake today's photo" : "Take today's photo")
         }
     }
 
-    private func heroCard(_ entry: DailyPhotoEntry) -> some View {
-        DashboardGlassCard(tone: .hero) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                AIscendSectionHeader(
-                    eyebrow: "Photo timeline",
-                    title: archiveHeroTitle(for: entry),
-                    subtitle: timelineLead
-                )
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: AIscendTheme.Spacing.small) {
-                        DailyPhotoArchiveMetaPill(title: "Saved", value: captureCountLabel)
-                        DailyPhotoArchiveMetaPill(title: "Current streak", value: streakLabel)
-                        DailyPhotoArchiveMetaPill(title: "Cloud", value: uploadCompletionText)
-                    }
-
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                        DailyPhotoArchiveMetaPill(title: "Saved", value: captureCountLabel)
-                        DailyPhotoArchiveMetaPill(title: "Current streak", value: streakLabel)
-                        DailyPhotoArchiveMetaPill(title: "Cloud", value: uploadCompletionText)
-                    }
-                }
-
-                DailyPhotoSortToggle(value: sortOrder) { option in
-                    if reduceMotion {
-                        sortOrder = option
-                    } else {
-                        withAnimation(AIscendTheme.Motion.reveal) {
-                            sortOrder = option
-                        }
-                    }
-                }
-
-                DailyPhotoArchiveHero(entry: entry, store: store)
-                    .onTapGesture {
-                        selectedDetailEntry = entry
-                    }
-
-                VStack(spacing: AIscendTheme.Spacing.small) {
-                    Button(action: { showingCaptureSheet = true }) {
-                        AIscendButtonLabel(title: captureButtonTitle, leadingSymbol: captureButtonSymbol)
-                    }
-                    .buttonStyle(AIscendButtonStyle(variant: store.hasPhotoToday ? .secondary : .primary))
-
-                    Button(action: {
-                        if let firstEntry = sortedEntries.first {
-                            select(firstEntry)
-                        }
-                    }) {
-                        AIscendButtonLabel(
-                            title: sortOrder == .newestFirst ? "Jump to Latest" : "Jump to First",
-                            leadingSymbol: sortOrder == .newestFirst ? "arrow.up.forward.square.fill" : "clock.arrow.circlepath"
-                        )
-                    }
-                    .buttonStyle(AIscendButtonStyle(variant: .ghost))
-                }
+    private var statsRow: some View {
+        HStack(spacing: AIscendTheme.Spacing.small) {
+            statTile(value: "\(store.captureCount)", label: store.captureCount == 1 ? "day saved" : "days saved", symbol: "photo.stack.fill")
+            statTile(value: "\(streakDays)", label: "day streak", symbol: "flame.fill")
+            if let delta = scoreDelta {
+                statTile(value: String(format: "%+.1f", delta), label: "scan change", symbol: "chart.line.uptrend.xyaxis")
+            } else {
+                statTile(value: "\(daysSinceFirst)", label: "days tracked", symbol: "calendar")
             }
         }
     }
 
-    private var modeSwitcher: some View {
-        HStack(spacing: 6) {
-            ForEach(DailyPhotoArchiveMode.allCases) { option in
-                Button {
-                    if reduceMotion {
-                        mode = option
-                    } else {
-                        withAnimation(AIscendTheme.Motion.reveal) {
-                            mode = option
-                        }
-                    }
-                } label: {
-                    VStack(spacing: AIscendTheme.Spacing.xxSmall) {
-                        Image(systemName: option.symbol)
-                            .font(.system(size: 13, weight: .semibold))
-                        Text(option.title)
-                            .font(.system(size: 11, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(mode == option ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textMuted)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(mode == option ? AIscendTheme.Colors.surfaceInteractive : AIscendTheme.Colors.surfaceHighlight.opacity(0.52))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .stroke(mode == option ? AIscendTheme.Colors.accentGlow.opacity(0.48) : AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-            }
+    /// First vs latest linked scan score, only when both photos really have one.
+    private var scoreDelta: Double? {
+        let scored = newestFirst.compactMap(\.linkedScanScore)
+        guard scored.count >= 2, let latest = scored.first, let first = scored.last else { return nil }
+        return latest - first
+    }
+
+    private var daysSinceFirst: Int {
+        guard let first = newestFirst.last?.date else { return 0 }
+        return (Calendar.current.dateComponents([.day], from: first, to: .now).day ?? 0) + 1
+    }
+
+    private func statTile(value: String, label: String, symbol: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Image(systemName: symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(AIscendTheme.Colors.accentGlow)
+            Text(value)
+                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            Text(label)
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
-        .padding(5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(AIscendTheme.Spacing.medium)
         .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(Color.black.opacity(0.24))
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.6))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
         )
+        .accessibilityElement(children: .combine)
     }
 
-    private var timelineCard: some View {
-        DashboardGlassCard {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                AIscendSectionHeader(
-                    eyebrow: "Evolution timeline",
-                    title: "The last \(min(timelineDays.count, 33)) days",
-                    subtitle: "Photos, missed days, routine badges, mood chips, scan snapshots, and upcoming placeholders sit in one vertical rhythm."
-                )
-
-                VStack(spacing: AIscendTheme.Spacing.medium) {
-                    ForEach(timelineDays) { day in
-                        DailyPhotoTimelineCard(day: day, store: store) { entry in
-                            selectedEntryID = entry.id
-                            selectedDetailEntry = entry
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func gridCard(selectedEntryID: DailyPhotoEntry.ID) -> some View {
-        DashboardGlassCard {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                AIscendSectionHeader(
-                    eyebrow: "Date grid",
-                    title: "Every saved day at a glance",
-                    subtitle: sortOrder == .newestFirst
-                        ? "The grid is now ordered from newest to oldest, so your latest changes stay visible first."
-                        : "The grid is now ordered from oldest to newest, so the archive reads like a timeline."
-                )
-
-                LazyVGrid(columns: columns, spacing: AIscendTheme.Spacing.medium) {
-                    ForEach(sortedEntries) { entry in
-                        Button {
-                            select(entry)
-                            selectedDetailEntry = entry
-                        } label: {
-                            DailyPhotoArchiveGridTile(
-                                entry: entry,
-                                store: store,
-                                isSelected: entry.id == selectedEntryID
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-    }
-
-    private var comparisonCard: some View {
-        DashboardGlassCard {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                AIscendSectionHeader(
-                    eyebrow: "Before / after",
-                    title: "Build a progress comparison",
-                    subtitle: "Choose two saved days and drag the reveal to feel the change instead of just reading it."
-                )
-
-                if sortedEntries.count < 2 {
-                    DailyPhotoComparisonEmpty()
-                } else if let start = comparisonStartEntry, let end = comparisonEndEntry {
-                    DailyPhotoComparisonPicker(
-                        title: "Start",
-                        entries: sortedEntries,
-                        selection: Binding(
-                            get: { comparisonStartID ?? start.id },
-                            set: { comparisonStartID = $0 }
-                        )
-                    )
-
-                    DailyPhotoComparisonPicker(
-                        title: "End",
-                        entries: sortedEntries,
-                        selection: Binding(
-                            get: { comparisonEndID ?? end.id },
-                            set: { comparisonEndID = $0 }
-                        )
-                    )
-
-                    DailyPhotoComparisonStage(
-                        start: start,
-                        end: end,
-                        reveal: comparisonReveal,
-                        store: store
-                    )
-
-                    Slider(value: $comparisonReveal, in: 0.1...0.9)
-                        .tint(AIscendTheme.Colors.accentGlow)
-
-                    DailyPhotoComparisonContext(start: start, end: end, store: store)
-                }
-            }
-        }
-    }
-
-    private var progressDashboard: some View {
-        DashboardGlassCard {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                AIscendSectionHeader(
-                    eyebrow: "Evolution dashboard",
-                    title: "Consistency is the story",
-                    subtitle: "This turns your daily photos into progress signals without judging the missed days."
-                )
-
-                LazyVGrid(columns: columns, spacing: AIscendTheme.Spacing.medium) {
-                    DailyPhotoProgressTile(title: "Upload streak", value: "\(store.currentStreakDays())d", symbol: "flame.fill", tint: AIscendTheme.Colors.accentAmber)
-                    DailyPhotoProgressTile(title: "Consistency", value: "\(consistencyPercent)%", symbol: "target", tint: AIscendTheme.Colors.accentMint)
-                    DailyPhotoProgressTile(title: "Timeline", value: "\(store.captureCount)", symbol: "photo.stack.fill", tint: AIscendTheme.Colors.accentCyan)
-                    DailyPhotoProgressTile(title: "Milestone", value: nextMilestoneText, symbol: "sparkles", tint: AIscendTheme.Colors.accentGlow)
-                }
-
-                if isPremium {
-                    DailyPhotoInsightCard(
-                        title: "AI insight preview",
-                        message: insightSummary
-                    )
-                } else {
-                    DailyPhotoPremiumInsightLock {
-                        onRequestPremiumFeature(.dailyPhotoProgress, "daily-photo-ai-insights")
-                    }
-                }
-
-                DailyPhotoHeatmap(days: timelineDays)
-            }
-        }
-    }
-
-    private var nextMilestoneText: String {
-        let count = store.captureCount
-        if count < 7 { return "\(7 - count) to 7" }
-        if count < 14 { return "\(14 - count) to 14" }
-        if count < 30 { return "\(30 - count) to 30" }
-        if count < 100 { return "\(100 - count) to 100" }
-        return "100+"
-    }
-
-    private var insightSummary: String {
-        if store.captureCount == 0 {
-            return "Your first photo will start the monthly consistency story."
-        }
-        return "You uploaded \(store.captureCount) daily photos. Current timeline completion is \(consistencyPercent)%, with a \(store.currentStreakDays())-day active streak."
-    }
-
-    private var emptyStateCard: some View {
-        DashboardGlassCard(tone: .hero) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                AIscendSectionHeader(
-                    eyebrow: "Visual archive",
-                    title: "Your daily photo grid will build itself from here",
-                    subtitle: "Save the first photo and this screen will turn into a sorted archive with full previews and dated tiles."
-                )
-
-                HStack(spacing: AIscendTheme.Spacing.medium) {
-                    AIscendIconOrb(symbol: "camera.aperture", accent: .dawn, size: 54)
-
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                        Text("Nothing saved yet")
-                            .aiscendTextStyle(.cardTitle)
-
-                        Text("A single photo is enough to start the archive and give the home widget something real to preview.")
-                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                    }
-                }
-                .padding(AIscendTheme.Spacing.mediumLarge)
-                .background(
-                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                        .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.7))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                        .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-                )
-
-                Button(action: { showingCaptureSheet = true }) {
-                    AIscendButtonLabel(title: "Take Your First Daily Photo", leadingSymbol: "camera.aperture")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
-            }
-        }
-    }
-
-    private func archiveHeroTitle(for entry: DailyPhotoEntry) -> String {
-        guard let date = DailyPhotoStore.date(from: entry.ymd) else {
-            return entry.ymd
-        }
-
-        return date.formatted(.dateTime.weekday(.wide).month(.wide).day())
-    }
-
-    private func select(_ entry: DailyPhotoEntry) {
-        if reduceMotion {
-            selectedEntryID = entry.id
-        } else {
-            withAnimation(AIscendTheme.Motion.reveal) {
-                selectedEntryID = entry.id
-            }
-        }
-    }
-}
-
-private struct DailyPhotoSortToggle: View {
-    let value: DailyPhotoSortOrder
-    let onChange: (DailyPhotoSortOrder) -> Void
-
-    var body: some View {
-        HStack(spacing: 6) {
-            ForEach(DailyPhotoSortOrder.allCases) { option in
-                Button {
-                    onChange(option)
-                } label: {
-                    VStack(spacing: 2) {
-                        Text(option.title)
-                            .aiscendTextStyle(.caption, color: value == option ? .white : AIscendTheme.Colors.textSecondary)
-
-                        Text(option == .newestFirst ? "Latest first" : "Earliest first")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(value == option ? Color.white.opacity(0.82) : AIscendTheme.Colors.textMuted)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .padding(.horizontal, AIscendTheme.Spacing.small)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(
-                                value == option
-                                    ? LinearGradient(
-                                        colors: [
-                                            AIscendTheme.Colors.accentPrimary,
-                                            AIscendTheme.Colors.accentDeep
-                                        ],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                    : LinearGradient(
-                                        colors: [
-                                            AIscendTheme.Colors.surfaceHighlight.opacity(0.9),
-                                            AIscendTheme.Colors.surfaceMuted.opacity(0.88)
-                                        ],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                            )
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .stroke(
-                                value == option ? AIscendTheme.Colors.accentGlow.opacity(0.54) : AIscendTheme.Colors.borderSubtle,
-                                lineWidth: 1
-                            )
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(option.accessibilityLabel)
-            }
-        }
-        .padding(5)
-        .background(
-            Capsule(style: .continuous)
-                .fill(Color.black.opacity(0.26))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-}
-
-private struct DailyPhotoArchiveHero: View {
-    let entry: DailyPhotoEntry
-    @ObservedObject var store: DailyPhotoStore
-
-    private var timestampLabel: String {
-        entry.createdAt.formatted(date: .abbreviated, time: .shortened)
-    }
-
-    private var isToday: Bool {
-        entry.id == DailyPhotoStore.ymd(for: .now)
-    }
-
-    var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.62))
-
-            if let url = store.imageURL(for: entry) {
-                AIscendCachedImage(localURL: url, maxPixelDimension: 1_000) {
-                    Color.clear
-                }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-            }
-
-            LinearGradient(
-                colors: [
-                    AIscendTheme.Colors.mediaScrimTop,
-                    AIscendTheme.Colors.mediaScrimBottom
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                if isToday {
-                    AIscendBadge(title: "Today", symbol: "sun.max.fill", style: .success)
-                }
-
-                Text(timestampLabel)
-                    .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
-
-                Text("Stored locally and ready to compare against the rest of your grid.")
+    @ViewBuilder
+    private var compareSection: some View {
+        if newestFirst.count < 2 {
+            HStack(spacing: AIscendTheme.Spacing.small) {
+                Image(systemName: "rectangle.split.2x1")
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                Text("Save one more day to unlock before and after.")
                     .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
             }
-            .padding(AIscendTheme.Spacing.mediumLarge)
+            .padding(AIscendTheme.Spacing.medium)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.6))
+            )
+        } else if let before = beforeEntry, let after = afterEntry {
+            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Before / after")
+                        .aiscendTextStyle(.cardTitle)
+                    Spacer()
+                    Button(choosingComparison ? "Done" : "Change days") {
+                        withAnimation(AIscendTheme.Motion.reveal) { choosingComparison.toggle() }
+                    }
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .frame(minHeight: 44)
+                }
+
+                AIscendBeforeAfterSlider(beforeDate: before.date, afterDate: after.date) {
+                    DailyPhotoComparisonImage(entry: before, store: store)
+                } after: {
+                    DailyPhotoComparisonImage(entry: after, store: store)
+                }
+                .id("\(before.id)|\(after.id)")
+
+                if choosingComparison {
+                    DailyPhotoComparisonPicker(
+                        title: "Before",
+                        entries: newestFirst,
+                        selection: Binding(get: { before.id }, set: { beforeID = $0 })
+                    )
+                    DailyPhotoComparisonPicker(
+                        title: "After",
+                        entries: newestFirst,
+                        selection: Binding(get: { after.id }, set: { afterID = $0 })
+                    )
+                }
+
+                Text(comparisonCaption(before: before, after: after))
+                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
+            }
         }
-        .frame(maxWidth: 420)
-        .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+    }
+
+    private func comparisonCaption(before: DailyPhotoEntry, after: DailyPhotoEntry) -> String {
+        var parts: [String] = []
+        if let start = before.date, let end = after.date {
+            let days = abs(Calendar.current.dateComponents([.day], from: start, to: end).day ?? 0)
+            parts.append(days == 1 ? "1 day apart" : "\(days) days apart")
+        }
+        if let startScore = before.linkedScanScore, let endScore = after.linkedScanScore {
+            parts.append(String(format: "scan %.1f → %.1f", startScore, endScore))
+        }
+        parts.append("Drag to compare")
+        return parts.joined(separator: " · ")
+    }
+
+    private func weekSection(start: Date, entries: [DailyPhotoEntry]) -> some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            HStack {
+                Text(weekTitle(for: start))
+                    .aiscendTextStyle(.cardTitle)
+                Spacer()
+                Text("\(entries.count)/7")
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .accessibilityLabel("\(entries.count) of 7 days")
+            }
+
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(entries) { entry in
+                    Button {
+                        viewerEntryID = entry.id
+                    } label: {
+                        DailyPhotoWeekTile(entry: entry, store: store)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func weekTitle(for start: Date) -> String {
+        let calendar = Calendar.current
+        let thisWeek = calendar.dateInterval(of: .weekOfYear, for: .now)?.start
+        if start == thisWeek { return "This week" }
+        if let thisWeek, start == calendar.date(byAdding: .weekOfYear, value: -1, to: thisWeek) { return "Last week" }
+        let end = calendar.date(byAdding: .day, value: 6, to: start) ?? start
+        return "\(start.formatted(.dateTime.month(.abbreviated).day())) – \(end.formatted(.dateTime.month(.abbreviated).day()))"
+    }
+
+    private var emptyState: some View {
+        VStack(spacing: AIscendTheme.Spacing.medium) {
+            CendiView(mood: .happy, size: 120)
+                .padding(.top, AIscendTheme.Spacing.xLarge)
+            Text("Your first photo starts the timeline")
+                .font(.system(size: 22, weight: .bold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .multilineTextAlignment(.center)
+            Text("One photo a day, same light, same angle. After two days you can drag between before and after.")
+                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                .multilineTextAlignment(.center)
+            Button(action: { showingCaptureSheet = true }) {
+                AIscendButtonLabel(title: "Take Today's Photo", leadingSymbol: "camera.fill")
+            }
+            .buttonStyle(AIscendButtonStyle(variant: .primary))
+            .padding(.top, AIscendTheme.Spacing.small)
+        }
         .frame(maxWidth: .infinity)
     }
 }
 
-private struct DailyPhotoArchiveGridTile: View {
+private struct DailyPhotoWeek: Identifiable {
+    let start: Date
+    let entries: [DailyPhotoEntry]
+    var id: Date { start }
+}
+
+private struct DailyPhotoViewerSelection: Identifiable {
+    let id: DailyPhotoEntry.ID
+}
+
+private struct DailyPhotoWeekTile: View {
     let entry: DailyPhotoEntry
     @ObservedObject var store: DailyPhotoStore
-    let isSelected: Bool
-
-    private var dayLabel: String {
-        guard let date = DailyPhotoStore.date(from: entry.ymd) else {
-            return entry.ymd
-        }
-
-        return date.formatted(.dateTime.day())
-    }
-
-    private var monthLabel: String {
-        guard let date = DailyPhotoStore.date(from: entry.ymd) else {
-            return ""
-        }
-
-        return date.formatted(.dateTime.month(.abbreviated).weekday(.abbreviated))
-    }
-
-    private var isToday: Bool {
-        entry.id == DailyPhotoStore.ymd(for: .now)
-    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.68))
-
-                if let url = store.imageURL(for: entry) {
-                    AIscendCachedImage(localURL: url, maxPixelDimension: 560) {
-                        Color.clear
-                    }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
-                }
-
-                LinearGradient(
-                    colors: [
-                        Color.clear,
-                        AIscendTheme.Colors.overlayDark.opacity(0.74)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-
-                if isToday {
-                    AIscendBadge(title: "Today", symbol: "sun.max.fill", style: .success)
-                        .padding(AIscendTheme.Spacing.small)
-                }
+        ZStack(alignment: .bottomLeading) {
+            AIscendTheme.Colors.deepPurpleBlack
+            AIscendCachedImage(localURL: store.imageURL(for: entry), remoteURL: entry.remotePhotoURL, maxPixelDimension: 300) {
+                Color.clear
             }
-            .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay {
-                if isSelected {
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .stroke(AIscendTheme.Colors.accentGlow.opacity(0.52), lineWidth: 1.4)
-                }
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
 
-            HStack(alignment: .firstTextBaseline, spacing: AIscendTheme.Spacing.xSmall) {
-                Text(dayLabel)
-                    .font(.system(size: 30, weight: .bold, design: .default))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
+
+            Text(entry.date?.formatted(.dateTime.weekday(.abbreviated).day()) ?? entry.ymd)
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .padding(8)
+        }
+        .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(alignment: .topTrailing) {
+            if let score = entry.linkedScanScore {
+                Text(String(format: "%.1f", score))
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
                     .monospacedDigit()
-
-                Text(monthLabel.uppercased())
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                    .lineLimit(1)
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Capsule().fill(Color.black.opacity(0.55)))
+                    .padding(6)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(entry.date?.formatted(date: .complete, time: .omitted) ?? entry.ymd)
+        .accessibilityAddTraits(.isButton)
     }
 }
 
-private struct DailyPhotoTimelineCard: View {
-    let day: DailyPhotoTimelineDay
-    @ObservedObject var store: DailyPhotoStore
-    let onOpen: (DailyPhotoEntry) -> Void
+/// Before/after stage: drag anywhere on it to move the divider. The after photo is masked,
+/// not resized, so both faces stay lined up. Used by Progress photos and the Progress compare sheet.
+struct AIscendBeforeAfterSlider<Before: View, After: View>: View {
+    let beforeDate: Date?
+    let afterDate: Date?
+    @ViewBuilder let before: Before
+    @ViewBuilder let after: After
 
-    private var dateLabel: String {
-        day.date.formatted(.dateTime.month(.abbreviated).day())
-    }
-
-    private var weekdayLabel: String {
-        day.date.formatted(.dateTime.weekday(.abbreviated))
-    }
+    @State private var reveal: CGFloat = 0.5
 
     var body: some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-            VStack(spacing: AIscendTheme.Spacing.xSmall) {
-                Circle()
-                    .fill(dotColor)
-                    .frame(width: 12, height: 12)
-                    .shadow(color: dotColor.opacity(0.34), radius: 10, x: 0, y: 0)
+        GeometryReader { proxy in
+            let x = proxy.size.width * reveal
+            ZStack(alignment: .topLeading) {
+                before
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
+                after
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .clipped()
+                    .mask(alignment: .leading) {
+                        Rectangle().frame(width: proxy.size.width - x).offset(x: x)
+                    }
 
                 Rectangle()
-                    .fill(AIscendTheme.Colors.borderSubtle)
-                    .frame(width: 1, height: 118)
-            }
+                    .fill(Color.white)
+                    .frame(width: 2)
+                    .frame(maxHeight: .infinity)
+                    .offset(x: x - 1)
+                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.8), radius: 8)
 
-            content
-        }
-    }
+                Image(systemName: "arrow.left.and.right")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.deepPurpleBlack)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(Color.white))
+                    .position(x: x, y: proxy.size.height / 2)
 
-    @ViewBuilder
-    private var content: some View {
-        switch day.state {
-        case .uploaded(let entry):
-            Button {
-                onOpen(entry)
-            } label: {
-                HStack(spacing: AIscendTheme.Spacing.medium) {
-                    DailyPhotoMiniImage(entry: entry, store: store)
-
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                        HStack(spacing: AIscendTheme.Spacing.small) {
-                            AIscendBadge(title: "Uploaded", symbol: "checkmark.circle.fill", style: .success)
-                            if entry.routineCompleted {
-                                AIscendBadge(title: "Routine", symbol: "figure.strengthtraining.traditional", style: .accent)
-                            }
-                        }
-
-                        Text("\(weekdayLabel), \(dateLabel)")
-                            .aiscendTextStyle(.cardTitle)
-
-                        HStack(spacing: AIscendTheme.Spacing.small) {
-                            if let mood = entry.mood, !mood.isEmpty {
-                                DailyPhotoTinyChip(text: mood, symbol: "face.smiling")
-                            }
-                            if let score = entry.linkedScanScore {
-                                DailyPhotoTinyChip(text: "Scan \(Int(score.rounded()))", symbol: "waveform.path.ecg")
-                            }
-                            DailyPhotoTinyChip(text: uploadText(for: entry), symbol: uploadSymbol(for: entry))
-                        }
-                    }
-
-                    Spacer(minLength: 0)
+                HStack {
+                    badge("Before", date: beforeDate)
+                    Spacer()
+                    badge("After", date: afterDate)
                 }
-                .padding(AIscendTheme.Spacing.medium)
-                .background(cardBackground)
-                .overlay(cardStroke)
+                .padding(AIscendTheme.Spacing.small)
             }
-            .buttonStyle(.plain)
-
-        case .today:
-            DailyPhotoPlaceholderTimelineCard(
-                title: "No photo today.",
-                subtitle: "Keep your streak alive with one clean frame.",
-                dateLabel: "\(weekdayLabel), \(dateLabel)",
-                symbol: "camera.aperture",
-                tint: AIscendTheme.Colors.accentGlow
-            )
-
-        case .missed:
-            DailyPhotoPlaceholderTimelineCard(
-                title: "Missed day",
-                subtitle: "No judgement. Tomorrow can still keep momentum warm.",
-                dateLabel: "\(weekdayLabel), \(dateLabel)",
-                symbol: "moon.zzz.fill",
-                tint: AIscendTheme.Colors.textMuted
-            )
-
-        case .future:
-            DailyPhotoPlaceholderTimelineCard(
-                title: "Future placeholder",
-                subtitle: "Ready when the day arrives.",
-                dateLabel: "\(weekdayLabel), \(dateLabel)",
-                symbol: "sparkles",
-                tint: AIscendTheme.Colors.accentCyan
+            .contentShape(Rectangle())
+            // Simultaneous + horizontal-only, so a vertical swipe on the photo still scrolls the page.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 8).onChanged { value in
+                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                    reveal = min(max(value.location.x / max(proxy.size.width, 1), 0), 1)
+                }
             )
         }
-    }
-
-    private var dotColor: Color {
-        switch day.state {
-        case .uploaded:
-            AIscendTheme.Colors.success
-        case .today:
-            AIscendTheme.Colors.accentGlow
-        case .missed:
-            AIscendTheme.Colors.textMuted
-        case .future:
-            AIscendTheme.Colors.accentCyan
+        .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement()
+        .accessibilityLabel("Before and after comparison")
+        .accessibilityValue("\(Int(reveal * 100)) percent before")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: reveal = min(reveal + 0.1, 1)
+            case .decrement: reveal = max(reveal - 0.1, 0)
+            @unknown default: break
+            }
         }
     }
 
-    private var cardBackground: some View {
-        RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.76))
-    }
-
-    private var cardStroke: some View {
-        RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-    }
-
-    private func uploadText(for entry: DailyPhotoEntry) -> String {
-        switch entry.uploadState {
-        case .localOnly: "Local"
-        case .uploading: "Syncing"
-        case .synced: "Synced"
-        case .failed: "Retrying"
+    private func badge(_ title: String, date: Date?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title.uppercased())
+                .font(.system(size: 10, weight: .heavy, design: .rounded))
+                .tracking(0.8)
+            Text(date?.formatted(.dateTime.month(.abbreviated).day()) ?? "")
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
         }
-    }
-
-    private func uploadSymbol(for entry: DailyPhotoEntry) -> String {
-        switch entry.uploadState {
-        case .localOnly: "iphone"
-        case .uploading: "arrow.triangle.2.circlepath"
-        case .synced: "icloud.fill"
-        case .failed: "icloud.slash.fill"
-        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.5)))
     }
 }
 
-private struct DailyPhotoPlaceholderTimelineCard: View {
-    let title: String
-    let subtitle: String
-    let dateLabel: String
-    let symbol: String
-    let tint: Color
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.medium) {
-            Image(systemName: symbol)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 54, height: 54)
-                .background(Circle().fill(tint.opacity(0.13)))
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                Text(dateLabel)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                Text(title)
-                    .aiscendTextStyle(.cardTitle)
-                Text(subtitle)
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceMuted.opacity(0.74))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-}
-
-private struct DailyPhotoMiniImage: View {
-    let entry: DailyPhotoEntry
+/// Full-screen photo pager, newest first. Swipe between days, delete with confirmation.
+private struct DailyPhotoFullScreenViewer: View {
     @ObservedObject var store: DailyPhotoStore
+    @State var selection: DailyPhotoEntry.ID
+    let onClose: () -> Void
+
+    @State private var showingDetails = false
+    @State private var confirmingDelete = false
+
+    private var entries: [DailyPhotoEntry] { store.sortedEntries(order: .newestFirst) }
+    private var current: DailyPhotoEntry? { entries.first { $0.id == selection } }
 
     var body: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceInteractive)
+            AIscendTheme.Colors.deepPurpleBlack.ignoresSafeArea()
 
-            if store.imageURL(for: entry) != nil || entry.remotePhotoURL != nil {
-                AIscendCachedImage(localURL: store.imageURL(for: entry), remoteURL: entry.remotePhotoURL, maxPixelDimension: 420) {
-                    DailyPhotoImageLoadingPlaceholder(symbol: "photo")
+            TabView(selection: $selection) {
+                ForEach(entries) { entry in
+                    AIscendCachedImage(
+                        localURL: store.imageURL(for: entry),
+                        remoteURL: entry.remotePhotoURL,
+                        maxPixelDimension: 1_600,
+                        contentMode: .fit
+                    ) {
+                        SwiftUI.ProgressView().tint(.white)
+                    }
+                    .tag(entry.id)
                 }
-                .frame(width: 72, height: 96)
-                .clipped()
-            } else {
-                Image(systemName: "photo")
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea(edges: .bottom)
+
+            VStack {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(current?.date?.formatted(.dateTime.weekday(.wide).month(.wide).day()) ?? "")
+                            .font(.system(size: 18, weight: .bold, design: .rounded))
+                        if let index = entries.firstIndex(where: { $0.id == selection }) {
+                            Text("Day \(entries.count - index) of \(entries.count)")
+                                .font(.system(size: 13, weight: .medium, design: .rounded))
+                                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                        }
+                    }
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    Spacer()
+                    AIscendTopBarButton(symbol: "xmark", action: onClose)
+                        .accessibilityLabel("Close")
+                }
+                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                .padding(.vertical, AIscendTheme.Spacing.small)
+                .background(LinearGradient(colors: [AIscendTheme.Colors.deepPurpleBlack.opacity(0.85), .clear], startPoint: .top, endPoint: .bottom))
+
+                Spacer()
+
+                HStack(spacing: AIscendTheme.Spacing.large) {
+                    Button { showingDetails = true } label: {
+                        Label("Details", systemImage: "square.and.pencil").frame(minHeight: 44)
+                    }
+                    Spacer()
+                    Button(role: .destructive) { confirmingDelete = true } label: {
+                        Label("Delete", systemImage: "trash").frame(minHeight: 44)
+                    }
+                }
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
+                .padding(.bottom, AIscendTheme.Spacing.small)
             }
         }
-        .frame(width: 72, height: 96)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .preferredColorScheme(.dark)
+        .confirmationDialog("Delete this photo?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Delete Photo", role: .destructive, action: deleteCurrent)
+        } message: {
+            Text("It's removed from this phone and your backup. This can't be undone.")
+        }
+        .sheet(isPresented: $showingDetails) {
+            if let current {
+                DailyPhotoEntryDetailView(entry: current, store: store, onDelete: deleteCurrent)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
+        }
     }
-}
 
-private struct DailyPhotoTinyChip: View {
-    let text: String
-    let symbol: String
-
-    var body: some View {
-        Label(text, systemImage: symbol)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(AIscendTheme.Colors.textSecondary)
-            .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(Capsule(style: .continuous).fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.9)))
-    }
-}
-
-private struct DailyPhotoComparisonEmpty: View {
-    var body: some View {
-        DailyPhotoPlaceholderTimelineCard(
-            title: "Two photos unlock comparison.",
-            subtitle: "Save another day to open side-by-side, reveal, and progress context.",
-            dateLabel: "Before / after",
-            symbol: "rectangle.split.2x1",
-            tint: AIscendTheme.Colors.accentGlow
-        )
+    private func deleteCurrent() {
+        guard let current, let index = entries.firstIndex(of: current) else { return }
+        let remaining = entries.filter { $0.id != current.id }
+        store.deleteEntry(current)
+        guard !remaining.isEmpty else { return onClose() }
+        selection = remaining[min(index, remaining.count - 1)].id
     }
 }
 
@@ -2495,52 +2065,6 @@ private struct DailyPhotoComparisonPicker: View {
     }
 }
 
-private struct DailyPhotoComparisonStage: View {
-    let start: DailyPhotoEntry
-    let end: DailyPhotoEntry
-    let reveal: Double
-    @ObservedObject var store: DailyPhotoStore
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                DailyPhotoComparisonImage(entry: start, store: store)
-
-                DailyPhotoComparisonImage(entry: end, store: store)
-                    .frame(width: proxy.size.width * reveal)
-                    .clipped()
-
-                Rectangle()
-                    .fill(AIscendTheme.Colors.accentGlow)
-                    .frame(width: 2)
-                    .offset(x: proxy.size.width * reveal)
-                    .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.8), radius: 12, x: 0, y: 0)
-
-                HStack {
-                    comparisonBadge(start.date?.formatted(.dateTime.month(.abbreviated).day()) ?? "Start")
-                    Spacer()
-                    comparisonBadge(end.date?.formatted(.dateTime.month(.abbreviated).day()) ?? "End")
-                }
-                .padding(AIscendTheme.Spacing.medium)
-                .frame(maxHeight: .infinity, alignment: .top)
-            }
-        }
-        .frame(maxWidth: 620)
-        .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-        .frame(maxWidth: .infinity)
-    }
-
-    private func comparisonBadge(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 12, weight: .bold))
-            .foregroundStyle(AIscendTheme.Colors.textPrimary)
-            .padding(.horizontal, AIscendTheme.Spacing.small)
-            .padding(.vertical, AIscendTheme.Spacing.xSmall)
-            .background(Capsule(style: .continuous).fill(Color.black.opacity(0.48)))
-    }
-}
-
 private struct DailyPhotoComparisonImage: View {
     let entry: DailyPhotoEntry
     @ObservedObject var store: DailyPhotoStore
@@ -2568,8 +2092,8 @@ private struct DailyPhotoImageLoadingPlaceholder: View {
         ZStack {
             LinearGradient(
                 colors: [
-                    Color(hex: "171B26"),
-                    Color(hex: "0A0D14")
+                    AIscendTheme.Colors.surfaceHighlight,
+                    AIscendTheme.Colors.deepPurpleBlack
                 ],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
@@ -2599,182 +2123,6 @@ extension DailyPhotoEntry {
     }
 }
 
-private struct DailyPhotoComparisonContext: View {
-    let start: DailyPhotoEntry
-    let end: DailyPhotoEntry
-    @ObservedObject var store: DailyPhotoStore
-
-    private var daysApart: Int {
-        guard let startDate = start.date, let endDate = end.date else {
-            return 0
-        }
-        return abs(Calendar.current.dateComponents([.day], from: startDate, to: endDate).day ?? 0)
-    }
-
-    private var weightChange: String {
-        guard let startWeight = start.weight, let endWeight = end.weight else {
-            return "--"
-        }
-        let delta = endWeight - startWeight
-        return String(format: "%+.1f", delta)
-    }
-
-    private var scanDelta: String {
-        guard let startScore = start.linkedScanScore, let endScore = end.linkedScanScore else {
-            return "--"
-        }
-        return String(format: "%+.1f", endScore - startScore)
-    }
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                DailyPhotoArchiveMetaPill(title: "Days apart", value: "\(daysApart)")
-                DailyPhotoArchiveMetaPill(title: "Weight", value: weightChange)
-                DailyPhotoArchiveMetaPill(title: "Scan delta", value: scanDelta)
-            }
-
-            VStack(spacing: AIscendTheme.Spacing.small) {
-                DailyPhotoArchiveMetaPill(title: "Days apart", value: "\(daysApart)")
-                DailyPhotoArchiveMetaPill(title: "Weight", value: weightChange)
-                DailyPhotoArchiveMetaPill(title: "Scan delta", value: scanDelta)
-            }
-        }
-    }
-}
-
-private struct DailyPhotoProgressTile: View {
-    let title: String
-    let value: String
-    let symbol: String
-    let tint: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 38, height: 38)
-                .background(Circle().fill(tint.opacity(0.14)))
-
-            Text(value)
-                .aiscendTextStyle(.sectionTitle)
-
-            Text(title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-}
-
-private struct DailyPhotoInsightCard: View {
-    let title: String
-    let message: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-            AIscendIconOrb(symbol: "brain.head.profile", accent: .mint, size: 48)
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                Text(title)
-                    .aiscendTextStyle(.cardTitle)
-
-                Text(message)
-                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-            }
-        }
-        .padding(AIscendTheme.Spacing.mediumLarge)
-        .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceInteractive.opacity(0.78))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(AIscendTheme.Colors.accentGlow.opacity(0.16), lineWidth: 1)
-        )
-    }
-}
-
-private struct DailyPhotoPremiumInsightLock: View {
-    let onUnlock: () -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-            AIscendIconOrb(symbol: "sparkles", accent: .sky, size: 48)
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xSmall) {
-                HStack(spacing: AIscendTheme.Spacing.small) {
-                    Text("AI monthly insight")
-                        .aiscendTextStyle(.cardTitle)
-
-                    AIscendBadge(title: "Premium", symbol: "lock.fill", style: .locked)
-                }
-
-                Text("Timeline, grid, details, and comparisons stay free. Premium adds the AI-written monthly progress readout when you want deeper reflection.")
-                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-
-                Button(action: onUnlock) {
-                    AIscendButtonLabel(title: "Unlock AI Insight", leadingSymbol: "sparkles")
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .secondary))
-                .padding(.top, AIscendTheme.Spacing.xSmall)
-            }
-        }
-        .padding(AIscendTheme.Spacing.mediumLarge)
-        .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceInteractive.opacity(0.72))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-    }
-}
-
-private struct DailyPhotoHeatmap: View {
-    let days: [DailyPhotoTimelineDay]
-
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 5), count: 7)
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            Text("Calendar heatmap")
-                .aiscendTextStyle(.cardTitle)
-
-            LazyVGrid(columns: columns, spacing: 5) {
-                ForEach(days.reversed()) { day in
-                    RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(color(for: day.state))
-                        .aspectRatio(1, contentMode: .fit)
-                }
-            }
-        }
-    }
-
-    private func color(for state: DailyPhotoTimelineDay.State) -> Color {
-        switch state {
-        case .uploaded:
-            AIscendTheme.Colors.success
-        case .today:
-            AIscendTheme.Colors.accentGlow
-        case .missed:
-            AIscendTheme.Colors.surfaceHighlight
-        case .future:
-            AIscendTheme.Colors.accentCyan.opacity(0.25)
-        }
-    }
-}
-
 private struct DailyPhotoEntryDetailView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -2788,6 +2136,7 @@ private struct DailyPhotoEntryDetailView: View {
     @State private var routineCompleted = false
     @State private var scanLinked = false
     @State private var linkedScanScore = ""
+    @State private var confirmingDelete = false
 
     var body: some View {
         ZStack {
@@ -2898,12 +2247,19 @@ private struct DailyPhotoEntryDetailView: View {
             .buttonStyle(AIscendButtonStyle(variant: .primary))
 
             Button(role: .destructive) {
-                onDelete()
-                dismiss()
+                confirmingDelete = true
             } label: {
                 AIscendButtonLabel(title: "Delete Photo", leadingSymbol: "trash.fill")
             }
             .buttonStyle(AIscendButtonStyle(variant: .destructive))
+            .confirmationDialog("Delete this photo?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                Button("Delete Photo", role: .destructive) {
+                    onDelete()
+                    dismiss()
+                }
+            } message: {
+                Text("It's removed from this phone and your backup. This can't be undone.")
+            }
         }
     }
 

@@ -711,22 +711,9 @@ private struct RatingsExistingPhotoThumbnail: View {
     let choice: RatingsExistingPhotoChoice
 
     var body: some View {
-        Group {
-            if let localURL = choice.localURL,
-               let data = try? Data(contentsOf: localURL),
-               let image = UIImage(data: data) {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else if let remoteURL = choice.remoteURL {
-                AsyncImage(url: remoteURL) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        placeholder
-                    }
-                }
-            } else {
-                placeholder
-            }
+        // Downsampled + cached off the main thread; it used to decode every full-size photo per row render.
+        AIscendCachedImage(localURL: choice.localURL, remoteURL: choice.remoteURL, maxPixelDimension: 264) {
+            placeholder
         }
         .frame(width: 72, height: 88)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
