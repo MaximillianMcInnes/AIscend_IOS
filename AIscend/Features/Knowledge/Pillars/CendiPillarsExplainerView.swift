@@ -108,7 +108,7 @@ struct CendiPillarsExplainerView: View {
     private var cendiLine: String {
         if page == 0 {
             return isPreScan
-                ? "Your scan reads your face through five pillars. Here's what each one means."
+                ? "Every face reads through five pillars. Here's what each one is."
                 : "I read your scan through five pillars. Here's what each one means for you."
         }
         if page > pillarPages.count {
@@ -117,7 +117,7 @@ struct CendiPillarsExplainerView: View {
                 : "One pillar at a time. Here's where I'd start."
         }
         let entry = pillarPages[page - 1]
-        if isPreScan { return "Here's what moves it, and what I'll be straight with you about." }
+        if isPreScan { return "What it is, why it shows, and what I do about it." }
         guard let score = entry.score else { return "Your scan didn't measure this one, so no number from me." }
         if entry.pillar == model.focus { return "This is the one that matters most for you." }
         return score >= 75 ? "This one's already working for you." : "There's room here, and some of it is yours to move."
@@ -186,13 +186,21 @@ struct CendiPillarsExplainerView: View {
                     Spacer(minLength: 0)
                     if !isPreScan { scoreRing(entry.score) }
                 }
-                section("What it measures", symbol: "viewfinder", tint: AIscendTheme.Colors.accentGlow, text: entry.meaning)
+                section("What it is", symbol: "viewfinder", tint: AIscendTheme.Colors.accentGlow, text: entry.meaning)
+            }
+            tile {
+                section("Why it matters", symbol: "eye", tint: AIscendTheme.Colors.accentGlow, text: entry.pillar.whyItMatters)
             }
             tile {
                 section("What moves it", symbol: "arrow.up.right", tint: AIscendTheme.Colors.success, text: entry.improves)
             }
             tile {
                 section("What doesn't", symbol: "lock", tint: AIscendTheme.Colors.textMuted, text: entry.fixed)
+            }
+            if isPreScan {
+                tile(highlight: true) {
+                    section("What AIscend does", symbol: "sparkles", tint: AIscendTheme.Colors.accentGlow, text: entry.pillar.inAIscend)
+                }
             }
             if let thisWeek {
                 tile(highlight: true) {

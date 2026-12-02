@@ -2,12 +2,12 @@
 //  EntryAIAdvantageOnboardingPage.swift
 //  AIscend
 //
-//  Opens the "Your face" chapter as a quick (~4 s) Cendi skit. Cendi tries what generic
-//  face apps do (scoring a tilted selfie, a number then nothing, a big claim from one
-//  pic) and is let down by each. Then he pops into nerd mode (researcher
-//  outfit, glasses) and lists what AIscend does instead. Every AIscend line is a feature
-//  the app really has (lessons with sources, photo + 3D scan, angle check, the daily
-//  plan, caveats on photo scores). Tap anywhere skips, straight away.
+//  Opens the "Your face" chapter as a quick Cendi skit. Cendi tries what generic face
+//  apps do (scoring a tilted selfie, one number with no plan, the same tips for
+//  everyone) and is let down by each. Then he pops into nerd mode (researcher outfit,
+//  glasses) and lists what AIscend does instead. Every AIscend line is a feature the app
+//  really has (angle check, pillar scores, the plan from onboarding answers, sourced
+//  lessons, daily progress photos). No "Top N%" claims. Tap anywhere skips, straight away.
 //  The "photos" are an illustrated face, never a real person: a stranger's looks are not
 //  ours to score, even as a joke.
 //
@@ -39,22 +39,23 @@ struct EntryAIAdvantageOnboardingPage: View {
 
     private static let tries: [GenericTry] = [
         GenericTry(tried: "Scores tilted selfies", symbol: "person.crop.square", tilt: -14, result: "8.9?!", detail: "tilted selfie", line: "A tilted selfie? Scored."),
-        GenericTry(tried: "A number, then nothing", symbol: "number.square", tilt: 0, result: "7.4", detail: "…and nothing else", line: "A number. Then nothing."),
-        GenericTry(tried: "Overclaims from one pic", symbol: "flame.fill", tilt: 6, result: "Top 1%!!", detail: "from one pic", line: "Top 1% from one pic? No.")
+        GenericTry(tried: "One number, no plan", symbol: "number.square", tilt: 0, result: "7.4", detail: "…and no plan", line: "A number. No plan. Now what?"),
+        GenericTry(tried: "Same tips for everyone", symbol: "doc.on.doc", tilt: 6, result: "Drink water", detail: "same for everyone", line: "“Drink water”? That’s for everyone.")
     ]
 
     private static let strengths: [Strength] = [
-        Strength(title: "Built on published research", symbol: "book.closed.fill", tint: EntryOnboardingStyle.mint),
-        Strength(title: FaceMeshScan.isSupported ? "Photo + 3D face scan" : "Aligned photo scan", symbol: "cube.transparent", tint: EntryOnboardingStyle.cyan),
-        Strength(title: "Checks your angle first", symbol: "viewfinder", tint: EntryOnboardingStyle.purpleSoft),
-        Strength(title: "A daily plan built for you", symbol: "calendar.badge.checkmark", tint: Color(hex: "FFD166")),
-        Strength(title: "Honest caveats, always", symbol: "checkmark.shield.fill", tint: EntryOnboardingStyle.mint)
+        Strength(title: "Angle checked before any score", symbol: "viewfinder", tint: EntryOnboardingStyle.purpleSoft),
+        Strength(title: FaceMeshScan.isSupported ? "3D scan, scored on 5 pillars" : "Scored on 5 pillars, not 1 number", symbol: "cube.transparent", tint: EntryOnboardingStyle.cyan),
+        Strength(title: "A daily plan from your answers", symbol: "calendar.badge.checkmark", tint: Color(hex: "FFD166")),
+        Strength(title: "Lessons that cite their sources", symbol: "book.closed.fill", tint: EntryOnboardingStyle.mint),
+        Strength(title: "Daily photos show real change", symbol: "photo.stack", tint: EntryOnboardingStyle.purpleSoft)
     ]
 
     /// Cendi's nerd-mode lines; each lands with the strengths at the same index range.
     private static let nerdLines: [(line: String, reveals: Int)] = [
-        (FaceMeshScan.isSupported ? "Research, a 3D scan, your angle checked." : "Research, a lined-up photo, angle checked.", 3),
-        ("Then a plan that's yours. Honest, always.", 5)
+        ("Angle checked, then five scores, not one.", 2),
+        ("A plan from your answers. Sources on every lesson.", 4),
+        ("And daily photos that prove it’s working.", 5)
     ]
 
     @State private var cue: CendiCue? = CendiCue(.lookToward(CGPoint(x: -0.8, y: 0.2)), id: "advantage-open")
@@ -135,7 +136,7 @@ struct EntryAIAdvantageOnboardingPage: View {
             .foregroundStyle(isNerd ? EntryOnboardingStyle.mint : EntryOnboardingStyle.purpleSoft)
             .transition(.blurReplace)
 
-            Text("Why I beat generic face apps")
+            Text("What I do that face apps don’t")
                 .font(.system(size: 25, weight: .black, design: .rounded))
                 .foregroundStyle(.white)
                 .multilineTextAlignment(.center)

@@ -61,11 +61,11 @@ enum EntryCelebrityPreference: String, CaseIterable, Codable, Identifiable, Hash
     var title: String {
         switch self {
         case .chico:
-            "Chico"
+            "Francisco Lachowski"
         case .jordanBarrett:
             "Jordan Barrett"
         case .zayn:
-            "Zayn"
+            "Zayn Malik"
         case .henryCavill:
             "Henry Cavill"
         case .michaelBJordan:
@@ -78,11 +78,11 @@ enum EntryCelebrityPreference: String, CaseIterable, Codable, Identifiable, Hash
     var initials: String {
         switch self {
         case .chico:
-            "C"
+            "FL"
         case .jordanBarrett:
             "JB"
         case .zayn:
-            "Z"
+            "ZM"
         case .henryCavill:
             "HC"
         case .michaelBJordan:

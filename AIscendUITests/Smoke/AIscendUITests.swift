@@ -351,12 +351,15 @@ final class AIscendUITests: XCTestCase {
         wait(for: [hittable], timeout: 6)
         continueFree.tap()
 
-        // Closing the upsell leads to the five pillars, then Cendi's one-button scan beat.
+        // Closing the upsell leads to the learn loop, the five pillars, then Cendi's one-button scan beat.
         let pillarsIntro = app.descendants(matching: .any)["post-sign-in-pillars-intro"]
         // The close button fades in, so a tap during its fade can be dropped: try once more.
         if !pillarsIntro.waitForExistence(timeout: 4), continueFree.exists { continueFree.tap() }
         XCTAssertTrue(pillarsIntro.waitForExistence(timeout: 8))
         XCTAssertFalse(app.otherElements["scan-studio-new-scan-root"].exists)
+        let loopSkip = app.buttons["post-sign-in-learn-loop-skip"]
+        XCTAssertTrue(loopSkip.waitForExistence(timeout: 5))
+        loopSkip.tap()
         let pillarsSkip = app.buttons["pillars-explainer-skip"]
         XCTAssertTrue(pillarsSkip.waitForExistence(timeout: 5))
         pillarsSkip.tap()

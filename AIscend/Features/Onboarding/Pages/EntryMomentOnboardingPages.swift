@@ -192,7 +192,7 @@ struct EntryHaloEffectOnboardingPage: View {
 
     var body: some View {
         EntryMomentPageLayout(revealStep: revealedCards) {
-            EntryMomentTypedScript(lines: lines, skipRequest: skipRequest) {
+            EntryMomentTypedScript(lines: lines, skipRequest: skipRequest, whiteBody: true) {
                 guard revealedCards <= stats.count else { return }
                 revealTask = EntryMomentReveal.run(
                     count: stats.count + 1,
@@ -248,9 +248,10 @@ struct EntryHaloEffectOnboardingPage: View {
 
     private var closingText: AttributedString {
         var text = AttributedString("The upside: skin, grooming, sleep, posture and definition are all trainable.")
-        text.foregroundColor = EntryOnboardingStyle.mutedText
+        text.foregroundColor = .white
         if let range = text.range(of: "all trainable.") {
             text[range].foregroundColor = EntryOnboardingStyle.purpleSoft
+            text[range].inlinePresentationIntent = .stronglyEmphasized
         }
         return text
     }
@@ -414,6 +415,8 @@ struct EntryMomentTypedScript: View {
     var skipRequest = 0
     /// Multiplies every typing delay: below 1 types faster.
     var pace: Double = 1
+    /// White body text with bold brand-purple highlights (the halo page), instead of muted text with white highlights.
+    var whiteBody = false
     var onFinished: () -> Void = {}
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -456,11 +459,12 @@ struct EntryMomentTypedScript: View {
     private func attributed(_ line: EntryMomentLine, visible: Int) -> AttributedString {
         let isHeadline = line.role == .headline
         var text = AttributedString(line.text)
-        text.foregroundColor = isHeadline ? .white : EntryOnboardingStyle.mutedText
+        text.foregroundColor = isHeadline || whiteBody ? .white : EntryOnboardingStyle.mutedText
 
         for highlight in line.highlights {
             if let range = text.range(of: highlight) {
-                text[range].foregroundColor = isHeadline ? EntryOnboardingStyle.purpleSoft : .white
+                text[range].foregroundColor = isHeadline || whiteBody ? EntryOnboardingStyle.purpleSoft : .white
+                if whiteBody { text[range].inlinePresentationIntent = .stronglyEmphasized }
             }
         }
 
