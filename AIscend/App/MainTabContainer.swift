@@ -59,6 +59,7 @@ struct MainTabContainer: View {
     @State private var selectedTab: MainTabDestination = Self.resolveInitialSelectedTab()
     @AppStorage(CendiAppTour.doneKey) private var appTourDone = false
     @State private var showingAppTour = false
+    @State private var appTourStartTab: MainTabDestination = .home
     @State private var homePath: [HomeDestination] = []
     @State private var showingDailyPhotoCapture = false
     @State private var showingDailyPhotoArchive = false
@@ -219,7 +220,7 @@ struct MainTabContainer: View {
                     .overlayPreferenceValue(CendiAppTour.TabAnchors.self) { anchors in
                         if showingAppTour {
                             GeometryReader { proxy in
-                                CendiAppTourView(tabFrames: anchors.mapValues { proxy[$0] }, onFinish: finishAppTour)
+                                CendiAppTourView(tabFrames: anchors.mapValues { proxy[$0] }, onStep: showAppTourTab, onFinish: finishAppTour)
                             }
                             .transition(.opacity)
                         }
@@ -550,7 +551,7 @@ struct MainTabContainer: View {
             }
         }
         .onChange(of: selectedTab) { _, tab in
-            if tab == .chat { markPremiumPillarExplored(.aiCoach) }
+            if tab == .chat, !showingAppTour { markPremiumPillarExplored(.aiCoach) }
         }
         .onChange(of: homePath) { _, path in
             switch path.last {
@@ -1887,6 +1888,7 @@ struct MainTabContainer: View {
               !isSettingUpAfterLaunch, !isPresentingBlockingModal else { return false }
         if forced { Self.forcedAppTourShown = true }
         AnalyticsManager.logEvent("app_tour_started", parameters: [:])
+        appTourStartTab = selectedTab
         withAnimation(.easeInOut(duration: 0.3)) { showingAppTour = true }
         return true
     }
@@ -1912,11 +1914,16 @@ struct MainTabContainer: View {
         Task { await HealthDataManager.shared.requestMotionSteps() }
     }
 
-    private func finishAppTour(_ destination: MainTabDestination?) {
+    /// The skin path's Scan tab is the live skin-map camera, so the tour only spotlights it there.
+    private func showAppTourTab(_ tab: MainTabDestination) {
+        select(tab == .scan && isSkinPath ? selectedTab : tab)
+    }
+
+    private func finishAppTour(skipped: Bool) {
         appTourDone = true
-        AnalyticsManager.logEvent("app_tour_finished", parameters: ["skipped": destination == nil])
+        AnalyticsManager.logEvent("app_tour_finished", parameters: ["skipped": skipped])
+        select(appTourStartTab)
         withAnimation(.easeInOut(duration: 0.3)) { showingAppTour = false }
-        if let destination { select(destination) }
     }
 
     @discardableResult

@@ -2,10 +2,10 @@
 //  CendiAppTour.swift
 //  AIscend
 //
-//  The "ok, now what?" moment: once, after meeting Cendi, he points at each tab
-//  in turn (spotlit through a dim) and says what it's for, then hands off to
-//  today's plan. Tabs are only highlighted, never switched, so no tab-change
-//  prompts fire mid-tour.
+//  The "ok, now what?" moment: once, after meeting Cendi, he visits each tab in
+//  turn (the real page shows under a light dim, its tab spotlit) and says what
+//  it's for, then goes back to the tab the tour started on. The tour counts as a
+//  blocking modal, so tab-change prompts stay quiet while it switches tabs.
 //
 
 import SwiftUI
@@ -23,7 +23,7 @@ enum CendiAppTour {
     static let steps: [Step] = [
         Step(tab: .home, line: "This is Home. Your scores, your streak and what to do next all start here.", act: .wave, outfit: .none),
         Step(tab: .routine, line: "Routine is today's plan. Tick off each step as you go. Small wins add up.", act: .mittenPump, outfit: .skin),
-        Step(tab: .scan, line: "Tap the big button in the middle to scan your face whenever you want to see what's changed.", act: .demonstrateScan, outfit: .none),
+        Step(tab: .scan, line: "This is Scan. Tap the big button in the middle whenever you want to see what's changed.", act: .demonstrateScan, outfit: .none),
         Step(tab: .chat, line: "Stuck on something? Ask me in Chat. I'm your mentor on the line.", act: .role(.chat), outfit: .chat),
         Step(tab: .more, line: "Skin Labs, Style, Sleep, Learn and your settings live in More.", act: .nodYes, outfit: .none)
     ]
@@ -40,8 +40,10 @@ enum CendiAppTour {
 struct CendiAppTourView: View {
     /// Tab-bar item frames in this view's coordinate space.
     let tabFrames: [MainTabDestination: CGRect]
-    /// `.routine` when they tap the last button, nil when they skip.
-    let onFinish: (MainTabDestination?) -> Void
+    /// Shows the step's page behind the tour.
+    let onStep: (MainTabDestination) -> Void
+    /// `true` when they skip, `false` when they tap through to the end.
+    let onFinish: (_ skipped: Bool) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var index = 0
@@ -72,7 +74,7 @@ struct CendiAppTourView: View {
             .padding(.bottom, (spot.map { $0.height } ?? 64) + 36)
         }
         .overlay(alignment: .topTrailing) {
-            Button("Skip") { onFinish(nil) }
+            Button("Skip") { onFinish(true) }
                 .font(.system(size: 15, weight: .bold, design: .rounded))
                 .foregroundStyle(AIscendTheme.Colors.textSecondary)
                 .frame(minWidth: 44, minHeight: 44)
@@ -80,15 +82,17 @@ struct CendiAppTourView: View {
                 .accessibilityHint("Ends the tour")
         }
         .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.84), value: index)
+        .onAppear { onStep(step.tab) }
+        .onChange(of: index) { _, _ in onStep(step.tab) }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
     }
 
-    /// Everything but the highlighted tab goes dark; a glowing ring marks the tab.
+    /// Light enough to see the page behind; the highlighted tab is cut out and ringed.
     private var dim: some View {
         ZStack {
             Rectangle()
-                .fill(Color.black.opacity(0.66))
+                .fill(Color.black.opacity(0.42))
                 .ignoresSafeArea()
                 .overlay {
                     if let spot {
@@ -125,7 +129,7 @@ struct CendiAppTourView: View {
             Spacer(minLength: 0)
 
             Button(action: advance) {
-                Text(isLast ? "Show me today's plan" : "Next")
+                Text(isLast ? "Got it" : "Next")
                     .font(.system(size: 16, weight: .heavy, design: .rounded))
                     .foregroundStyle(.white)
                     .lineLimit(1)
@@ -141,7 +145,7 @@ struct CendiAppTourView: View {
     private func advance() {
         AIscendHaptics.selection()
         if isLast {
-            onFinish(.routine)
+            onFinish(false)
         } else {
             index += 1
         }
@@ -149,6 +153,6 @@ struct CendiAppTourView: View {
 }
 
 #Preview {
-    CendiAppTourView(tabFrames: [.routine: CGRect(x: 90, y: 760, width: 64, height: 56)]) { _ in }
+    CendiAppTourView(tabFrames: [.routine: CGRect(x: 90, y: 760, width: 64, height: 56)], onStep: { _ in }, onFinish: { _ in })
         .background(AIscendBackdrop())
 }

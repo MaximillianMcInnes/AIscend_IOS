@@ -93,6 +93,11 @@ struct GlassTabBarItem: View {
     /// canvas-coloured ring so it reads as sitting on top. The circle itself is the tap target.
     private var scanItem: some View {
         ZStack {
+            // A steady glow: fixed values, drawn from the plain circle, never animated with selection.
+            Circle()
+                .fill(AIscendTheme.Colors.accentPrimary)
+                .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.5), radius: 18, x: 0, y: 6)
+
             Circle()
                 .fill(
                     LinearGradient(
@@ -118,7 +123,6 @@ struct GlassTabBarItem: View {
         .overlay(Circle().stroke(AIscendTheme.Colors.canvasBottom, lineWidth: 5))
         .contentShape(Circle())
         .scaleEffect(isSelected ? 1.04 : 1)
-        .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(isSelected ? 0.55 : 0.4), radius: isSelected ? 22 : 16, x: 0, y: 6)
         .offset(y: -Self.scanLift)
         .frame(maxWidth: .infinity)
         .frame(height: 56)

@@ -28,9 +28,13 @@ struct GlassTabBar: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 12)
         .padding(.vertical, 4)
-        .background(tabBarBackground)
-        .shadow(color: Color.black.opacity(0.48), radius: 24, x: 0, y: 12)
-        .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.08), radius: 20, x: 0, y: 0)
+        // Shadows go on the bar shape only: on the whole row they re-shadowed the scan
+        // button's glow and re-rendered it on every selection frame, so it flickered.
+        .background(
+            tabBarBackground
+                .shadow(color: Color.black.opacity(0.48), radius: 24, x: 0, y: 12)
+                .shadow(color: AIscendTheme.Colors.accentPrimary.opacity(0.08), radius: 20, x: 0, y: 0)
+        )
         .padding(.horizontal, AIscendTheme.Spacing.screenInset)
         // Room for the raised scan button, so scrolled content ends above it, not under it.
         .padding(.top, GlassTabBarItem.scanLift)
@@ -84,5 +88,7 @@ struct GlassTabBar: View {
             onTap: { onSelect(tab) }
         )
         .anchorPreference(key: CendiAppTour.TabAnchors.self, value: .bounds) { [tab: $0] }
+        // The sliding selection pill (Routine <-> Chat) passes under the raised scan button, not over it.
+        .zIndex(tab == .scan ? 1 : 0)
     }
 }
