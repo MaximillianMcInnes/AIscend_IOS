@@ -45,7 +45,8 @@ struct CendiLearnLoopView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let compact = geometry.size.height < 760
+            // Title, Cendi, bubble, four rows and the button need ~720 pt at full size.
+            let compact = geometry.size.height < 800
 
             ZStack {
                 AIscendBackdrop()
@@ -62,7 +63,7 @@ struct CendiLearnLoopView: View {
                             .multilineTextAlignment(.center)
                             .accessibilityAddTraits(.isHeader)
                     }
-                    .padding(.top, max(geometry.safeAreaInsets.top, 12) + 8)
+                    .padding(.top, 8) // Content already sits inside the safe area; only the backdrop ignores it.
                     .overlay(alignment: .topTrailing) {
                         // Same as the Cendi welcome: a way out from the first frame.
                         if !isDone {
@@ -94,7 +95,7 @@ struct CendiLearnLoopView: View {
                     continueButton
                         .opacity(isDone ? 1 : 0)
                         .allowsHitTesting(isDone)
-                        .padding(.bottom, max(geometry.safeAreaInsets.bottom, 18))
+                        .padding(.bottom, 12)
                 }
                 .frame(maxWidth: 440)
                 .padding(.horizontal, 24)

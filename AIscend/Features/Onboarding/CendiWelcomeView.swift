@@ -281,7 +281,7 @@ struct CendiWelcomeView: View {
             cue = CendiCue(item.map { .role($0.outfit) } ?? .settle(.happiness))
             return
         }
-        // Three moves in turn so seven swaps don't feel like one repeated: squash pop, spin, hop.
+        // Three moves in turn so eight swaps don't feel like one repeated: squash pop, spin, hop.
         let style = collected % 3
         AIscendHaptics.softImpact()
         withAnimation(.easeIn(duration: 0.16)) {
