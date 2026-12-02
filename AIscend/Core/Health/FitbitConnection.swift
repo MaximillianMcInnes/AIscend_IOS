@@ -347,7 +347,7 @@ struct GoogleHealthReader {
         }
         snapshot.nights = FitnessMerge.nights(fromSessions: sleep.compactMap { point -> (start: Date, end: Date, asleepSeconds: TimeInterval)? in
             guard let interval = point.sleep?.interval, let start = interval.startTime, let end = interval.endTime else { return nil }
-            let asleep = point.sleep?.summary?.minutesAsleep?.value.map { $0 * 60 } ?? end.timeIntervalSince(start)
+            let asleep = (point.sleep?.summary?.minutesAsleep?.value).map { $0 * 60 } ?? end.timeIntervalSince(start)
             return (start, end, asleep)
         }, calendar: calendar)
         // List results are newest first.
