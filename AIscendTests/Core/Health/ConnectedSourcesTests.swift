@@ -60,7 +60,7 @@ struct FitnessMergeTests {
             (time(2, 10), time(2, 9), 3600)            // end before start is dropped
         ], calendar: calendar)
         #expect(nights.map(\.wakeDay) == [day(3), day(2)])
-        #expect(nights.last?.asleepSeconds == 7 * 3600 + 25 * 60)
+        #expect(nights.last?.asleepSeconds == TimeInterval(7 * 3600 + 25 * 60))
         #expect(nights.last?.inBedOrAsleep.count == 2)
     }
 
@@ -155,7 +155,7 @@ struct GoogleHealthAuthTests {
 
     @Test func pkceChallengeMatchesRFC7636Example() {
         // RFC 7636 appendix B.
-        #expect(GoogleHealthAuth.challenge(for: "dBjftJeZ4CVP-mJ92K1qUdKP9GO9_HWwGJTWaMmASpk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+        #expect(GoogleHealthAuth.challenge(for: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
         let verifier = GoogleHealthAuth.makeVerifier()
         #expect((43...128).contains(verifier.count))
     }

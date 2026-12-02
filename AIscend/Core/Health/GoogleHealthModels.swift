@@ -281,7 +281,8 @@ struct GoogleDataPoint: Decodable, Sendable {
             }
 
             private static func timestamp(_ string: String?) -> Date? {
-                guard let string else { return nil }
+                // ISO8601DateFormatter accepts trailing junk, so require an RFC 3339 zone at the end.
+                guard let string, string.range(of: #"(Z|[+-]\d{2}:\d{2})$"#, options: .regularExpression) != nil else { return nil }
                 let formatter = ISO8601DateFormatter()
                 formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
                 if let date = formatter.date(from: string) { return date }
