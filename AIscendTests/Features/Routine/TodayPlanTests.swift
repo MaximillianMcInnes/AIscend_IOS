@@ -136,6 +136,24 @@ struct TodayPlanTests {
         #expect(summary.skippedCount == 0)
     }
 
+    @Test func shortVersionNeverHidesTheWholeDay() {
+        var lesson = step("lesson")
+        lesson.isEssential = false
+        var serum = step("serum")
+        serum.isOptional = true
+
+        let summary = TodayPlanSummary.make(
+            items: [lesson, serum],
+            shortVersion: true,
+            now: date(2026, 10, 21, 20),
+            calendar: utcCalendar
+        )
+
+        #expect(summary.items.map(\.id).sorted() == ["lesson", "serum"])
+        #expect(summary.setAside.isEmpty)
+        #expect(!summary.isShortVersion)
+    }
+
     // MARK: Store
 
     @Test @MainActor func skipsAndShortVersionBelongToOneLocalDay() {
