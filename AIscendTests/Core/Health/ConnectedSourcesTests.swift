@@ -48,7 +48,7 @@ struct FitnessMergeTests {
         ]
         let merged = FitnessMerge.sleepNights(health: health, fitbit: fitbit)
         #expect(merged.map(\.wakeDay) == [day(3), day(2), day(1)])
-        #expect(merged.map(\.asleepSeconds) == [6 * 3600, 7 * 3600, 5 * 3600])
+        #expect(merged.map(\.asleepSeconds) == [TimeInterval(6 * 3600), 7 * 3600, 5 * 3600])
     }
 
     @Test func fitbitSessionsUseTheSixPmNightWindow() {
