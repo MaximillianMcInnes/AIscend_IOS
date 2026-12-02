@@ -78,4 +78,20 @@ struct ReviewMomentsTests {
         #expect(moments.claim(now: start) == nil)
         #expect(moments.pending == nil)
     }
+
+    @MainActor @Test func reviewPageShowsOnceAndCountsAsAnAsk() {
+        let moments = ReviewMoments(policy: freshPolicy())
+        #expect(moments.claimPage(.scanResultsRead, appArea: "test", now: start))
+        // "Not now" or rate, the page never comes back, and it spaces out the next ask.
+        #expect(!moments.claimPage(.scanResultsRead, appArea: "test", now: start.addingTimeInterval(400 * day)))
+        #expect(!moments.claimPage(.onboarding, appArea: "test", now: start.addingTimeInterval(day)))
+    }
+
+    @Test func scanReadoutsRunInOrderAndAllFinishWithTheScan() {
+        let fills = { (progress: Double) in ScanMeasurementReadout.all.indices.map { ScanMeasurementReadout.fill(index: $0, progress: progress) } }
+        #expect(fills(0.05).allSatisfy { $0 == 0 })
+        #expect(fills(0.4) == fills(0.4).sorted(by: >))
+        #expect(fills(ScanAnalysisTiming.progress(phase: .analysing, elapsed: ScanAnalysisTiming.expectedDuration)).allSatisfy { $0 == 1 })
+        #expect(fills(ScanAnalysisTiming.progress(phase: .complete, elapsed: 5)).allSatisfy { $0 == 1 })
+    }
 }

@@ -5,7 +5,7 @@
 //  Last step of the "Your face" chapter, Cendi-led: the landmark map from the
 //  one combined 3D scan the symmetry step ran (`FaceMeshScan.lastCapture`), with
 //  three free ratios, a short Cendi loader, then Cendi's read of what the ratios
-//  say and a "good job" App Store review request. Never scans again: the flow
+//  say and a "good job" beat into the full App Store review page. Never scans again: the flow
 //  only lists this page while a mapped capture exists. The mesh stays in memory:
 //  never saved or uploaded.
 //
@@ -13,16 +13,14 @@
 //  explainer says so and shows no percentiles or "Top X%".
 //
 
-import StoreKit
 import SwiftUI
 
 struct EntryFaceMeshOnboardingPage: View {
     let onContinue: () -> Void
 
-    private enum Stage { case map, thinking, explain }
+    private enum Stage { case map, thinking, explain, review }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.requestReview) private var requestReview
     @State private var capture: FaceMeshCapture?
     @State private var stage: Stage = .map
     @State private var cheered = false
@@ -77,6 +75,12 @@ struct EntryFaceMeshOnboardingPage: View {
                             }
                         }
                         .pageColumn()
+                    }
+                    .transition(.opacity)
+                case .review:
+                    ScanReviewAskPage(moment: .onboarding) {
+                        EntryOnboardingHaptics.advance()
+                        onContinue()
                     }
                     .transition(.opacity)
                 }
@@ -243,17 +247,17 @@ struct EntryFaceMeshOnboardingPage: View {
     }
 
     /// The "good job" beat once the explainer is read: Cendi celebrates, then the
-    /// system review sheet (no incentive, asked once; iOS decides if it shows).
+    /// full review page (`ScanReviewAskPage`) when the caps allow it.
     private func cheer() {
         EntryOnboardingHaptics.success()
         withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.8)) { cheered = true }
         guard ReviewMoments.shared.policy.canAsk(.onboarding) else { return }
         cheerTask?.cancel()
         cheerTask = Task { @MainActor in
-            // Let the bubble land before the sheet covers it.
+            // Let the bubble land before the page replaces it.
             try? await Task.sleep(for: .seconds(1.4))
-            guard !Task.isCancelled else { return }
-            ReviewMoments.shared.askNow(.onboarding, appArea: "onboarding", using: requestReview)
+            guard !Task.isCancelled, ReviewMoments.shared.claimPage(.onboarding, appArea: "onboarding") else { return }
+            withAnimation(.smooth(duration: 0.35)) { stage = .review }
         }
     }
 }

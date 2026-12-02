@@ -25,9 +25,19 @@ struct FaceScanLandmarks: Equatable, Sendable {
         lhs.points == rhs.points
     }
 
+    /// Short lines between neighbouring landmark dots, so the face reads as a mesh.
+    var mesh: [(CGPoint, CGPoint)] = []
+
     /// Runs off the main thread on a downscaled, upright copy of the photo.
     static func detect(in image: UIImage) async -> FaceScanLandmarks? {
         await Task.detached(priority: .userInitiated) { () -> FaceScanLandmarks? in
+            #if targetEnvironment(simulator)
+            // shortcut: Vision's face models fail in the simulator, so it draws a template face
+            // in a centred box; devices use the real landmarks below.
+            return build(box: CGRect(x: 0.2, y: 0.28, width: 0.6, height: 0.45)) {
+                VisionFacePresentationProcessor.simulatorLandmarkTemplate[$0] ?? []
+            }
+            #else
             let maxSide: CGFloat = 720
             let scale = min(1, maxSide / max(image.size.width, image.size.height))
             let target = CGSize(width: image.size.width * scale, height: image.size.height * scale)
@@ -48,51 +58,69 @@ struct FaceScanLandmarks: Equatable, Sendable {
             guard let face = (request.results ?? []).max(by: { $0.boundingBox.width < $1.boundingBox.width }),
                   let landmarks = face.landmarks else { return nil }
 
-            let size = CGSize(width: cgImage.width, height: cgImage.height)
-            func normalized(_ region: VNFaceLandmarkRegion2D?) -> [CGPoint] {
-                guard let region else { return [] }
-                return region.pointsInImage(imageSize: size).map {
-                    CGPoint(x: $0.x / size.width, y: 1 - $0.y / size.height)
-                }
-            }
-
-            let regions: [VNFaceLandmarkRegion2D?] = [
-                landmarks.faceContour, landmarks.leftEyebrow, landmarks.rightEyebrow,
-                landmarks.leftEye, landmarks.rightEye, landmarks.nose, landmarks.noseCrest,
-                landmarks.outerLips
+            let regions: [FaceLandmarkKind: VNFaceLandmarkRegion2D?] = [
+                .faceContour: landmarks.faceContour, .leftEyebrow: landmarks.leftEyebrow,
+                .rightEyebrow: landmarks.rightEyebrow, .leftEye: landmarks.leftEye,
+                .rightEye: landmarks.rightEye, .nose: landmarks.nose, .noseCrest: landmarks.noseCrest,
+                .outerLips: landmarks.outerLips, .medianLine: landmarks.medianLine
             ]
-            let contours = regions.map(normalized).filter { $0.count > 1 }
-            guard !contours.isEmpty else { return nil }
-
-            // A sparse set of dots reads better than all ~76 Vision points.
-            let all = contours.flatMap { $0 }
-            let stride = max(1, all.count / 34)
-            let dots = Swift.stride(from: 0, to: all.count, by: stride).map { all[$0] }
-
-            let median = normalized(landmarks.medianLine)
-            let box = face.boundingBox
-            let midX = median.isEmpty ? box.midX : median.map(\.x).reduce(0, +) / CGFloat(median.count)
-            let midline = (
-                top: CGPoint(x: midX, y: 1 - box.maxY - box.height * 0.08),
-                bottom: CGPoint(x: midX, y: 1 - box.minY + box.height * 0.04)
-            )
-            func centroid(_ points: [CGPoint]) -> CGPoint? {
-                guard !points.isEmpty else { return nil }
-                return CGPoint(x: points.map(\.x).reduce(0, +) / CGFloat(points.count), y: points.map(\.y).reduce(0, +) / CGFloat(points.count))
+            return build(box: face.boundingBox) { kind in
+                guard let region = regions[kind] ?? nil else { return [] }
+                return (0..<region.pointCount).map { region.normalizedPoints[$0] }
             }
-            func extremes(_ points: [CGPoint]) -> (left: CGPoint, right: CGPoint)? {
-                guard let l = points.min(by: { $0.x < $1.x }), let r = points.max(by: { $0.x < $1.x }) else { return nil }
-                return (l, r)
-            }
-            var pairs: [(left: CGPoint, right: CGPoint)] = []
-            for (a, b) in [(landmarks.leftEyebrow, landmarks.rightEyebrow), (landmarks.leftEye, landmarks.rightEye)] {
-                if let l = centroid(normalized(a)), let r = centroid(normalized(b)) { pairs.append((l, r)) }
-            }
-            if let nose = extremes(normalized(landmarks.nose)) { pairs.append(nose) }
-            if let lips = extremes(normalized(landmarks.outerLips)) { pairs.append(lips) }
-            pairs = pairs.map { $0.left.x <= $0.right.x ? $0 : ($0.right, $0.left) }
-            return FaceScanLandmarks(contours: contours, points: dots, midline: midline, pairs: pairs)
+            #endif
         }.value
+    }
+
+    /// `points(kind)` are Vision-style, normalized to the face `box` (origin bottom-left);
+    /// the result is in normalized image space with the origin top-left.
+    private static func build(box: CGRect, points: (FaceLandmarkKind) -> [CGPoint]) -> FaceScanLandmarks? {
+        func normalized(_ kind: FaceLandmarkKind) -> [CGPoint] {
+            points(kind).map { CGPoint(x: box.minX + $0.x * box.width, y: 1 - (box.minY + $0.y * box.height)) }
+        }
+
+        let kinds: [FaceLandmarkKind] = [.faceContour, .leftEyebrow, .rightEyebrow, .leftEye, .rightEye, .nose, .noseCrest, .outerLips]
+        let contours = kinds.map(normalized).filter { $0.count > 1 }
+        guard !contours.isEmpty else { return nil }
+
+        // A sparse set of dots reads better than all ~76 Vision points.
+        let all = contours.flatMap { $0 }
+        let stride = max(1, all.count / 34)
+        let dots = Swift.stride(from: 0, to: all.count, by: stride).map { all[$0] }
+
+        // Each dot joins its two nearest neighbours; computed once here, never per frame.
+        var edges = Set<[Int]>()
+        for (index, dot) in dots.enumerated() {
+            let nearest = dots.indices
+                .filter { $0 != index }
+                .sorted { hypot(dots[$0].x - dot.x, dots[$0].y - dot.y) < hypot(dots[$1].x - dot.x, dots[$1].y - dot.y) }
+                .prefix(2)
+            for other in nearest { edges.insert([min(index, other), max(index, other)]) }
+        }
+        let mesh = edges.sorted { ($0[0], $0[1]) < ($1[0], $1[1]) }.map { (dots[$0[0]], dots[$0[1]]) }
+
+        let median = normalized(.medianLine)
+        let midX = median.isEmpty ? box.midX : median.map(\.x).reduce(0, +) / CGFloat(median.count)
+        let midline = (
+            top: CGPoint(x: midX, y: 1 - box.maxY - box.height * 0.08),
+            bottom: CGPoint(x: midX, y: 1 - box.minY + box.height * 0.04)
+        )
+        func centroid(_ points: [CGPoint]) -> CGPoint? {
+            guard !points.isEmpty else { return nil }
+            return CGPoint(x: points.map(\.x).reduce(0, +) / CGFloat(points.count), y: points.map(\.y).reduce(0, +) / CGFloat(points.count))
+        }
+        func extremes(_ points: [CGPoint]) -> (left: CGPoint, right: CGPoint)? {
+            guard let l = points.min(by: { $0.x < $1.x }), let r = points.max(by: { $0.x < $1.x }) else { return nil }
+            return (l, r)
+        }
+        var pairs: [(left: CGPoint, right: CGPoint)] = []
+        for (a, b) in [(FaceLandmarkKind.leftEyebrow, FaceLandmarkKind.rightEyebrow), (.leftEye, .rightEye)] {
+            if let l = centroid(normalized(a)), let r = centroid(normalized(b)) { pairs.append((l, r)) }
+        }
+        if let nose = extremes(normalized(.nose)) { pairs.append(nose) }
+        if let lips = extremes(normalized(.outerLips)) { pairs.append(lips) }
+        pairs = pairs.map { $0.left.x <= $0.right.x ? $0 : ($0.right, $0.left) }
+        return FaceScanLandmarks(contours: contours, points: dots, midline: midline, pairs: pairs, mesh: mesh)
     }
 }
 
@@ -186,6 +214,16 @@ struct FaceScanPhotoScanner: View {
         let dotCount = landmarks.points.count
 
         return ZStack {
+            // The neighbour mesh spreads across the face as one path, behind the contours.
+            Path { path in
+                for (a, b) in landmarks.mesh {
+                    path.move(to: project(a, imageSize: imageSize, viewSize: viewSize))
+                    path.addLine(to: project(b, imageSize: imageSize, viewSize: viewSize))
+                }
+            }
+            .trim(from: 0, to: min(1, max(0, (progress - 0.2) / 0.6)))
+            .stroke(glow.opacity(0.45), style: StrokeStyle(lineWidth: 0.7, lineCap: .round))
+
             // Mesh lines trace in after the first dots land.
             ForEach(Array(landmarks.contours.enumerated()), id: \.offset) { _, contour in
                 Path { path in

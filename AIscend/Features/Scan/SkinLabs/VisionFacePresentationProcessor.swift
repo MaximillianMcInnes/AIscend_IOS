@@ -259,7 +259,7 @@ final class VisionFacePresentationProcessor: ProgressiveFacePresentationProcessi
 
     #if targetEnvironment(simulator)
     /// Vision's landmarks for a front-facing test portrait on a Mac, normalized to the face box (origin bottom-left).
-    private static let simulatorLandmarkTemplate: [FaceLandmarkKind: [CGPoint]] = [
+    static let simulatorLandmarkTemplate: [FaceLandmarkKind: [CGPoint]] = [
         .faceContour: [CGPoint(x: 0.999, y: 0.737), CGPoint(x: 0.997, y: 0.603), CGPoint(x: 0.983, y: 0.469), CGPoint(x: 0.960, y: 0.335), CGPoint(x: 0.922, y: 0.205), CGPoint(x: 0.855, y: 0.087), CGPoint(x: 0.764, y: -0.013), CGPoint(x: 0.653, y: -0.088), CGPoint(x: 0.519, y: -0.113), CGPoint(x: 0.389, y: -0.085), CGPoint(x: 0.279, y: -0.008), CGPoint(x: 0.188, y: 0.092), CGPoint(x: 0.121, y: 0.210), CGPoint(x: 0.081, y: 0.339), CGPoint(x: 0.054, y: 0.470), CGPoint(x: 0.038, y: 0.603), CGPoint(x: 0.035, y: 0.735)],
         .leftEye: [CGPoint(x: 0.208, y: 0.713), CGPoint(x: 0.265, y: 0.742), CGPoint(x: 0.349, y: 0.735), CGPoint(x: 0.400, y: 0.697), CGPoint(x: 0.341, y: 0.687), CGPoint(x: 0.261, y: 0.685)],
         .rightEye: [CGPoint(x: 0.824, y: 0.723), CGPoint(x: 0.765, y: 0.753), CGPoint(x: 0.680, y: 0.743), CGPoint(x: 0.630, y: 0.701), CGPoint(x: 0.690, y: 0.694), CGPoint(x: 0.770, y: 0.693)],
