@@ -136,24 +136,32 @@ enum PostSignInActivationProgressStore {
     }
 }
 
-/// Activation stage `.pillarsIntro`: the generic five pillars, then one Cendi beat into the scan.
+/// Activation stage `.pillarsIntro`: how the app works (the learn loop), the generic five
+/// pillars, then one Cendi beat into the scan.
 struct PostSignInPillarsIntroView: View {
     let firstName: String?
     let onStartScan: () -> Void
 
-    @State private var showsScanBeat = false
+    private enum Beat { case loop, pillars, scan }
+    @State private var beat = Beat.loop
 
     var body: some View {
-        if showsScanBeat {
-            CendiSideProfileBridgeView(firstName: firstName, onContinue: onStartScan)
-                .transition(.opacity)
-        } else {
-            // No scan yet: empty scores give the "what the five pillars are" version.
-            CendiPillarsExplainerView(insights: PillarInsights(scores: [:])) {
-                withAnimation(.easeInOut(duration: 0.3)) { showsScanBeat = true }
+        Group {
+            switch beat {
+            case .loop:
+                CendiLearnLoopView { show(.pillars) }
+            case .pillars:
+                // No scan yet: empty scores give the "what the five pillars are" version.
+                CendiPillarsExplainerView(insights: PillarInsights(scores: [:])) { show(.scan) }
+            case .scan:
+                CendiSideProfileBridgeView(firstName: firstName, onContinue: onStartScan)
             }
-            .transition(.opacity)
         }
+        .transition(.opacity)
+    }
+
+    private func show(_ next: Beat) {
+        withAnimation(.easeInOut(duration: 0.3)) { beat = next }
     }
 }
 

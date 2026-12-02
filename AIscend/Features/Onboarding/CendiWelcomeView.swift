@@ -40,6 +40,7 @@ struct CendiWelcomeView: View {
     private static let personas: [Persona] = [
         Persona(outfit: .skin, title: "AESTHETICIAN", line: "Your aesthetician.", symbol: "sparkles", tint: Color(hex: "F59BD0")),
         Persona(outfit: .sleep, title: "SLEEP COACH", line: "Your sleep coach.", symbol: "moon.zzz.fill", tint: Color(hex: "8F8CFF")),
+        Persona(outfit: .fitness, title: "FITNESS COACH", line: "Your fitness coach, synced with Apple Health.", symbol: "figure.run", tint: Color(hex: "FF7A90")),
         Persona(outfit: .water, title: "HYDRATION COACH", line: "Your hydration coach.", symbol: "drop.fill", tint: Color(hex: "56D7FF")),
         Persona(outfit: .style, title: "STYLIST", line: "Your stylist.", symbol: "swatchpalette.fill", tint: Color(hex: "FFB35C")),
         Persona(outfit: .peptide, title: "RESEARCHER", line: "Your researcher, with sources.", symbol: "book.closed.fill", tint: Color(hex: "61F0B6")),

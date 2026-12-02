@@ -116,6 +116,28 @@ extension FacePillar {
         }
     }
 
+    /// Why the pillar shows in how a face reads.
+    var whyItMatters: String {
+        switch self {
+        case .harmony: "It's the overall impression. Balanced proportions look good even when no single feature stands out."
+        case .symmetry: "People tend to read more even faces as healthier and more attractive. Small differences are normal."
+        case .dimorphism: "Clear masculine or feminine features are one of the strongest attractiveness cues, and extra body fat blurs them."
+        case .angularity: "Definition is what makes a face look sharp in photos. Puffiness and fat hide it first."
+        case .miscellaneous: "Clear skin, bright eyes and good hair read as healthy and rested before anyone notices bone structure."
+        }
+    }
+
+    /// The real feature in the app that works on this pillar.
+    var inAIscend: String {
+        switch self {
+        case .harmony: "Your face scan measures your facial thirds and width-to-height ratio from landmark points."
+        case .symmetry: "The symmetry scan compares your left and right sides point by point and maps where they differ."
+        case .dimorphism: "Fitness Cendi reads your Apple Health workouts and steps and sets starting goals from your own numbers."
+        case .angularity: "Facial Training has guided lymphatic massage and neck sessions for puffiness and jaw definition."
+        case .miscellaneous: "Skin Labs builds a skin routine from your face photo, and the sleep coach tracks your nights."
+        }
+    }
+
     var improves: String {
         switch self {
         case .harmony: "A leaner face, good posture and a haircut that suits your shape."
