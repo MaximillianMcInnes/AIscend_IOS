@@ -1792,11 +1792,6 @@ struct RoutineCleanSlateView: View {
                 showsDailyHabits: false
             )
 
-            RoutineDayTimelineCard(
-                lifestyle: model.profile.lifestyle,
-                onOpenSettings: { showingScheduleSettings = true }
-            )
-
             // The plans that feed Today, as one list rather than a card per row.
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
                 RoutineHomeSectionTitle(title: "Plans")
