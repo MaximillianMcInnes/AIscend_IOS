@@ -57,6 +57,7 @@ struct LoopHomeView: View {
     let onOpenMyPlan: () -> Void
 
     @State private var showsEarlier = false
+    @AppStorage(LoopTodayBlocks.tipSeenKey) private var tipSeen = false
 
     private var openGroups: [LoopFocusGroup] { groups.filter { !$0.isLocked && !$0.items.isEmpty } }
     private var lockedGroups: [LoopFocusGroup] { groups.filter(\.isLocked) }
@@ -150,28 +151,20 @@ struct LoopHomeView: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
 
-            if openGroups.isEmpty && earlierItems.isEmpty {
-                Text("Nothing left for now. Nice.")
-                    .font(.system(size: 15, weight: .medium, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textMuted)
-                    .frame(minHeight: 44, alignment: .leading)
+            if !tipSeen, upcoming.contains(where: \.isOpen) {
+                tip
             }
 
-            ForEach(openGroups) { group in
-                VStack(alignment: .leading, spacing: 0) {
-                    // One area needs no label; the card title says it all.
-                    if openGroups.count > 1 {
-                        Label(group.area.shortTitle, systemImage: group.area.symbol)
-                            .font(.system(size: 13, weight: .semibold, design: .rounded))
-                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                            .padding(.top, AIscendTheme.Spacing.xSmall)
-                            .accessibilityAddTraits(.isHeader)
-                    }
-                    ForEach(group.items) { item in
-                        LoopStepRow(item: item) { onOpenItem(item) }
-                    }
+            if upcoming.isEmpty && earlierItems.isEmpty {
+                Text(lockedGroups.isEmpty ? "Nothing planned for today yet." : "Nothing left for now. Nice.")
+                    .font(.system(size: 15, weight: .medium, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 44, alignment: .leading)
+            } else {
+                ForEach(blocks, id: \.period) { block in
+                    periodBlock(block.period, items: block.items)
                 }
-                .accessibilityIdentifier("loop-group-\(group.area.rawValue)")
             }
 
             if !earlierItems.isEmpty {
@@ -185,6 +178,90 @@ struct LoopHomeView: View {
             }
         }
         .routineHomeCard()
+    }
+
+    // MARK: Time-of-day blocks
+
+    private var currentPeriod: TodayPlanPeriod { TodayPlanPeriod.current(at: .now) }
+    /// Unlocked steps from now on, in the order the plan gives them.
+    private var upcoming: [TodayStep] { openGroups.flatMap(\.items) }
+    private var blocks: [LoopTodayBlocks.Block] { LoopTodayBlocks.blocks(upcoming, current: currentPeriod) }
+    private var nextItem: TodayStep? { LoopTodayBlocks.next(in: blocks) }
+
+    private func periodBlock(_ period: TodayPlanPeriod, items: [TodayStep]) -> some View {
+        let isNow = period == currentPeriod
+        let done = items.filter { $0.status == .done }.count
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: period.symbol)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(isNow ? AIscendTheme.Colors.accentGlow : AIscendTheme.Colors.textMuted)
+                Text(period.title)
+                    .font(.system(size: 13, weight: .semibold, design: .rounded))
+                    .foregroundStyle(isNow ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textSecondary)
+                if isNow {
+                    Text("Now")
+                        .font(.system(size: 10.5, weight: .heavy, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(AIscendTheme.Colors.accentGlow.opacity(0.16), in: Capsule())
+                }
+                Spacer(minLength: 0)
+                if !items.isEmpty {
+                    Text("\(done) of \(items.count)")
+                        .font(.system(size: 12, weight: .medium, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                }
+            }
+            .padding(.top, AIscendTheme.Spacing.xSmall)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+
+            if items.isEmpty {
+                Text(LoopTodayBlocks.emptyLine(for: period, next: nextItem))
+                    .font(.system(size: 14, weight: .medium, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 40, alignment: .leading)
+            }
+            ForEach(items) { item in
+                LoopStepRow(item: item, isNext: item.id == nextItem?.id) {
+                    tipSeen = true
+                    onOpenItem(item)
+                }
+            }
+        }
+        .accessibilityIdentifier("loop-period-\(period.rawValue)")
+    }
+
+    /// Shown once: what tapping a step does.
+    private var tip: some View {
+        HStack(spacing: AIscendTheme.Spacing.small) {
+            CendiStill(mood: .happy, size: 32)
+            Text("Tap a step to start it. I'll walk you through it and tick it off when you're done.")
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                withAnimation(AIscendTheme.Motion.reveal) { tipSeen = true }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss tip")
+        }
+        .padding(.leading, AIscendTheme.Spacing.small)
+        .background(
+            AIscendTheme.Colors.accentGlow.opacity(0.10),
+            in: RoundedRectangle(cornerRadius: AIscendTheme.Radius.medium, style: .continuous)
+        )
+        .accessibilityIdentifier("loop-today-tip")
     }
 
     private var divider: some View {
@@ -266,6 +343,7 @@ struct LoopHomeView: View {
 
 private struct LoopStepRow: View {
     let item: TodayStep
+    var isNext = false
     let action: () -> Void
 
     var body: some View {
@@ -280,6 +358,15 @@ private struct LoopStepRow: View {
                     .foregroundStyle(item.isOpen ? AIscendTheme.Colors.textPrimary : AIscendTheme.Colors.textMuted)
                     .strikethrough(item.status == .done, color: AIscendTheme.Colors.textMuted)
                     .lineLimit(2)
+                if isNext {
+                    Text("Next")
+                        .font(.system(size: 10.5, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(AIscendTheme.Colors.accentGlow.opacity(0.14), in: Capsule())
+                        .fixedSize()
+                }
                 Spacer(minLength: 0)
                 Text(item.durationLabel)
                     .font(.system(size: 12.5, weight: .medium, design: .rounded))
@@ -302,6 +389,37 @@ private struct LoopStepRow: View {
         case .done: "checkmark.circle.fill"
         case .skipped: "arrow.uturn.right.circle"
         }
+    }
+}
+
+/// Today's remaining steps split by part of the day. The current part always shows (empty
+/// or not) so the Now marker has a home; later parts show only when they hold steps.
+enum LoopTodayBlocks {
+    static let tipSeenKey = "aiscend.routine.todayTipSeen"
+
+    struct Block: Equatable {
+        let period: TodayPlanPeriod
+        let items: [TodayStep]
+    }
+
+    static func blocks(_ items: [TodayStep], current: TodayPlanPeriod) -> [Block] {
+        TodayPlanPeriod.allCases
+            .filter { $0.sortRank >= current.sortRank }
+            .map { period in Block(period: period, items: items.filter { $0.period == period }) }
+            .filter { $0.period == current || !$0.items.isEmpty }
+    }
+
+    /// The first open step, earliest part of the day first.
+    static func next(in blocks: [Block]) -> TodayStep? {
+        blocks.lazy.flatMap(\.items).first(where: \.isOpen)
+    }
+
+    /// For an empty part of the day: point at what's coming rather than leave a blank.
+    static func emptyLine(for period: TodayPlanPeriod, next: TodayStep?) -> String {
+        let now = period == .daytime ? "right now" : "this \(period.title.lowercased())"
+        guard let next else { return "Nothing left \(now)." }
+        let when = next.period == .evening ? "this evening" : "later"
+        return "Nothing \(now). Next up \(when): \(next.title)."
     }
 }
 
