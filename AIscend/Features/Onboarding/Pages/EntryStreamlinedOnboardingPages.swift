@@ -320,6 +320,9 @@ struct EntryYourDayOnboardingPage: View {
 
                 EntryDayTimeline(lifestyle: $lifestyle)
                     .modifier(EntryStaggeredReveal(isVisible: contentVisible, index: 1))
+
+                EntryDayPlanPreview(lifestyle: lifestyle)
+                    .modifier(EntryStaggeredReveal(isVisible: contentVisible, index: 2))
             }
             .padding(.top, 4)
         }
@@ -416,7 +419,7 @@ private struct EntryDayTimeline: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Drag the pins to match your day", systemImage: "hand.draw.fill")
+            Label("Drag a pin left or right to set that time", systemImage: "hand.draw.fill")
                 .font(.system(size: 13, weight: .heavy, design: .rounded))
                 .foregroundStyle(EntryOnboardingStyle.mutedText)
                 .accessibilityHidden(true)
@@ -640,6 +643,108 @@ private struct EntryDayTimeline: View {
                 .foregroundStyle(.white.opacity(0.6))
                 .lineLimit(1)
         }
+    }
+}
+
+/// What Cendi plans around these times, read live from the starter routine the app builds
+/// from them, so moving a pin visibly changes the plan. Real items only, no examples.
+private struct EntryDayPlanPreview: View {
+    let lifestyle: RoutineLifestyleProfile
+
+    var body: some View {
+        let blocks = EntryDayPlanBlock.blocks(for: lifestyle)
+        VStack(alignment: .leading, spacing: 12) {
+            Label("What I’ll plan around it", systemImage: "sparkles")
+                .font(.system(size: 13, weight: .heavy, design: .rounded))
+                .foregroundStyle(EntryOnboardingStyle.mutedText)
+
+            ForEach(blocks) { block in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(block.isWork ? Color(hex: "6D2BED") : EntryOnboardingStyle.mint)
+                            .frame(width: 8, height: 8)
+                        Text(block.title)
+                            .font(.system(size: 14, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white)
+                        Spacer(minLength: 0)
+                        Text(block.range)
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(EntryOnboardingStyle.mutedText)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    if block.items.isEmpty {
+                        Text(block.isWork ? "Nothing during work. Your routine stays out of the way." : "Too short to fit anything. That’s fine.")
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(EntryOnboardingStyle.mutedText)
+                            .padding(.leading, 14)
+                    }
+                    ForEach(block.items) { item in
+                        HStack(spacing: 8) {
+                            Image(systemName: item.symbol)
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(item.accent.tint)
+                                .frame(width: 18)
+                            Text(item.title)
+                                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.88))
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                            Text(item.timeLabel)
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(EntryOnboardingStyle.mutedText)
+                                .lineLimit(1)
+                        }
+                        .padding(.leading, 10)
+                        .accessibilityElement(children: .combine)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(EntryOnboardingStyle.panelStrong))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(EntryOnboardingStyle.panelStroke, lineWidth: 1))
+        .animation(.easeOut(duration: 0.2), value: blocks)
+    }
+}
+
+/// Before work, work or school, and after work, each holding the starter-routine items
+/// that fall in it, in time order. Items after midnight count as the evening before.
+struct EntryDayPlanBlock: Identifiable, Equatable {
+    let id: String
+    let title: String
+    let range: String
+    let isWork: Bool
+    let items: [RoutineStarterRecommendation]
+
+    static func blocks(for lifestyle: RoutineLifestyleProfile) -> [EntryDayPlanBlock] {
+        let wake = EntryRoutineTimeQuestion.wakeUp.minutes(in: lifestyle)
+        let start = EntryRoutineTimeQuestion.workStart.minutes(in: lifestyle)
+        let end = EntryRoutineTimeQuestion.workEnd.minutes(in: lifestyle)
+        // Minutes from wake, so a 12:30am wind-down sorts last instead of first.
+        func sinceWake(_ minutes: Int) -> Int { (minutes - wake + 1440) % 1440 }
+        let ordered = lifestyle.starterRecommendations
+            .filter { $0.id != "work-school-block" }  // the work block's own row says this
+            .sorted { sinceWake($0.minutes ?? start) < sinceWake($1.minutes ?? start) }
+        func within(from: Int, to: Int) -> [RoutineStarterRecommendation] {
+            ordered.filter {
+                // No clock time ("every 60-90m") means during the day's main block.
+                let time = sinceWake($0.minutes ?? start)
+                return time >= sinceWake(from) && time < (to == wake ? 1440 : sinceWake(to))
+            }
+        }
+        return [
+            EntryDayPlanBlock(id: "morning", title: "Before work", range: "\(lifestyle.wakeLabel) – \(lifestyle.workSchoolStartLabel)",
+                              isWork: false, items: within(from: wake, to: start)),
+            EntryDayPlanBlock(id: "work", title: "Work or school", range: "\(lifestyle.workSchoolStartLabel) – \(lifestyle.workSchoolEndLabel)",
+                              isWork: true, items: within(from: start, to: end)),
+            EntryDayPlanBlock(id: "evening", title: "After work", range: "\(lifestyle.workSchoolEndLabel) – \(lifestyle.bedLabel)",
+                              isWork: false, items: within(from: end, to: wake))
+        ]
     }
 }
 

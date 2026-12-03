@@ -1794,8 +1794,6 @@ struct RoutineCleanSlateView: View {
 
             RoutineDayTimelineCard(
                 lifestyle: model.profile.lifestyle,
-                summary: todayPlanSummary,
-                actions: todayPlanActions,
                 onOpenSettings: { showingScheduleSettings = true }
             )
 

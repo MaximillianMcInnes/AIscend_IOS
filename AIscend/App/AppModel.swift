@@ -356,6 +356,8 @@ struct RoutineStarterRecommendation: Identifiable, Hashable {
     let detail: String
     let symbol: String
     let accent: RoutineAccent
+    /// Minutes after midnight, for ordering; nil for items with no clock time.
+    var minutes: Int? = nil
 }
 
 struct RoutineLifestyleProfile: Codable, Equatable {
@@ -440,7 +442,8 @@ struct RoutineLifestyleProfile: Codable, Equatable {
                 title: "Wake + hydrate",
                 detail: "Start at \(label(forMinutes: wakeMinutes)) with water, light, and two calm minutes before the day accelerates.",
                 symbol: "sun.horizon.fill",
-                accent: .dawn
+                accent: .dawn,
+                minutes: wakeMinutes
             ),
             RoutineStarterRecommendation(
                 id: "morning-prime",
@@ -448,7 +451,8 @@ struct RoutineLifestyleProfile: Codable, Equatable {
                 title: "Morning prime",
                 detail: "Use a short grooming, mobility, or planning block before your \(workSchoolStartLabel) start.",
                 symbol: "sparkles",
-                accent: .dawn
+                accent: .dawn,
+                minutes: wakeMinutes + 20
             ),
             RoutineStarterRecommendation(
                 id: "work-school-block",
@@ -456,7 +460,8 @@ struct RoutineLifestyleProfile: Codable, Equatable {
                 title: "Work / school block",
                 detail: "\(activeDaysLabel) are your main active days. Keep the routine quiet and repeatable during this window.",
                 symbol: "briefcase.fill",
-                accent: .sky
+                accent: .sky,
+                minutes: startMinutes
             ),
             RoutineStarterRecommendation(
                 id: "midday-meal",
@@ -464,7 +469,8 @@ struct RoutineLifestyleProfile: Codable, Equatable {
                 title: "Meal anchor",
                 detail: "Aim for a real meal around \(label(forMinutes: lunchMinutes)) so energy does not cliff late in the day.",
                 symbol: "fork.knife",
-                accent: .mint
+                accent: .mint,
+                minutes: lunchMinutes
             ),
             RoutineStarterRecommendation(
                 id: "hydration-check",
@@ -472,7 +478,8 @@ struct RoutineLifestyleProfile: Codable, Equatable {
                 title: "Hydration check",
                 detail: "Refill once during the first half of your work/school block.",
                 symbol: "drop.fill",
-                accent: .mint
+                accent: .mint,
+                minutes: startMinutes + 90
             )
         ]
 
@@ -496,7 +503,8 @@ struct RoutineLifestyleProfile: Codable, Equatable {
                     title: "Recovery reset",
                     detail: "Your day already has movement. Prioritize downshifting, food, and tissue recovery after \(workSchoolEndLabel).",
                     symbol: "figure.cooldown",
-                    accent: .mint
+                    accent: .mint,
+                    minutes: endMinutes + 20
                 )
             )
         case .mixed:
@@ -507,7 +515,8 @@ struct RoutineLifestyleProfile: Codable, Equatable {
                     title: "Posture reset",
                     detail: "Use one short walk or mobility reset to keep energy from getting stale.",
                     symbol: "figure.flexibility",
-                    accent: .sky
+                    accent: .sky,
+                    minutes: startMinutes + 150
                 )
             )
         }
@@ -519,7 +528,8 @@ struct RoutineLifestyleProfile: Codable, Equatable {
                 title: "Suggested workout window",
                 detail: "Best starter slot: around \(label(forMinutes: workoutMinutes)), based on your schedule and preference.",
                 symbol: "dumbbell.fill",
-                accent: .dawn
+                accent: .dawn,
+                minutes: workoutMinutes
             )
         )
 
@@ -531,7 +541,8 @@ struct RoutineLifestyleProfile: Codable, Equatable {
                     title: "Evening meal",
                     detail: "Keep dinner roughly here so wind-down is not competing with digestion.",
                     symbol: "moon.stars.fill",
-                    accent: .mint
+                    accent: .mint,
+                    minutes: dinnerMinutes
                 )
             )
         }
@@ -543,7 +554,8 @@ struct RoutineLifestyleProfile: Codable, Equatable {
                 title: "Wind-down routine",
                 detail: "Begin recovery before \(bedLabel): dim screens, prepare tomorrow, and let the nervous system land.",
                 symbol: "bed.double.fill",
-                accent: .sky
+                accent: .sky,
+                minutes: bedMinutes - 45
             )
         )
 

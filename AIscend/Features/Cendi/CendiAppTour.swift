@@ -50,7 +50,14 @@ struct CendiAppTourView: View {
 
     private var step: CendiAppTour.Step { CendiAppTour.steps[index] }
     private var isLast: Bool { index == CendiAppTour.steps.count - 1 }
-    private var spot: CGRect? { tabFrames[step.tab]?.insetBy(dx: -4, dy: -4) }
+    private var spot: CGRect? {
+        guard let frame = tabFrames[step.tab] else { return nil }
+        guard step.tab == .scan else { return frame.insetBy(dx: -4, dy: -4) }
+        // The scan button is a raised circle, so ring the circle, not its tab slot.
+        let side = GlassTabBarItem.scanDiameter + 10
+        return CGRect(x: frame.midX - side / 2, y: frame.midY - GlassTabBarItem.scanLift - side / 2, width: side, height: side)
+    }
+    private var spotRadius: CGFloat { step.tab == .scan ? (spot?.width ?? 0) / 2 : 20 }
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -76,8 +83,11 @@ struct CendiAppTourView: View {
         .overlay(alignment: .topTrailing) {
             Button("Skip") { onFinish(true) }
                 .font(.system(size: 15, weight: .bold, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .padding(.horizontal, 16)
                 .frame(minWidth: 44, minHeight: 44)
+                // Its own pill, so it reads clearly over whatever page the tour is showing.
+                .background(Capsule().fill(Color.black.opacity(0.55)))
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
                 .accessibilityHint("Ends the tour")
         }
@@ -96,7 +106,7 @@ struct CendiAppTourView: View {
                 .ignoresSafeArea()
                 .overlay {
                     if let spot {
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        RoundedRectangle(cornerRadius: spotRadius, style: .continuous)
                             .frame(width: spot.width, height: spot.height)
                             .position(x: spot.midX, y: spot.midY)
                             .blendMode(.destinationOut)
@@ -104,7 +114,7 @@ struct CendiAppTourView: View {
                 }
                 .compositingGroup()
             if let spot {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: spotRadius, style: .continuous)
                     .stroke(AIscendTheme.Colors.accentGlow, lineWidth: 2.5)
                     .shadow(color: AIscendTheme.Colors.accentGlow.opacity(0.8), radius: 10)
                     .frame(width: spot.width, height: spot.height)
