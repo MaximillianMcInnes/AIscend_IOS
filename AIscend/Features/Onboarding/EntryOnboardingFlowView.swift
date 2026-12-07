@@ -265,7 +265,7 @@ struct EntryOnboardingFlowView: View {
         .faceScan,
         // Final step: the Best Self preview itself, right before account hand-off.
         .bestVersion,
-        // Peak desire: right after seeing their Best Self, proof plus a Premium offer before sign-in.
+        // Peak desire: right after seeing their Best Self, what Premium adds plus the offer before sign-in.
         .socialProof
     ]
 
@@ -308,7 +308,7 @@ struct EntryOnboardingFlowView: View {
         .faceScan,
         // Final step: the Best Self preview itself, right before account hand-off.
         .bestVersion,
-        // Peak desire: right after seeing their Best Self, proof plus a Premium offer before sign-in.
+        // Peak desire: right after seeing their Best Self, what Premium adds plus the offer before sign-in.
         .socialProof
     ]
 

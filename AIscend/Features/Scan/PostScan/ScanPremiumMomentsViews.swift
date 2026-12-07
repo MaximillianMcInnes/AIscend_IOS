@@ -45,14 +45,14 @@ extension PremiumCarouselSlide {
             eyebrow: "AISCEND PREMIUM",
             title: "Every area, and what to do about it",
             detail: "Your full report goes feature by feature and turns each one into steps you can actually do.",
-            bullets: ["Jaw, chin and lower third", "Side profile and lips", "Placement against others"],
+            bullets: ["Jaw, chin and lower third", "Side profile and lips", "What to work on first"],
             visual: .mascot(.scanning)
         ),
         PremiumCarouselSlide(
             eyebrow: "THE 4 PILLARS",
             title: "All four pillar scores, unlocked",
             detail: "Harmony, dimorphism and angularity join symmetry, with every ratio ranked by how much it helps or hurts.",
-            bullets: ["Every ratio and percentile", "Ideal ranges for each measurement", "Weakest contributors first"],
+            bullets: ["Every ratio, measured", "Ideal ranges for each measurement", "Weakest contributors first"],
             visual: .pillars,
             tint: AIscendTheme.Colors.accentCyan
         ),
@@ -110,8 +110,8 @@ extension PremiumCarouselSlide {
             PremiumCarouselSlide(
                 eyebrow: "YOUR FULL REPORT",
                 title: "See everything your scan found",
-                detail: "Your free preview only shows a few scores. Premium opens every feature, ratio and ranking — strengths and flaws.",
-                bullets: ["Jaw, side profile and lips", "All 4 pillar scores", "Your placement vs everyone else"],
+                detail: "Your free preview only shows a few scores. Premium opens every feature and ratio, strengths and flaws.",
+                bullets: ["Jaw, side profile and lips", "All 4 pillar scores", "Ideal range for every ratio"],
                 visual: .mascot(.scanning)
             )
         case .progress:

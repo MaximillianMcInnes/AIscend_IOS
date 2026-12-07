@@ -94,7 +94,7 @@ struct EntryFaceMeshRatioRead: View {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "person.fill.checkmark")
                     .font(.system(size: 12, weight: .bold))
-                Text("No “Top X%” here. I don’t have the data to rank you fairly, so I track you against you.")
+                Text("These 3D ratios have no fair comparison data yet, so I track them against you, not against other people.")
                     .fixedSize(horizontal: false, vertical: true)
             }
             .font(.system(size: 12, weight: .semibold, design: .rounded))

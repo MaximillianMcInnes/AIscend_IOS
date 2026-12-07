@@ -313,7 +313,7 @@ enum LockedSectionTeaser {
     private static func fallback(for page: ScanResultsPageID) -> [String] {
         switch page {
         case .placement:
-            ["Your percentile placement", "Score band for your age", "Strongest feature rank", "Feature holding you back"]
+            ["Score band for your age", "Your strongest feature", "Feature holding you back"]
         case .lips:
             ["Lip fullness", "Upper-to-lower lip ratio", "Mouth width", "Philtrum length"]
         case .sideProfile:

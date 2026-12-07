@@ -11,7 +11,7 @@ import Foundation
 enum EntrySymmetryPotential {
     /// Projected uplift for a casual, unstructured approach (free / not paid).
     static let casualUpliftPoints: Double = 4
-    /// Projected uplift with a structured AIscend Premium plan followed consistently.
+    /// Projected uplift when the plan is followed daily (never tied to buying Premium: v28 buyers read that as "paying for a better face").
     static let upliftPoints: Double = 19
 
     /// Projections never claim a perfect score.

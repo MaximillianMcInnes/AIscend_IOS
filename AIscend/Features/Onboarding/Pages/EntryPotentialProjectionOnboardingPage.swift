@@ -63,7 +63,7 @@ private struct EntryProjectionPathsChart: View {
 
     private var paths: [Track] {
         [
-            Track(id: "premium", name: "AIscend Premium", end: EntrySymmetryPotential.projectedScore(from: score), color: EntryOnboardingStyle.purpleSoft, lineWidth: 4.5, dashed: false, ease: 1.9),
+            Track(id: "premium", name: "Your plan, daily", end: EntrySymmetryPotential.projectedScore(from: score), color: EntryOnboardingStyle.purpleSoft, lineWidth: 4.5, dashed: false, ease: 1.9),
             Track(id: "casual", name: "Casual / free", end: EntrySymmetryPotential.casualScore(from: score), color: Color(hex: "FF765F"), lineWidth: 3, dashed: false, ease: 1.2),
             Track(id: "nothing", name: "Doing nothing", end: max(score - 3, 0), color: Color.white.opacity(0.5), lineWidth: 2, dashed: true, ease: 1)
         ]

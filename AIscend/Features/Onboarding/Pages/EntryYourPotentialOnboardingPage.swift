@@ -32,18 +32,18 @@ struct EntryYourPotentialOnboardingPage: View {
         if let result {
             let current = result.score
             let casual = EntrySymmetryPotential.casualScore(from: current)
-            let premium = EntrySymmetryPotential.projectedScore(from: current)
+            let steady = EntrySymmetryPotential.projectedScore(from: current)
 
             VStack(alignment: .leading, spacing: 16) {
                 ResultsAuroraPanel(intensity: .hero) {
                     VStack(alignment: .leading, spacing: 18) {
-                        EntryPotentialHero(now: current, potential: premium)
-                        EntryPotentialTrack(now: current, casual: casual, potential: premium)
+                        EntryPotentialHero(now: current, potential: steady)
+                        EntryPotentialTrack(now: current, casual: casual, potential: steady)
 
                         VStack(spacing: 6) {
                             pathRow("Now", detail: "Measured", value: current, tint: .white, isHero: false)
                             pathRow("Casual effort", detail: "Estimate", value: casual, tint: Color(hex: "F5B84A"), isHero: false)
-                            pathRow("With a Premium plan", detail: "Estimate", value: premium, tint: EntryOnboardingStyle.purpleSoft, isHero: true)
+                            pathRow("Following your plan daily", detail: "Estimate", value: steady, tint: EntryOnboardingStyle.purpleSoft, isHero: true)
                         }
                     }
                 }
