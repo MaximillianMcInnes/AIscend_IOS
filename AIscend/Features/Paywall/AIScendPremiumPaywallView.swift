@@ -338,7 +338,10 @@ struct AIScendPremiumPaywallView: View {
             guard action == .openToday else { return }
             PremiumPurchaseSuccessRouting.openToday()
         }
-        _journeyStage = State(initialValue: Self.opensWithTeaser(presentation) ? .teaser : .valueMoment)
+        // Onboarding has already sold the value (social proof page), so it opens on the plans.
+        _journeyStage = State(initialValue: presentation.surface == .onboarding
+            ? .plans
+            : Self.opensWithTeaser(presentation) ? .teaser : .valueMoment)
     }
 
     /// Every in-app paywall opens with the teaser, except onboarding (its own flow) and
@@ -555,7 +558,7 @@ struct AIScendPremiumPaywallView: View {
                         .overlay(Circle().stroke(Color.white.opacity(0.16), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
-                .disabled(isBusy)
+                .disabled(isPurchasing)
                 .accessibilityLabel("Close Premium offer")
                 .accessibilityIdentifier("premium-close-button")
                 .transition(.opacity)
@@ -1068,10 +1071,11 @@ struct AIScendPremiumPaywallView: View {
                 extra: valueAnalyticsProperties
             )
         case .plans:
+            // The X shows before products load, so a slow store never leaves the user stuck.
+            showsOnboardingClose = true
             purchaseManager.configure(placement: presentation.placement)
             await purchaseManager.loadProducts()
             trackImpressionIfNeeded()
-            showsOnboardingClose = true
         case .purchaseSuccess, .premiumTour:
             break
         }
@@ -1250,7 +1254,8 @@ struct AIScendPremiumPaywallView: View {
     }
 
     private func dismissPaywall() {
-        guard !isBusy else { return }
+        // A slow product load or restore (AppStore.sync can hang) must never trap the user; only a purchase blocks closing.
+        guard !isPurchasing else { return }
         if !hasTrackedDismissal {
             hasTrackedDismissal = true
             AnalyticsManager.logPaywallEvent(.paywallDismissed, placement: presentation.placement, extra: analyticsProperties)

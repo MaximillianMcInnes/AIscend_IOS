@@ -11,8 +11,8 @@ struct EntryPotentialProjectionOnboardingPage: View {
 
     var body: some View {
         EntryOnboardingPageContainer(
-            title: "AIscend Premium vs casual",
-            subtitle: "Three paths from the same starting score. The structured one pulls away fast."
+            title: "Your next 12 weeks",
+            subtitle: "Three paths from the same starting score. An estimate, not a promise."
         ) {
             content
                 .padding(.top, 2)
@@ -22,15 +22,8 @@ struct EntryPotentialProjectionOnboardingPage: View {
     @ViewBuilder
     private var content: some View {
         if let result {
-            VStack(spacing: 14) {
-                EntryProjectionPathsChart(score: result.score)
-
-                Text("Projected paths for consistent use—illustrative, not guaranteed. Only future scans measure real change.")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Color.white.opacity(0.48))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            // Cendi is the footer companion here; the subtitle carries the "estimate" line.
+            EntryProjectionPathsChart(score: result.score)
         } else {
             Text("Retake this baseline to see your projection here.")
                 .font(.footnote)
@@ -91,30 +84,20 @@ private struct EntryProjectionPathsChart: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Your next 12 weeks")
-                    .font(.system(size: 19, weight: .heavy, design: .rounded))
-                    .foregroundStyle(.white)
-                Spacer(minLength: 8)
-                Text("PROJECTED")
-                    .font(.system(size: 10, weight: .black, design: .rounded))
-                    .tracking(1.2)
-                    .foregroundStyle(Color.white.opacity(0.45))
-            }
+        ResultsAuroraPanel(intensity: .hero) {
+            VStack(alignment: .leading, spacing: 14) {
+                EntryPotentialHero(now: score, potential: paths[0].end)
 
-            chart
-                .frame(height: 188)
+                chart
+                    .frame(height: 170)
 
-            VStack(spacing: 6) {
-                ForEach(paths) { path in
-                    legendRow(path)
+                VStack(spacing: 6) {
+                    ForEach(paths) { path in
+                        legendRow(path)
+                    }
                 }
             }
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.white.opacity(0.045)))
-        .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
         .onAppear {
             guard !reduceMotion else {
                 reveal = 1
@@ -127,7 +110,7 @@ private struct EntryProjectionPathsChart: View {
         .accessibilityLabel(
             "Projected over 12 weeks from your score of \(Int(score.rounded())): "
                 + paths.map { "\($0.name) \(Int($0.end.rounded()))" }.joined(separator: ", ")
-                + ". Illustrative, not guaranteed."
+                + ". An estimate, not a promise."
         )
     }
 
@@ -208,7 +191,6 @@ private struct EntryProjectionPathsChart: View {
 
     private func legendRow(_ path: Track) -> some View {
         let isHero = path.id == "premium"
-        let delta = Int((path.end - score).rounded())
 
         return HStack(spacing: 10) {
             Capsule()
@@ -220,14 +202,12 @@ private struct EntryProjectionPathsChart: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Spacer(minLength: 8)
-            Text(delta >= 0 ? "+\(delta)" : "\(delta)")
-                .font(.system(size: 12, weight: .heavy, design: .rounded))
-                .foregroundStyle(path.color)
-                .monospacedDigit()
             Text("\(Int(path.end.rounded()))")
                 .font(.system(size: 17, weight: .black, design: .rounded))
                 .foregroundStyle(.white)
                 .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
                 .frame(minWidth: 30, alignment: .trailing)
         }
         .padding(.horizontal, 14)
@@ -251,5 +231,5 @@ private struct EntryProjectionPathsChart: View {
             weakest_point: SymmetryAnalysisPoint(name: "nose", score: 55)
         )
     )
-    .background(Color.black)
+    .background(AIscendBackdrop())
 }

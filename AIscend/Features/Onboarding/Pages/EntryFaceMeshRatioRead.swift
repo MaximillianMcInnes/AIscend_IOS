@@ -4,8 +4,9 @@
 //
 //  The two beats after the 3D landmark map: a ~2 s Cendi loader that "measures"
 //  the three ratios, then Cendi's read. Brief on purpose: the numbers are the
-//  hero, one line per ratio, the long explanation behind a tap. No percentiles:
-//  there is no population data for these 3D measurements.
+//  hero, tap a ratio to read what it means, how it reads in more masculine vs
+//  more feminine faces, and its ideal range with sources. No percentiles: there
+//  is no population data for these 3D measurements.
 //
 
 import SwiftUI
@@ -37,7 +38,6 @@ struct EntryFaceMeshRatioRead: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedID: String?
-    @State private var showsWhy = false
     @State private var appeared = false
 
     private var ratios: [FaceMeshRatio] { landmarks.ratios }
@@ -78,9 +78,14 @@ struct EntryFaceMeshRatioRead: View {
                 Color.clear.frame(width: 40, height: 1)
             }
 
-            HStack(spacing: 10) {
-                ForEach(Array(ratios.enumerated()), id: \.element.id) { index, ratio in
-                    tile(ratio, index: index)
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Tap a ratio to read it", systemImage: "hand.tap.fill")
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
+                    .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                HStack(alignment: .top, spacing: 10) {
+                    ForEach(Array(ratios.enumerated()), id: \.element.id) { index, ratio in
+                        tile(ratio, index: index)
+                    }
                 }
             }
 
@@ -118,92 +123,133 @@ struct EntryFaceMeshRatioRead: View {
         let tint = ratioTint(ratio.id)
         return Button {
             EntryOnboardingHaptics.tap()
-            withAnimation(.smooth(duration: 0.3)) {
-                selectedID = ratio.id
-                showsWhy = false
-            }
+            withAnimation(.smooth(duration: 0.3)) { selectedID = ratio.id }
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(ratio.value)
-                    .font(.system(size: 26, weight: .black, design: .rounded))
-                    .foregroundStyle(tint)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Text(ratioShortTitle(ratio))
-                    .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(isSelected ? .white : EntryOnboardingStyle.mutedText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-            }
-            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(isSelected ? tint.opacity(0.14) : EntryOnboardingStyle.panelStrong)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(tint.opacity(isSelected ? 0.85 : 0.18), lineWidth: isSelected ? 1.5 : 1)
-            )
-            .shadow(color: tint.opacity(isSelected ? 0.35 : 0), radius: 10)
+            tileLabel(ratio, isSelected: isSelected, tint: tint)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(EntryOnboardingTactileButtonStyle())
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : 14)
         .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.75).delay(0.35 + Double(index) * 0.12), value: appeared)
         .accessibilityLabel("\(ratio.title), \(ratio.value)")
+        .accessibilityHint("Shows what this ratio means")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    /// The selected ratio in one line; Cendi's longer read only on tap.
+    private func tileLabel(_ ratio: FaceMeshRatio, isSelected: Bool, tint: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        let fill: Color = isSelected ? tint.opacity(0.14) : EntryOnboardingStyle.panelStrong
+        let stroke: Color = tint.opacity(isSelected ? 0.85 : 0.3)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(ratio.value)
+                .font(.system(size: 26, weight: .black, design: .rounded))
+                .foregroundStyle(tint)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            HStack(alignment: .top, spacing: 4) {
+                Text(ratioShortTitle(ratio))
+                    .font(.system(size: 12, weight: .heavy, design: .rounded))
+                    .foregroundStyle(isSelected ? Color.white : EntryOnboardingStyle.mutedText)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Image(systemName: isSelected ? "chevron.down.circle.fill" : "chevron.right.circle")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(isSelected ? tint : EntryOnboardingStyle.mutedText)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 72, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(shape.fill(fill))
+        .overlay(shape.stroke(stroke, lineWidth: isSelected ? 1.5 : 1))
+        .shadow(color: tint.opacity(isSelected ? 0.35 : 0), radius: 10)
+        .contentShape(shape)
+    }
+
+    /// The selected ratio: its one-line read, then the full explanation.
     private func readCard(_ ratio: FaceMeshRatio) -> some View {
-        Button {
-            EntryOnboardingHaptics.tap()
-            withAnimation(.smooth(duration: 0.3)) { showsWhy.toggle() }
-        } label: {
-            VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Circle().fill(ratioTint(ratio.id)).frame(width: 8, height: 8)
                     Text(ratio.title.uppercased())
                         .font(.system(size: 11, weight: .black, design: .rounded))
                         .tracking(1.1)
                         .foregroundStyle(EntryOnboardingStyle.mutedText)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
-                    HStack(spacing: 3) {
-                        Text(showsWhy ? "Less" : "Why?")
-                        Image(systemName: "chevron.down")
-                            .rotationEffect(.degrees(showsWhy ? 180 : 0))
-                    }
-                    .font(.system(size: 12, weight: .heavy, design: .rounded))
-                    .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                    Text(ratio.value)
+                        .font(.system(size: 15, weight: .black, design: .rounded))
+                        .foregroundStyle(ratioTint(ratio.id))
+                        .monospacedDigit()
+                        .fixedSize()
                 }
                 Text(ratio.summary)
                     .font(.system(size: 17, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
-                    .id(ratio.id)
-                    .transition(.opacity)
-                if showsWhy {
-                    Text(ratio.meaning)
-                        .font(.system(size: 14, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .lineSpacing(2)
+            }
+            FaceMeshRatioDetail(ratio: ratio)
+        }
+        .id(ratio.id)
+        .transition(.opacity)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(EntryOnboardingStyle.panelStrong))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(ratioTint(ratio.id).opacity(0.35), lineWidth: 1))
+    }
+}
+
+/// What a ratio means, how it reads in more masculine vs more feminine faces, and its
+/// ideal range with sources. Shared by the map page rows and Cendi's read.
+struct FaceMeshRatioDetail: View {
+    let ratio: FaceMeshRatio
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            section("info.circle.fill", "What it means", ratio.meaning)
+            section("person.2.fill", "More masculine vs more feminine", ratio.dimorphism)
+            section("scope", "Ideal range", ratio.ideal)
+            VStack(alignment: .leading, spacing: 6) {
+                if let source = ratio.source {
+                    Label {
+                        Text("Sources: \(source)").fixedSize(horizontal: false, vertical: true)
+                    } icon: {
+                        Image(systemName: "book.closed.fill")
+                    }
+                }
+                Label {
+                    Text("An estimate from Apple’s fitted face template, not an exact measurement of your bones.")
                         .fixedSize(horizontal: false, vertical: true)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                } icon: {
+                    Image(systemName: "exclamationmark.circle")
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(EntryOnboardingStyle.panelStrong))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(EntryOnboardingStyle.panelStroke, lineWidth: 1))
-            .contentShape(Rectangle())
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .foregroundStyle(Color.white.opacity(0.45))
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint(showsWhy ? "Hides the explanation" : "Shows Cendi’s explanation")
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func section(_ symbol: String, _ title: String, _ text: String) -> some View {
+        if !text.isEmpty {
+            VStack(alignment: .leading, spacing: 5) {
+                Label(title.uppercased(), systemImage: symbol)
+                    .font(.system(size: 11, weight: .black, design: .rounded))
+                    .tracking(0.9)
+                    .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(text)
+                    .font(.system(size: 14, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+        }
     }
 }
 

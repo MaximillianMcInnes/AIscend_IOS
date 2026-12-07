@@ -2,8 +2,8 @@
 //  ConnectedAppsView.swift
 //  AIscend
 //
-//  Connected apps: Apple Health as the hub, Fitbit through Google Health, and how to
-//  make food and fitness apps share into Health. Read-only import: no food logging here.
+//  Connected apps: Apple Health as the hub, and how to make food and fitness apps
+//  share into Health. Read-only import: no food logging here.
 //  Opened from the Apple Health sheet and `aiscend://connected-apps`.
 //
 
@@ -13,7 +13,6 @@ struct ConnectedAppsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @ObservedObject private var health = HealthDataManager.shared
-    @ObservedObject private var fitbit = FitbitConnection.shared
     @State private var isConnectingHealth = false
 
     var body: some View {
@@ -31,7 +30,6 @@ struct ConnectedAppsView: View {
 
                     healthSection
                     if hasTodayData { todaySection }
-                    if FitbitConnection.isConfigured { fitbitSection }
                     guideSection(title: "Food apps", kind: .food)
                     guideSection(title: "Watches & trackers", kind: .fitness)
                     privacyNote
@@ -97,33 +95,32 @@ struct ConnectedAppsView: View {
 
     private var hasTodayData: Bool {
         health.nutritionToday != nil || health.sleepLastNight != nil || health.restingHeartRate != nil
-            || health.todaySources[.steps] != nil || health.activeMinutesToday != nil
+            || health.steps > 0 || health.activeMinutesToday != nil
     }
 
     private var todaySection: some View {
         SettingsSection(
-            title: "Today from your apps",
-            footer: "When Apple Health and Fitbit both have a number for the same day, AIscend uses one of them, never both added together."
+            title: "Today from your apps"
         ) {
             if let food = health.nutritionToday {
                 todayRow("Calories eaten", detail: macroLine(food), value: "\(Int(food.kcal.rounded())) kcal",
-                         symbol: "fork.knife", tint: AIscendTheme.Colors.accentCyan, metric: .caloriesEaten)
+                         symbol: "fork.knife", tint: AIscendTheme.Colors.accentCyan)
             }
-            if health.todaySources[.steps] != nil {
+            if health.steps > 0 {
                 todayRow("Steps", detail: nil, value: health.steps.formatted(),
-                         symbol: "shoeprints.fill", tint: AIscendTheme.Colors.success, metric: .steps)
+                         symbol: "shoeprints.fill", tint: AIscendTheme.Colors.success)
             }
             if let minutes = health.activeMinutesToday {
                 todayRow("Active minutes", detail: nil, value: "\(minutes) min",
-                         symbol: "figure.walk", tint: AIscendTheme.Colors.success, metric: .activeMinutes)
+                         symbol: "figure.walk", tint: AIscendTheme.Colors.success)
             }
             if let sleep = health.sleepLastNight {
-                todayRow("Asleep last night", detail: nil, value: SleepCoach.duration(Int(sleep / 60)),
-                         symbol: "bed.double.fill", tint: AIscendTheme.Colors.accentGlow, metric: .sleep)
+                todayRow("Asleep last night", detail: health.sleepNights.first?.sourceName.map { "from \($0)" }, value: SleepCoach.duration(Int(sleep / 60)),
+                         symbol: "bed.double.fill", tint: AIscendTheme.Colors.accentGlow)
             }
             if let bpm = health.restingHeartRate {
                 todayRow("Resting heart rate", detail: nil, value: "\(Int(bpm.rounded())) bpm",
-                         symbol: "heart.text.square.fill", tint: AIscendTheme.Colors.error, metric: .restingHeartRate)
+                         symbol: "heart.text.square.fill", tint: AIscendTheme.Colors.error)
             }
         }
     }
@@ -134,10 +131,8 @@ struct ConnectedAppsView: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    private func todayRow(_ title: String, detail: String?, value: String, symbol: String, tint: Color, metric: FitnessMetric) -> some View {
-        let source = health.todaySources[metric]
-        let subtitle = [detail, source.map { "from \($0.title)" }].compactMap { $0 }.joined(separator: " · ")
-        return SettingsValueRow(title: title, subtitle: subtitle.isEmpty ? nil : subtitle, symbol: symbol, tint: tint) {
+    private func todayRow(_ title: String, detail: String?, value: String, symbol: String, tint: Color) -> some View {
+        SettingsValueRow(title: title, subtitle: detail, symbol: symbol, tint: tint) {
             Text(value)
                 .font(.system(size: 15, weight: .bold, design: .rounded))
                 .foregroundStyle(AIscendTheme.Colors.textPrimary)
@@ -147,45 +142,13 @@ struct ConnectedAppsView: View {
         }
     }
 
-    // MARK: - Fitbit
-
-    private var fitbitSection: some View {
-        SettingsSection(
-            title: "Fitbit",
-            footer: "Fitbit now syncs through Google, so you'll sign in with the Google account your Fitbit uses. AIscend reads steps, active minutes, sleep, resting heart rate and food you log in Fitbit."
-        ) {
-            SettingsValueRow(
-                title: "Fitbit",
-                subtitle: fitbitSubtitle,
-                symbol: "applewatch.side.right",
-                tint: Color(hex: "00B0B9")
-            ) {
-                if fitbit.isLinked {
-                    Button("Disconnect") { fitbit.disconnect() }
-                        .buttonStyle(ConnectedAppsPillStyle(isProminent: false))
-                } else {
-                    Button(fitbit.isBusy ? "Connecting…" : "Connect") {
-                        Task { await fitbit.connect() }
-                    }
-                    .buttonStyle(ConnectedAppsPillStyle())
-                    .disabled(fitbit.isBusy)
-                    .accessibilityIdentifier("connected-apps-fitbit-connect")
-                }
-            }
-        }
-    }
-
-    private var fitbitSubtitle: String {
-        if let error = fitbit.errorMessage { return error }
-        guard fitbit.isLinked else { return "Not connected" }
-        guard let synced = fitbit.lastSynced else { return fitbit.isBusy ? "Reading…" : "Connected" }
-        return "Connected · updated \(synced.formatted(.relative(presentation: .named)))"
-    }
-
     // MARK: - Guides
 
     private func guideSection(title: String, kind: ConnectedAppGuide.Kind) -> some View {
-        SettingsSection(title: title, footer: health.isConnected ? nil : "Connect Apple Health first to see which apps are already sharing.") {
+        let connectFirst = health.isConnected ? nil : "Connect Apple Health first to see which apps are already sharing."
+        let sleepLine = "Sleep they share fills in your nights in Sleep on its own, one tracker per night, and stays on this iPhone. Nights you log yourself always win."
+        let footer = kind == .fitness ? [sleepLine, connectFirst].compactMap { $0 }.joined(separator: " ") : connectFirst
+        return SettingsSection(title: title, footer: footer) {
             ForEach(ConnectedAppGuide.all.filter { $0.kind == kind }) { guide in
                 ConnectedAppGuideRow(guide: guide, isSharing: health.healthSources.contains(where: guide.matches))
             }
@@ -198,7 +161,7 @@ struct ConnectedAppsView: View {
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(AIscendTheme.Colors.textMuted)
                 .padding(.top, 2)
-            Text("AIscend only reads. Data from Apple Health and Fitbit stays on this iPhone: it's never uploaded to AIscend's servers or backed up to your account. Keep logging food in your food app; AIscend doesn't log meals.")
+            Text("AIscend only reads. Data from Apple Health stays on this iPhone: it's never uploaded to AIscend's servers or backed up to your account. Keep logging food in your food app; AIscend doesn't log meals.")
                 .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -269,7 +232,7 @@ struct ConnectedAppsLinkButton: View {
                     Text("Connected apps")
                         .font(.system(size: 15, weight: .semibold, design: .rounded))
                         .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    Text(FitbitConnection.isConfigured ? "Fitbit, MyFitnessPal and other food and fitness apps." : "MyFitnessPal and other food and fitness apps.")
+                    Text("MyFitnessPal and other food and fitness apps.")
                         .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                         .multilineTextAlignment(.leading)
                 }

@@ -686,3 +686,42 @@ struct GlowPlanStoreTests {
         #expect(!entitled.shouldShowValueCard, "entitled users with a plan never see an upgrade card")
     }
 }
+
+/// Each push is a Firestore transaction that parks a GCD worker; 64 at once froze build 32 (0x8BADF00D).
+private actor CountingCloud: GlowPlanCloudSyncing {
+    private(set) var active = 0
+    private(set) var maxActive = 0
+    private(set) var pushes = 0
+    private(set) var lastRevision: Int?
+
+    func push(plan: GlowPlan, preferences: GlowPlanPreferences, userID: String) async throws {
+        active += 1
+        pushes += 1
+        maxActive = max(maxActive, active)
+        try? await Task.sleep(for: .milliseconds(20))
+        lastRevision = plan.revision
+        active -= 1
+    }
+
+    func fetch(userID: String) async throws -> (plan: GlowPlan, preferences: GlowPlanPreferences)? { nil }
+}
+
+@MainActor
+struct GlowPlanSyncTests {
+    @Test func rapidChangesPushOneAtATimeAndSendTheLatest() async throws {
+        let cloud = CountingCloud()
+        let store = GlowPlanStore(
+            defaults: freshDefaults(), cloud: cloud,
+            clock: { Fixture.date("2026-10-08") }, timezone: { TimeZone(identifier: Fixture.timezone)! }
+        )
+        store.configure(userID: "user-1", isEntitled: true, onboardingGoals: [])
+        for round in 0..<30 {
+            store.setAlreadyHandled(actionID: "oral.morning", round.isMultiple(of: 2))
+        }
+        #expect(await store.retrySync())
+
+        #expect(await cloud.maxActive == 1)
+        #expect(await cloud.pushes <= GlowPlanStore.maxPushRounds * 2)
+        #expect(await cloud.lastRevision == store.plan?.revision)
+    }
+}

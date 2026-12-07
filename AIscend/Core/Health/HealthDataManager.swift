@@ -11,8 +11,6 @@
 //  Daily step totals are also kept on this iPhone (StepDayLog) so history outlasts a
 //  Health disconnect. With Motion & Fitness access, steps cards get a live count and
 //  walking/running minutes.
-//  Fitbit data (FitbitConnection, via Google Health) is merged in here, one source per
-//  metric per day (FitnessMerge), so every screen reading this manager gets both.
 //
 
 import CoreMotion
@@ -49,6 +47,8 @@ struct HealthSleepNight: Equatable, Sendable {
     let asleepSeconds: TimeInterval
     /// In-bed and asleep samples (awake left out), clipped to the window.
     let inBedOrAsleep: [DateInterval]
+    /// The one app this night was read from ("WHOOP", "Apple Watch"). Nil with no samples.
+    var sourceName: String? = nil
 }
 
 extension Notification.Name {
@@ -96,14 +96,12 @@ final class HealthDataManager: ObservableObject {
     /// Resting (basal) energy burned so far today, kcal.
     @Published private(set) var restingEnergyToday = 0.0
     /// Calories eaten today as logged in Apple Health (MyFitnessPal, Lose It!, etc.).
-    /// Nil when no app has written any food today. Falls back to Fitbit's food log.
+    /// Nil when no app has written any food today.
     @Published private(set) var dietaryEnergyToday: Double?
     /// Today's calories with protein/carbs/fat, from the same source as `dietaryEnergyToday`.
     @Published private(set) var nutritionToday: NutritionDay?
     /// Most recent resting heart rate from the last week, bpm.
     @Published private(set) var restingHeartRate: Double?
-    /// Where today's value for each metric came from, when it came from somewhere.
-    @Published private(set) var todaySources: [FitnessMetric: FitnessDataSource] = [:]
     /// Apps that wrote steps, food, sleep, workouts or heart rate to Health in the last 30 days.
     @Published private(set) var healthSources: Set<HealthSourceInfo> = []
     @Published private(set) var workoutsThisWeek: [HealthWorkoutSummary] = []
@@ -140,7 +138,7 @@ final class HealthDataManager: ObservableObject {
     private var isApplyingSmartGoal = false
     private var isStreamingSteps = false
 
-    /// Apple Health / motion values as read, before Fitbit is merged in.
+    /// Apple Health / motion values as read, before they are published.
     private struct RawReads {
         var stepDays: [Date: Int] = [:]
         var activeMinutes: Int?
@@ -175,9 +173,6 @@ final class HealthDataManager: ObservableObject {
     var needsPermissionUpgrade: Bool {
         isConnected && defaults.integer(forKey: Keys.permissionsVersion) < Self.currentPermissionsVersion
     }
-
-    /// Who measured last night's sleep, for "measured by" copy.
-    var sleepSourceTitle: String { (todaySources[.sleep] ?? .appleHealth).title }
 
     /// Total burned today (resting + active), kcal.
     var totalEnergyBurnedToday: Double {
@@ -364,8 +359,6 @@ final class HealthDataManager: ObservableObject {
     /// Re-reads everything. Calls within 60s of the last refresh are skipped unless forced,
     /// because observer queries tend to fire in bursts.
     func refresh(force: Bool = false) async {
-        // Fitbit re-merges through fitbitDidChange() when its read lands.
-        Task { await FitbitConnection.shared.sync() }
         guard isConnected, healthStore != nil else {
             await refreshMotionSteps()
             applyMerged()
@@ -616,54 +609,26 @@ final class HealthDataManager: ObservableObject {
         raw.activeMinutes = samples.map { ActiveMinutes.minutes($0, end: now) }
     }
 
-    // MARK: - Merging Fitbit
+    // MARK: - Publishing
 
-    /// FitbitConnection calls this after it reads or is disconnected.
-    func fitbitDidChange() {
-        applyMerged()
-        publishToWidgets()
-        NotificationCenter.default.post(name: .aiscendHealthDataRefreshed, object: nil)
-    }
-
-    /// Folds Fitbit into what Health and the motion sensor read: one source per metric per day.
+    /// Publishes what Health and the motion sensor read.
     private func applyMerged(now: Date = .now) {
-        let fitbit = FitbitConnection.shared.snapshot
         let today = Calendar.current.startOfDay(for: now)
-        var sources: [FitnessMetric: FitnessDataSource] = [:]
+        if !raw.stepDays.isEmpty { applyStepDays(raw.stepDays, now: now) }
+        activeMinutesToday = raw.activeMinutes
+        nutritionToday = raw.nutrition
+        dietaryEnergyToday = raw.nutrition?.kcal
+        restingHeartRate = raw.restingHeartRate
 
-        let fitbitSteps = fitbit?.steps ?? [:]
-        if !raw.stepDays.isEmpty || !fitbitSteps.isEmpty {
-            applyStepDays(FitnessMerge.stepDays(health: raw.stepDays, fitbit: fitbitSteps), now: now)
-            sources[.steps] = FitnessMerge.larger(
-                health: raw.stepDays[today].map(Double.init), fitbit: fitbitSteps[today].map(Double.init)
-            )?.source
-        }
-
-        let active = FitnessMerge.larger(health: raw.activeMinutes.map(Double.init), fitbit: fitbit?.activeMinutesToday.map(Double.init))
-        activeMinutesToday = active.map { Int($0.value) }
-        sources[.activeMinutes] = active?.source
-
-        let food = FitnessMerge.healthFirst(health: raw.nutrition, fitbit: fitbit?.nutritionToday)
-        nutritionToday = food?.value
-        dietaryEnergyToday = food?.value.kcal
-        sources[.caloriesEaten] = food?.source
-
-        let heart = FitnessMerge.healthFirst(health: raw.restingHeartRate, fitbit: fitbit?.restingHeartRate)
-        restingHeartRate = heart?.value
-        sources[.restingHeartRate] = heart?.source
-
-        let nights = FitnessMerge.sleepNights(health: raw.sleepNights, fitbit: fitbit?.nights ?? [])
+        let nights = raw.sleepNights
         sleepNights = nights
         if let last = nights.first, last.wakeDay == today, last.asleepSeconds > 0 {
             sleepLastNight = last.asleepSeconds
-            sources[.sleep] = raw.sleepNights.first(where: { $0.wakeDay == last.wakeDay && $0.asleepSeconds > 0 }) != nil ? .appleHealth : .fitbit
         } else {
             sleepLastNight = nil
         }
         let recordedNights = nights.prefix(7).map(\.asleepSeconds).filter { $0 > 0 }
         sleepWeekAverage = recordedNights.isEmpty ? nil : recordedNights.reduce(0, +) / Double(recordedNights.count)
-
-        todaySources = sources
     }
 
     private func motionSteps(from start: Date, to end: Date) async -> Int? {
@@ -704,8 +669,9 @@ final class HealthDataManager: ObservableObject {
     }
 
     /// Seconds asleep for each of the last `nights` nights, most recent first. A night is
-    /// the 18:00 → 18:00 window ending on that day; overlapping samples from several
-    /// sources (iPhone + Watch) are merged so time isn't double counted.
+    /// the 18:00 → 18:00 window ending on that day. Each night is read from one source only
+    /// (the app with the most measured sleep, see HealthSleepImport), so a WHOOP and an
+    /// Apple Watch night are never added together.
     private func sleepDurations(nights: Int, endingOn now: Date, store: HKHealthStore) async -> [HealthSleepNight] {
         let calendar = Calendar.current
         guard let windowEnd = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: now),
@@ -720,29 +686,29 @@ final class HealthDataManager: ObservableObject {
             sortDescriptors: [SortDescriptor(\.startDate)]
         )
         guard let samples = try? await descriptor.result(for: store) else { return [] }
-        let intervals = samples
-            .filter { asleepValues.contains($0.value) }
-            .map { DateInterval(start: $0.startDate, end: max($0.startDate, $0.endDate)) }
-        // In bed or asleep (not awake): the coach prefills bed and wake times from these.
-        let inBedOrAsleep = samples
-            .filter { $0.value != HKCategoryValueSleepAnalysis.awake.rawValue }
-            .map { DateInterval(start: $0.startDate, end: max($0.startDate, $0.endDate)) }
-
-        func clip(_ list: [DateInterval], to night: DateInterval) -> [DateInterval] {
-            list.compactMap { interval in
-                let start = max(interval.start, night.start)
-                let end = min(interval.end, night.end)
-                return end > start ? DateInterval(start: start, end: end) : nil
-            }
+        let reduced = samples.map { sample in
+            let source = sample.sourceRevision.source
+            let kind: HealthSleepSample.Kind = asleepValues.contains(sample.value)
+                ? .asleep
+                : (sample.value == HKCategoryValueSleepAnalysis.awake.rawValue ? .awake : .inBed)
+            return HealthSleepSample(
+                interval: DateInterval(start: sample.startDate, end: max(sample.startDate, sample.endDate)),
+                kind: kind,
+                sourceName: HealthSleepImport.displayName(
+                    sourceName: source.name,
+                    bundleIdentifier: source.bundleIdentifier,
+                    productType: sample.sourceRevision.productType
+                )
+            )
         }
         return (0..<nights).compactMap { index in
             guard let nightEnd = calendar.date(byAdding: .day, value: -index, to: windowEnd),
                   let nightStart = calendar.date(byAdding: .day, value: -1, to: nightEnd) else { return nil }
-            let night = DateInterval(start: nightStart, end: nightEnd)
-            return HealthSleepNight(
+            let window = DateInterval(start: nightStart, end: nightEnd)
+            return HealthSleepImport.night(
                 wakeDay: calendar.startOfDay(for: nightEnd),
-                asleepSeconds: Self.mergedDuration(of: clip(intervals, to: night)),
-                inBedOrAsleep: clip(inBedOrAsleep, to: night)
+                window: window,
+                samples: reduced.filter { $0.interval.intersects(window) }
             )
         }
     }

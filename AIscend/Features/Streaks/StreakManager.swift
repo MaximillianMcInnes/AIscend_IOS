@@ -74,6 +74,7 @@ struct StreakManager: Sendable {
         let todayKey = DailyCheckInStore.ymd(for: now)
         updated.freezeUsageHistory = dedupedFreezeHistory(updated.freezeUsageHistory)
         updated.weeklyRewardsClaimed = dedupedWeeklyRewardClaims(updated.weeklyRewardsClaimed)
+        refundWastedFreezes(in: &updated)
 
         guard let lastDate = updated.lastDate else {
             return (updated, false)
@@ -87,29 +88,27 @@ struct StreakManager: Sendable {
             return (updated, false)
         }
 
-        var remainingGap = gap
-        while remainingGap > 0, updated.freezes > 0 {
-            let preservedStreak = max(updated.streak, 0)
-            updated.freezes -= 1
-            usedFreezeRecently = true
-
-            if let coveredDate = coveredDate(from: lastDate, offset: gap - remainingGap + 1) {
-                updated.lastDate = coveredDate
-                updated.freezeUsageHistory.append(
-                    StreakFreezeUsage(
-                        protectedDate: coveredDate,
-                        usedAt: now,
-                        streakPreserved: preservedStreak
-                    )
-                )
-            }
-
-            remainingGap -= 1
-        }
-
-        if remainingGap > 0 {
+        // A freeze only helps if every missed day can be covered. Too few freezes and the
+        // streak breaks anyway, so keep them for next time instead of burning them for nothing.
+        guard updated.freezes >= gap else {
             updated.streak = 0
             updated.lastDate = nil
+            return (updated, false)
+        }
+
+        let preservedStreak = max(updated.streak, 0)
+        for offset in 1...gap {
+            guard let coveredDate = coveredDate(from: lastDate, offset: offset) else { continue }
+            updated.freezes -= 1
+            usedFreezeRecently = true
+            updated.lastDate = coveredDate
+            updated.freezeUsageHistory.append(
+                StreakFreezeUsage(
+                    protectedDate: coveredDate,
+                    usedAt: now,
+                    streakPreserved: preservedStreak
+                )
+            )
         }
 
         updated.longest = max(updated.longest, updated.streak)
@@ -408,6 +407,30 @@ struct StreakManager: Sendable {
         }
 
         return streak
+    }
+
+    /// Older builds spent freezes on a gap they couldn't cover, then reset the streak in the
+    /// same pass. Those freezes saved nothing, so give them back. The tell: a freeze spent
+    /// after the day following its run of frozen days had already passed unprotected.
+    /// Freezes spent while that day could still be saved are kept.
+    private func refundWastedFreezes(in state: inout StreakState) {
+        let protectedDates = Set(state.freezeUsageHistory.map(\.protectedDate))
+        let wasted = state.freezeUsageHistory.filter { usage in
+            var blockEnd = usage.protectedDate
+            while let next = coveredDate(from: blockEnd, offset: 1), protectedDates.contains(next) {
+                blockEnd = next
+            }
+            guard let dayAfter = coveredDate(from: blockEnd, offset: 1),
+                  let gap = dayGap(from: dayAfter, to: DailyCheckInStore.ymd(for: usage.usedAt)) else {
+                return false
+            }
+            return gap > 0
+        }
+        guard !wasted.isEmpty else { return }
+
+        let wastedDates = Set(wasted.map(\.protectedDate))
+        state.freezeUsageHistory.removeAll { wastedDates.contains($0.protectedDate) }
+        state.freezes += wasted.count
     }
 
     private func uncoveredGapDays(since lastDate: String, now: Date) -> Int? {

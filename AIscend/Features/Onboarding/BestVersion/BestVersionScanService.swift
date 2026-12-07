@@ -271,10 +271,13 @@ actor BestVersionAPIClient {
 
     private let configuration: BestVersionScanConfiguration
     private let session: URLSession
+    /// No injected session: the long `improvement` call goes through the background URLSession.
+    private let usesBackgroundTransport: Bool
 
     init(configuration: BestVersionScanConfiguration = .live, session: URLSession? = nil) {
         self.configuration = configuration
         self.session = session ?? Self.makeLongRunningSession()
+        self.usesBackgroundTransport = session == nil
         if let baseURL = configuration.baseURL {
             Self.logger.info("Best Version API base URL: \(baseURL.absoluteString, privacy: .public)")
         } else {
@@ -451,7 +454,11 @@ private extension BestVersionAPIClient {
             userLookmodels: userLookmodels
         )
 
-        let data = try await sendJSONRequest(to: try endpoint(path: "improvement"), body: body)
+        let data = try await sendJSONRequest(
+            to: try endpoint(path: "improvement"),
+            body: body,
+            inBackground: usesBackgroundTransport
+        )
 
         do {
             let decoded = try JSONDecoder().decode(BestVersionScanResponse.self, from: data)
@@ -471,7 +478,7 @@ private extension BestVersionAPIClient {
         }
     }
 
-    func sendJSONRequest<Body: Encodable>(to endpointURL: URL, body: Body) async throws -> Data {
+    func sendJSONRequest<Body: Encodable>(to endpointURL: URL, body: Body, inBackground: Bool = false) async throws -> Data {
         var request = URLRequest(url: endpointURL)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -486,7 +493,11 @@ private extension BestVersionAPIClient {
         let data: Data
         let response: URLResponse
         do {
-            (data, response) = try await Self.data(for: request, using: session)
+            // The background session has its own resource timeout; the sleep-based one below
+            // would fire on return from a long suspension even if the response is ready.
+            (data, response) = inBackground
+                ? try await BestVersionBackgroundTransport.shared.data(for: request)
+                : try await Self.data(for: request, using: session)
         } catch is CancellationError {
             Self.logger.info("Best Version request cancelled for \(endpointURL.absoluteString, privacy: .public)")
             throw CancellationError()

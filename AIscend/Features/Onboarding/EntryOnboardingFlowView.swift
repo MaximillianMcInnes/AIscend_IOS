@@ -168,6 +168,8 @@ enum EntryOnboardingPage: Int, CaseIterable, Identifiable {
     case fitnessCendi = 1016
     /// The five pillars Cendi reads a scan through, taught before the first photo.
     case pillars = 1017
+    /// Trusted-by stats, before/after results and reviews, after the plan builds.
+    case socialProof = 1018
 
     var id: Int { rawValue }
 
@@ -218,6 +220,8 @@ struct EntryOnboardingFlowView: View {
     @State private var nextPlanSlotFrame: CGRect = .zero
     /// Chips that arrived by flight before their page was passed.
     @State private var landedPlanChipIDs: Set<String> = []
+    /// Premium bought before sign-up; the purchase moves onto the account at sign-in (RevenueCat logIn + backend verify).
+    @State private var socialProofPaywall: AIScendPremiumPaywallPresentation?
 
     /// Which journey this view runs, fixed for the life of the view.
     private let variant: EntryOnboardingVariant
@@ -260,7 +264,9 @@ struct EntryOnboardingFlowView: View {
         // symmetry baseline photo so the user never picks it twice.
         .faceScan,
         // Final step: the Best Self preview itself, right before account hand-off.
-        .bestVersion
+        .bestVersion,
+        // Peak desire: right after seeing their Best Self, proof plus a Premium offer before sign-in.
+        .socialProof
     ]
 
     /// Same questions and order as `classicPages`; only Your day stays merged.
@@ -301,7 +307,9 @@ struct EntryOnboardingFlowView: View {
         .valueReveal,
         .faceScan,
         // Final step: the Best Self preview itself, right before account hand-off.
-        .bestVersion
+        .bestVersion,
+        // Peak desire: right after seeing their Best Self, proof plus a Premium offer before sign-in.
+        .socialProof
     ]
 
     static func pages(for variant: EntryOnboardingVariant) -> [EntryOnboardingPage] {
@@ -370,6 +378,14 @@ struct EntryOnboardingFlowView: View {
             previewDraft.lifestyle.wakeUpMinute = 0
             previewDraft.lifestyle.bedTimeHour = 23
             previewDraft.lifestyle.bedTimeMinute = 0
+            // Score pages need a scan result to show anything in the sim.
+            if [.yourScore, .yourPotential, .potentialProjection].contains(pages[pageIndex]) {
+                previewDraft.symmetryResult = SymmetryAnalysisResult(
+                    score: 71.3,
+                    best_point: SymmetryAnalysisPoint(name: "Eye symmetry", score: 91),
+                    weakest_point: SymmetryAnalysisPoint(name: "Jaw symmetry", score: 58)
+                )
+            }
             _draft = State(initialValue: previewDraft)
             _pageIndex = State(initialValue: pageIndex)
             return
@@ -696,6 +712,18 @@ struct EntryOnboardingFlowView: View {
             milestoneTransition = nil
             isPageTransitioning = false
             momentSkipLockTask?.cancel()
+        }
+        .fullScreenCover(item: $socialProofPaywall) { presentation in
+            AIScendPremiumPaywallView(
+                presentation: presentation,
+                onDismiss: { socialProofPaywall = nil },
+                onPurchase: { await PremiumAccessManager.shared.purchase(productID: $0) },
+                onRestore: { await PremiumAccessManager.shared.restorePurchases() },
+                onActivation: { _, _ in
+                    socialProofPaywall = nil
+                    moveForward()
+                }
+            )
         }
         .onChange(of: pageIndex) { _, _ in
             companionCue = CendiCue(companionAct(for: currentPage))
@@ -1171,6 +1199,8 @@ struct EntryOnboardingFlowView: View {
             EntryHabitImpactOnboardingPage()
         case .compoundUse:
             EntryCompoundUseOnboardingPage(draft: $draft)
+        case .socialProof:
+            EntrySocialProofOnboardingPage()
         case .referral:
             EntryReferralOnboardingPage(draft: $draft)
         case .faceScan:
@@ -1417,6 +1447,15 @@ struct EntryOnboardingFlowView: View {
 
                 EntryOnboardingHaptics.advance()
 
+                if offersPremium {
+                    socialProofPaywall = AIScendPremiumPaywallPresentation(
+                        feature: .glowUpRoutine,
+                        placement: .onboardingResultReveal,
+                        source: "onboarding_social_proof",
+                        surface: .onboarding
+                    )
+                    return
+                }
                 moveForward()
             } label: {
                 VStack(spacing: 10) {
@@ -1449,7 +1488,20 @@ struct EntryOnboardingFlowView: View {
             .accessibilityLabel(primaryButtonTitle)
             .accessibilityHint(primaryButtonAccessibilityHint)
             .accessibilityIdentifier("growth-onboarding-next")
+
+            if offersPremium {
+                Button("Continue for free") { moveForward() }
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(EntryOnboardingStyle.mutedText)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .accessibilityIdentifier("growth-onboarding-continue-free")
+            }
         }
+    }
+
+    /// The social proof page sells Premium before sign-up; anyone already Premium just continues.
+    private var offersPremium: Bool {
+        currentPage == .socialProof && !PremiumAccessManager.shared.isPremium
     }
 
     /// Next is waiting only on the clock (its answers are in), so the fill shows the wait.
@@ -1504,6 +1556,8 @@ struct EntryOnboardingFlowView: View {
             routineBuildIsComplete ? "Continue" : "Building your plan"
         case .referral:
             "Continue"
+        case .socialProof:
+            offersPremium ? "Unlock my glow-up" : "Continue"
         case .yourScore, .yourPotential:
             revealedPage == currentPage ? "Next" : "Calculating…"
         default:
@@ -1589,6 +1643,8 @@ struct EntryOnboardingFlowView: View {
             "Your scan scores each pillar from 0 to 100."
         case .everythingNeeded:
             "Everything here comes from what you told me."
+        case .socialProof:
+            offersPremium ? "Cancel anytime in Settings. Or carry on free." : "You’re Premium. Let’s save your plan."
         default:
             "A few quick answers and your plan stops being generic."
         }
@@ -1939,7 +1995,7 @@ private extension EntryOnboardingPage {
         switch self {
         case .meetCendi, .firstSteps, .everythingNeeded, .analysisAdvantage, .yourDay, .notifications, .cendiNotes,
              .pillars, .fitnessCendi,
-             .yourScore, .yourPotential: // The loader on these pages has its own Cendi.
+             .yourScore, .yourPotential: // These pages show their own Cendi.
             true
         default:
             false

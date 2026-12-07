@@ -290,8 +290,11 @@ struct GlowPlanCloudSyncer: GlowPlanCloudSyncing {
               let preferencesJson = data["preferencesJson"] as? String else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let plan = try decoder.decode(GlowPlan.self, from: Data(planJson.utf8))
+        var plan = try decoder.decode(GlowPlan.self, from: Data(planJson.utf8))
         guard plan.ownerID == userID else { return nil }
+        // planJson dates are whole seconds; the push's stale check uses this full-precision copy,
+        // so reconcile must too or a same-second edit is "stale" forever.
+        if let exact = data["clientUpdatedAt"] as? Timestamp { plan.updatedAt = exact.dateValue() }
         let preferences = try decoder.decode(GlowPlanPreferences.self, from: Data(preferencesJson.utf8))
         return (plan, preferences)
         #else
@@ -807,7 +810,9 @@ final class GlowPlanStore: ObservableObject {
     /// Sends any unsynced plan changes again. True when nothing is left to send.
     @discardableResult
     func retrySync() async -> Bool {
-        await push()
+        if let pushTask { _ = await pushTask.value }
+        pushIfNeeded()
+        return await pushTask?.value ?? !hasSyncProblem
     }
 
     func dismissValueCard() {
@@ -897,8 +902,31 @@ final class GlowPlanStore: ObservableObject {
         defaults.set(data, forKey: Self.storageKey(namespace))
     }
 
+    /// One push at a time: each Firestore transaction parks a GCD worker while it reads, and
+    /// unbounded pushes (stale → pull → two more pushes) filled all 64 and froze the app (0x8BADF00D).
+    private var pushTask: Task<Bool, Never>?
+    private var pushAgain = false
+    static let maxPushRounds = 4
+
     private func pushIfNeeded() {
-        Task { await push() }
+        guard pushTask == nil else {
+            pushAgain = true
+            return
+        }
+        pushTask = Task {
+            var succeeded = await push()
+            var rounds = 1
+            // Changes made while a push was in flight go out together in the next round.
+            // shortcut: a change after the last round waits for the next change, launch or retry.
+            while pushAgain, rounds < Self.maxPushRounds {
+                pushAgain = false
+                succeeded = await push()
+                rounds += 1
+            }
+            pushAgain = false
+            pushTask = nil
+            return succeeded
+        }
     }
 
     @discardableResult

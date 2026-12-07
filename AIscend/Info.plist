@@ -57,10 +57,6 @@
 	<false/>
 	<key>NSAlarmKitUsageDescription</key>
 	<string>AIscend sets the morning wake-up alarm you choose. You can stop it from the alarm screen at any time.</string>
-	<!-- TODO(Fitbit): paste the iOS OAuth client ID from Google Cloud (Google Health API),
-	     e.g. 1234567890-abc.apps.googleusercontent.com. Empty hides the Fitbit row. -->
-	<key>GoogleHealthClientID</key>
-	<string></string>
 	<key>NSMotionUsageDescription</key>
 	<string>AIscend counts your steps with your iPhone's motion sensor, so your step goal works without Apple Health. Step counts stay on your iPhone.</string>
 	<key>NSSupportsLiveActivities</key>

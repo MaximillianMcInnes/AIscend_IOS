@@ -2,9 +2,10 @@
 //  SleepCoachView.swift
 //  AIscend
 //
-//  Cendi's sleep area: tonight's plan and wind-down, the morning check-in,
-//  two weeks of progress from the user's own logs, observations that only
-//  appear with enough data, opt-in reminders, and the sources behind the advice.
+//  Cendi's sleep area: last night (logged or synced from a tracker through Apple
+//  Health), tonight's plan and wind-down, two weeks of progress, observations that
+//  only appear with enough data, opt-in reminders, and the sources behind the advice.
+//  Tracker nights come from SleepNightMerge and stay on this iPhone.
 //
 
 import Charts
@@ -49,19 +50,19 @@ struct SleepCoachView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
                     header
-                    cendiRow
+                    heroCard
                     if store.coach == nil {
                         scheduleSetupCard
                     }
-                    checkInCard
+                    syncCard
                     if store.coach != nil {
                         tonightCard
                     }
                     progressSection
                     timingSection
                     observationsSection
-                    remindersSection
                     historySection
+                    remindersSection
                     footer
                 }
                 .padding(.horizontal, AIscendTheme.Spacing.screenInset)
@@ -85,7 +86,8 @@ struct SleepCoachView: View {
                     entry: entry,
                     suggestedBedMinutes: suggestedBed(forWakeDay: .now),
                     suggestedWakeMinutes: suggestedWake(on: .now),
-                    healthPrefill: SleepCoach.healthPrefill(from: health.sleepNights)
+                    healthPrefill: SleepCoach.healthPrefill(from: health.sleepNights),
+                    healthSourceName: healthNight(for: PlanDay.key(for: .now))?.sourceName
                 ) { saved, isNew in
                     self.sheet = nil
                     if saved {
@@ -107,6 +109,8 @@ struct SleepCoachView: View {
                 }
             case .sources:
                 SleepSourcesSheet { self.sheet = nil }
+            case .connectedApps:
+                ConnectedAppsView()
             }
         }
         .confirmationDialog("Delete all sleep data?", isPresented: $confirmingDeleteAll, titleVisibility: .visible) {
@@ -117,7 +121,7 @@ struct SleepCoachView: View {
                 AnalyticsManager.logEvent("sleep_data_deleted")
             }
         } message: {
-            Text("Removes every logged night, your sleep schedule and sleep reminders from this iPhone and from your account backup. This can’t be undone.")
+            Text("Removes every night you logged, your sleep schedule and sleep reminders from this iPhone and from your account backup. This can’t be undone. Nights from Apple Health stay in Health.")
         }
         .task {
             await refreshReminders()
@@ -173,7 +177,7 @@ struct SleepCoachView: View {
         return SleepCoachDialogue.line(.init(
             now: now,
             hasSchedule: store.coach != nil,
-            loggedLastNight: store.lastNight(now: now),
+            loggedLastNight: lastNight,
             loggedCount: progress.loggedCount,
             bedMinutes: store.coach?.bedMinutes(eveningOf: weekday, goalMinutes: store.goalMinutes),
             windDownMinutes: store.coach?.windDownMinutes(eveningOf: weekday, goalMinutes: store.goalMinutes),
@@ -182,24 +186,138 @@ struct SleepCoachView: View {
         ))
     }
 
-    /// Cendi in the night cap. Without chatter (or once dismissed) Cendi stays, the bubble goes.
-    private var cendiRow: some View {
+    /// Your logs plus tracker nights from Apple Health, one per morning, newest first.
+    private var nights: [SleepLogEntry] {
+        SleepNightMerge.nights(entries: store.entries, health: health.sleepNights, now: now)
+    }
+
+    private var lastNight: SleepLogEntry? {
+        SleepNightMerge.lastNight(in: nights, now: now)
+    }
+
+    private func healthNight(for wakeDayKey: String) -> HealthSleepNight? {
+        health.sleepNights.first { PlanDay.key(for: $0.wakeDay) == wakeDayKey }
+    }
+
+    /// Cendi in the night cap with today's line, then last night and the one thing to do
+    /// about it. Without chatter (or once dismissed) Cendi stays, the bubble goes.
+    private var heroCard: some View {
         let line = dialogue
         let showsBubble = chatterEnabled && !bubbleDismissed
-        return HStack(alignment: .center, spacing: 10) {
-            CendiView(mood: line.mood, size: showsBubble ? 84 : 64, outfit: .sleep, event: cendiEvent)
-            if showsBubble {
-                CendiBubble(text: line.text)
-                    .accessibilityLabel("Cendi: \(line.text)")
-                CendiDismissButton {
-                    CendiChatter.dismissForToday("sleep")
-                    withAnimation(.easeOut(duration: 0.2)) { bubbleDismissed = true }
+        let night = lastNight
+        return VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+            HStack(alignment: .center, spacing: 10) {
+                CendiView(mood: line.mood, size: showsBubble ? 80 : 64, outfit: .sleep, event: cendiEvent)
+                if showsBubble {
+                    CendiBubble(text: line.text)
+                        .accessibilityLabel("Cendi: \(line.text)")
+                    CendiDismissButton {
+                        CendiChatter.dismissForToday("sleep")
+                        withAnimation(.easeOut(duration: 0.2)) { bubbleDismissed = true }
+                    }
+                } else {
+                    Spacer(minLength: 0)
                 }
+            }
+            .accessibilityIdentifier("sleep-cendi")
+
+            Rectangle().fill(SleepPalette.stroke).frame(height: 1)
+
+            HStack(alignment: .center, spacing: 8) {
+                SleepCardEyebrow(title: "Last night", symbol: "moon.stars.fill")
+                Spacer(minLength: 8)
+                if let night { SleepSourceBadge(entry: night) }
+            }
+
+            if let night {
+                lastNightSummary(night)
             } else {
-                Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("How did last night go?")
+                        .font(.system(size: 24, weight: .heavy, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text("Bedtime, wake time and how it felt. Ten seconds.")
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                primaryButton("Log last night", symbol: "sunrise.fill") { sheet = .checkIn(nil) }
+                    .accessibilityIdentifier("sleep-log-last-night")
             }
         }
-        .accessibilityIdentifier("sleep-cendi")
+        .sleepCard(glow: SleepPalette.moon)
+    }
+
+    @ViewBuilder
+    private func lastNightSummary(_ night: SleepLogEntry) -> some View {
+        let measured = healthNight(for: night.wakeDayKey).flatMap { $0.asleepSeconds >= 60 ? $0 : nil }
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(SleepCoach.duration(night.timeInBedMinutes))
+                .font(.system(size: 40, weight: .heavy, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize()
+            Text("in bed")
+                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+            Spacer(minLength: 0)
+            if let label = SleepCoach.qualityLabel(night.quality) {
+                Text("Felt \(label.lowercased())")
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(barColor(night.quality))
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(barColor(night.quality).opacity(0.16)))
+            }
+        }
+        .accessibilityElement(children: .combine)
+
+        Text(nightSummary(night, includeQuality: false))
+            .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+
+        if let measured {
+            Label {
+                Text("\(measured.sourceName ?? "Apple Health") measured \(SleepCoach.duration(Int(measured.asleepSeconds / 60))) asleep.")
+                    .fixedSize(horizontal: false, vertical: true)
+            } icon: {
+                Image(systemName: "waveform.path.ecg")
+            }
+            .font(.system(size: 13, weight: .semibold, design: .rounded))
+            .foregroundStyle(SleepPalette.measured)
+        }
+
+        if night.isImported && night.quality == nil {
+            primaryButton("Rate last night", symbol: "sparkles") { sheet = .checkIn(night) }
+                .accessibilityIdentifier("sleep-rate-last-night")
+        } else {
+            Button {
+                sheet = .checkIn(night)
+            } label: {
+                Label(night.isImported ? "Edit times" : "Edit last night", systemImage: "pencil")
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("sleep-edit-last-night")
+        }
+
+        Text("Times are time in bed, not time asleep.")
+            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+    }
+
+    // MARK: - Sync
+
+    private var syncCard: some View {
+        let recent = progress.nights
+        return SleepSyncCard(
+            health: health,
+            importedSources: SleepNightMerge.importedSources(recent),
+            importedCount: recent.filter(\.isImported).count,
+            onOpenConnectedApps: { sheet = .connectedApps }
+        )
     }
 
     // MARK: - Schedule
@@ -221,7 +339,7 @@ struct SleepCoachView: View {
             primaryButton("Set schedule", symbol: "arrow.right") { sheet = .schedule }
                 .accessibilityIdentifier("sleep-setup-schedule")
         }
-        .routineHomeCard(padding: AIscendTheme.Spacing.mediumLarge)
+        .sleepCard()
     }
 
     /// The suggested bedtime the night before `wakeDay`.
@@ -237,64 +355,11 @@ struct SleepCoachView: View {
         return coach.wakeMinutes(onWeekday: Calendar.current.component(.weekday, from: day))
     }
 
-    // MARK: - Check-in
-
-    @ViewBuilder
-    private var checkInCard: some View {
-        let lastNight = store.lastNight(now: now)
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            Text("This morning")
-                .aiscendTextStyle(.eyebrow, color: AIscendTheme.Colors.textMuted)
-            if let lastNight {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("\(SleepCoach.duration(lastNight.timeInBedMinutes)) in bed")
-                            .font(.system(size: 26, weight: .heavy, design: .rounded))
-                            .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                            .lineLimit(1)
-                            .fixedSize()
-                        Text(nightSummary(lastNight))
-                            .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                    }
-                    Spacer(minLength: 0)
-                    Button("Edit") { sheet = .checkIn(lastNight) }
-                        .font(.system(size: 15, weight: .bold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                        .frame(minWidth: 44, minHeight: 44)
-                        .accessibilityLabel("Edit last night")
-                }
-                .accessibilityElement(children: .combine)
-            } else {
-                Text("How did last night go?")
-                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                Text("Bedtime, wake time and how it felt. Ten seconds.")
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                primaryButton("Log last night", symbol: "sunrise.fill") { sheet = .checkIn(nil) }
-                    .accessibilityIdentifier("sleep-log-last-night")
-            }
-
-            if let measured = health.sleepLastNight {
-                Label {
-                    Text("\(health.sleepSourceTitle) measured \(SleepCoach.duration(Int(measured / 60))) asleep last night.")
-                } icon: {
-                    Image(systemName: "applewatch")
-                }
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            Text("Logged times are time in bed, not time asleep.")
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-        }
-        .routineHomeCard(padding: AIscendTheme.Spacing.mediumLarge)
-    }
-
-    private func nightSummary(_ entry: SleepLogEntry) -> String {
+    private func nightSummary(_ entry: SleepLogEntry, includeQuality: Bool = true) -> String {
         var time = Date.FormatStyle(date: .omitted, time: .shortened)
         time.timeZone = entry.timeZone
         var parts = ["\(entry.bedtime.formatted(time)) → \(entry.wakeTime.formatted(time))"]
-        if let label = SleepCoach.qualityLabel(entry.quality) { parts.append("felt \(label.lowercased())") }
+        if includeQuality, let label = SleepCoach.qualityLabel(entry.quality) { parts.append("felt \(label.lowercased())") }
         if entry.timeZone.identifier != TimeZone.current.identifier { parts.append(entry.timeZone.abbreviation(for: entry.wakeTime) ?? entry.timeZone.identifier) }
         return parts.joined(separator: " · ")
     }
@@ -351,7 +416,7 @@ struct SleepCoachView: View {
                     }
                 }
             }
-            .routineHomeCard(padding: AIscendTheme.Spacing.mediumLarge)
+            .sleepCard()
             .accessibilityIdentifier("sleep-tonight")
         }
     }
@@ -407,24 +472,24 @@ struct SleepCoachView: View {
     // MARK: - Progress
 
     private var progress: SleepProgress {
-        SleepCoach.progress(entries: store.entries, now: now)
+        SleepCoach.progress(entries: nights, now: now)
     }
 
     private var chartDays: [SleepCoach.ChartNight] {
-        SleepCoach.chartNights(entries: store.entries, health: health.sleepNights, now: now)
+        SleepCoach.chartNights(entries: nights, health: health.sleepNights, now: now)
     }
 
-    private static let measuredColor = Color(hex: "8DA2FF")
+    private static let measuredColor = SleepPalette.measured
 
     private var progressSection: some View {
         let progress = progress
         return VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            RoutineHomeSectionTitle(title: "Last two weeks", detail: "\(progress.loggedCount) of \(SleepCoach.windowDays) logged")
+            RoutineHomeSectionTitle(title: "Last two weeks", detail: "\(progress.loggedCount) of \(SleepCoach.windowDays) nights")
 
             let days = chartDays
             let hasMeasured = days.contains { $0.measuredMinutes != nil }
             if progress.loggedCount == 0 && !hasMeasured {
-                Text("Your nights will show up here as you log them. Days you skip stay blank, they don’t count against you.")
+                Text("Your nights show up here as you log them or your tracker syncs. Days with nothing stay blank, they don’t count against you.")
                     .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -493,13 +558,13 @@ struct SleepCoachView: View {
                     )
                 }
                 Text(hasMeasured
-                     ? "Left bar: time in bed you logged, coloured by how it felt (grey if not rated). Right blue bar: sleep Apple Health or Fitbit measured. Blank days have no data."
-                     : "Bars are colour-coded by how the night felt; grey means not rated. Blank days weren’t logged.")
+                     ? "Left bar: time in bed, logged by you or from your tracker, coloured by how it felt (grey if not rated). Right blue bar: sleep your tracker measured. Blank days have no data."
+                     : "Bars are colour-coded by how the night felt; grey means not rated. Blank days have no night.")
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .routineHomeCard(padding: AIscendTheme.Spacing.mediumLarge)
+        .sleepCard()
     }
 
     // MARK: - Timing
@@ -519,7 +584,7 @@ struct SleepCoachView: View {
         let today = calendar.startOfDay(for: now)
         return (0..<SleepCoach.windowDays).reversed().compactMap { offset in
             guard let day = calendar.date(byAdding: .day, value: -offset, to: today),
-                  let entry = store.entries.first(where: { $0.wakeDayKey == PlanDay.key(for: day) })
+                  let entry = nights.first(where: { $0.wakeDayKey == PlanDay.key(for: day) })
             else { return nil }
             let bed = Double(entry.bedMinutesRelativeToWakeDay) / 60
             let wake = Double(entry.wakeMinutesOfDay) / 60
@@ -534,12 +599,12 @@ struct SleepCoachView: View {
 
     @ViewBuilder
     private var timingSection: some View {
-        let nights = timingNights
+        let timing = timingNights
         let progress = progress
-        if !nights.isEmpty {
+        if !timing.isEmpty {
             VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
                 RoutineHomeSectionTitle(title: "Sleep timing", detail: "When you went to bed and got up")
-                Chart(nights) { night in
+                Chart(timing) { night in
                     BarMark(
                         x: .value("Morning", night.date, unit: .day),
                         yStart: .value("Bedtime", night.bedHour),
@@ -571,11 +636,11 @@ struct SleepCoachView: View {
                 Text(timingExplanation(progress))
                     .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Each bar runs from bedtime (top) to wake time (bottom). Bars that line up mean a steady rhythm. Days you didn’t log are simply blank.")
+                Text("Each bar runs from bedtime (top) to wake time (bottom). Bars that line up mean a steady rhythm. Days with no night are simply blank.")
                     .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .routineHomeCard(padding: AIscendTheme.Spacing.mediumLarge)
+            .sleepCard()
             .accessibilityIdentifier("sleep-timing")
         }
     }
@@ -585,9 +650,9 @@ struct SleepCoachView: View {
               let wake = progress.wakeRangeMinutes, let bed = progress.bedRangeMinutes
         else {
             let left = SleepCoach.minimumForPatterns - progress.loggedCount
-            return "After \(CendiDialogue.count(max(left, 1), "more logged night").lowercased()) I’ll describe how steady your timing is."
+            return "After \(CendiDialogue.count(max(left, 1), "more night").lowercased()) I’ll describe how steady your timing is."
         }
-        return "Across \(progress.loggedCount) logged nights, your bedtime varied by \(SleepCoach.duration(bed)) and your wake time by \(SleepCoach.duration(wake)) (earliest to latest). The smaller these ranges, the steadier your rhythm."
+        return "Across \(progress.loggedCount) nights, your bedtime varied by \(SleepCoach.duration(bed)) and your wake time by \(SleepCoach.duration(wake)) (earliest to latest). The smaller these ranges, the steadier your rhythm."
     }
 
     private func barColor(_ quality: Int?) -> Color {
@@ -626,7 +691,7 @@ struct SleepCoachView: View {
         let insights = SleepCoach.insights(progress: progress, goalMinutes: store.goalMinutes, preferences: store.coach)
         return VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
             RoutineHomeSectionTitle(title: "What Cendi noticed")
-            Text("From your logs only. Each one says what the logs show, then a possible reason if there is one.")
+            Text("Only from your nights, logged or synced. Each one says what they show, then a possible reason if there is one.")
                 .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -637,7 +702,7 @@ struct SleepCoachView: View {
                         .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .routineHomeCard()
+                .sleepCard(padding: AIscendTheme.Spacing.medium)
             } else {
                 ForEach(insights) { insight in
                     insightCard(insight)
@@ -677,7 +742,7 @@ struct SleepCoachView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .routineHomeCard()
+        .sleepCard(padding: AIscendTheme.Spacing.medium)
     }
 
     private func labelled(_ title: String, _ text: String, symbol: String) -> some View {
@@ -717,7 +782,7 @@ struct SleepCoachView: View {
                 reminderToggle(.weeklyRecap)
                 reminderStatusLine
             }
-            .routineHomeCard()
+            .sleepCard(padding: AIscendTheme.Spacing.medium)
             .disabled(store.coach == nil || isUpdatingReminders)
             .opacity(store.coach == nil ? 0.55 : 1)
 
@@ -866,25 +931,31 @@ struct SleepCoachView: View {
                 .accessibilityLabel("Add a night")
                 .accessibilityIdentifier("sleep-add-night")
             }
-            if store.entries.isEmpty {
-                Text("Nothing logged yet.")
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textMuted)
+            let recent = Array(nights.prefix(21))
+            if recent.isEmpty {
+                HStack(alignment: .center, spacing: AIscendTheme.Spacing.small) {
+                    CendiView(mood: .sleepy, size: 44, outfit: .sleep, isInteractive: false)
+                    Text("Nothing here yet. Log a morning or sync your tracker and your nights land here.")
+                        .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .sleepCard(padding: AIscendTheme.Spacing.medium)
             } else {
                 VStack(spacing: 0) {
-                    ForEach(Array(store.entries.prefix(21))) { entry in
+                    ForEach(recent) { entry in
                         Button {
                             sheet = .checkIn(entry)
                         } label: {
                             historyRow(entry)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityHint("Edit this night")
-                        if entry.id != store.entries.prefix(21).last?.id {
+                        .accessibilityHint(entry.isImported ? "Rate or edit this night" : "Edit this night")
+                        if entry.id != recent.last?.id {
                             Divider().overlay(AIscendTheme.Colors.borderSubtle)
                         }
                     }
                 }
-                .routineHomeCard(padding: AIscendTheme.Spacing.small)
+                .sleepCard(padding: AIscendTheme.Spacing.small)
             }
         }
     }
@@ -905,9 +976,13 @@ struct SleepCoachView: View {
     private func historyRow(_ entry: SleepLogEntry) -> some View {
         HStack(spacing: AIscendTheme.Spacing.small) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.wakeTime.formatted(dayFormat(entry.timeZone)))
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                HStack(spacing: 6) {
+                    Text(entry.wakeTime.formatted(dayFormat(entry.timeZone)))
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .lineLimit(1)
+                    if entry.isImported { SleepSourceBadge(entry: entry, compact: true) }
+                }
                 Text(nightSummary(entry))
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textSecondary)
@@ -960,7 +1035,7 @@ struct SleepCoachView: View {
             Text("General wellness guidance, not medical advice. If sleep problems have gone on for months or make daily life hard, the NHS suggests seeing a GP.")
                 .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Your sleep logs, notes and schedule are saved on this iPhone and backed up to your AIscend account, so a new phone gets them back.")
+            Text("Nights you log, your notes and schedule are saved on this iPhone and backed up to your AIscend account, so a new phone gets them back. Nights from Apple Health (WHOOP, Oura, Garmin, Apple Watch and others) are read on this iPhone and never uploaded or backed up. Rate or edit one and it’s saved as your own log.")
                 .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -984,12 +1059,14 @@ enum SleepCoachSheet: Identifiable {
     case checkIn(SleepLogEntry?)
     case schedule
     case sources
+    case connectedApps
 
     var id: String {
         switch self {
         case .checkIn(let entry): "check-in-\(entry?.id ?? "new")"
         case .schedule: "schedule"
         case .sources: "sources"
+        case .connectedApps: "connected-apps"
         }
     }
 }

@@ -191,7 +191,7 @@ enum SleepCoach {
         guard progress.loggedCount >= minimumForAverages, let average = progress.averageInBedMinutes else { return [] }
         var insights: [SleepCoachInsight] = []
         let count = progress.loggedCount
-        let nightsPhrase = "your last \(count) logged nights"
+        let nightsPhrase = "your last \(count) nights"
 
         // Duration, always phrased as time in bed.
         let gap = goalMinutes - average
@@ -415,15 +415,9 @@ enum SleepCoach {
         }
     }
 
-    /// Bed and wake times to prefill this morning's log: the longest block of in-bed or
-    /// asleep samples (gaps under an hour joined), so a nap doesn't move the wake time.
-    /// Nil unless Health has a block of 2–16 hours ending today.
-    static func healthPrefill(
-        from nights: [HealthSleepNight],
-        now: Date = .now,
-        calendar: Calendar = .current
-    ) -> DateInterval? {
-        guard let night = nights.first(where: { calendar.isDate($0.wakeDay, inSameDayAs: now) }) else { return nil }
+    /// The night's main block of in-bed or asleep samples (gaps under an hour joined), so
+    /// a nap doesn't move the wake time. Nil unless it lasts 2–16 hours.
+    static func mainBlock(of night: HealthSleepNight) -> DateInterval? {
         var blocks: [DateInterval] = []
         for interval in night.inBedOrAsleep.sorted(by: { $0.start < $1.start }) {
             if let last = blocks.last, interval.start.timeIntervalSince(last.end) < 3600 {
@@ -433,7 +427,20 @@ enum SleepCoach {
             }
         }
         guard let main = blocks.max(by: { $0.duration < $1.duration }),
-              (2 * 3600...16 * 3600).contains(main.duration),
+              (2 * 3600...16 * 3600).contains(main.duration)
+        else { return nil }
+        return main
+    }
+
+    /// Bed and wake times to prefill this morning's log from Health's main block.
+    /// Nil unless Health has a block of 2–16 hours ending today.
+    static func healthPrefill(
+        from nights: [HealthSleepNight],
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) -> DateInterval? {
+        guard let night = nights.first(where: { calendar.isDate($0.wakeDay, inSameDayAs: now) }),
+              let main = mainBlock(of: night),
               main.end <= now.addingTimeInterval(300),
               calendar.isDate(main.end, inSameDayAs: now)
         else { return nil }
@@ -495,6 +502,9 @@ enum SleepCoachDialogue {
 
         if isMorning {
             if let night = context.loggedLastNight {
+                if night.isImported {
+                    return CendiLine(text: "\(night.sourceName ?? "Apple Health") synced last night for you. How did it feel?", mood: .happy)
+                }
                 if let quality = night.quality, quality >= 4 {
                     return CendiLine(text: "Good night logged. Same wake time tomorrow keeps it going.", mood: .proud)
                 }

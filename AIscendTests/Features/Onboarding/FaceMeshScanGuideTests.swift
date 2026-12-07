@@ -123,6 +123,24 @@ struct FaceMeshLandmarksTests {
         let capture = FaceMeshCapture(vertices: [], triangleIndices: [], leftEye: .zero, rightEye: .zero)
         #expect(FaceMeshLandmarks(capture) == nil)
     }
+
+    /// A slightly tilted mesh used to put the left and right band extremes at different heights,
+    /// which drew the width lines crooked.
+    @Test func measurementLinesSitLevel() throws {
+        let demo = FaceMeshCapture.demo
+        let tilted = FaceMeshCapture(
+            vertices: demo.vertices.map { SIMD3($0.x, $0.y + 0.04 * $0.x, $0.z) },
+            triangleIndices: demo.triangleIndices,
+            leftEye: demo.leftEye,
+            rightEye: demo.rightEye + SIMD3(0, 0.002, 0)
+        )
+        let landmarks = try #require(FaceMeshLandmarks(tilted))
+        #expect(landmarks.cheekLeft.y == landmarks.cheekRight.y)
+        #expect(landmarks.jawLeft.y == landmarks.jawRight.y)
+        #expect(landmarks.leftEye.y == landmarks.rightEye.y)
+        #expect(landmarks.foreheadTop.x == landmarks.chin.x)
+        #expect(landmarks.ratios.allSatisfy { !$0.dimorphism.isEmpty && !$0.ideal.isEmpty })
+    }
 }
 
 struct EntryDayWindowsTests {

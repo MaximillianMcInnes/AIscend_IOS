@@ -16,6 +16,8 @@ struct SleepCheckInSheet: View {
     /// `saved` is false on cancel or delete; `isNew` is false when editing.
     let onFinish: (_ saved: Bool, _ isNew: Bool) -> Void
 
+    private enum Field { case day, bed, wake }
+
     private let timeZone: TimeZone
     @State private var wakeDay: Date
     @State private var bedTime: Date
@@ -24,8 +26,14 @@ struct SleepCheckInSheet: View {
     @State private var note: String
     @State private var errorMessage: String?
     @State private var confirmingDelete = false
-    /// True when a new log opened with Apple Health's times filled in.
-    private let prefilledFromHealth: Bool
+    @State private var editing: Field?
+    @FocusState private var noteFocused: Bool
+    /// Who filled the times in from Apple Health ("WHOOP"), when a tracker did.
+    private let healthSource: String?
+
+    /// The saved log being edited. A night imported from Health isn't saved yet, so
+    /// saving it creates a new log.
+    private var editingEntry: SleepLogEntry? { entry?.isImported == true ? nil : entry }
 
     init(
         store: SleepLogStore,
@@ -33,6 +41,7 @@ struct SleepCheckInSheet: View {
         suggestedBedMinutes: Int,
         suggestedWakeMinutes: Int,
         healthPrefill: DateInterval? = nil,
+        healthSourceName: String? = nil,
         onFinish: @escaping (_ saved: Bool, _ isNew: Bool) -> Void
     ) {
         self.store = store
@@ -48,7 +57,11 @@ struct SleepCheckInSheet: View {
         }
         // A new log starts from what Apple Health recorded last night, when it has it.
         let prefill = entry == nil ? healthPrefill : nil
-        prefilledFromHealth = prefill != nil
+        if entry?.isImported == true {
+            healthSource = entry?.sourceName ?? "Apple Health"
+        } else {
+            healthSource = prefill != nil ? (healthSourceName ?? "Apple Health") : nil
+        }
         _wakeDay = State(initialValue: entry?.wakeTime ?? prefill?.end ?? now)
         _bedTime = State(initialValue: entry?.bedtime ?? prefill?.start ?? today(at: suggestedBedMinutes))
         // Logging before the usual wake time (an early start) defaults to now.
@@ -80,86 +93,53 @@ struct SleepCheckInSheet: View {
 
     /// A new log for a morning that already has one replaces it; say so before saving.
     private var replacesExisting: Bool {
-        entry == nil && loggedMornings.contains(PlanDay.key(for: wakeDay, calendar: calendar))
+        editingEntry == nil && loggedMornings.contains(PlanDay.key(for: wakeDay, calendar: calendar))
+    }
+
+    private var title: String {
+        if entry?.isImported == true { return "Last night" }
+        return editingEntry == nil ? "Log a night" : "Edit night"
     }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    DatePicker("Morning you woke up", selection: $wakeDay, in: earliestDay...Date(), displayedComponents: .date)
-                    DatePicker("Went to bed", selection: $bedTime, displayedComponents: .hourAndMinute)
-                        .accessibilityIdentifier("sleep-checkin-bedtime")
-                    DatePicker("Woke up", selection: $wakeTime, displayedComponents: .hourAndMinute)
-                        .accessibilityIdentifier("sleep-checkin-waketime")
-                } footer: {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let resolved {
-                            Text("\(SleepCoach.duration(max(Int(resolved.wakeTime.timeIntervalSince(resolved.bedtime) / 60), 0))) in bed, \(resolved.bedtime.formatted(dayTime)) to \(resolved.wakeTime.formatted(dayTime)). Time in bed, not time asleep.")
-                        }
-                        if prefilledFromHealth {
-                            Label("Filled in from last night’s measured sleep. Change them if you got into bed or up at other times.", systemImage: "applewatch")
-                                .accessibilityIdentifier("sleep-checkin-health-prefill")
-                        }
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                    cendiHeader
+                    nightCard
+                    qualityCard
+                    noteCard
+
+                    if replacesExisting {
+                        notice("You already logged that morning. Saving replaces it.", symbol: "arrow.triangle.2.circlepath")
                     }
-                }
-
-                Section {
-                    HStack(spacing: 6) {
-                        ForEach(1...5, id: \.self) { value in
-                            qualityButton(value)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                } header: {
-                    Text("How did it feel? (optional)")
-                } footer: {
-                    Text("Skip it and the night just stays unrated. It never counts as a bad night.")
-                }
-
-                Section {
-                    TextField("Anything worth remembering? Late coffee, noisy street…", text: $note, axis: .vertical)
-                        .lineLimit(2...5)
-                        .aiscendReplayMask()
-                        .onChange(of: note) { _, value in
-                            if value.count > SleepLogStore.maxNoteLength { note = String(value.prefix(SleepLogStore.maxNoteLength)) }
-                        }
-                        .accessibilityIdentifier("sleep-checkin-note")
-                } header: {
-                    Text("Note (optional)")
-                } footer: {
-                    Text("\(note.count)/\(SleepLogStore.maxNoteLength). Saved on this iPhone and backed up to your account.")
-                }
-
-                if replacesExisting {
-                    Section {
-                        Label("You already logged that morning. Saving replaces it.", systemImage: "arrow.triangle.2.circlepath")
-                            .foregroundStyle(.orange)
-                    }
-                }
-
-                if let errorMessage {
-                    Section {
-                        Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.orange)
+                    if let errorMessage {
+                        notice(errorMessage, symbol: "exclamationmark.triangle.fill")
                             .accessibilityIdentifier("sleep-checkin-error")
                     }
-                }
 
-                if entry != nil {
-                    Section {
+                    Text(privacyLine)
+                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if editingEntry != nil {
                         Button("Delete this night", role: .destructive) { confirmingDelete = true }
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .frame(maxWidth: .infinity, minHeight: 44)
                     }
                 }
+                .padding(.horizontal, AIscendTheme.Spacing.mediumLarge)
+                .padding(.top, AIscendTheme.Spacing.small)
+                .padding(.bottom, AIscendTheme.Spacing.xxLarge)
             }
-            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
             .background(AIscendBackdrop().ignoresSafeArea())
             .environment(\.timeZone, timeZone)
-            .navigationTitle(entry == nil ? "Log a night" : "Edit night")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { onFinish(false, entry == nil) }
+                    Button("Cancel") { onFinish(false, editingEntry == nil) }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save", action: save)
@@ -169,7 +149,7 @@ struct SleepCheckInSheet: View {
             }
             .confirmationDialog("Delete this night?", isPresented: $confirmingDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
-                    if let entry { store.delete(entry) }
+                    if let editingEntry { store.delete(editingEntry) }
                     onFinish(false, false)
                 }
             }
@@ -182,8 +162,29 @@ struct SleepCheckInSheet: View {
         .aiscendReplayPrivate()
     }
 
-    private var earliestDay: Date {
-        calendar.date(byAdding: .day, value: -60, to: .now) ?? .now
+    // MARK: Cendi
+
+    private var cendiLine: String {
+        if let healthSource { return "\(healthSource) filled in your times. Just tell me how it felt." }
+        if editingEntry != nil { return "Change anything that’s off. I’ll update your rhythm." }
+        return "Morning! When did you get into bed, and when did you get up?"
+    }
+
+    private var cendiHeader: some View {
+        HStack(alignment: .center, spacing: 10) {
+            CendiView(mood: healthSource == nil ? .curious : .happy, size: 64, outfit: .sleep, isInteractive: false)
+            CendiBubble(text: cendiLine, fontSize: 15)
+                .accessibilityLabel("Cendi: \(cendiLine)")
+        }
+        .padding(.top, AIscendTheme.Spacing.xSmall)
+    }
+
+    // MARK: Night
+
+    private var dayFormat: Date.FormatStyle {
+        var style = Date.FormatStyle().weekday(.abbreviated).day().month(.abbreviated)
+        style.timeZone = timeZone
+        return style
     }
 
     private var dayTime: Date.FormatStyle {
@@ -192,31 +193,281 @@ struct SleepCheckInSheet: View {
         return style
     }
 
+    private var clockFormat: Date.FormatStyle {
+        var style = Date.FormatStyle(date: .omitted, time: .shortened)
+        style.timeZone = timeZone
+        return style
+    }
+
+    private var dayLabel: String {
+        if calendar.isDateInToday(wakeDay) { return "This morning" }
+        if calendar.isDateInYesterday(wakeDay) { return "Yesterday morning" }
+        return wakeDay.formatted(dayFormat)
+    }
+
+    private func toggle(_ field: Field) {
+        AIscendHaptics.selection()
+        noteFocused = false
+        withAnimation(.snappy(duration: 0.25)) { editing = editing == field ? nil : field }
+    }
+
+    private var nightCard: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            HStack {
+                SleepCardEyebrow(title: "Your night", symbol: "moon.stars.fill")
+                Spacer(minLength: 8)
+                if let healthSource {
+                    Label(healthSource, systemImage: "applewatch")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .foregroundStyle(SleepPalette.measured)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Capsule().fill(SleepPalette.measured.opacity(0.14)))
+                        .accessibilityLabel(HealthSleepImport.sourceLine(healthSource))
+                        .accessibilityIdentifier("sleep-checkin-health-prefill")
+                }
+            }
+
+            Button { toggle(.day) } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "calendar")
+                        .foregroundStyle(SleepPalette.moon)
+                    Text("Morning you woke up")
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    Spacer(minLength: 8)
+                    Text(dayLabel)
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(AIscendTheme.Colors.textMuted)
+                        .rotationEffect(.degrees(editing == .day ? 180 : 0))
+                }
+                .font(.system(size: 15, weight: .semibold, design: .rounded))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(wakeDay.formatted(dayFormat))
+
+            if editing == .day {
+                DatePicker("Morning you woke up", selection: $wakeDay, in: earliestDay...Date(), displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                    .labelsHidden()
+                    .tint(AIscendTheme.Colors.accentGlow)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            HStack(spacing: 10) {
+                timeTile("Went to bed", symbol: "moon.zzz.fill", tint: SleepPalette.moon, value: bedTime, field: .bed)
+                    .accessibilityIdentifier("sleep-checkin-bedtime")
+                timeTile("Woke up", symbol: "sunrise.fill", tint: SleepPalette.dawn, value: wakeTime, field: .wake)
+                    .accessibilityIdentifier("sleep-checkin-waketime")
+            }
+
+            if editing == .bed || editing == .wake {
+                DatePicker(
+                    editing == .bed ? "Went to bed" : "Woke up",
+                    selection: editing == .bed ? $bedTime : $wakeTime,
+                    displayedComponents: .hourAndMinute
+                )
+                .datePickerStyle(.wheel)
+                .labelsHidden()
+                .frame(maxWidth: .infinity)
+                .frame(height: 150)
+                .clipped()
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            if let resolved {
+                durationSummary(resolved)
+            }
+        }
+        .sleepCard(glow: SleepPalette.moon)
+    }
+
+    private func timeTile(_ label: String, symbol: String, tint: Color, value: Date, field: Field) -> some View {
+        let isEditing = editing == field
+        return Button { toggle(field) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(label, systemImage: symbol)
+                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Text(value.formatted(clockFormat))
+                    .font(.system(size: 30, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(Color.white.opacity(isEditing ? 0.12 : 0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(isEditing ? tint.opacity(0.8) : Color.clear, lineWidth: 1.5)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(value.formatted(clockFormat))
+        .accessibilityHint(isEditing ? "Closes the time picker" : "Opens a time picker")
+    }
+
+    private func durationSummary(_ night: (bedtime: Date, wakeTime: Date)) -> some View {
+        let minutes = max(Int(night.wakeTime.timeIntervalSince(night.bedtime) / 60), 0)
+        let goal = max(store.goalMinutes, 1)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(SleepCoach.duration(minutes))
+                    .font(.system(size: 22, weight: .heavy, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .monospacedDigit()
+                Text("in bed")
+                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                Spacer(minLength: 0)
+                Text("Goal \(SleepCoach.duration(store.goalMinutes))")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+            }
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.08))
+                    Capsule()
+                        .fill(LinearGradient(colors: [SleepPalette.moon, SleepPalette.dawn], startPoint: .leading, endPoint: .trailing))
+                        .frame(width: proxy.size.width * min(Double(minutes) / Double(goal), 1))
+                }
+            }
+            .frame(height: 8)
+            .accessibilityHidden(true)
+            Text("\(night.bedtime.formatted(dayTime)) → \(night.wakeTime.formatted(dayTime)). Time in bed, not time asleep.")
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Quality
+
+    private static let qualitySymbols = ["cloud.rain.fill", "cloud.fill", "cloud.sun.fill", "sun.min.fill", "sun.max.fill"]
+
+    private var qualityCard: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            HStack {
+                SleepCardEyebrow(title: "How did it feel?", symbol: "sparkles")
+                Spacer()
+                Text("Optional")
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+            }
+            HStack(spacing: 6) {
+                ForEach(1...5, id: \.self) { value in
+                    qualityButton(value)
+                }
+            }
+            Text("Skip it and the night just stays unrated. It never counts as a bad night.")
+                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .sleepCard()
+    }
+
     private func qualityButton(_ value: Int) -> some View {
         let isSelected = quality == value
         return Button {
             AIscendHaptics.selection()
             quality = isSelected ? nil : value
         } label: {
-            VStack(spacing: 4) {
-                Text("\(value)")
-                    .font(.system(size: 18, weight: .heavy, design: .rounded))
+            VStack(spacing: 5) {
+                Image(systemName: Self.qualitySymbols[value - 1])
+                    .font(.system(size: 18, weight: .bold))
+                    .symbolRenderingMode(.hierarchical)
                 Text(SleepCoach.qualityLabels[value - 1])
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
             }
             .foregroundStyle(isSelected ? .white : AIscendTheme.Colors.textSecondary)
-            .frame(maxWidth: .infinity, minHeight: 52)
+            .frame(maxWidth: .infinity, minHeight: 60)
             .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isSelected ? AnyShapeStyle(AIscendTheme.Colors.accentPrimary) : AnyShapeStyle(Color.white.opacity(0.06)))
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(isSelected
+                          ? AnyShapeStyle(LinearGradient(colors: [AIscendTheme.Colors.accentSoft, AIscendTheme.Colors.accentPrimary], startPoint: .top, endPoint: .bottom))
+                          : AnyShapeStyle(Color.white.opacity(0.06)))
             )
+            .scaleEffect(isSelected ? 1.04 : 1)
+            .animation(.snappy(duration: 0.2), value: isSelected)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(SleepCoach.qualityLabels[value - 1]), \(value) of 5")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("sleep-quality-\(value)")
+    }
+
+    // MARK: Note
+
+    private var noteCard: some View {
+        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+            HStack {
+                SleepCardEyebrow(title: "Note", symbol: "square.and.pencil")
+                Spacer()
+                Text("\(note.count)/\(SleepLogStore.maxNoteLength)")
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .foregroundStyle(AIscendTheme.Colors.textMuted)
+                    .monospacedDigit()
+            }
+            TextField("", text: $note, prompt: Text("Late coffee, noisy street…").foregroundStyle(AIscendTheme.Colors.textMuted), axis: .vertical)
+                .lineLimit(2...5)
+                .font(.system(size: 16, weight: .medium, design: .rounded))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .focused($noteFocused)
+                .padding(12)
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.06)))
+                .aiscendReplayMask()
+                .onChange(of: note) { _, value in
+                    if value.count > SleepLogStore.maxNoteLength { note = String(value.prefix(SleepLogStore.maxNoteLength)) }
+                }
+                .onChange(of: noteFocused) { _, focused in
+                    if focused { withAnimation(.snappy(duration: 0.2)) { editing = nil } }
+                }
+                .accessibilityLabel("Note, optional")
+                .accessibilityIdentifier("sleep-checkin-note")
+        }
+        .sleepCard()
+    }
+
+    private var privacyLine: String {
+        if healthSource != nil {
+            return "Saving keeps these times, your rating and note as your own log, saved on this iPhone and backed up to your account. If you don’t save, the night stays on this iPhone only."
+        }
+        return "Saved on this iPhone and backed up to your account."
+    }
+
+    private func notice(_ text: String, symbol: String) -> some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: symbol)
+        }
+        .font(.system(size: 14, weight: .semibold, design: .rounded))
+        .foregroundStyle(AIscendTheme.Colors.accentAmber)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(AIscendTheme.Colors.accentAmber.opacity(0.12)))
+    }
+
+    private var earliestDay: Date {
+        calendar.date(byAdding: .day, value: -60, to: .now) ?? .now
     }
 
     private func save() {
@@ -225,14 +476,14 @@ struct SleepCheckInSheet: View {
             return
         }
         do {
-            if let entry {
-                try store.update(entry, bedtime: resolved.bedtime, wakeTime: resolved.wakeTime, quality: quality, note: note)
+            if let editingEntry {
+                try store.update(editingEntry, bedtime: resolved.bedtime, wakeTime: resolved.wakeTime, quality: quality, note: note)
             } else {
                 try store.logNight(bedtime: resolved.bedtime, wakeTime: resolved.wakeTime, quality: quality, note: note, timeZone: timeZone)
             }
             SleepReminderScheduler.clearMorningPrompt(forWakeDay: resolved.wakeTime)
             AIscendHaptics.success()
-            onFinish(true, entry == nil)
+            onFinish(true, editingEntry == nil)
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? "That night couldn’t be saved."
         }
@@ -396,7 +647,7 @@ struct SleepSourcesSheet: View {
         NavigationStack {
             List {
                 Section {
-                    Text("Cendi only describes what your logs show: averages after \(SleepCoach.minimumForAverages) nights, rhythm after \(SleepCoach.minimumForPatterns), and how nights felt after \(SleepCoach.minimumRatedForQuality) rated ones. Skipped days are left out, not counted as bad nights. Logged times are time in bed; only Apple Health or Fitbit data is measured sleep.")
+                    Text("Cendi only describes what your logs show: averages after \(SleepCoach.minimumForAverages) nights, rhythm after \(SleepCoach.minimumForPatterns), and how nights felt after \(SleepCoach.minimumRatedForQuality) rated ones. Skipped days are left out, not counted as bad nights. Logged times are time in bed; only Apple Health data is measured sleep.")
                         .font(.subheadline)
                 } header: {
                     Text("How observations work")

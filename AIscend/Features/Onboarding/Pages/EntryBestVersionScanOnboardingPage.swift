@@ -3,6 +3,7 @@
 //  AIscend
 //
 
+import Combine
 import Foundation
 import SwiftUI
 import UIKit
@@ -415,7 +416,8 @@ struct EntryBestVersionScanOnboardingPage: View {
     @State private var phase: EntryBestVersionScanPhase = .idle
     @State private var startedAt = Date()
     @State private var shimmerOffset: CGFloat = -220
-    @State private var requestTask: Task<Void, Never>?
+    /// Owns the generation so leaving the app (or this page) does not cancel it.
+    @ObservedObject private var job = BestVersionGenerationJob.shared
     @State private var isShowingAIConsent = false
     @State private var isRecordingAIConsent = false
     @State private var usedQuietRetry = false
@@ -502,14 +504,11 @@ struct EntryBestVersionScanOnboardingPage: View {
                 return
             }
 
-            requestTask?.cancel()
-            requestTask = nil
+            job.cancel()
             handleFailure(.error(.network))
         }
-        .onDisappear {
-            requestTask?.cancel()
-            requestTask = nil
-        }
+        // Next main-loop turn: @Published emits before storing, and a quiet retry restarts the job from here.
+        .onReceive(job.$state.receive(on: DispatchQueue.main)) { apply($0) }
         // The photo goes to AIscend's backend, so ask before uploading.
         .fullScreenCover(isPresented: $isShowingAIConsent) {
             ScanFaceDataConsentView(
@@ -1028,8 +1027,6 @@ struct EntryBestVersionScanOnboardingPage: View {
 
     private func retry() {
         AnalyticsManager.logRaw("generation_retry", parameters: ["source": "entry_onboarding_best_version"])
-        requestTask?.cancel()
-        requestTask = nil
         startGeneration()
     }
 
@@ -1041,17 +1038,21 @@ struct EntryBestVersionScanOnboardingPage: View {
                 "was_processing": phase.isProcessing
             ]
         )
-        requestTask?.cancel()
-        requestTask = nil
+        job.cancel()
         EntryOnboardingHaptics.tap()
         onSkip()
     }
 
     private func startGeneration() {
-        guard requestTask == nil else { return }
-
         guard let capture else {
             phase = .missingImage
+            return
+        }
+
+        let attemptID = Self.bestVersionDeviceID()
+        // Already generating or done for this photo (back from the background): show that.
+        if job.hasWork(for: attemptID) {
+            apply(job.state)
             return
         }
 
@@ -1065,82 +1066,46 @@ struct EntryBestVersionScanOnboardingPage: View {
             return
         }
 
-        let deviceID = Self.bestVersionDeviceID()
+        job.start(
+            capture: capture,
+            userImprovements: userImprovements,
+            userGoals: userGoals,
+            userLookmodels: userLookmodels,
+            attemptID: attemptID,
+            service: service
+        )
+    }
 
-        startedAt = Date()
-        phase = .preparing
-        requestTask = Task {
-            do {
-                try await Task.sleep(nanoseconds: 220_000_000)
+    /// Mirrors the shared job onto this page, also when the page is back (or rebuilt)
+    /// after the app was in the background.
+    private func apply(_ state: BestVersionGenerationJob.State) {
+        guard capture != nil, let attemptID = job.attemptID, attemptID == Self.bestVersionDeviceID() else { return }
 
-                let previewImage = Self.bestVersionPreviewImage(from: capture)
-                let validation = try await FaceVerificationService.validateExactlyOneFace(in: previewImage)
-                guard validation.isValid else {
-                    throw BestVersionScanError.localFaceValidation(
-                        validation.errorMessage ?? FaceVerificationUserMessage.unreadableImage
-                    )
-                }
-
-                await MainActor.run {
-                    guard !Task.isCancelled else { return }
-                    phase = .uploading
-                }
-
-                let previewImageData = Self.bestVersionPreviewImageData(from: capture, preparedImage: previewImage)
-                let imageURL = try await service.uploadBestVersionImage(
-                    previewImageData,
-                    deviceID: deviceID
-                )
-
-                await MainActor.run {
-                    guard !Task.isCancelled else { return }
-                    phase = .creating
-                }
-
-                let isOnline = await MainActor.run { networkMonitor.isOnline }
-                guard isOnline else {
-                    throw BestVersionScanError.network(Self.offlineMessage)
-                }
-
-                let response = try await service.generateBestVersionScan(
-                    imageURL: imageURL,
-                    userImprovements: userImprovements,
-                    userGoals: userGoals,
-                    userLookmodels: userLookmodels,
-                    deviceID: deviceID
-                )
-
-                await MainActor.run {
-                    guard !Task.isCancelled else { return }
-                    phase = .finalising
-                }
-
-                try await Task.sleep(nanoseconds: 280_000_000)
-
-                await MainActor.run {
-                    guard !Task.isCancelled else { return }
-                    EntryOnboardingHaptics.success()
-                    let decision = teaserDecisionForGeneratedScan()
-                    trackBestVersionEvent("best_version_generated", decision: decision)
-                    if let analyticsEventName = decision.analyticsEventName {
-                        trackBestVersionEvent(analyticsEventName, decision: decision)
-                    }
-                    phase = .success(BestVersionScanSuccessResult(response: response, decision: decision))
-                    requestTask = nil
-                }
-            } catch {
-                await MainActor.run {
-                    guard !Task.isCancelled else { return }
-                    if let scanError = error as? BestVersionScanError, scanError.isFaceDetectionFailure {
-                        AnalyticsManager.logRaw(
-                            "face_detection_failed",
-                            parameters: ["source": "entry_onboarding_best_version"]
-                        )
-                    }
-                    requestTask = nil
-                    handleFailure(Self.phase(for: error))
-                }
+        switch state {
+        case .idle:
+            return
+        case .running(let stage, let jobStartedAt):
+            startedAt = jobStartedAt
+            phase = stage.pagePhase
+        case .finished(.success(let response)):
+            if case .success = phase { return }
+            EntryOnboardingHaptics.success()
+            let decision = teaserDecisionForGeneratedScan()
+            trackBestVersionEvent("best_version_generated", decision: decision)
+            if let analyticsEventName = decision.analyticsEventName {
+                trackBestVersionEvent(analyticsEventName, decision: decision)
             }
+            phase = .success(BestVersionScanSuccessResult(response: response, decision: decision))
+        case .finished(.failure(let error)):
+            // Only a run this page was showing; a rebuilt page starts on the choice again.
+            guard phase.isProcessing else { return }
+            if let scanError = error as? BestVersionScanError, scanError.isFaceDetectionFailure {
+                AnalyticsManager.logRaw(
+                    "face_detection_failed",
+                    parameters: ["source": "entry_onboarding_best_version"]
+                )
+            }
+            handleFailure(Self.phase(for: error))
         }
     }
 
@@ -1228,15 +1193,6 @@ struct EntryBestVersionScanOnboardingPage: View {
         PreauthImageUploadStore.activeUploadAttemptID()
     }
 
-    private static func bestVersionPreviewImage(from capture: EntryFaceScanCapture) -> UIImage {
-        capture.image.aiscendCroppedToScanPortrait()
-    }
-
-    private static func bestVersionPreviewImageData(from capture: EntryFaceScanCapture, preparedImage: UIImage? = nil) -> Data {
-        let portraitImage = preparedImage ?? bestVersionPreviewImage(from: capture)
-        return portraitImage.jpegData(compressionQuality: 0.86) ?? capture.imageData
-    }
-
     private var successIsLocked: Bool {
         guard case .success(let result) = phase else {
             return false
@@ -1259,6 +1215,7 @@ struct EntryBestVersionScanOnboardingPage: View {
             "best_version_continue_free_clicked",
             parameters: safeAnalyticsParameters(for: currentTeaserDecision)
         )
+        job.cancel()
         onComplete(response)
     }
 
@@ -1280,6 +1237,17 @@ struct EntryBestVersionScanOnboardingPage: View {
             "is_premium": premiumAccessManager.isPremium,
             "access_state": decision?.rawValue ?? "unknown"
         ]
+    }
+}
+
+private extension BestVersionGenerationJob.Stage {
+    var pagePhase: EntryBestVersionScanPhase {
+        switch self {
+        case .preparing: .preparing
+        case .uploading: .uploading
+        case .creating: .creating
+        case .finalising: .finalising
+        }
     }
 }
 

@@ -8,6 +8,8 @@
 //  Apple Health sleep is shown separately as measured sleep, never mixed in.
 //  Quality and notes are optional; a night without them is just unrated.
 //  Kept in UserDefaults per account and backed up to the account by AccountBackup.
+//  Nights imported from Apple Health (SleepNightMerge) are never stored here, so they
+//  stay on the iPhone; only manual logs are saved and backed up.
 //
 
 import Combine
@@ -15,6 +17,8 @@ import Foundation
 
 enum SleepLogSource: String, Codable, Hashable, Sendable {
     case manualEstimate
+    /// Read from Apple Health for this screen only. Never persisted or backed up.
+    case appleHealth
 }
 
 struct SleepLogEntry: Codable, Hashable, Identifiable, Sendable {
@@ -28,6 +32,11 @@ struct SleepLogEntry: Codable, Hashable, Identifiable, Sendable {
     /// 1 (rough) ... 5 (great), how the night felt. Nil when not rated.
     var quality: Int?
     var note: String?
+    /// For an imported night, the app it came from ("WHOOP"). Nil for manual logs.
+    var sourceName: String?
+
+    /// True for a night read from Apple Health rather than logged by the user.
+    var isImported: Bool { source == .appleHealth }
 
     var timeZone: TimeZone { TimeZone(identifier: timeZoneIdentifier) ?? .current }
 
@@ -431,7 +440,8 @@ final class SleepLogStore: ObservableObject {
 
     private func persist() {
         var persisted = Persisted()
-        persisted.entries = entries
+        // Only the user's own logs are saved and backed up; Health nights stay on the phone.
+        persisted.entries = entries.filter { !$0.isImported }
         persisted.goalMinutes = hasCustomGoal ? goalMinutes : nil
         persisted.coach = coach
         let encoder = JSONEncoder()

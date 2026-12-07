@@ -341,11 +341,11 @@ struct CendiTypewriterText: View {
                 let delay = Duration.milliseconds(Int(1000 / speed))
                 let clock = ContinuousClock()
                 var lastBlip = clock.now - Self.blipSpacing
-                while revealed < characters.count {
+                // A tap sets `revealed` to the end mid-sleep; indexing from it trapped (build 31 crash).
+                for index in characters.indices {
                     try? await Task.sleep(for: delay)
-                    guard !Task.isCancelled else { return }
-                    revealed += 1
-                    let index = revealed - 1
+                    guard !Task.isCancelled, revealed < characters.count else { return }
+                    revealed = index + 1
                     let wordStart = !characters[index].isWhitespace && (index == 0 || characters[index - 1].isWhitespace)
                     if talks, !voiceMuted, wordStart, clock.now - lastBlip >= Self.blipSpacing {
                         lastBlip = clock.now

@@ -808,26 +808,34 @@ struct FaceMeshLandmarks {
         let vertices = capture.vertices
         let midline = vertices.filter { abs($0.x) < 0.006 }
         guard let nose = vertices.max(by: { $0.z < $1.z }),
-              let chin = midline.min(by: { $0.y < $1.y }),
-              let top = midline.max(by: { $0.y < $1.y }) else { return nil }
+              var chin = midline.min(by: { $0.y < $1.y }),
+              var top = midline.max(by: { $0.y < $1.y }) else { return nil }
         let eyeY = (capture.leftEye.y + capture.rightEye.y) / 2
 
-        // Widest points in a thin horizontal band at a given height.
+        // Widest points in a thin horizontal band at a given height. The two extremes can sit
+        // up to the band's height apart, which tilted the width lines, so both snap to the band's level.
         func extremes(atY y: Float) -> (SIMD3<Float>, SIMD3<Float>)? {
             let band = vertices.filter { abs($0.y - y) < 0.006 }
-            guard let left = band.min(by: { $0.x < $1.x }), let right = band.max(by: { $0.x < $1.x }),
+            guard var left = band.min(by: { $0.x < $1.x }), var right = band.max(by: { $0.x < $1.x }),
                   right.x - left.x > 0.02 else { return nil }
+            left.y = y
+            right.y = y
             return (left, right)
         }
         // Cheek level sits just below the eyes; the jaw a third of the way from chin to eyes.
         guard let cheeks = extremes(atY: eyeY - 0.025),
               let jaw = extremes(atY: chin.y + (eyeY - chin.y) * 0.33) else { return nil }
 
+        // Same for the length line: top and chin come from a 12 mm wide midline strip,
+        // so they share one x and the line runs straight down the middle.
+        let midX = (top.x + chin.x) / 2
+        top.x = midX
+        chin.x = midX
         noseTip = nose
         self.chin = chin
         foreheadTop = top
-        leftEye = capture.leftEye
-        rightEye = capture.rightEye
+        leftEye = SIMD3(capture.leftEye.x, eyeY, capture.leftEye.z)
+        rightEye = SIMD3(capture.rightEye.x, eyeY, capture.rightEye.z)
         cheekLeft = cheeks.0
         cheekRight = cheeks.1
         jawLeft = jaw.0
@@ -849,10 +857,16 @@ struct FaceMeshRatio: Identifiable, Equatable {
     let value: String
     /// One line, free on the map page.
     let summary: String
-    /// Cendi's longer read on the explainer page.
+    /// Cendi's longer read on the explainer page: what the ratio is and where yours sits.
     let meaning: String
     /// The two measurements the ratio compares, in metres, drawn as bars on the map page.
     var bars: [(label: String, metres: Float)] = []
+    /// How the ratio tends to read in more masculine vs more feminine faces.
+    var dimorphism = ""
+    /// The ideal or typical range, honestly hedged when no study sets one.
+    var ideal = ""
+    /// Short citation for the claims above, when one exists.
+    var source: String? = nil
 
     static func == (lhs: FaceMeshRatio, rhs: FaceMeshRatio) -> Bool {
         lhs.id == rhs.id && lhs.value == rhs.value
@@ -881,30 +895,41 @@ extension FaceMeshLandmarks {
             jawShape = "your lower face reads square and solid"
         }
 
+        let eyesPercent = Int((eyes * 100).rounded())
+        let lengthText = String(format: "%.2f", length)
         return [
             FaceMeshRatio(
                 id: "jaw-cheek",
                 title: "Jaw to cheek width",
                 value: "\(jawPercent)%",
                 summary: jawSummary,
-                meaning: "Your jaw is \(jawPercent)% as wide as your cheekbones, so \(jawShape). Neither end is better, it’s shape. Bone width barely moves, but leaner cheeks and a sharper jaw edge can shift how this reads, so it’s the one I’ll keep an eye on.",
-                bars: [("Cheeks", cheekWidth), ("Jaw", jawWidth)]
+                meaning: "How wide your jaw is at its corners compared with your cheekbones. Yours is \(jawPercent)%, so \(jawShape). Bone width barely moves, but leaner cheeks and a sharper jaw edge can change how it reads.",
+                bars: [("Cheeks", cheekWidth), ("Jaw", jawWidth)],
+                dimorphism: "Jaws tend to grow broader and more angular in men after puberty, so a higher number (a squarer lower face) usually reads more masculine. A lower number, with the cheekbones standing out over a tapering jaw, usually reads more feminine. In one study, how prominent the jaw looked was one of the bigger cues people used to judge masculinity.",
+                ideal: "No study sets one ideal number. On this scan, under 80% reads tapered, 80 to 92% gently tapered and above 92% square. Which end suits you depends on the look you want, not a rule.",
+                source: "Mogilski & Welling (2018), Frontiers in Psychology"
             ),
             FaceMeshRatio(
                 id: "length-width",
                 title: "Length to width",
                 value: String(format: "%.2f×", length),
                 summary: length >= 1 ? "Longer than it is wide" : "Wider than it is long",
-                meaning: "From mid-forehead to chin you’re \(String(format: "%.2f", length))× as long as you are wide at the cheeks. The 3D mesh stops below the hairline, so this isn’t your full face length. Shape like this is handy when we pick hair and beard styles later.",
-                bars: [("Width", cheekWidth), ("Length", faceLength)]
+                meaning: "Face length from mid-forehead to chin, divided by width at the cheekbones. Yours is \(lengthText)×. The 3D mesh stops below the hairline, so this isn’t your full face length. It helps when we pick hair and beard styles later.",
+                bars: [("Width", cheekWidth), ("Length", faceLength)],
+                dimorphism: "On average men’s faces are both longer and wider, with more growth in the chin and jaw, so male faces lean more rectangular. A longer, more angular face tends to read more masculine; a shorter, rounder one more feminine or youthful. The popular width-to-height “masculinity ratio” is disputed: reviews disagree on whether it differs by sex at all.",
+                ideal: "No proven ideal. The “golden ratio” (1.62) gets quoted a lot, but studies haven’t backed it as a beauty rule; faces rated attractive tend to sit close to the average shape. Because this scan measures from mid-forehead, its number runs lower than a full-face measure.",
+                source: "Ferrario et al. (1993), Journal of Anatomy · Kramer (2017), Evolution and Human Behavior · Pallett, Link & Lee (2010), Vision Research"
             ),
             FaceMeshRatio(
                 id: "eyes-width",
                 title: "Eye spacing to width",
-                value: "\(Int((eyes * 100).rounded()))%",
+                value: "\(eyesPercent)%",
                 summary: "Pupil to pupil, as a share of face width",
-                meaning: "Your pupils sit \(Int((eyes * 100).rounded()))% of your face width apart. That’s bone structure, so it shouldn’t change. I use it as an anchor: if it jumps between scans, the scan was off, not your face.",
-                bars: [("Face", cheekWidth), ("Pupils", eyeSpacing)]
+                meaning: "The distance between your pupils as a share of your face width at the cheekbones. Yours is \(eyesPercent)%. That’s bone structure, so it shouldn’t change. I use it as an anchor: if it jumps between scans, the scan was off, not your face.",
+                bars: [("Face", cheekWidth), ("Pupils", eyeSpacing)],
+                dimorphism: "Small. Adult pupils sit about 63 mm apart on average, a little wider in men, but men’s faces are wider too, so the share barely differs by sex. Wider-set eyes can read softer and more youthful, closer-set eyes more intense. That’s how people tend to see it, not a rule.",
+                ideal: "About 46% of face width was rated most attractive in a study that moved the eyes on real faces. It used women’s faces only and measured width differently from this scan, so compare loosely.",
+                source: "Pallett, Link & Lee (2010), Vision Research · Dodgson (2004), SPIE"
             )
         ]
     }
@@ -1011,15 +1036,18 @@ struct FaceMeshLandmarkMapView: View {
         }
 
         // A glowing scan band sweeping up and down the face.
-        if animated, let minY = capture.vertices.map(\.y).min(), let maxY = capture.vertices.map(\.y).max() {
-            let band = SCNBox(width: 0.2, height: 0.0016, length: 0.16, chamferRadius: 0)
+        if animated, let minY = capture.vertices.map(\.y).min(), let maxY = capture.vertices.map(\.y).max(),
+           let minX = capture.vertices.map(\.x).min(), let maxX = capture.vertices.map(\.x).max(),
+           let minZ = capture.vertices.map(\.z).min(), let maxZ = capture.vertices.map(\.z).max() {
+            // Sized to the face: a wider, deeper slab stuck out past the cheeks and read as a tilted line as the head swayed.
+            let band = SCNBox(width: CGFloat(maxX - minX) + 0.004, height: 0.0008, length: CGFloat(maxZ - minZ) + 0.004, chamferRadius: 0)
             let bandMaterial = SCNMaterial()
             bandMaterial.lightingModel = .constant
             bandMaterial.diffuse.contents = noseColor.withAlphaComponent(0.55)
             bandMaterial.blendMode = .add
             band.materials = [bandMaterial]
             let bandNode = SCNNode(geometry: band)
-            bandNode.position = SCNVector3(0, minY, 0.03)
+            bandNode.position = SCNVector3((minX + maxX) / 2, minY, (minZ + maxZ) / 2)
             let up = SCNAction.moveBy(x: 0, y: CGFloat(maxY - minY), z: 0, duration: 1.8)
             up.timingMode = .easeInEaseOut
             bandNode.runAction(.repeatForever(.sequence([up, up.reversed()])))

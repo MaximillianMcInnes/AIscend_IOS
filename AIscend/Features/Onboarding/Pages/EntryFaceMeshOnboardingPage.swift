@@ -25,13 +25,19 @@ struct EntryFaceMeshOnboardingPage: View {
     @State private var stage: Stage = .map
     @State private var cheered = false
     @State private var cheerTask: Task<Void, Never>?
-
+    /// The ratio row opened on the map page, showing its explanation.
+    @State private var openRatioID: String?
 
     init(onContinue: @escaping () -> Void) {
         self.onContinue = onContinue
         // The symmetry step already ran the 3D scan: go straight to its map.
         _capture = State(initialValue: FaceMeshScan.lastCapture)
         #if DEBUG
+        // The sim's demo mesh has no camera frame: borrow the saved baseline photo so the thumbnail shows.
+        if FaceMeshScan.isDemo, var demo = FaceMeshScan.lastCapture, demo.frontPhoto == nil {
+            demo.frontPhoto = EntrySymmetryOnboardingPage.savedBaselineCapture()?.image
+            _capture = State(initialValue: demo)
+        }
         // --uitest-face-mesh-demo --uitest-face-mesh-explain previews the read (FaceMeshScan seeds the demo capture).
         if FaceMeshScan.isDemo, ProcessInfo.processInfo.arguments.contains("--uitest-face-mesh-explain") {
             _stage = State(initialValue: .explain)
@@ -123,6 +129,9 @@ struct EntryFaceMeshOnboardingPage: View {
                         .foregroundStyle(EntryOnboardingStyle.mutedText)
                         .allowsHitTesting(false)
                 }
+                .overlay(alignment: .topTrailing) {
+                    if let photo = capture.frontPhoto { frontFrame(photo) }
+                }
 
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                 measurement("Eye spacing", landmarks.eyeSpacing, FaceMeshLandmarkMapView.eyeColor)
@@ -148,6 +157,9 @@ struct EntryFaceMeshOnboardingPage: View {
                             .background(Capsule().fill(EntryOnboardingStyle.mint))
                     }
                     .accessibilityElement(children: .combine)
+                    Label("Tap a ratio to see why", systemImage: "hand.tap.fill")
+                        .font(.system(size: 12, weight: .heavy, design: .rounded))
+                        .foregroundStyle(EntryOnboardingStyle.purpleSoft)
                     ForEach(ratios) { ratio in ratioRow(ratio) }
                 }
 
@@ -188,33 +200,76 @@ struct EntryFaceMeshOnboardingPage: View {
     }
 
     private func ratioRow(_ ratio: FaceMeshRatio) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(ratio.title)
-                        .font(.system(size: 15, weight: .heavy, design: .rounded))
-                        .foregroundStyle(.white)
-                    Text(ratio.summary)
-                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                        .foregroundStyle(EntryOnboardingStyle.mutedText)
-                        .fixedSize(horizontal: false, vertical: true)
+        let isOpen = openRatioID == ratio.id
+        return Button {
+            EntryOnboardingHaptics.tap()
+            withAnimation(.smooth(duration: 0.3)) { openRatioID = isOpen ? nil : ratio.id }
+        } label: {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(ratio.title)
+                            .font(.system(size: 15, weight: .heavy, design: .rounded))
+                            .foregroundStyle(.white)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(ratio.summary)
+                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                            .foregroundStyle(EntryOnboardingStyle.mutedText)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Text(ratio.value)
+                        .font(.system(size: 24, weight: .black, design: .rounded))
+                        .foregroundStyle(EntryOnboardingStyle.mint)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fixedSize()
                 }
-                Spacer(minLength: 8)
-                Text(ratio.value)
-                    .font(.system(size: 24, weight: .black, design: .rounded))
-                    .foregroundStyle(EntryOnboardingStyle.mint)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize()
+                if !ratio.bars.isEmpty {
+                    EntryFaceMeshRatioBars(bars: ratio.bars)
+                }
+                if isOpen {
+                    FaceMeshRatioDetail(ratio: ratio)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+                HStack(spacing: 5) {
+                    Text(isOpen ? "Show less" : "Tap to see why")
+                    Image(systemName: "chevron.down")
+                        .rotationEffect(.degrees(isOpen ? 180 : 0))
+                }
+                .font(.system(size: 13, weight: .heavy, design: .rounded))
+                .foregroundStyle(EntryOnboardingStyle.purpleSoft)
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            if !ratio.bars.isEmpty {
-                EntryFaceMeshRatioBars(bars: ratio.bars)
-            }
+            .padding(14)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(EntryOnboardingStyle.panelStrong))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(EntryOnboardingStyle.purpleSoft.opacity(isOpen ? 0.55 : 0.3), lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(EntryOnboardingStyle.panelStrong))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(EntryOnboardingStyle.purpleSoft.opacity(0.18), lineWidth: 1))
+        .buttonStyle(EntryOnboardingTactileButtonStyle())
         .accessibilityElement(children: .combine)
+        .accessibilityHint(isOpen ? "Hides the explanation" : "Shows what this ratio means")
+    }
+
+    /// The front frame the same scan captured, so the map sits beside the user's own face.
+    private func frontFrame(_ photo: UIImage) -> some View {
+        VStack(spacing: 4) {
+            Image(uiImage: photo)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 66, height: 88)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(EntryOnboardingStyle.mint.opacity(0.5), lineWidth: 1))
+                .shadow(color: .black.opacity(0.4), radius: 8, y: 4)
+            Text("Your scan")
+                .font(.system(size: 10, weight: .heavy, design: .rounded))
+                .foregroundStyle(EntryOnboardingStyle.mutedText)
+                .fixedSize()
+        }
+        .padding(.top, 4)
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Front photo from your scan")
     }
 
     private func measurement(_ title: String, _ metres: Float, _ color: UIColor) -> some View {

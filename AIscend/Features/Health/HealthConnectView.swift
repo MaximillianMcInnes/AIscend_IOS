@@ -4,7 +4,7 @@
 //
 //  Connect / manage Apple Health. Reached from Account → Apple Health, the
 //  dashboard Health card and the `aiscend://health` widget deep link. Links on to
-//  Connected apps (Fitbit, food and fitness apps).
+//  Connected apps (food and fitness apps that write to Apple Health).
 //
 
 import SwiftUI

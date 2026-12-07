@@ -179,45 +179,71 @@ struct EntrySymmetryOnboardingPage: View {
 
     // MARK: One scan, both results
 
-    private static let introSteps: [(symbol: String, title: String, detail: String)] = [
-        ("face.smiling", "Look straight at me", "Phone at eye level, arm’s length away."),
-        ("arrow.left.and.right", "Turn slowly left, then right", "Like you’re checking your profile in a mirror."),
-        ("scope", "Back to the centre", "Hold still for a second. That frame is your photo.")
+    private typealias IntroRow = (symbol: String, title: String, detail: String)
+    private static let introResults: [IntroRow] = [
+        ("square.split.2x1", "Symmetry score", "Left vs right, along your real midline."),
+        ("cube.transparent", "3D face map", "Your proportions in millimetres, plus 3 free ratios.")
     ]
-    private static let introFacts: [(symbol: String, title: String, detail: String)] = [
-        ("square.split.2x1", "Your symmetry score", "Left vs right, measured along your real midline."),
-        ("point.3.connected.trianglepath.dotted", "A 3D map you can turn", "Eye spacing, face width, jaw width and length, in millimetres."),
-        ("percent", "Three ratios, free", "Then I’ll tell you what they say about your face shape."),
-        ("lock.fill", "The 3D mesh stays on this phone", "Only the front photo is analysed, with your OK.")
+    private static let introSteps: [IntroRow] = [
+        ("face.smiling", "Look", "Phone at eye level, arm’s length away."),
+        ("arrow.left.and.right", "Turn", "Slowly left, then slowly right."),
+        ("scope", "Hold", "Back to centre and hold still.")
     ]
 
     private var combinedScanIntro: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("One scan, both results")
-                    .font(.system(size: 30, weight: .black, design: .rounded))
-                    .foregroundStyle(.white)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "timer")
+                        Text("FACE SCAN · ABOUT 10 SECONDS")
+                            .tracking(1.4)
+                    }
+                    .font(.system(size: 12, weight: .black, design: .rounded))
+                    .foregroundStyle(EntryOnboardingStyle.mint)
+                    Text("One scan, both results")
+                        .font(.system(size: 30, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Turn your head once and I get your symmetry and a 3D map of your face from the same scan.")
+                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .foregroundStyle(EntryOnboardingStyle.mutedText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 scanHero
                     .frame(maxWidth: .infinity)
 
-                EntryCendiMessageBubble(text: "This is the fun one. About 10 seconds, and I get your symmetry and your 3D map in one go. Here’s how it works.")
-
-                introCard(title: "HOW IT WORKS", rows: Self.introSteps, offset: 0, numbered: true)
-                introCard(title: "WHAT YOU GET", rows: Self.introFacts, offset: Self.introSteps.count, numbered: false)
-
-                HStack(spacing: 8) {
-                    ForEach(["sun.max.fill", "eyeglasses", "scissors"], id: \.self) { symbol in
-                        Image(systemName: symbol)
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(EntryOnboardingStyle.mint)
+                introSection("WHAT YOU GET") {
+                    HStack(alignment: .top, spacing: 10) {
+                        ForEach(Array(Self.introResults.enumerated()), id: \.offset) { index, row in
+                            resultPreviewCard(row)
+                                .introReveal(introRevealed > index)
+                        }
                     }
-                    Text("Good light, glasses off, hair off your forehead.")
+                }
+
+                introSection("HOW IT WORKS") {
+                    introStepper
+                }
+
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(EntryOnboardingStyle.mint)
+                        .frame(width: 18)
+                    Text("The 3D mesh stays on this phone. Only the front photo is analysed, and only with your OK.")
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .foregroundStyle(EntryOnboardingStyle.mutedText)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                .opacity(introRevealed >= introRowCount ? 1 : 0)
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { introTips }
+                    VStack(alignment: .leading, spacing: 8) { introTips }
                 }
                 .opacity(introRevealed >= introRowCount ? 1 : 0)
 
@@ -253,6 +279,7 @@ struct EntrySymmetryOnboardingPage: View {
                     Text(errorMessage)
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .foregroundStyle(EntryOnboardingStyle.mutedText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .frame(maxWidth: 560, alignment: .leading)
@@ -279,49 +306,119 @@ struct EntrySymmetryOnboardingPage: View {
         })
     }
 
-    private var introRowCount: Int { Self.introSteps.count + Self.introFacts.count }
+    private var introRowCount: Int { Self.introResults.count + Self.introSteps.count }
 
-    private func introCard(title: String, rows: [(symbol: String, title: String, detail: String)], offset: Int, numbered: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+    private func introSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             Text(title)
                 .font(.system(size: 12, weight: .black, design: .rounded))
                 .tracking(1.4)
-                .foregroundStyle(EntryOnboardingStyle.mint)
-            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                HStack(alignment: .top, spacing: 12) {
+                .foregroundStyle(EntryOnboardingStyle.mutedText)
+                .accessibilityAddTraits(.isHeader)
+            content()
+        }
+    }
+
+    /// One of the two things the scan gives back.
+    private func resultPreviewCard(_ row: IntroRow) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Image(systemName: row.symbol)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 40, height: 40)
+                .background(Circle().fill(EntryOnboardingStyle.primaryGradient))
+                .shadow(color: EntryOnboardingStyle.purple.opacity(0.5), radius: 8)
+            Text(row.title)
+                .font(.system(size: 16, weight: .heavy, design: .rounded))
+                .foregroundStyle(.white)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(row.detail)
+                .font(.system(size: 13, weight: .medium, design: .rounded))
+                .foregroundStyle(EntryOnboardingStyle.mutedText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(LinearGradient(colors: [EntryOnboardingStyle.purple.opacity(0.2), EntryOnboardingStyle.panelStrong], startPoint: .topLeading, endPoint: .bottomTrailing))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(LinearGradient(colors: [EntryOnboardingStyle.purpleSoft.opacity(0.5), EntryOnboardingStyle.mint.opacity(0.15)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Look → Turn → Hold, three numbered stops on one track.
+    private var introStepper: some View {
+        let steps = Self.introSteps
+        let offset = Self.introResults.count
+        return VStack(spacing: 10) {
+            HStack(spacing: 0) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, row in
+                    let lit = introRevealed > offset + index
                     ZStack {
-                        Circle().fill(EntryOnboardingStyle.purple.opacity(0.28))
-                        if numbered {
-                            Text("\(index + 1)")
-                                .font(.system(size: 13, weight: .black, design: .rounded))
-                                .foregroundStyle(.white)
-                        } else {
-                            Image(systemName: row.symbol)
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundStyle(EntryOnboardingStyle.mint)
-                        }
+                        Circle().fill(lit ? AnyShapeStyle(EntryOnboardingStyle.primaryGradient) : AnyShapeStyle(EntryOnboardingStyle.panelStrong))
+                        Circle().stroke(EntryOnboardingStyle.purpleSoft.opacity(lit ? 0.7 : 0.25), lineWidth: 1)
+                        Image(systemName: row.symbol)
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(lit ? Color.white : EntryOnboardingStyle.mutedText)
                     }
-                    .frame(width: 28, height: 28)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(row.title)
+                    .frame(width: 40, height: 40)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            // The track runs between the first and last stop, behind the circles.
+            .background {
+                GeometryReader { geo in
+                    let lit = CGFloat(min(max(introRevealed - offset - 1, 0), steps.count - 1)) / CGFloat(steps.count - 1)
+                    let start = geo.size.width / CGFloat(steps.count * 2)
+                    let span = geo.size.width - start * 2
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.1)).frame(width: span, height: 3)
+                        Capsule().fill(EntryOnboardingStyle.mint).frame(width: span * lit, height: 3)
+                    }
+                    .offset(x: start, y: geo.size.height / 2 - 1.5)
+                }
+            }
+            HStack(alignment: .top, spacing: 8) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, row in
+                    VStack(spacing: 3) {
+                        Text("\(index + 1). \(row.title)")
                             .font(.system(size: 15, weight: .heavy, design: .rounded))
                             .foregroundStyle(.white)
                         Text(row.detail)
-                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .font(.system(size: 12, weight: .medium, design: .rounded))
                             .foregroundStyle(EntryOnboardingStyle.mutedText)
+                            .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .introReveal(introRevealed > offset + index)
+                    .accessibilityElement(children: .combine)
                 }
-                .opacity(introRevealed > offset + index ? 1 : 0)
-                .offset(y: introRevealed > offset + index ? 0 : 10)
-                .accessibilityElement(children: .combine)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
+        .padding(.vertical, 16)
+        .padding(.horizontal, 10)
         .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(EntryOnboardingStyle.panelStrong))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(EntryOnboardingStyle.panelStroke, lineWidth: 1))
-        .opacity(introRevealed > offset ? 1 : 0.4)
+    }
+
+    @ViewBuilder private var introTips: some View {
+        let tips = [("sun.max.fill", "Good light"), ("eyeglasses", "Glasses off"), ("scissors", "Hair off forehead")]
+        ForEach(Array(tips.enumerated()), id: \.offset) { _, tip in
+            Label(tip.1, systemImage: tip.0)
+                .font(.system(size: 12, weight: .bold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.8))
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Capsule().fill(Color.white.opacity(0.07)))
+                .overlay(Capsule().stroke(EntryOnboardingStyle.mint.opacity(0.25), lineWidth: 1))
+        }
     }
 
     /// Cendi demonstrating the scan inside counter-rotating rings.
@@ -347,7 +444,7 @@ struct EntrySymmetryOnboardingPage: View {
             }
             CendiCharacter(size: 118, cue: CendiCue(.demonstrateScan, then: .listening, id: "combined-scan"), showsHalo: false)
         }
-        .frame(height: 190)
+        .frame(height: 180)
         .accessibilityHidden(true)
     }
 
@@ -593,6 +690,11 @@ struct EntrySymmetryOnboardingPage: View {
                             symmetryPointTile(title: "Strongest", point: bestPoint, symbol: "sparkles", tint: EntryOnboardingStyle.mint, delay: 0.25)
                             symmetryPointTile(title: "Most room", point: weakestPoint, symbol: "scope", tint: AIscendTheme.Colors.accentAmber, delay: 0.45)
                         }
+
+                        Text("Each area is scored out of 100 for how closely your left and right sides match. Small differences are normal: no face is perfectly symmetric.")
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(EntryOnboardingStyle.mutedText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 } else {
                     Text("Retake this baseline to add strongest and weakest feature detail.")
@@ -610,10 +712,19 @@ struct EntrySymmetryOnboardingPage: View {
 
                     let step = SymmetryFreeStep.action(goal: goal, weakestPoint: result.weakest_point?.name)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("YOUR FIRST STEP, FREE")
-                            .font(.system(size: 10.5, weight: .black, design: .rounded))
-                            .tracking(0.8)
-                            .foregroundStyle(EntryOnboardingStyle.mint)
+                        HStack(spacing: 6) {
+                            Text("YOUR FIRST STEP")
+                                .font(.system(size: 10.5, weight: .black, design: .rounded))
+                                .tracking(0.8)
+                                .foregroundStyle(EntryOnboardingStyle.mint)
+                            Text("FREE")
+                                .font(.system(size: 9.5, weight: .black, design: .rounded))
+                                .tracking(0.8)
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(EntryOnboardingStyle.mint))
+                        }
                         Text(step.title)
                             .font(.system(size: 16, weight: .heavy, design: .rounded))
                             .foregroundStyle(.white)
@@ -630,8 +741,14 @@ struct EntrySymmetryOnboardingPage: View {
                     Spacer(minLength: 0)
                 }
                 .padding(16)
-                .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(EntryOnboardingStyle.panel))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+                .background(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(LinearGradient(colors: [EntryOnboardingStyle.purple.opacity(0.16), EntryOnboardingStyle.panelStrong], startPoint: .topLeading, endPoint: .bottomTrailing))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(LinearGradient(colors: [EntryOnboardingStyle.mint.opacity(0.4), EntryOnboardingStyle.purpleSoft.opacity(0.2)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+                )
 
                 Text("Lighting, angle and expression can shift a photo-based baseline.")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
@@ -689,11 +806,54 @@ struct EntrySymmetryOnboardingPage: View {
         }
     }
 
+    /// The four bands behind `balanceLabel`, with a marker where this score sits.
+    private func balanceScale(_ score: Double) -> some View {
+        let bands: [(title: String, lower: Double, upper: Double)] = [
+            ("Room", 0, 55), ("Moderate", 55, 70), ("Well", 70, 85), ("Highly", 85, 100)
+        ]
+        let shown = min(max(revealedScore, 0), 100)
+        let index = bands.lastIndex { shown >= $0.lower } ?? 0
+        let band = bands[index]
+        let position = (Double(index) + (shown - band.lower) / max(band.upper - band.lower, 1)) / Double(bands.count)
+        let current = bands.lastIndex { score >= $0.lower } ?? 0
+        return VStack(spacing: 6) {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    HStack(spacing: 3) {
+                        ForEach(bands.indices, id: \.self) { i in
+                            Capsule().fill(i == current ? AnyShapeStyle(EntryOnboardingStyle.primaryGradient) : AnyShapeStyle(Color.white.opacity(0.12)))
+                        }
+                    }
+                    .frame(height: 5)
+                    Circle()
+                        .fill(.white)
+                        .frame(width: 11, height: 11)
+                        .shadow(color: EntryOnboardingStyle.purpleSoft, radius: 4)
+                        .offset(x: min(max(geo.size.width * position - 5.5, 0), geo.size.width - 11))
+                }
+                .frame(maxHeight: .infinity)
+            }
+            .frame(height: 11)
+            HStack(spacing: 3) {
+                ForEach(bands.indices, id: \.self) { i in
+                    Text(bands[i].title)
+                        .font(.system(size: 10, weight: .heavy, design: .rounded))
+                        .foregroundStyle(i == current ? Color.white : EntryOnboardingStyle.mutedText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
     /// The user's own photo with their mapped landmarks, and the score plate over it.
     /// Falls back to the plain ring when the photo isn't available.
     @ViewBuilder
     private func resultHero(score: Double) -> some View {
-        if let image {
+        // The saved baseline photo, else the front frame the combined 3D scan captured.
+        if let image = image ?? FaceMeshScan.lastCapture?.frontPhoto {
             ZStack(alignment: .bottom) {
                 FaceScanPhotoScanner(image: image, progress: 1, cornerRadius: 28)
                     .frame(maxWidth: 272)
@@ -704,8 +864,9 @@ struct EntrySymmetryOnboardingPage: View {
                             .frame(width: 380, height: 380)
                             .allowsHitTesting(false)
                     }
-                    .padding(.bottom, 44)
+                    .padding(.bottom, 72)
 
+                VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 14) {
                     ZStack {
                         Circle()
@@ -741,8 +902,11 @@ struct EntrySymmetryOnboardingPage: View {
                         Text(balanceLabel(score))
                             .font(.system(size: 14, weight: .heavy, design: .rounded))
                             .foregroundStyle(EntryOnboardingStyle.mint)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: 0)
+                }
+                balanceScale(score)
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 14)
@@ -1123,5 +1287,12 @@ enum SymmetryFreeStep {
         if point.contains("eye") || point.contains("brow") { return GlowupSharedAction.matchBrows }
         if point.contains("jaw") || point.contains("chin") { return GlowupSharedAction.chinTucks }
         return GlowupSharedAction.levelGroomingLines
+    }
+}
+
+private extension View {
+    /// Intro rows fade and rise in as the staged reveal reaches them.
+    func introReveal(_ shown: Bool) -> some View {
+        opacity(shown ? 1 : 0).offset(y: shown ? 0 : 10)
     }
 }

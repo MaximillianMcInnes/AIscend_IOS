@@ -176,7 +176,10 @@ struct SleepTrackingCard: View {
     @State private var cendiEvent: CendiEvent?
     @State private var now = Date()
 
-    private var progress: SleepProgress { SleepCoach.progress(entries: store.entries, now: now) }
+    /// Logged nights plus tracker nights from Apple Health (on this iPhone only).
+    private var nights: [SleepLogEntry] { SleepNightMerge.nights(entries: store.entries, health: health.sleepNights, now: now) }
+    private var lastNight: SleepLogEntry? { SleepNightMerge.lastNight(in: nights, now: now) }
+    private var progress: SleepProgress { SleepCoach.progress(entries: nights, now: now) }
 
     private var eveningWeekday: Int {
         Calendar.current.component(.weekday, from: now.addingTimeInterval(-4 * 3600))
@@ -193,10 +196,11 @@ struct SleepTrackingCard: View {
         .sheet(isPresented: $showingCheckIn) {
             SleepCheckInSheet(
                 store: store,
-                entry: store.lastNight(now: now),
+                entry: lastNight,
                 suggestedBedMinutes: store.coach?.bedMinutes(eveningOf: eveningWeekday, goalMinutes: store.goalMinutes) ?? profileBedMinutes ?? 23 * 60,
                 suggestedWakeMinutes: store.coach?.wakeMinutes(onWeekday: Calendar.current.component(.weekday, from: now)) ?? profileWakeMinutes ?? 7 * 60,
-                healthPrefill: SleepCoach.healthPrefill(from: health.sleepNights, now: now)
+                healthPrefill: SleepCoach.healthPrefill(from: health.sleepNights, now: now),
+                healthSourceName: health.sleepNights.first?.sourceName
             ) { saved, isNew in
                 showingCheckIn = false
                 if saved {
@@ -211,9 +215,13 @@ struct SleepTrackingCard: View {
 
     /// Reported time in bed and measured sleep stay on separate lines, each named.
     private func compactRow(_ onOpen: @escaping () -> Void) -> some View {
-        let lastNight = store.lastNight(now: now)
-        let reported = lastNight.map { "Reported in bed: \(SleepCoach.duration($0.timeInBedMinutes))" } ?? "Last night not logged"
-        let measured: String? = health.sleepLastNight.map { "Measured asleep: \(SleepCoach.duration(Int($0 / 60))) (\(health.sleepSourceTitle))" }
+        let lastNight = self.lastNight
+        let reported = lastNight.map {
+            $0.isImported
+                ? "In bed: \(SleepCoach.duration($0.timeInBedMinutes)) (\($0.sourceName ?? "Apple Health"))"
+                : "Reported in bed: \(SleepCoach.duration($0.timeInBedMinutes))"
+        } ?? "Last night not logged"
+        let measured: String? = health.sleepLastNight.map { "Measured asleep: \(SleepCoach.duration(Int($0 / 60))) (\(health.sleepNights.first?.sourceName ?? "Apple Health"))" }
             ?? (health.isConnected ? "Measured asleep: no Apple Health data" : nil)
         return TrackingSummaryRow(
             symbol: "moon.fill",
@@ -226,12 +234,12 @@ struct SleepTrackingCard: View {
             action: lastNight == nil ? { showingCheckIn = true } : nil,
             onOpen: onOpen,
             identifier: "tracking-sleep-row",
-            accessory: AnyView(SleepSparkline(nights: SleepCoach.chartNights(entries: store.entries, health: health.sleepNights, now: now)))
+            accessory: AnyView(SleepSparkline(nights: SleepCoach.chartNights(entries: nights, health: health.sleepNights, now: now)))
         )
     }
 
     private var fullCard: some View {
-        let lastNight = store.lastNight(now: now)
+        let lastNight = self.lastNight
         let progress = progress
         let line = SleepCoachDialogue.line(.init(
             now: now,
@@ -313,7 +321,7 @@ struct SleepTrackingCard: View {
                 .accessibilityIdentifier("tracking-sleep-open")
             }
 
-            Text("Logged times are time in bed you report. Only Apple Health or Fitbit shows measured sleep.")
+            Text("Logged times are time in bed you report. Only Apple Health shows measured sleep.")
                 .routineText(.metadata)
                 .fixedSize(horizontal: false, vertical: true)
         }

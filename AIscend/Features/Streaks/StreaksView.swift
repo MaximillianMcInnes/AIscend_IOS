@@ -341,8 +341,8 @@ private struct StreakFlameHero: View {
     @State private var breathes = false
 
     private let embers: [(x: CGFloat, y: CGFloat, size: CGFloat, delay: Double)] = [
-        (-18, -92, 9, 0.0),
-        (26, -104, 7, 0.6),
+        (-8, -80, 9, 0.0),
+        (34, -78, 7, 0.6),
         (-66, -24, 8, 0.3),
         (70, -8, 9, 0.9),
         (-40, -70, 6, 1.2)
@@ -760,7 +760,7 @@ private struct StreakGiftTrack: View {
         if let nextLocked {
             let left = max(nextLocked.tier.rawValue - progress.completedDays, 0)
             let prize = nextLocked.tier.prizes(isPremium: isPremium).map(\.title).joined(separator: " + ")
-            return ("Next gift", prize, left == 1 ? "1 day" : "\(left) days")
+            return ("Next gift", prize, left == 1 ? "1 more day" : "\(left) more days")
         }
         return ("All opened", "New gifts on Monday", nil)
     }
@@ -854,6 +854,14 @@ private struct StreakGiftTrack: View {
                 .frame(height: nodeSize)
             }
             .animation(reduceMotion ? nil : .spring(response: 0.5, dampingFraction: 0.8), value: progress.completedDays)
+
+            // The track counts days shown up this week, not the streak, so say so.
+            Text("\(progress.completedDays) of 7 days this week. Resets Monday.")
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(StreakPalette.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityHidden(true)
         }
         .padding(AIscendTheme.Spacing.medium)
         .streakCardBackground()
@@ -1298,7 +1306,23 @@ struct StreaksPlaygroundView: View {
             let key = DailyCheckInStore.ymd(for: day)
             records[key] = DailyCheckInRecord(ymd: key, mood: .lockedIn, note: "", routineCompleted: true, selfCareCompleted: false, createdAt: day)
         }
-        let state = StreakState(streak: records.count, lastDate: DailyCheckInStore.ymd(for: today), longest: records.count, freezes: 1)
+        var state = StreakState(streak: records.count, lastDate: DailyCheckInStore.ymd(for: today), longest: records.count, freezes: 1)
+        // `--streak-playground-broken-week`: the 6 Dec report, shifted to end today. An action
+        // 4 days ago, then an old build spent both freezes on a 3-day gap and reset anyway.
+        if ProcessInfo.processInfo.arguments.contains("--streak-playground-broken-week") {
+            records = [:]
+            let key = { (offset: Int) in DailyCheckInStore.ymd(for: calendar.date(byAdding: .day, value: -offset, to: today) ?? today) }
+            for offset in [4, 0] {
+                records[key(offset)] = DailyCheckInRecord(ymd: key(offset), mood: .lockedIn, note: "", routineCompleted: true, selfCareCompleted: false, createdAt: today)
+            }
+            state = StreakState(
+                streak: 1,
+                lastDate: key(0),
+                longest: 1,
+                freezes: 0,
+                freezeUsageHistory: [3, 2].map { StreakFreezeUsage(protectedDate: key($0), usedAt: today, streakPreserved: 1) }
+            )
+        }
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         suite.set(try? encoder.encode(records), forKey: "aiscend.dailyCheckIn.records")
