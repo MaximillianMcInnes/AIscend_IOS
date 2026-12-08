@@ -1434,7 +1434,21 @@ struct EntryOnboardingFlowView: View {
             .map(\.title)
     }
 
+    @ViewBuilder
     private var footer: some View {
+        if currentPage == .valueReveal, canAdvance {
+            // The "start my plan" moment: a held fingerprint instead of a tap.
+            EntryFingerprintHold {
+                guard currentPage == .valueReveal else { return }
+                moveForward()
+            }
+            .id(currentPage)
+        } else {
+            buttonFooter
+        }
+    }
+
+    private var buttonFooter: some View {
         VStack(spacing: 0) {
             Button {
                 guard canAdvance else {

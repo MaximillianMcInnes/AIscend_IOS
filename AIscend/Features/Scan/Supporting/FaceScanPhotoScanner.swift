@@ -173,7 +173,9 @@ struct FaceScanPhotoScanner: View {
                 if let landmarks, let image {
                     landmarkLayer(landmarks, imageSize: image.size, viewSize: size)
                 } else if image == nil || detectionFinished {
-                    CendiView(mood: .scanning, size: min(size.width, size.height) * 0.56, isInteractive: false)
+                    // No landmarks to draw: a mask map scans instead, so the loader still reads as a face map.
+                    FaceMaskHologram()
+                        .frame(width: size.width * 0.78)
                 }
 
                 beam(size: size)

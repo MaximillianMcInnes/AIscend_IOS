@@ -124,8 +124,15 @@ struct EntryResultsReveal<Content: View>: View {
                     .rotationEffect(.degrees(-90))
                     .frame(width: Self.ringSize, height: Self.ringSize)
 
-                CendiCharacter(size: Self.ringSize * 0.58, cue: cendiCue, expression: .thoughtfulness, showsHalo: false)
-                    .offset(y: -4)
+                // A face-mask map sways inside the ring while Cendi, beside it, does the reading.
+                FaceMaskHologram(
+                    scanned: isFinished ? EntryOnboardingStyle.mint : EntryOnboardingStyle.cyan,
+                    idle: EntryOnboardingStyle.purpleSoft
+                )
+                .frame(width: Self.ringSize * 0.6)
+
+                CendiCharacter(size: Self.ringSize * 0.42, cue: cendiCue, expression: .thoughtfulness, showsHalo: false)
+                    .offset(x: -Self.ringSize * 0.58, y: Self.ringSize * 0.26)
                     .accessibilityHidden(true)
 
                 percentPill(accent: accent)
