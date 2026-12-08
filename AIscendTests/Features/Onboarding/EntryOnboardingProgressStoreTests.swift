@@ -125,8 +125,10 @@ struct EntryOnboardingProgressStoreTests {
         #expect(!pages.contains(.routineDayActivity))
         #expect(!pages.contains(.routineWorkout))
         #expect(!pages.contains(.routineMeals))
-        #expect(pages.last == .bestVersion)
-        #expect(pages.count == 30)
+        // The Premium page follows the Best Self preview, right before sign-in.
+        #expect(pages.last == .socialProof)
+        #expect(page(.socialProof, follows: .bestVersion, in: pages))
+        #expect(pages.count == 31)
         #expect(!pages.contains(.confidence))
         #expect(!pages.contains(.blindspots))
         #expect(!pages.contains(.journeyStartsNow))
@@ -154,9 +156,9 @@ struct EntryOnboardingProgressStoreTests {
         let streamlined = EntryOnboardingFlowView.streamlinedPages
 
         // Gender/name/age and the goal pages are back to one question per page; only Your day stays merged.
-        #expect(streamlined.count == 27)
+        #expect(streamlined.count == 28)
         #expect(streamlined.first == .gender)
-        #expect(streamlined.last == .bestVersion)
+        #expect(streamlined.last == .socialProof)
         #expect(Set(streamlined).count == streamlined.count)
 
         // Every classic page is either kept or folded into a merged page.
@@ -165,7 +167,9 @@ struct EntryOnboardingProgressStoreTests {
             #expect(host.map(streamlined.contains) == true, "\(page) has no home in the streamlined journey")
         }
 
-        #expect(page(.heightWeight, follows: .age, in: streamlined))
+        #expect(page(.age, follows: .gender, in: streamlined))
+        #expect(page(.name, follows: .age, in: streamlined))
+        #expect(page(.heightWeight, follows: .name, in: streamlined))
         #expect(page(.outcomePlan, follows: .goals, in: streamlined))
         // Your day sits where the first routine-time question used to be.
         #expect(page(.yourDay, follows: .compoundUse, in: streamlined))

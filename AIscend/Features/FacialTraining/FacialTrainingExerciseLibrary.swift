@@ -30,7 +30,7 @@ enum FacialTrainingExerciseLibrary {
             pattern: .neckCurl,
             primaryMuscleLabel: "Anterior chain",
             secondaryMuscleLabel: "Deep flexors",
-            tempoDescription: "2s curl / 2s lower",
+            tempoDescription: "Slow curl and lower",
             accent: .dawn
         )
     )
@@ -266,7 +266,7 @@ enum FacialTrainingExerciseLibrary {
         safetyCue: "Do not use hard gum. Skip for TMJ symptoms, dental work, or headaches.",
         baseDurationSeconds: 90,
         baseRestSeconds: 35,
-        reps: "45s each side",
+        reps: "Half the time on each side",
         minWeek: 3,
         intensity: 4,
         animation: ExerciseAnimation(

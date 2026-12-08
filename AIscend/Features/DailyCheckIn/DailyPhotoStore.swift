@@ -215,6 +215,12 @@ final class DailyPhotoStore: ObservableObject {
     private let decoder: JSONDecoder
     private var storageNamespace: String
     private var authenticatedUserID: String?
+    private var syncingPhotos: Set<PhotoUploadKey> = []
+
+    private struct PhotoUploadKey: Hashable {
+        let namespace: String
+        let day: String
+    }
 
     init(
         defaults: UserDefaults = .standard,
@@ -316,6 +322,7 @@ final class DailyPhotoStore: ObservableObject {
     }
 
     func imageURL(for entry: DailyPhotoEntry) -> URL? {
+        guard !entry.relativePath.isEmpty else { return nil }
         let url = photoStorageDirectory.appendingPathComponent(entry.relativePath, isDirectory: false)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
@@ -331,28 +338,29 @@ final class DailyPhotoStore: ObservableObject {
         )
 
         let sanitizedNamespace = storageNamespace.replacingOccurrences(of: "[^A-Za-z0-9._-]", with: "-", options: .regularExpression)
-        let filename = "daily-photo-\(sanitizedNamespace)-\(today).\(fileExtension)"
+        // Each revision gets its own image cache key, including same-day retakes.
+        let filename = "daily-photo-\(sanitizedNamespace)-\(today)-\(UUID().uuidString).\(fileExtension)"
         let destinationURL = photoStorageDirectory.appendingPathComponent(filename, isDirectory: false)
-
-        if let existingEntry = entriesByDay[today],
-           existingEntry.relativePath != filename
-        {
-            let existingURL = photoStorageDirectory.appendingPathComponent(existingEntry.relativePath, isDirectory: false)
-            try? fileManager.removeItem(at: existingURL)
-        }
+        let previous = entriesByDay[today]
 
         try data.write(to: destinationURL, options: .atomic)
 
-        let entry = DailyPhotoEntry(
+        var entry = previous ?? DailyPhotoEntry(
             ymd: today,
             userId: authenticatedUserID ?? storageNamespace,
             relativePath: filename,
-            createdAt: now,
-            uploadState: authenticatedUserID != nil && backsUpPhotos ? .uploading : .localOnly
+            createdAt: now
         )
+        entry.relativePath = filename
+        entry.createdAt = now
+        entry.uploadState = authenticatedUserID != nil && backsUpPhotos ? .uploading : .localOnly
+        entry.failedUploadReason = nil
 
         entriesByDay[today] = entry
         persistEntries()
+        if let previousURL = previous.flatMap(imageURL(for:)) {
+            try? fileManager.removeItem(at: previousURL)
+        }
         Task {
             await syncEntryForDay(today)
         }
@@ -581,6 +589,7 @@ private extension DailyPhotoStore {
                 query = query.limit(to: 31)
             }
             let snapshot = try await getDocuments(query)
+            guard authenticatedUserID == userID else { return }
             UserDefaults.standard.set(now, forKey: syncKey)
 
             var mergedEntries = entriesByDay
@@ -615,30 +624,41 @@ private extension DailyPhotoStore {
     }
 
     func syncEntryForDay(_ ymd: String) async {
-        guard backsUpPhotos,
-              var entry = entriesByDay[ymd],
-              authenticatedUserID != nil,
-              imageURL(for: entry) != nil else {
+        let key = PhotoUploadKey(namespace: storageNamespace, day: ymd)
+        guard syncingPhotos.insert(key).inserted else { return }
+        defer { syncingPhotos.remove(key) }
+
+        // A retake can arrive while the previous revision is uploading to the same remote path.
+        while storageNamespace == key.namespace, backsUpPhotos, authenticatedUserID != nil,
+              var entry = entriesByDay[ymd], imageURL(for: entry) != nil {
+            entry.uploadState = .uploading
+            entry.failedUploadReason = nil
+            entriesByDay[ymd] = entry
+            persistEntries()
+
+            let result: Result<DailyPhotoEntry, Error>
+            do {
+                result = .success(try await uploadAndPersist(entry))
+            } catch {
+                result = .failure(error)
+            }
+
+            guard storageNamespace == key.namespace, var current = entriesByDay[ymd] else { return }
+            guard current.relativePath == entry.relativePath else { continue }
+            switch result {
+            case .success(let synced):
+                current.photoUrl = synced.photoUrl
+                current.storagePath = synced.storagePath
+                current.uploadState = synced.uploadState
+                current.failedUploadReason = nil
+            case .failure:
+                current.uploadState = .failed
+                current.failedUploadReason = "Upload paused. AIscend will retry."
+            }
+            entriesByDay[ymd] = current
+            persistEntries()
+            syncErrorMessage = current.failedUploadReason
             return
-        }
-
-        entry.uploadState = .uploading
-        entry.failedUploadReason = nil
-        entriesByDay[ymd] = entry
-        persistEntries()
-
-        do {
-            let syncedEntry = try await uploadAndPersist(entry)
-            entriesByDay[ymd] = syncedEntry
-            persistEntries()
-            syncErrorMessage = nil
-        } catch {
-            var failedEntry = entry
-            failedEntry.uploadState = .failed
-            failedEntry.failedUploadReason = "Upload paused. AIscend will retry."
-            entriesByDay[ymd] = failedEntry
-            persistEntries()
-            syncErrorMessage = failedEntry.failedUploadReason
         }
     }
 
@@ -718,8 +738,12 @@ private extension DailyPhotoStore {
             return
         }
 
+        let namespace = storageNamespace
         do {
             let (data, _) = try await URLSession.shared.data(from: remoteURL)
+            guard storageNamespace == namespace, var current = entriesByDay[entry.ymd],
+                  current.relativePath == entry.relativePath, current.photoUrl == photoUrl,
+                  imageURL(for: current) == nil else { return }
             try FileManager.default.createDirectory(
                 at: photoStorageDirectory,
                 withIntermediateDirectories: true
@@ -728,11 +752,9 @@ private extension DailyPhotoStore {
             let localURL = photoStorageDirectory.appendingPathComponent(localPath, isDirectory: false)
             try data.write(to: localURL, options: .atomic)
 
-            if var refreshed = entriesByDay[entry.ymd] {
-                refreshed.relativePath = localPath
-                entriesByDay[entry.ymd] = refreshed
-                persistEntries()
-            }
+            current.relativePath = localPath
+            entriesByDay[entry.ymd] = current
+            persistEntries()
         } catch {
             // The remote URL remains available; offline cache can retry on next launch.
         }
@@ -757,8 +779,9 @@ private extension DailyPhotoStore {
         local.scanLinked = remote.scanLinked || local.scanLinked
         local.linkedScanScore = remote.linkedScanScore ?? local.linkedScanScore
         local.visibilityState = remote.visibilityState
-        local.uploadState = local.uploadState == .failed ? .failed : remote.uploadState
-        local.failedUploadReason = local.uploadState == .failed ? local.failedUploadReason : nil
+        if local.uploadState != .failed, local.uploadState != .uploading {
+            local.uploadState = remote.uploadState
+        }
         return local
     }
 

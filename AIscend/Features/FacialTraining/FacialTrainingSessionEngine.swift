@@ -434,6 +434,24 @@ struct FacialTrainingSessionEngine {
         }
 
         while total < minSeconds {
+            // Lengthen the reset already in the session rather than listing it twice.
+            if let index = result.firstIndex(where: { $0.exercise.id == FacialTrainingExerciseLibrary.breathingReset.id }) {
+                let reset = result[index]
+                result[index] = FacialExercisePrescription(
+                    id: reset.id,
+                    exercise: reset.exercise,
+                    durationSeconds: reset.durationSeconds + minSeconds - total + 15,
+                    restSeconds: reset.restSeconds,
+                    reps: reset.reps,
+                    intensityMultiplier: reset.intensityMultiplier,
+                    coachingCue: reset.coachingCue,
+                    progressionCue: reset.progressionCue,
+                    loadScore: reset.loadScore,
+                    complexityLevel: reset.complexityLevel
+                )
+                total = estimatedSeconds(for: result)
+                continue
+            }
             let filler = FacialExercisePrescription(
                 exercise: FacialTrainingExerciseLibrary.breathingReset,
                 durationSeconds: min(90, minSeconds - total + 15),

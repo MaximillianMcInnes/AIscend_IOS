@@ -25,6 +25,8 @@ struct FacialSessionResume: Codable, Equatable, Sendable {
     let isResting: Bool
     let elapsedSeconds: Int
     let savedAt: Date
+    var completedMoveIndices: Set<Int>? = nil
+    var needsReview: Bool? = nil
 }
 
 struct FacialTrainingReminderSettings: Codable, Equatable, Sendable {
@@ -90,7 +92,14 @@ struct FacialTrainingSaved: Codable, Equatable {
         result.feedback = Array((device.feedback + backup.feedback.filter { !deviceIDs.contains($0.id) })
             .sorted { $0.date > $1.date }
             .prefix(maxFeedback))
-        result.resume = device.resume ?? backup.resume
+        let resume = [device.resume, backup.resume].compactMap { $0 }.max { $0.savedAt < $1.savedAt }
+        result.resume = resume.flatMap { checkpoint in
+            let wasCompleted = result.progress.contains {
+                $0.completedRoutineID == checkpoint.routineID && $0.date >= checkpoint.savedAt
+                    && calendar.isDate($0.date, inSameDayAs: checkpoint.savedAt)
+            }
+            return wasCompleted ? nil : checkpoint
+        }
         return result
     }
 }
@@ -239,6 +248,7 @@ final class FacialTrainingStore: ObservableObject {
         feedbackHistory = []
         resumePoint = nil
         persist()
+        refreshReminderAfterChange()
     }
 
     func regeneratePlan(using profile: UserTrainingGoals? = nil) {
@@ -246,32 +256,67 @@ final class FacialTrainingStore: ObservableObject {
         plan = engine.generatePlan(profile: sanitized(source))
         resumePoint = nil
         persist()
+        refreshReminderAfterChange()
     }
 
-    func recordCompletion(routine: FacialRoutine, feedback: SessionFeedback) {
+    @discardableResult
+    func recordCompletion(routine: FacialRoutine, feedback: SessionFeedback? = nil) -> UUID? {
+        guard !routine.prescriptions.isEmpty else { return nil }
+        let now = Date()
         let wasDoneToday = hasCompletedToday
-        feedbackHistory.removeAll { $0.routineID == routine.id }
-        feedbackHistory.insert(feedback, at: 0)
-        feedbackHistory = Array(feedbackHistory.prefix(FacialTrainingSaved.maxFeedback))
-
-        if let currentPlan = plan {
-            plan = engine.adaptedPlan(
-                plan: currentPlan,
-                latestFeedback: feedback,
-                feedbackHistory: feedbackHistory,
-                progress: progress
-            )
+        let feedback = feedback.flatMap { $0.routineID == routine.id ? $0 : nil }
+        progress.removeAll { calendar.isDate($0.date, inSameDayAs: now) }
+        let completion = engine.completionSnapshot(for: routine, feedback: feedback, recentProgress: progress)
+        if let feedback {
+            applyFeedback(feedback, to: completion)
         }
-
-        progress.removeAll { calendar.isDate($0.date, inSameDayAs: .now) }
-        progress.insert(engine.completionSnapshot(for: routine, feedback: feedback, recentProgress: progress), at: 0)
+        progress.insert(completion, at: 0)
         progress = Array(progress.prefix(FacialTrainingSaved.maxProgress))
-        resumePoint = nil
+        if resumePoint?.routineID == routine.id { resumePoint = nil }
 
         persist()
         // A second session the same day replaces the first; it isn't a new action.
         if !wasDoneToday { NotificationCenter.default.post(name: .aiscendActionCompleted, object: nil) }
         refreshReminderAfterChange()
+        return completion.id
+    }
+
+    /// Feedback is optional and updates the specific workout already recorded by the player.
+    func saveFeedback(_ feedback: SessionFeedback, completionID: UUID) {
+        guard let index = progress.firstIndex(where: { $0.id == completionID && $0.completedRoutineID == feedback.routineID }) else { return }
+        let completion = progress[index]
+        guard applyFeedback(feedback, to: completion) else { return }
+        progress[index] = ProgressSnapshot(
+            id: completion.id,
+            date: completion.date,
+            completedRoutineID: completion.completedRoutineID,
+            weekIndex: completion.weekIndex,
+            durationSeconds: completion.durationSeconds,
+            completedExerciseIDs: completion.completedExerciseIDs,
+            readinessScore: feedback.readinessScore,
+            trainingLoadScore: completion.trainingLoadScore,
+            consistencyScore: completion.consistencyScore
+        )
+        persist()
+    }
+
+    @discardableResult
+    private func applyFeedback(_ feedback: SessionFeedback, to completion: ProgressSnapshot) -> Bool {
+        guard !feedbackHistory.contains(where: { $0.id == feedback.id }) else { return false }
+        feedbackHistory.removeAll {
+            $0.routineID == feedback.routineID && calendar.isDate($0.date, inSameDayAs: completion.date)
+        }
+        feedbackHistory.insert(feedback, at: 0)
+        feedbackHistory = Array(feedbackHistory.prefix(FacialTrainingSaved.maxFeedback))
+        if let currentPlan = plan {
+            plan = engine.adaptedPlan(
+                plan: currentPlan,
+                latestFeedback: feedback,
+                feedbackHistory: feedbackHistory,
+                progress: progress.filter { $0.id != completion.id }
+            )
+        }
+        return true
     }
 
     /// A tick on the Today checklist: records today's session once, without feedback.
@@ -279,13 +324,7 @@ final class FacialTrainingStore: ObservableObject {
     func completeToday() -> Bool {
         guard !hasCompletedToday else { return true }
         guard let routine = todayRoutine else { return false }
-        progress.insert(engine.completionSnapshot(for: routine, feedback: nil, recentProgress: progress), at: 0)
-        progress = Array(progress.prefix(FacialTrainingSaved.maxProgress))
-        resumePoint = nil
-        persist()
-        NotificationCenter.default.post(name: .aiscendActionCompleted, object: nil)
-        refreshReminderAfterChange()
-        return true
+        return recordCompletion(routine: routine) != nil
     }
 
     /// Undo from the Today checklist.
@@ -302,6 +341,7 @@ final class FacialTrainingStore: ObservableObject {
         feedbackHistory = []
         resumePoint = nil
         persist()
+        refreshReminderAfterChange()
     }
 
     // MARK: Resume
@@ -315,10 +355,16 @@ final class FacialTrainingStore: ObservableObject {
         guard let resume,
               resume.routineID == routine.id,
               calendar.isDate(resume.savedAt, inSameDayAs: now),
-              routine.prescriptions.indices.contains(resume.index)
+              routine.prescriptions.indices.contains(resume.index),
+              resume.elapsedSeconds >= 0
         else { return nil }
-        // Nothing worth resuming before the first ten seconds.
-        guard resume.index > 0 || resume.isResting || resume.elapsedSeconds >= 10 else { return nil }
+        let prescription = routine.prescriptions[resume.index]
+        guard resume.isResting ? prescription.restSeconds > 0 : prescription.durationSeconds > 0 else { return nil }
+        // Keep the old threshold for checkpoints that predate move-level tracking.
+        guard resume.index > 0 || resume.isResting || resume.elapsedSeconds >= 10
+                || resume.needsReview == true || resume.completedMoveIndices?.isEmpty == false
+                || (resume.completedMoveIndices != nil && resume.elapsedSeconds > 0)
+        else { return nil }
         return resume
     }
 

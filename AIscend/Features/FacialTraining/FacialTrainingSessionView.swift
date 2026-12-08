@@ -1,74 +1,67 @@
-//
-//  FacialTrainingSessionView.swift
-//  AIscend
-//
-//  Created by Codex on 5/10/26.
-//
-
+import AVFoundation
+import Combine
 import SwiftUI
+import UIKit
 
 struct FacialTrainingSessionView: View {
     let routine: FacialRoutine
     @ObservedObject var store: FacialTrainingStore
-    /// Runs as the session is saved, just before the feedback is stored (the Today plan records its step here).
-    var onCompleted: (() -> Void)?
+    /// The Today launcher also updates its checklist when it records this routine.
+    var onCompleted: ((FacialRoutine) -> UUID?)?
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("aiscend.facialTraining.spokenCues") private var spokenCues = false
+    @ScaledMetric(relativeTo: .largeTitle) private var countdownSize = 56.0
+    @StateObject private var speech = FacialSessionSpeech()
+
+    @State private var phase: FacialSessionPhase = .ready
     @State private var index = 0
     @State private var elapsed = 0
     @State private var clock = FacialSessionClock()
     @State private var repLabel = ""
-    @State private var resumedAt: FacialSessionResume?
-    @State private var cendiEvent: CendiEvent?
-    @State private var didStart = false
-    @State private var phase: FacialSessionPhase = .exercise
-    @State private var isPaused = false
-    @State private var dragTranslation: CGFloat = 0
+    @State private var completedMoveIndices: Set<Int> = []
+    @State private var startedNamespace: String?
+    @State private var restoredSession = false
+    @State private var showingTechnique = false
     @State private var lastCountdownPulse: Int?
-    @State private var difficulty = 3.0
-    @State private var soreness = 2.0
-    @State private var enjoyment = 4.0
-    @State private var tension = 2.0
-    @State private var fatigue = 2.0
-    @State private var energy = 3.0
-    @State private var adherence = 5.0
+    @State private var lastSpokenCue: FacialVoiceCueTiming?
+    @State private var completionID: UUID?
+    @State private var previousIdleTimerDisabled: Bool?
+    @State private var feedback = FacialSessionRatings()
 
-    // Quarter-second ticks keep the rep counter within a beat of the animation.
-    private let timer = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
+    private let timer = Timer.publish(every: 0.1, on: .main, in: .common).autoconnect()
+    private let preparationSeconds = 3
 
-    private var currentRhythm: FacialRepRhythm {
-        .rhythm(for: currentPrescription.exercise.animation.pattern, durationSeconds: currentPrescription.durationSeconds)
+    private var current: FacialExercisePrescription? {
+        routine.prescriptions.indices.contains(index) ? routine.prescriptions[index] : nil
     }
 
-    private var currentPrescription: FacialExercisePrescription {
-        routine.prescriptions[min(index, routine.prescriptions.count - 1)]
+    private var nextIndex: Int? {
+        routine.prescriptions.indices.dropFirst(index + 1).first { !completedMoveIndices.contains($0) }
     }
 
-    private var nextPrescription: FacialExercisePrescription? {
-        let nextIndex = index + 1
-        guard routine.prescriptions.indices.contains(nextIndex) else {
-            return nil
-        }
-        return routine.prescriptions[nextIndex]
+    private var next: FacialExercisePrescription? {
+        nextIndex.map { routine.prescriptions[$0] }
+    }
+
+    private var unfinishedMoves: [Int] {
+        routine.prescriptions.indices.filter { !completedMoveIndices.contains($0) }
     }
 
     private var phaseDuration: Int {
         switch phase {
-        case .exercise:
-            currentPrescription.durationSeconds
-        case .rest:
-            currentPrescription.restSeconds
-        case .feedback, .complete:
-            1
+        case .ready: preparationSeconds
+        case .exercise: max(current?.durationSeconds ?? 0, 0)
+        case .rest: max(current?.restSeconds ?? 0, 0)
+        case .review, .feedback, .complete: 0
         }
     }
 
     private var phaseProgress: Double {
-        guard phaseDuration > 0 else {
-            return 1
-        }
+        guard phaseDuration > 0 else { return 0 }
         return min(Double(elapsed) / Double(phaseDuration), 1)
     }
 
@@ -76,876 +69,936 @@ struct FacialTrainingSessionView: View {
         max(phaseDuration - elapsed, 0)
     }
 
-    private var totalProgress: Double {
-        guard routine.estimatedDurationSeconds > 0 else {
-            return 1
-        }
-
-        let completedSeconds = routine.prescriptions.prefix(index).reduce(0) { partial, prescription in
-            partial + prescription.durationSeconds + prescription.restSeconds
-        }
-        let currentSeconds = phase == .rest ? currentPrescription.durationSeconds + elapsed : elapsed
-        return min(Double(completedSeconds + currentSeconds) / Double(routine.estimatedDurationSeconds), 1)
+    private var accent: Color {
+        if phase == .rest { return AIscendTheme.Colors.accentMint }
+        return current?.exercise.animation.accent.tint ?? AIscendTheme.Colors.accentGlow
     }
 
-    private var currentVoiceCue: FacialVoiceCue {
-        if phase == .rest {
-            return FacialVoiceCue(
-                timing: .rest,
-                text: "Recover. Nasal breath. Jaw loose. Next block stays controlled.",
-                offsetSeconds: elapsed
-            )
+    private var rhythm: FacialRepRhythm? {
+        current.map {
+            .rhythm(for: $0.exercise.animation.pattern, durationSeconds: $0.durationSeconds)
         }
-
-        if remainingSeconds <= 10 {
-            return FacialVoiceCue(
-                timing: .finalTen,
-                text: "Final ten. Keep the line clean and leave reserve.",
-                offsetSeconds: elapsed
-            )
-        }
-
-        if elapsed >= max(currentPrescription.durationSeconds / 2, 1) {
-            return FacialVoiceCue(
-                timing: .midpoint,
-                text: currentPrescription.exercise.breathingCue,
-                offsetSeconds: elapsed
-            )
-        }
-
-        return FacialVoiceCue(
-            timing: .intro,
-            text: currentPrescription.coachingCue,
-            offsetSeconds: 0
-        )
     }
 
     var body: some View {
         ZStack {
-            FacialTrainingImmersiveBackground(
-                accent: phase == .rest ? .mint : currentPrescription.exercise.animation.accent,
-                progress: totalProgress,
-                dimmed: phase == .feedback || phase == .complete
-            )
-            .ignoresSafeArea()
+            background.ignoresSafeArea()
 
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                    header
-                    resumeBanner
-                    playerCard
-                    cueStack
-                    upcomingCard
-                    controls
+            if let current {
+                switch phase {
+                case .ready, .exercise, .rest:
+                    activeSession(current)
+                case .review:
+                    reviewPage
+                case .feedback:
+                    feedbackPage
+                case .complete:
+                    completionPage
                 }
-                .padding(.horizontal, AIscendTheme.Spacing.screenInset)
-                .padding(.top, AIscendTheme.Spacing.large)
-                .padding(.bottom, AIscendTheme.Spacing.xxLarge)
-            }
-            .scrollDisabled(abs(dragTranslation) > 30)
-            .aiscendPausesAnimationsWhileScrolling()
-        }
-        .overlay {
-            if phase == .feedback {
-                feedbackOverlay
-            } else if phase == .complete {
-                completionOverlay
+            } else {
+                emptyPage
             }
         }
-        .gesture(sessionSwipeGesture)
-        .onReceive(timer) { _ in
-            tick()
-        }
-        .onAppear(perform: start)
-        .onChange(of: isPaused) { _, paused in
-            if paused { clock.pause() } else if phase == .exercise || phase == .rest { clock.run() }
-            saveResume()
-        }
-        .onChange(of: scenePhase) { _, newPhase in
-            // Leaving the app pauses the set, so the clock never runs on without you.
-            guard newPhase != .active, phase == .exercise || phase == .rest else { return }
-            isPaused = true
-            saveResume()
-        }
-        .animation(AIscendTheme.Motion.reveal, value: index)
-        .animation(AIscendTheme.Motion.reveal, value: phase)
         .preferredColorScheme(.dark)
+        .onReceive(timer, perform: tick)
+        .onAppear(perform: start)
+        .onDisappear {
+            pause()
+            speech.stop()
+            keepDisplayAwake(false)
+        }
+        .onChange(of: clock.isRunning) { _, running in keepDisplayAwake(running) }
+        .onChange(of: scenePhase) { _, updated in
+            if updated != .active { pause() }
+        }
+        .onChange(of: store.namespace) { _, updated in
+            if let startedNamespace, startedNamespace != updated { dismiss() }
+        }
+        .sheet(isPresented: $showingTechnique) {
+            if let current {
+                techniqueSheet(phase == .rest ? next ?? current : current)
+            }
+        }
     }
 
-    private var header: some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                AIscendBadge(title: phase == .rest ? "Rest interval" : "Live session", symbol: phase == .rest ? "timer" : "play.fill", style: .accent)
+    private var background: some View {
+        ZStack(alignment: .top) {
+            AIscendTheme.Colors.appBackground
+            RadialGradient(
+                colors: [accent.opacity(0.19), AIscendTheme.Colors.secondaryBackground.opacity(0.52), .clear],
+                center: UnitPoint(x: 0.25, y: 0),
+                startRadius: 0,
+                endRadius: 460
+            )
+        }
+    }
 
-                Text(routine.title)
-                    .font(.system(size: 34, weight: .bold, design: .rounded))
+    private func activeSession(_ prescription: FacialExercisePrescription) -> some View {
+        VStack(spacing: 0) {
+            sessionHeader
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    if restoredSession {
+                        restoredNotice
+                    }
+                    if phase == .rest {
+                        restPanel
+                    } else {
+                        movementTitle(prescription)
+                        ExerciseAnimationView(
+                            animation: prescription.exercise.animation,
+                            progress: phase == .exercise ? phaseProgress : 0,
+                            rhythm: rhythm,
+                            clock: phase == .exercise ? clock : nil
+                        )
+                        .id(prescription.id)
+                    }
+                    timingPanel
+                    coachingNote(prescription)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
+                .frame(maxWidth: 540)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+            .aiscendPausesAnimationsWhileScrolling()
+            .id(index)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            playbackBar
+        }
+    }
+
+    private var sessionHeader: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(routine.title)
+                        .font(.headline)
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    Text("Move \(index + 1) of \(routine.prescriptions.count)")
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                AIscendTopBarButton(
+                    symbol: spokenCues ? "speaker.wave.2.fill" : "speaker.slash.fill",
+                    highlighted: spokenCues,
+                    action: toggleSpokenCues
+                )
+                .accessibilityLabel("Spoken cues")
+                .accessibilityValue(spokenCues ? "On" : "Off")
+                AIscendTopBarButton(symbol: "xmark", action: close)
+                    .accessibilityLabel("Close session")
+            }
+
+            HStack(spacing: 5) {
+                ForEach(routine.prescriptions.indices, id: \.self) { move in
+                    let finished = completedMoveIndices.contains(move)
+                    Capsule()
+                        .fill(AIscendTheme.Colors.surfaceHighlight)
+                        .overlay(alignment: .leading) {
+                            if finished || move == index {
+                                Capsule()
+                                    .fill(finished ? AIscendTheme.Colors.accentMint : accent)
+                                    .scaleEffect(
+                                        x: finished ? 1 : max(phase == .exercise ? phaseProgress : 0, 0.08),
+                                        y: 1,
+                                        anchor: .leading
+                                    )
+                            }
+                        }
+                        .frame(height: 4)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(completedMoveIndices.count) of \(routine.prescriptions.count) moves completed")
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 6)
+        .padding(.bottom, 5)
+        .frame(maxWidth: 540)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var restoredNotice: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                Text("Paused at your saved spot.")
+                Spacer()
+                restartButton
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Paused at your saved spot.")
+                restartButton
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+        .padding(.horizontal, 13)
+        .aiscendPanel(.standard)
+    }
+
+    private var restartButton: some View {
+        Button("Start over", role: .destructive, action: restart)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+            .frame(minHeight: 44)
+    }
+
+    private func movementTitle(_ prescription: FacialExercisePrescription) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(prescription.exercise.category.title)
+                    .font(.subheadline)
+                    .foregroundStyle(accent)
+                Spacer(minLength: 0)
+                techniqueButton("Technique")
+            }
+
+            Text(prescription.exercise.name)
+                .font(.largeTitle.weight(.semibold))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .accessibilityAddTraits(.isHeader)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func techniqueButton(_ title: String) -> some View {
+        Button {
+            pause()
+            showingTechnique = true
+        } label: {
+            Label(title, systemImage: "info.circle")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 44)
+                .background(.white.opacity(0.075), in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var restPanel: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Text("Rest interval")
+                    .font(.subheadline)
+                    .foregroundStyle(accent)
+                Spacer(minLength: 0)
+                if next != nil { techniqueButton("Next technique") }
+            }
+
+            VStack(alignment: .leading, spacing: 9) {
+                Image(systemName: "wind")
+                    .font(.system(size: 32, weight: .light))
+                    .foregroundStyle(accent)
+                    .accessibilityHidden(true)
+                    .padding(.bottom, 8)
+                Text("Take a breath")
+                    .font(.largeTitle.weight(.semibold))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.82)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Relax your jaw and shoulders.")
+                    .font(.body)
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+            }
+            .padding(.vertical, 20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 26))
+        .overlay {
+            RoundedRectangle(cornerRadius: 26)
+                .strokeBorder(accent.opacity(0.23), lineWidth: 1)
+        }
+    }
 
-                Text("Week \(routine.weekIndex) / \(index + 1) of \(routine.prescriptions.count) / \(Int(totalProgress * 100))%")
-                    .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                    .monospacedDigit()
+    private var timingPanel: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 16) {
+                countdown
+                Spacer(minLength: 0)
+                timingDetail
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                countdown
+                timingDetail
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AIscendTheme.Colors.surfaceHighlight, in: RoundedRectangle(cornerRadius: 22))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22)
+                .strokeBorder(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+        }
+    }
 
-                FacialTrainingSessionProgressStrip(
-                    count: routine.prescriptions.count,
-                    activeIndex: index,
-                    progress: totalProgress
+    private var countdown: some View {
+        Text(phase == .ready ? "\(remainingSeconds)" : FacialTrainingFormat.time(remainingSeconds))
+            .font(.system(size: countdownSize, weight: .regular, design: .monospaced))
+            .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            .fixedSize(horizontal: true, vertical: false)
+            .accessibilityLabel("\(remainingSeconds) seconds remaining")
+    }
+
+    private var timingDetail: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(timingTitle)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(accent)
+            if phase == .exercise, let rhythm {
+                Text(repLabel.isEmpty ? rhythm.counterLabel(at: 0) : repLabel)
+                    .font(.body.monospacedDigit())
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            } else if phase == .ready, let current {
+                Text("Set time · \(FacialTrainingFormat.time(max(current.durationSeconds, 0)))")
+                    .font(.subheadline)
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var timingTitle: String {
+        guard clock.isRunning else { return "Paused" }
+        switch phase {
+        case .ready: return "Get ready"
+        case .rest: return "Rest remaining"
+        case .exercise:
+            if rhythm?.isBreath == true { return "Breath" }
+            return rhythm?.totalReps == nil ? "Set remaining" : "Rep"
+        case .review, .feedback, .complete: return ""
+        }
+    }
+
+    @ViewBuilder
+    private func coachingNote(_ prescription: FacialExercisePrescription) -> some View {
+        if phase == .rest, let next {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "arrow.turn.down.right")
+                    .foregroundStyle(accent)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Up next")
+                        .font(.subheadline)
+                        .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    Text(next.exercise.name)
+                        .font(.headline)
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            Text(prescription.coachingCue)
+                .font(.subheadline)
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var playbackBar: some View {
+        HStack(spacing: 8) {
+            if phase == .ready {
+                mainButton("Start now", icon: "play.fill", action: startNow)
+                if clock.isRunning {
+                    transportButton("Pause countdown", icon: "pause.fill", action: pause)
+                } else {
+                    transportButton("Resume countdown", icon: "timer", action: resume)
+                }
+            } else {
+                transportButton(previousLabel, icon: "backward.end.fill", action: goBack)
+                if clock.isRunning {
+                    mainButton("Pause", icon: "pause.fill", action: pause)
+                } else {
+                    mainButton("Resume", icon: "play.fill", action: resume)
+                }
+                transportButton(
+                    phase == .rest ? "Skip rest" : "Skip move",
+                    icon: "forward.end.fill",
+                    action: skip
                 )
             }
-
-            Spacer(minLength: 0)
-
-            AIscendTopBarButton(symbol: "xmark", highlighted: false) {
-                saveResume()
-                dismiss()
-            }
-            .accessibilityLabel("Close session")
         }
-    }
-
-    @ViewBuilder
-    private var resumeBanner: some View {
-        if let resumedAt, phase == .exercise || phase == .rest {
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                Image(systemName: "arrow.uturn.forward.circle.fill")
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                Text("Picked up at move \(resumedAt.index + 1) of \(routine.prescriptions.count)")
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textPrimary)
-                Spacer(minLength: 0)
-                Button("Start over") { startOver() }
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
-            }
-            .padding(AIscendTheme.Spacing.medium)
-            .aiscendPanel(.standard)
-            .transition(.opacity)
-        }
-    }
-
-    private var playerCard: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-            ExerciseAnimationView(
-                animation: currentPrescription.exercise.animation,
-                progress: phase == .exercise ? phaseProgress : 1,
-                rhythm: currentRhythm,
-                clock: phase == .exercise ? clock : nil,
-                parallax: dragTranslation
-            )
-            .id(currentPrescription.id)
-            .transition(.asymmetric(
-                insertion: .move(edge: .trailing).combined(with: .opacity).combined(with: .scale(scale: 0.98)),
-                removal: .move(edge: .leading).combined(with: .opacity).combined(with: .scale(scale: 0.98))
-            ))
-
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: AIscendTheme.Spacing.large) {
-                    FocusRingView(
-                        progress: phaseProgress,
-                        centerLabel: FacialTrainingFormat.time(remainingSeconds),
-                        caption: "left",
-                        accent: phase == .rest ? .mint : currentPrescription.exercise.animation.accent
-                    )
-                    sessionCopy
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 540)
+        .frame(maxWidth: .infinity)
+        .background {
+            AIscendTheme.Colors.appBackground
+                .overlay(alignment: .top) {
+                    Rectangle().fill(AIscendTheme.Colors.divider).frame(height: 1)
                 }
-
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                    HStack {
-                        Spacer(minLength: 0)
-                        FocusRingView(
-                            progress: phaseProgress,
-                            centerLabel: FacialTrainingFormat.time(remainingSeconds),
-                            caption: "left",
-                            accent: phase == .rest ? .mint : currentPrescription.exercise.animation.accent
-                        )
-                        Spacer(minLength: 0)
-                    }
-                    sessionCopy
-                }
-            }
-
-            sessionHUD
-        }
-        .padding(AIscendTheme.Spacing.large)
-        .background(FacialTrainingLuxuryPanel())
-        .scaleEffect(isPaused ? 0.985 : 1)
-        .blur(radius: isPaused ? 0.4 : 0)
-    }
-
-    private var sessionHUD: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: AIscendTheme.Spacing.small) {
-                repTile
-                FacialTrainingHUDTile(title: "Level", value: difficultyLabel, symbol: "dial.low.fill", accent: .sky)
-                FacialTrainingHUDTile(title: "Voice", value: currentVoiceCue.timing.title, symbol: "waveform", accent: .mint)
-            }
-
-            VStack(spacing: AIscendTheme.Spacing.small) {
-                repTile
-                FacialTrainingHUDTile(title: "Level", value: difficultyLabel, symbol: "dial.low.fill", accent: .sky)
-                FacialTrainingHUDTile(title: "Voice", value: currentVoiceCue.timing.title, symbol: "waveform", accent: .mint)
-            }
+                .ignoresSafeArea(edges: .bottom)
         }
     }
 
-    private var repTile: some View {
-        FacialTrainingHUDTile(
-            title: currentRhythm.totalReps == nil ? "Form" : (currentRhythm.isBreath ? "Breath" : "Rep"),
-            value: phase == .rest ? "Rest" : (repLabel.isEmpty ? currentRhythm.counterLabel(at: 0) : repLabel),
-            symbol: "repeat",
-            accent: .dawn
-        )
-        .monospacedDigit()
-        .accessibilityLabel(phase == .rest ? "Resting" : "Rep counter \(repLabel)")
+    private var previousLabel: String {
+        phase == .rest || index == 0 ? "Restart move" : "Previous move"
     }
 
-    private var sessionCopy: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-            Text(phase == .rest ? "Recover" : currentPrescription.exercise.category.title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-            Text(phase == .rest ? "Rest and reset" : currentPrescription.exercise.name)
-                .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
-
-            Text(phase == .rest ? restCopy : currentPrescription.coachingCue)
-                .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if phase == .exercise {
-                Text(currentPrescription.doseLabel)
-                    .aiscendTextStyle(.caption, color: currentPrescription.exercise.animation.accent.tint)
-                    .monospacedDigit()
-            }
+    private func transportButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 17, weight: .semibold))
+                .frame(width: 54, height: 52)
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .background(AIscendTheme.Colors.surfaceHighlight, in: RoundedRectangle(cornerRadius: 18))
         }
+        .buttonStyle(PressableScaleButtonStyle())
+        .accessibilityLabel(title)
     }
 
-    private var difficultyLabel: String {
-        switch currentPrescription.exercise.intensity {
-        case 0...1:
-            "Low"
-        case 2...3:
-            "Controlled"
-        default:
-            "Loaded"
+    private func mainButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.headline)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .foregroundStyle(AIscendTheme.Colors.deepPurpleBlack)
+                .background(AIscendTheme.Colors.accentGlow, in: RoundedRectangle(cornerRadius: 18))
         }
+        .buttonStyle(PressableScaleButtonStyle())
     }
 
-    private var cueStack: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-            FacialTrainingCueRow(title: "Muscle focus", value: currentPrescription.exercise.muscleFocus, symbol: "scope", accent: .sky)
-            FacialTrainingCueRow(title: "Breathing cue", value: currentPrescription.exercise.breathingCue, symbol: "wind", accent: .mint)
-            FacialTrainingCueRow(title: "Progression logic", value: currentPrescription.progressionCue, symbol: "chart.line.uptrend.xyaxis", accent: .sky)
-            FacialTrainingCueRow(title: "Voice cue architecture", value: currentVoiceCue.text, symbol: "waveform.circle.fill", accent: .dawn)
-            FacialTrainingCueRow(title: "Safety", value: currentPrescription.exercise.safetyCue, symbol: "exclamationmark.shield.fill", accent: .dawn)
+    private func techniqueSheet(_ prescription: FacialExercisePrescription) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Text(prescription.exercise.name)
+                        .font(.largeTitle.weight(.semibold))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
 
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                Text("Instructions")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.accentGlow)
-
-                ForEach(Array(currentPrescription.exercise.instructions.enumerated()), id: \.offset) { pair in
-                    HStack(alignment: .top, spacing: AIscendTheme.Spacing.small) {
-                        Text("\(pair.offset + 1)")
-                            .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                            .frame(width: 24, height: 24)
-                            .background(Circle().fill(currentPrescription.exercise.animation.accent.tint.opacity(0.22)))
-                        Text(pair.element)
-                            .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                    }
-                }
-            }
-            .padding(AIscendTheme.Spacing.large)
-            .aiscendPanel(.standard)
-        }
-    }
-
-    @ViewBuilder
-    private var upcomingCard: some View {
-        if let nextPrescription {
-            HStack(spacing: AIscendTheme.Spacing.medium) {
-                AIscendIconOrb(symbol: "forward.fill", accent: nextPrescription.exercise.animation.accent, size: 42)
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                    Text("Next")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                    Text(nextPrescription.exercise.name)
-                        .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-                    Text("\(nextPrescription.doseLabel) / rest \(nextPrescription.restSeconds)s")
-                        .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textSecondary)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(AIscendTheme.Spacing.large)
-            .aiscendPanel(.standard)
-        }
-    }
-
-    private var controls: some View {
-        VStack(spacing: AIscendTheme.Spacing.small) {
-            Button {
-                withAnimation(AIscendTheme.Motion.reveal) {
-                    isPaused.toggle()
-                }
-            } label: {
-                AIscendButtonLabel(title: isPaused ? "Resume" : "Pause", leadingSymbol: isPaused ? "play.fill" : "pause.fill")
-            }
-            .buttonStyle(AIscendButtonStyle(variant: isPaused ? .primary : .secondary))
-
-            Button {
-                advanceManually()
-            } label: {
-                AIscendButtonLabel(title: phase == .rest ? "Skip Rest" : "Skip Exercise", trailingSymbol: "forward.fill")
-            }
-            .buttonStyle(AIscendButtonStyle(variant: .ghost))
-        }
-    }
-
-    private var feedbackOverlay: some View {
-        ZStack {
-            AIscendTheme.Colors.overlayDark
-                .ignoresSafeArea()
-
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.large) {
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
-                        AIscendBadge(title: "Adaptive feedback", symbol: "slider.horizontal.3", style: .accent)
-                        Text("Calibrate tomorrow")
-                            .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
-                        Text("Your next sessions adjust volume, rest, and progression pace from these signals.")
-                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                    }
-
-                    FacialFeedbackSlider(title: "Difficulty", value: $difficulty)
-                    FacialFeedbackSlider(title: "Soreness", value: $soreness)
-                    FacialFeedbackSlider(title: "Enjoyment", value: $enjoyment)
-                    FacialFeedbackSlider(title: "Energy", value: $energy)
-                    FacialFeedbackSlider(title: "Adherence", value: $adherence)
-                    FacialFeedbackSlider(title: "Tension level", value: $tension)
-                    FacialFeedbackSlider(title: "Fatigue", value: $fatigue)
-
-                    Button {
-                        submitFeedback()
-                    } label: {
-                        AIscendButtonLabel(title: "Save Session", leadingSymbol: "checkmark.seal.fill")
-                    }
-                    .buttonStyle(AIscendButtonStyle(variant: .primary))
-                }
-                .padding(AIscendTheme.Spacing.xLarge)
-                .frame(maxWidth: 420)
-                .background(FacialTrainingLuxuryPanel())
-                .padding(AIscendTheme.Spacing.screenInset)
-            }
-        }
-    }
-
-    private var completionOverlay: some View {
-        ZStack {
-            AIscendTheme.Colors.overlayDark
-                .ignoresSafeArea()
-
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: AIscendTheme.Spacing.large) {
-                    CendiView(mood: .proud, size: 132, outfit: .training, event: cendiEvent)
-                        .accessibilityHidden(true)
-
-                    VStack(spacing: AIscendTheme.Spacing.xSmall) {
-                        Text("Session saved")
-                            .aiscendTextStyle(.sectionTitle, color: AIscendTheme.Colors.textPrimary)
-
-                        Text(finishLine)
-                            .aiscendTextStyle(.body, color: AIscendTheme.Colors.textSecondary)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: AIscendTheme.Spacing.small) { completionMetrics }
-                        VStack(spacing: AIscendTheme.Spacing.small) { completionMetrics }
-                    }
-
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                        FacialTrainingCueRow(title: "Recovery recommendation", value: recoveryRecommendation, symbol: "bed.double.fill", accent: .mint)
-
-                        if let tomorrow = store.tomorrowRoutine {
-                            FacialTrainingCueRow(
-                                title: "Tomorrow",
-                                value: "\(tomorrow.title) · \(tomorrow.estimatedMinutes) min · \(tomorrow.prescriptions.count) moves",
-                                symbol: "sunrise.fill",
-                                accent: .sky
-                            )
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(Array(prescription.exercise.instructions.enumerated()), id: \.offset) { step in
+                            LabeledContent {
+                                Text(step.element)
+                                    .multilineTextAlignment(.leading)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            } label: {
+                                Text("\(step.offset + 1).")
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(accent)
+                            }
+                            .accessibilityElement(children: .combine)
                         }
                     }
 
-                    Button {
-                        dismiss()
-                    } label: {
-                        AIscendButtonLabel(title: "Done", leadingSymbol: "checkmark")
+                    techniqueNote("Focus", prescription.exercise.muscleFocus)
+                    techniqueNote("Breathing", prescription.exercise.breathingCue)
+                    techniqueNote("Progression", prescription.progressionCue)
+                    techniqueNote("Safety", prescription.exercise.safetyCue)
+                }
+                .padding(20)
+                .frame(maxWidth: 540, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            .background(AIscendTheme.Colors.appBackground)
+            .navigationTitle("Technique")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showingTechnique = false }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func techniqueNote(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+            Text(text)
+                .font(.body)
+                .foregroundStyle(AIscendTheme.Colors.textSecondary)
+        }
+    }
+
+    private var reviewPage: some View {
+        summaryPage(
+            title: "Moves remaining",
+            detail: "You finished \(completedMoveIndices.count) of \(routine.prescriptions.count) moves. Finish the remaining moves to log this session."
+        ) {
+            ForEach(unfinishedMoves, id: \.self) { move in
+                Button {
+                    restoredSession = false
+                    enter(.ready, at: move, running: !voiceOverEnabled)
+                } label: {
+                    HStack(spacing: 12) {
+                        Text(routine.prescriptions[move].exercise.name)
+                            .font(.headline)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "play.fill")
+                            .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                            .accessibilityHidden(true)
                     }
-                    .buttonStyle(AIscendButtonStyle(variant: .primary))
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                    .padding(14)
+                    .frame(minHeight: 48)
+                    .aiscendPanel(.standard)
                 }
-                .padding(AIscendTheme.Spacing.xLarge)
-                .frame(maxWidth: 420)
-                .background(FacialTrainingLuxuryPanel())
-                .padding(AIscendTheme.Spacing.screenInset)
+                .buttonStyle(.plain)
+            }
+
+            Button("Close for now", action: close)
+                .buttonStyle(AIscendButtonStyle(variant: .secondary))
+        }
+    }
+
+    private var feedbackPage: some View {
+        summaryPage(
+            title: "How did it feel?",
+            detail: completionID == nil
+                ? "Your movements are complete."
+                : "Your session is saved. Feedback helps adjust your next sessions."
+        ) {
+            if completionID != nil {
+                FacialRatingControl(title: "Difficulty", value: $feedback.difficulty, low: "Easy", high: "Hard")
+                FacialRatingControl(title: "Soreness", value: $feedback.soreness, low: "None", high: "High")
+                FacialRatingControl(title: "Enjoyment", value: $feedback.enjoyment, low: "Low", high: "High")
+                FacialRatingControl(title: "Energy", value: $feedback.energy, low: "Low", high: "High")
+                FacialRatingControl(title: "Tension", value: $feedback.tension, low: "None", high: "High")
+                FacialRatingControl(title: "Fatigue", value: $feedback.fatigue, low: "None", high: "High")
+                FacialRatingControl(title: "How closely you followed the routine", value: $feedback.adherence, low: "Some of it", high: "All of it")
+                mainButton("Save feedback", icon: "checkmark", action: submitFeedback)
+                Button("Skip feedback", action: finish)
+                    .buttonStyle(AIscendButtonStyle(variant: .secondary))
+            } else {
+                mainButton("Done", icon: "checkmark", action: finish)
             }
         }
     }
 
-    @ViewBuilder
-    private var completionMetrics: some View {
-        let plan = store.planProgress
-        FacialCompletionMetric(title: "Streak", value: "\(store.currentStreak)d", symbol: "flame.fill", accent: .dawn)
-        FacialCompletionMetric(title: "Minutes", value: "\(routine.estimatedMinutes)", symbol: "clock.fill", accent: .sky)
-        FacialCompletionMetric(title: "Plan", value: "\(plan.done)/\(plan.target)", symbol: "calendar", accent: .mint)
-    }
+    private var completionPage: some View {
+        summaryPage(
+            title: "Session complete",
+            detail: "\(routine.prescriptions.count) moves completed."
+        ) {
+            CendiView(
+                mood: .proud,
+                size: 130,
+                outfit: .training,
+                event: CendiEvent(store.currentStreak >= 7 ? .routineComplete : .smallSuccess, id: "facial|\(routine.id)")
+            )
+            .frame(maxWidth: .infinity)
+            .accessibilityHidden(true)
 
-    /// Cendi's line: about what was done, never about what was missed.
-    private var finishLine: String {
-        let streak = store.currentStreak
-        if streak >= 7 { return "\(streak) days in a row. Cendi's impressed. Tomorrow's set adjusts to how today felt." }
-        if streak >= 2 { return "That's \(streak) days running. Tomorrow's set adjusts to how today felt." }
-        return "Done for today. Tomorrow's set adjusts to how today felt."
-    }
-
-    private var restCopy: String {
-        "Nasal breathing only. Let the jaw soften, keep the tongue light, and leave reserve for the next block."
-    }
-
-    private var recoveryRecommendation: String {
-        let strain = difficulty + soreness + fatigue + tension
-        if strain >= 15 {
-            return "Run tomorrow as a lower-load recovery day. Favor breathing, facial relaxation, and posture work."
-        }
-
-        if soreness >= 4 || tension >= 4 || energy <= 2 {
-            return "Keep chewing and loaded neck work out of the next session unless symptoms settle."
-        }
-
-        if enjoyment >= 4 && difficulty <= 3 && adherence >= 4 {
-            return "You are cleared for normal progression. Keep the same calm tempo and precise range."
-        }
-
-        return "Hydrate, keep nasal breathing quiet, and leave at least one high-quality recovery block before overload."
-    }
-
-    private var sessionSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 28, coordinateSpace: .local)
-            .onChanged { value in
-                guard phase == .exercise || phase == .rest else {
-                    return
-                }
-                dragTranslation = value.translation.width
+            if store.currentStreak > 1, completionID != nil {
+                Label("\(store.currentStreak)-day streak", systemImage: "flame.fill")
+                    .foregroundStyle(AIscendTheme.Colors.accentAmber)
+                    .font(.headline)
             }
-            .onEnded { value in
-                defer {
-                    withAnimation(AIscendTheme.Motion.reveal) {
-                        dragTranslation = 0
-                    }
-                }
 
-                guard phase == .exercise || phase == .rest else {
-                    return
-                }
-
-                if value.translation.width < -72 {
-                    advanceManually()
-                } else if value.translation.width > 72 {
-                    goBack()
-                }
+            if let tomorrow = store.tomorrowRoutine, completionID != nil {
+                techniqueNote("Tomorrow", "\(tomorrow.title) · \(tomorrow.estimatedMinutes) min")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .aiscendPanel(.standard)
             }
+
+            mainButton("Done", icon: "checkmark", action: close)
+        }
+    }
+
+    private var emptyPage: some View {
+        summaryPage(title: "No moves in this session", detail: "Choose another session to begin.") {
+            mainButton("Close", icon: "xmark", action: close)
+        }
+    }
+
+    private func summaryPage<Content: View>(
+        title: String,
+        detail: String,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top) {
+                    Text(title)
+                        .font(.largeTitle.weight(.semibold))
+                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                        .accessibilityAddTraits(.isHeader)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    AIscendTopBarButton(symbol: "xmark", action: close)
+                        .accessibilityLabel("Close session")
+                }
+                Text(detail)
+                    .font(.body)
+                    .foregroundStyle(AIscendTheme.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                content()
+            }
+            .padding(20)
+            .frame(maxWidth: 540)
+            .frame(maxWidth: .infinity)
+        }
+        .id(phase)
     }
 
     private func start() {
-        guard !didStart else { return }
-        didStart = true
-        if let resume = store.resumePoint(for: routine) {
-            index = resume.index
-            phase = resume.isResting ? .rest : .exercise
-            elapsed = resume.elapsedSeconds
-            resumedAt = resume
-            // Come back paused, so the set starts when you're ready.
-            clock.reset(to: Double(resume.elapsedSeconds), running: false)
-            isPaused = true
+        guard startedNamespace == nil, current != nil else { return }
+        startedNamespace = store.namespace
+
+        if let checkpoint = store.resumePoint(for: routine) {
+            index = checkpoint.index
+            completedMoveIndices = (checkpoint.completedMoveIndices ?? []).intersection(routine.prescriptions.indices)
+            restoredSession = true
+            let checkpointPhase: FacialSessionPhase
+            if checkpoint.needsReview == true {
+                checkpointPhase = .review
+            } else if checkpoint.isResting, phaseCanResumeRest {
+                checkpointPhase = .rest
+            } else {
+                checkpointPhase = .exercise
+            }
+            enter(checkpointPhase, seconds: checkpoint.elapsedSeconds, running: false, persist: false)
         } else {
-            clock.reset(running: true)
+            enter(.ready, running: scenePhase == .active && !voiceOverEnabled)
         }
     }
 
-    private func startOver() {
-        withAnimation(AIscendTheme.Motion.reveal) {
-            index = 0
-            phase = .exercise
-            elapsed = 0
-            resumedAt = nil
-        }
-        repLabel = ""
-        clock.reset(running: !isPaused)
-        store.clearResume()
+    private var phaseCanResumeRest: Bool {
+        (current?.restSeconds ?? 0) > 0 && next != nil
     }
 
-    /// Where to pick up if the session is left; the store keeps it until the end of the day.
-    private func saveResume() {
-        guard phase != .complete, !routine.prescriptions.isEmpty else { return }
-        let seconds = phase == .feedback ? currentPrescription.durationSeconds : Int(clock.seconds(at: .now))
-        guard index > 0 || phase != .exercise || seconds >= 10 else { return }
-        store.saveResume(FacialSessionResume(routineID: routine.id, index: index, isResting: phase == .rest, elapsedSeconds: seconds, savedAt: .now))
+    private func restart() {
+        guard store.namespace == startedNamespace else { return }
+        if store.resumePoint(for: routine) != nil { store.clearResume() }
+        restoredSession = false
+        completedMoveIndices = []
+        enter(.ready, at: 0, running: false, persist: false)
     }
 
-    private func tick() {
-        guard !isPaused, phase == .exercise || phase == .rest, routine.prescriptions.isEmpty == false else {
-            return
-        }
+    private func close() {
+        pause()
+        dismiss()
+    }
 
-        let seconds = clock.seconds(at: .now)
-        if seconds >= Double(phaseDuration) {
-            advanceManually()
-            return
-        }
-        let whole = Int(seconds)
-        if whole != elapsed {
-            elapsed = whole
-            pulseCountdownIfNeeded(remaining: max(phaseDuration - whole, 0))
-        }
-        if phase == .exercise {
-            let label = currentRhythm.counterLabel(at: seconds)
-            if label != repLabel { repLabel = label }
+    private func keepDisplayAwake(_ running: Bool) {
+        if running, previousIdleTimerDisabled == nil {
+            previousIdleTimerDisabled = UIApplication.shared.isIdleTimerDisabled
+            UIApplication.shared.isIdleTimerDisabled = true
+        } else if !running, let previousIdleTimerDisabled {
+            UIApplication.shared.isIdleTimerDisabled = previousIdleTimerDisabled
+            self.previousIdleTimerDisabled = nil
         }
     }
 
-    /// Moves to `phase` at `seconds` in, keeping the clock and the saved place in step.
-    private func enter(_ newPhase: FacialSessionPhase, index newIndex: Int? = nil, at seconds: Int = 0) {
-        withAnimation(AIscendTheme.Motion.reveal) {
+    private func pause() {
+        guard phase.isTimed else { return }
+        clock.pause()
+        updateElapsed(from: clock.seconds(at: .now))
+        speech.stop()
+        saveCheckpoint()
+    }
+
+    private func resume() {
+        guard phase.isTimed, !clock.isRunning, scenePhase == .active, store.namespace == startedNamespace else { return }
+        restoredSession = false
+        clock.run()
+        announceCueIfNeeded(force: true)
+    }
+
+    private func startNow() {
+        guard phase == .ready, scenePhase == .active, store.namespace == startedNamespace else { return }
+        restoredSession = false
+        enter(.exercise, running: true)
+    }
+
+    private func enter(
+        _ newPhase: FacialSessionPhase,
+        at newIndex: Int? = nil,
+        seconds: Int = 0,
+        running: Bool,
+        persist: Bool = true
+    ) {
+        withAnimation(reduceMotion ? nil : AIscendTheme.Motion.soft) {
             if let newIndex { index = newIndex }
             phase = newPhase
-            elapsed = seconds
+            elapsed = min(max(seconds, 0), phaseDuration)
         }
+        clock.reset(to: Double(elapsed), running: running && newPhase.isTimed)
+        lastCountdownPulse = nil
+        lastSpokenCue = nil
         repLabel = ""
-        clock.reset(to: Double(seconds), running: !isPaused && (newPhase == .exercise || newPhase == .rest))
-        saveResume()
+        updateElapsed(from: Double(elapsed))
+        speech.stop()
+        if clock.isRunning { announceCueIfNeeded() }
+        if persist { saveCheckpoint() }
     }
 
-    private func advanceManually() {
-        guard phase == .exercise || phase == .rest else {
+    private func saveCheckpoint() {
+        guard store.namespace == startedNamespace, let current else { return }
+        guard phase.isTimed || phase == .review else { return }
+
+        let seconds: Int
+        switch phase {
+        case .review: seconds = max(current.durationSeconds, 0)
+        case .ready: seconds = 0
+        default: seconds = elapsed
+        }
+        guard index > 0 || phase == .rest || phase == .review || seconds > 0 || !completedMoveIndices.isEmpty else { return }
+
+        let prior = store.resumePoint(for: routine)
+        guard prior?.index != index
+            || prior?.elapsedSeconds != seconds
+            || prior?.isResting != (phase == .rest)
+            || prior?.completedMoveIndices != completedMoveIndices
+            || prior?.needsReview != (phase == .review) else { return }
+
+        store.saveResume(FacialSessionResume(
+            routineID: routine.id,
+            index: index,
+            isResting: phase == .rest,
+            elapsedSeconds: seconds,
+            savedAt: .now,
+            completedMoveIndices: completedMoveIndices,
+            needsReview: phase == .review
+        ))
+    }
+
+    private func tick(_ now: Date) {
+        guard scenePhase == .active, store.namespace == startedNamespace, clock.isRunning, phase.isTimed, current != nil else { return }
+        let seconds = clock.seconds(at: now)
+        if seconds >= Double(phaseDuration) {
+            advance(timerFinished: true)
             return
         }
 
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-        lastCountdownPulse = nil
+        updateElapsed(from: seconds)
+        if (1...3).contains(remainingSeconds), lastCountdownPulse != remainingSeconds {
+            lastCountdownPulse = remainingSeconds
+            AIscendHaptics.selectionHapticOnly()
+        }
+        announceCueIfNeeded()
+    }
 
-        if phase == .exercise, currentPrescription.restSeconds > 0, index < routine.prescriptions.count - 1 {
-            enter(.rest)
-        } else if index < routine.prescriptions.count - 1 {
-            enter(.exercise, index: index + 1)
+    private func updateElapsed(from seconds: Double) {
+        let whole = Int(min(max(seconds, 0), Double(phaseDuration)))
+        if elapsed != whole { elapsed = whole }
+        if phase == .exercise, let rhythm {
+            let label = rhythm.counterLabel(at: seconds)
+            if repLabel != label { repLabel = label }
+        }
+    }
+
+    private func skip() {
+        restoredSession = false
+        let timerFinished = clock.isRunning && clock.seconds(at: .now) >= Double(phaseDuration)
+        advance(timerFinished: timerFinished)
+    }
+
+    private func advance(timerFinished: Bool) {
+        guard let current, phase.isTimed, store.namespace == startedNamespace else { return }
+        let running = clock.isRunning
+        if phase == .ready {
+            enter(.exercise, running: running)
+            return
+        }
+
+        if phase == .exercise {
+            if timerFinished, current.durationSeconds > 0 {
+                completedMoveIndices.insert(index)
+            }
+
+            // A move reached through review can be the last unfinished move even
+            // when it isn't the last item in the routine.
+            if unfinishedMoves.isEmpty {
+                recordCompletion()
+                return
+            }
+
+            if timerFinished, phaseCanResumeRest {
+                enter(.rest, running: running)
+                return
+            }
+        }
+
+        if let nextIndex {
+            let nextPhase: FacialSessionPhase = phase == .exercise ? .ready : .exercise
+            enter(nextPhase, at: nextIndex, running: running && (nextPhase != .ready || !voiceOverEnabled))
         } else {
-            isPaused = true
-            enter(.feedback)
+            enter(.review, running: false)
         }
     }
 
     private func goBack() {
-        guard phase == .exercise || phase == .rest else {
-            return
-        }
-
-        UISelectionFeedbackGenerator().selectionChanged()
-        lastCountdownPulse = nil
-
-        if phase == .rest {
-            enter(.exercise, at: max(currentPrescription.durationSeconds - 5, 0))
-        } else if index > 0 {
-            enter(.exercise, index: index - 1)
-        }
+        guard phase == .exercise || phase == .rest else { return }
+        restoredSession = false
+        let previous = phase == .rest ? index : max(0, index - 1)
+        AIscendHaptics.selectionHapticOnly()
+        enter(.exercise, at: previous, running: clock.isRunning)
     }
 
-    private func pulseCountdownIfNeeded(remaining: Int) {
-        guard remaining <= 3, remaining > 0, remaining != lastCountdownPulse else {
-            return
-        }
+    private func recordCompletion() {
+        guard phase == .exercise, store.namespace == startedNamespace else { return }
+        enter(.feedback, running: false, persist: false)
 
-        lastCountdownPulse = remaining
-        UIImpactFeedbackGenerator(style: remaining == 1 ? .medium : .light).impactOccurred()
+        if let onCompleted {
+            completionID = onCompleted(routine)
+        } else {
+            completionID = store.recordCompletion(routine: routine)
+        }
+        AIscendHaptics.successHapticOnly()
     }
 
     private func submitFeedback() {
-        let feedback = SessionFeedback(
-            routineID: routine.id,
-            difficulty: Int(difficulty.rounded()),
-            soreness: Int(soreness.rounded()),
-            enjoyment: Int(enjoyment.rounded()),
-            tensionLevel: Int(tension.rounded()),
-            fatigue: Int(fatigue.rounded()),
-            energy: Int(energy.rounded()),
-            adherence: Int(adherence.rounded())
-        )
-        // The Today plan records its step first (once); the feedback then replaces that
-        // day's entry and tunes the plan.
-        onCompleted?()
-        store.recordCompletion(routine: routine, feedback: feedback)
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        withAnimation(AIscendTheme.Motion.reveal) {
-            phase = .complete
+        guard phase == .feedback, store.namespace == startedNamespace, let completionID else { return }
+        store.saveFeedback(feedback.sessionFeedback(routineID: routine.id), completionID: completionID)
+        finish()
+    }
+
+    private func finish() {
+        guard phase == .feedback else { return }
+        enter(.complete, running: false, persist: false)
+    }
+
+    private func toggleSpokenCues() {
+        spokenCues.toggle()
+        if spokenCues, clock.isRunning {
+            announceCueIfNeeded(force: true)
+        } else {
+            speech.stop()
         }
-        // Cendi's one reaction for this finish; a week-long run gets the bigger one.
-        cendiEvent = CendiEvent(store.currentStreak >= 7 ? .routineComplete : .smallSuccess, id: "facial|\(routine.id)")
+    }
+
+    private func announceCueIfNeeded(force: Bool = false) {
+        guard spokenCues, clock.isRunning, let current else { return }
+
+        let timing: FacialVoiceCueTiming
+        let text: String
+        switch phase {
+        case .ready:
+            timing = .transition
+            text = "Get ready for \(current.exercise.name)."
+        case .rest:
+            timing = .rest
+            text = "Rest. \(next.map { "Up next, \($0.exercise.name)." } ?? "")"
+        case .exercise:
+            if phaseDuration >= 25, remainingSeconds <= 10 {
+                timing = .finalTen
+                text = "Ten seconds left."
+            } else if phaseDuration >= 18, elapsed >= phaseDuration / 2 {
+                timing = .midpoint
+                text = current.exercise.breathingCue
+            } else {
+                timing = .intro
+                text = "\(current.exercise.name). \(current.coachingCue)"
+            }
+        case .review, .feedback, .complete:
+            return
+        }
+
+        guard force || lastSpokenCue != timing else { return }
+        lastSpokenCue = timing
+        speech.speak(text)
     }
 }
 
-private enum FacialSessionPhase: Equatable {
+private enum FacialSessionPhase: Hashable {
+    case ready
     case exercise
     case rest
+    case review
     case feedback
     case complete
-}
 
-private struct FacialTrainingImmersiveBackground: View {
-    let accent: RoutineAccent
-    let progress: Double
-    let dimmed: Bool
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: reduceMotion ? 0.8 : 1.0 / 30.0)) { timeline in
-            let time = timeline.date.timeIntervalSinceReferenceDate
-            let drift = reduceMotion ? 0 : sin(time * 0.18)
-            let counter = reduceMotion ? 0 : cos(time * 0.14)
-
-            ZStack {
-                LinearGradient(
-                    colors: [
-                        Color(hex: "0B0619"),
-                        Color(hex: "0B0D13"),
-                        AIscendTheme.Colors.secondaryBackground.opacity(0.98)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-
-                RadialGradient(
-                    colors: [
-                        accent.tint.opacity(dimmed ? 0.08 : 0.22),
-                        accent.tint.opacity(dimmed ? 0.04 : 0.08),
-                        .clear
-                    ],
-                    center: UnitPoint(x: 0.22 + drift * 0.08, y: 0.16 + counter * 0.05),
-                    startRadius: 8,
-                    endRadius: 360
-                )
-
-                RadialGradient(
-                    colors: [
-                        AIscendTheme.Colors.accentGlow.opacity(dimmed ? 0.05 : 0.14),
-                        .clear
-                    ],
-                    center: UnitPoint(x: 0.78 + counter * 0.08, y: 0.72 + drift * 0.05),
-                    startRadius: 18,
-                    endRadius: 420
-                )
-
-                VStack {
-                    Spacer()
-                    Rectangle()
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    .clear,
-                                    accent.tint.opacity(0.12),
-                                    AIscendTheme.Colors.accentAmber.opacity(0.08)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                        .frame(height: 220)
-                        .blur(radius: 32)
-                        .offset(y: 72)
-                }
-
-                VStack {
-                    Spacer()
-                    GeometryReader { proxy in
-                        RoundedRectangle(cornerRadius: 1, style: .continuous)
-                            .fill(accent.tint.opacity(0.34))
-                            .frame(width: proxy.size.width * min(max(progress, 0), 1), height: 2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .offset(y: proxy.size.height - 2)
-                    }
-                    .frame(height: 4)
-                }
-            }
-            .overlay(Color.black.opacity(dimmed ? 0.34 : 0.08))
-        }
+    var isTimed: Bool {
+        self == .ready || self == .exercise || self == .rest
     }
 }
 
-private struct FacialTrainingSessionProgressStrip: View {
-    let count: Int
-    let activeIndex: Int
-    let progress: Double
+private struct FacialSessionRatings {
+    var difficulty = 3.0
+    var soreness = 2.0
+    var enjoyment = 4.0
+    var energy = 3.0
+    var tension = 2.0
+    var fatigue = 2.0
+    var adherence = 5.0
 
-    var body: some View {
-        HStack(spacing: 5) {
-            ForEach(0..<max(count, 1), id: \.self) { item in
-                Capsule(style: .continuous)
-                    .fill(fill(for: item))
-                    .frame(height: 4)
-            }
-        }
-        .overlay(alignment: .leading) {
-            Capsule(style: .continuous)
-                .fill(AIscendTheme.Colors.accentGlow.opacity(0.38))
-                .frame(maxWidth: .infinity)
-                .scaleEffect(x: min(max(progress, 0.02), 1), y: 1, anchor: .leading)
-                .frame(height: 2)
-                .offset(y: 9)
-        }
-        .padding(.top, AIscendTheme.Spacing.xSmall)
-    }
-
-    private func fill(for item: Int) -> AnyShapeStyle {
-        if item < activeIndex {
-            return AnyShapeStyle(RoutineAccent.mint.gradient)
-        }
-
-        if item == activeIndex {
-            return AnyShapeStyle(RoutineAccent.dawn.gradient)
-        }
-
-        return AnyShapeStyle(AIscendTheme.Colors.surfaceHighlight.opacity(0.72))
-    }
-}
-
-private struct FacialTrainingHUDTile: View {
-    let title: String
-    let value: String
-    let symbol: String
-    let accent: RoutineAccent
-
-    var body: some View {
-        HStack(spacing: AIscendTheme.Spacing.small) {
-            Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(accent.tint)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(accent.tint.opacity(0.16)))
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                Text(value)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(AIscendTheme.Spacing.medium)
-        .frame(maxWidth: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.58))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(accent.tint.opacity(0.18), lineWidth: 1)
+    func sessionFeedback(routineID: UUID) -> SessionFeedback {
+        SessionFeedback(
+            routineID: routineID,
+            difficulty: Int(difficulty),
+            soreness: Int(soreness),
+            enjoyment: Int(enjoyment),
+            tensionLevel: Int(tension),
+            fatigue: Int(fatigue),
+            energy: Int(energy),
+            adherence: Int(adherence)
         )
     }
 }
 
-private struct FacialCompletionMetric: View {
-    let title: String
-    let value: String
-    let symbol: String
-    let accent: RoutineAccent
-
-    var body: some View {
-        VStack(spacing: AIscendTheme.Spacing.xSmall) {
-            Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(accent.tint)
-
-            Text(value)
-                .aiscendTextStyle(.cardTitle, color: AIscendTheme.Colors.textPrimary)
-                .monospacedDigit()
-
-            Text(title)
-                .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(AIscendTheme.Spacing.medium)
-        .background(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .fill(AIscendTheme.Colors.surfaceHighlight.opacity(0.62))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AIscendTheme.Radius.large, style: .continuous)
-                .stroke(accent.tint.opacity(0.20), lineWidth: 1)
-        )
-    }
-}
-
-private struct FacialTrainingCueRow: View {
-    let title: String
-    let value: String
-    let symbol: String
-    let accent: RoutineAccent
-
-    var body: some View {
-        HStack(alignment: .top, spacing: AIscendTheme.Spacing.medium) {
-            AIscendIconOrb(symbol: symbol, accent: accent, size: 38)
-
-            VStack(alignment: .leading, spacing: AIscendTheme.Spacing.xxSmall) {
-                Text(title)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                Text(value)
-                    .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 0)
-        }
-        .padding(AIscendTheme.Spacing.medium)
-        .aiscendPanel(.standard)
-    }
-}
-
-private struct FacialFeedbackSlider: View {
+private struct FacialRatingControl: View {
     let title: String
     @Binding var value: Double
+    let low: String
+    let high: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: AIscendTheme.Spacing.small) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(title)
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textMuted)
-                Spacer()
-                Text("\(Int(value.rounded()))/5")
-                    .aiscendTextStyle(.caption, color: AIscendTheme.Colors.textPrimary)
-                    .monospacedDigit()
+                    .font(.headline)
+                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                Spacer(minLength: 8)
+                Text("\(Int(value))/5")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                    .accessibilityHidden(true)
             }
+            .accessibilityHidden(true)
 
-            Slider(value: $value, in: 1...5, step: 1)
-                .tint(AIscendTheme.Colors.accentAmber)
+            Slider(value: $value, in: 1...5, step: 1) {
+                Text(title)
+            }
+            .tint(AIscendTheme.Colors.accentGlow)
+            .accessibilityValue("\(Int(value)) out of 5")
+
+            HStack {
+                Text(low)
+                Spacer()
+                Text(high)
+            }
+            .font(.subheadline)
+            .foregroundStyle(AIscendTheme.Colors.textSecondary)
+            .accessibilityHidden(true)
         }
-        .padding(AIscendTheme.Spacing.medium)
+        .padding(14)
         .aiscendPanel(.standard)
     }
 }
 
-private extension FacialVoiceCueTiming {
-    var title: String {
-        switch self {
-        case .intro:
-            "Intro"
-        case .midpoint:
-            "Mid"
-        case .finalTen:
-            "Final 10"
-        case .rest:
-            "Rest"
-        case .transition:
-            "Next"
+private final class FacialSessionSpeech: ObservableObject {
+    private var synthesizer: AVSpeechSynthesizer?
+
+    func speak(_ text: String) {
+        stop()
+        let synthesizer = self.synthesizer ?? AVSpeechSynthesizer()
+        synthesizer.usesApplicationAudioSession = false
+        self.synthesizer = synthesizer
+        let utterance = AVSpeechUtterance(string: text)
+        let language = AVSpeechSynthesisVoice.currentLanguageCode()
+        utterance.voice = AVSpeechSynthesisVoice(language: language.hasPrefix("en") ? language : "en-GB")
+        synthesizer.speak(utterance)
+    }
+
+    func stop() {
+        if let synthesizer, synthesizer.isSpeaking {
+            synthesizer.stopSpeaking(at: .immediate)
         }
     }
 }

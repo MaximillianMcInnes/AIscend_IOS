@@ -305,67 +305,81 @@ private struct DailyPhotoArchiveEmptyStrip: View {
 
 struct DailyPhotoCaptureSheet: View {
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
 
     @ObservedObject var store: DailyPhotoStore
     let onDismiss: () -> Void
 
+    @StateObject private var camera = DailyPhotoCameraModel()
     @State private var selectedItem: PhotosPickerItem?
+    @State private var showingPhotoLibrary = false
+    @State private var isVisible = false
+    @State private var cameraRequested = false
+    @State private var requestingAccess = false
+    @State private var isRetaking = false
+    @State private var draft: Draft?
     @State private var isSaving = false
     @State private var feedbackMessage: String?
-    @State private var showingPhotoLibrary = false
-    @State private var cameraAlert: DailyPhotoCameraAlert?
-    @StateObject private var camera = DailyPhotoCameraModel()
-    /// Set once camera access is granted; the frame then shows the live front camera.
-    @State private var cameraEnabled = false
-    @State private var isRetaking = false
+    @State private var countdown: Int?
+    @State private var countdownTask: Task<Void, Never>?
+
+    private struct Draft {
+        let image: UIImage
+        let fromCamera: Bool
+    }
 
     private var canUseCamera: Bool {
         UIImagePickerController.isSourceTypeAvailable(.camera)
     }
 
-    private var todayLabel: String {
-        Date.now.formatted(.dateTime.weekday(.wide).month(.abbreviated).day())
+    private var authorization: AVAuthorizationStatus {
+        AVCaptureDevice.authorizationStatus(for: .video)
     }
 
-    private var cameraButtonTitle: String {
-        store.hasPhotoToday ? "Retake Photo" : "Take Photo"
+    private var showsSavedPhoto: Bool {
+        store.hasPhotoToday && !isRetaking && draft == nil
     }
 
-    private var libraryButtonTitle: String {
-        store.hasPhotoToday ? "Choose Different Photo" : "Choose Photo"
+    private var shouldRunCamera: Bool {
+        isVisible && scenePhase == .active && cameraRequested && authorization == .authorized
+            && !showsSavedPhoto && !showingPhotoLibrary && selectedItem == nil && draft == nil
     }
 
-    /// Live camera in the frame: no photo yet today, or retaking it.
-    private var showsLiveCamera: Bool {
-        cameraEnabled && (store.todayEntry == nil || isRetaking)
+    private var isBusy: Bool {
+        isSaving || selectedItem != nil || camera.isCapturing || requestingAccess
+    }
+
+    private var title: String {
+        if draft != nil { return "Review photo" }
+        if showsSavedPhoto { return "Today's photo" }
+        return "Daily photo"
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                AIscendBackdrop()
+        ZStack {
+            AIscendBackdrop()
 
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
-                        topBar
+            ScrollView {
+                VStack(alignment: .leading, spacing: AIscendTheme.Spacing.medium) {
+                    topBar
+
+                    if !showsSavedPhoto && draft == nil {
                         DailyPhotoTipsRow()
-                        DailyPhotoPrivacyLine(backsUp: store.backsUpPhotos)
-                        photoFrame
-                            // 3:4 across the card, but short enough to keep the buttons on screen.
-                            .frame(maxHeight: max(proxy.size.height * 0.62, 320))
-
-                        if let feedbackMessage {
-                            feedbackBanner(feedbackMessage)
-                        }
                     }
-                    .frame(maxWidth: 560)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, AIscendTheme.Spacing.mediumLarge)
-                    .padding(.bottom, AIscendTheme.Spacing.large)
+
+                    photoFrame
+
+                    if !showsSavedPhoto {
+                        DailyPhotoPrivacyLine(backsUp: store.backsUpPhotos)
+                    }
                 }
-                .safeAreaInset(edge: .bottom) {
-                    actionBar
-                }
+                .frame(maxWidth: 460)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, AIscendTheme.Spacing.mediumLarge)
+                .padding(.bottom, AIscendTheme.Spacing.medium)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                actionBar
             }
         }
         .interactiveDismissDisabled(isSaving)
@@ -376,58 +390,39 @@ struct DailyPhotoCaptureSheet: View {
             matching: .images
         )
         .onAppear {
-            if canUseCamera, store.todayEntry == nil,
-               AVCaptureDevice.authorizationStatus(for: .video) == .authorized {
-                cameraEnabled = true
+            isVisible = true
+            cameraRequested = canUseCamera && authorization == .authorized && !store.hasPhotoToday
+        }
+        .onChange(of: shouldRunCamera) { _, shouldRun in
+            if shouldRun {
+                camera.start()
+            } else {
+                cancelCountdown()
+                camera.stop()
             }
         }
-        .onChange(of: showsLiveCamera, initial: true) { _, live in
-            live ? camera.start() : camera.stop()
+        .onChange(of: camera.phase) { _, phase in
+            if phase != .ready { cancelCountdown() }
         }
-        .onDisappear { camera.stop() }
-        .alert(item: $cameraAlert) { alert in
-            switch alert {
-            case .unavailable:
-                return Alert(
-                    title: Text(alert.title),
-                    message: Text(alert.message),
-                    dismissButton: .default(Text("Choose Photo")) {
-                        openPhotoLibrary()
-                    }
-                )
-
-            case .denied:
-                return Alert(
-                    title: Text(alert.title),
-                    message: Text(alert.message),
-                    primaryButton: .default(Text("Choose Photo")) {
-                        openPhotoLibrary()
-                    },
-                    secondaryButton: .default(Text("Settings")) {
-                        openAppSettings()
-                    }
-                )
-            }
+        .onDisappear {
+            isVisible = false
+            cancelCountdown()
+            camera.stop()
         }
-        .onChange(of: selectedItem) { _, newValue in
-            guard let newValue else {
-                return
-            }
-
-            Task {
-                await importPhoto(from: newValue)
-            }
+        .task(id: selectedItem) {
+            guard let selectedItem else { return }
+            await importPhoto(from: selectedItem)
         }
     }
 
     private var topBar: some View {
         HStack(alignment: .center, spacing: AIscendTheme.Spacing.medium) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(todayLabel.uppercased())
+                Text(Date.now.formatted(.dateTime.weekday(.wide).month(.abbreviated).day()).uppercased())
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .tracking(1.2)
                     .foregroundStyle(AIscendTheme.Colors.accentGlow)
-                Text(store.hasPhotoToday ? "Today's photo" : "Daily photo")
+                Text(title)
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
                     .accessibilityAddTraits(.isHeader)
@@ -436,7 +431,7 @@ struct DailyPhotoCaptureSheet: View {
             Spacer(minLength: 0)
 
             let streak = store.currentStreakDays()
-            if streak > 0 {
+            if showsSavedPhoto, streak > 0 {
                 Label("\(streak)", systemImage: "flame.fill")
                     .font(.system(size: 14, weight: .bold, design: .rounded))
                     .monospacedDigit()
@@ -451,7 +446,7 @@ struct DailyPhotoCaptureSheet: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .frame(width: 38, height: 38)
+                    .frame(width: 44, height: 44)
                     .background(Circle().fill(AIscendTheme.Colors.surfaceGlass.opacity(0.88)))
             }
             .buttonStyle(.plain)
@@ -461,189 +456,204 @@ struct DailyPhotoCaptureSheet: View {
         .padding(.top, AIscendTheme.Spacing.small)
     }
 
-    /// One big frame: today's photo once saved, otherwise the camera with an oval face guide.
     private var photoFrame: some View {
+        Color.clear
+            .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
+            .overlay {
+                ZStack {
+                    AIscendTheme.Colors.deepPurpleBlack
+
+                    if selectedItem != nil {
+                        SwiftUI.ProgressView("Loading photo…")
+                            .tint(AIscendTheme.Colors.textPrimary)
+                    } else if let draft {
+                        Image(uiImage: draft.image)
+                            .resizable()
+                            .scaledToFill()
+                            .aiscendReplayMask()
+                            .accessibilityLabel("Photo preview")
+                    } else if showsSavedPhoto, let entry = store.todayEntry {
+                        DailyPhotoHeroPreview(entry: entry, store: store)
+                            .overlay(alignment: .topTrailing) {
+                                Label("Saved", systemImage: "checkmark.circle.fill")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(AIscendTheme.Colors.success)
+                                    .padding(10)
+                                    .background(.black.opacity(0.65), in: Capsule())
+                                    .padding(AIscendTheme.Spacing.medium)
+                            }
+                    } else {
+                        cameraFrame
+                    }
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    .strokeBorder(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+    }
+
+    private var cameraFrame: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                .fill(AIscendTheme.Colors.deepPurpleBlack.opacity(0.9))
+            if shouldRunCamera {
+                ScanFaceGuidedCameraPreview(
+                    session: camera.session,
+                    isMirrored: true,
+                    rotationAngle: DailyPhotoCameraModel.portraitRotation,
+                    onPreviewLayer: camera.attachPreviewLayer
+                )
+                .aiscendReplayMask()
+                .accessibilityHidden(true)
+            }
 
-            if let entry = store.todayEntry, !isRetaking {
-                DailyPhotoHeroPreview(entry: entry, store: store)
+            if !canUseCamera {
+                cameraMessage("Camera unavailable", symbol: "camera.slash", detail: "Choose a photo from your library.")
+            } else if authorization == .denied || authorization == .restricted {
+                cameraMessage("Camera access is off", symbol: "video.slash", detail: "Allow camera access in Settings or choose a photo.")
+            } else if camera.phase == .interrupted {
+                cameraMessage("Camera paused", symbol: "pause.circle", detail: "The camera will restart when it’s available.")
+            } else if camera.phase == .failed {
+                cameraMessage("Camera isn’t ready", symbol: "exclamationmark.triangle", detail: "Try the camera again or choose a photo.")
+            } else if camera.phase == .ready {
+                faceGuide
+            } else if cameraRequested || requestingAccess {
+                SwiftUI.ProgressView("Starting camera…")
             } else {
-                if showsLiveCamera {
-                    ScanFaceGuidedCameraPreview(session: camera.session, isMirrored: true)
-                        .aiscendReplayMask()
-                        .opacity(camera.isRunning && camera.problem == nil ? 1 : 0)
-                        .animation(.easeOut(duration: 0.2), value: camera.isRunning)
-                        .accessibilityHidden(true)
-                }
-
-
-                Ellipse()
-                    .stroke(
-                        AIscendTheme.Colors.accentGlow.opacity(0.85),
-                        style: StrokeStyle(lineWidth: 2.5, dash: [9, 7])
-                    )
-                    .padding(.horizontal, 64)
-                    .padding(.vertical, 70)
-                    .accessibilityHidden(true)
-
-                VStack {
-                    Spacer()
-                    Text("Fit your face in the oval")
-                        .font(.system(size: 14, weight: .semibold, design: .rounded))
-                        .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Capsule().fill(Color.black.opacity(0.45)))
-                        .padding(.bottom, AIscendTheme.Spacing.medium)
-                }
-
-                cameraStatus
+                cameraMessage("Line up today’s photo", symbol: "camera", detail: "Open the front camera when you’re ready.")
             }
         }
-        .aspectRatio(DailyPhotoImageStyle.portraitAspectRatio, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 30, style: .continuous)
-                .stroke(AIscendTheme.Colors.borderSubtle, lineWidth: 1)
-        )
-        .overlay(alignment: .topTrailing) {
-            if store.hasPhotoToday && !isRetaking {
-                Label("Saved", systemImage: "checkmark.circle.fill")
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.success)
-                    .padding(.horizontal, AIscendTheme.Spacing.small)
-                    .padding(.vertical, AIscendTheme.Spacing.xSmall)
-                    .background(Capsule(style: .continuous).fill(Color.black.opacity(0.55)))
-                    .padding(AIscendTheme.Spacing.medium)
+        .tint(AIscendTheme.Colors.textPrimary)
+    }
+
+    private var faceGuide: some View {
+        GeometryReader { geometry in
+            Ellipse()
+                .strokeBorder(
+                    AIscendTheme.Colors.accentGlow.opacity(0.9),
+                    style: StrokeStyle(lineWidth: 2, dash: [9, 7])
+                )
+                .frame(width: geometry.size.width * 0.64, height: geometry.size.height * 0.69)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityHidden(true)
+        }
+        .overlay(alignment: .bottom) {
+            Text(camera.isCapturing ? "Taking photo…" : countdown == nil ? "Fit your face in the oval" : "Hold still")
+                .font(.system(size: 14, weight: .semibold, design: .rounded))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.black.opacity(0.65), in: Capsule())
+                .padding(.bottom, AIscendTheme.Spacing.medium)
+        }
+        .overlay {
+            if let countdown {
+                Text(countdown, format: .number)
+                    .font(.system(size: 64, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .frame(width: 102, height: 102)
+                    .background(.black.opacity(0.65), in: Circle())
+                    .accessibilityLabel("Taking photo in \(countdown)")
             }
         }
-        .frame(maxWidth: .infinity)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            // Tapping wakes the camera; only the button takes the shot.
-            guard !store.hasPhotoToday || isRetaking, !isSaving, !showsLiveCamera else { return }
-            if canUseCamera { startCameraCapture() } else { openPhotoLibrary() }
-        }
+        .foregroundStyle(AIscendTheme.Colors.textPrimary)
     }
 
-    /// What the frame says when the live camera isn't showing, so it's never just black.
-    @ViewBuilder
-    private var cameraStatus: some View {
-        if !canUseCamera {
-            cameraMessage(symbol: "camera.metering.unknown", title: "No camera available",
-                          detail: "Choose today's photo from your library instead.")
-        } else if [AVAuthorizationStatus.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .video)) {
-            cameraMessage(symbol: "video.slash.fill", title: "Camera access is off",
-                          detail: "Turn on Camera for AIscend in Settings, or choose a photo.",
-                          actionTitle: "Open Settings", action: openAppSettings)
-        } else if !showsLiveCamera {
-            cameraMessage(symbol: "camera.fill", title: "Camera is off",
-                          detail: "Turn it on to line up today's photo.",
-                          actionTitle: "Turn On Camera", action: startCameraCapture)
-        } else if camera.problem == .interrupted {
-            cameraMessage(symbol: "pause.circle.fill", title: "Camera paused",
-                          detail: "A call or another app is using the camera. It comes back when that ends.")
-        } else if camera.problem == .failed {
-            cameraMessage(symbol: "exclamationmark.triangle.fill", title: "The camera didn't start",
-                          detail: "Try again, or choose a photo from your library.",
-                          actionTitle: "Retry", action: camera.start)
-        } else if !camera.isRunning {
-            SwiftUI.ProgressView()
-                .tint(AIscendTheme.Colors.textPrimary)
-                .accessibilityLabel("Starting camera")
-        }
-    }
-
-    private func cameraMessage(
-        symbol: String,
-        title: String,
-        detail: String,
-        actionTitle: String? = nil,
-        action: @escaping () -> Void = {}
-    ) -> some View {
+    private func cameraMessage(_ title: String, symbol: String, detail: String) -> some View {
         VStack(spacing: AIscendTheme.Spacing.small) {
             Image(systemName: symbol)
                 .font(.system(size: 30, weight: .semibold))
                 .foregroundStyle(AIscendTheme.Colors.accentGlow)
+                .accessibilityHidden(true)
             Text(title)
-                .font(.system(size: 18, weight: .bold, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textPrimary)
+                .aiscendTextStyle(.cardTitle)
             Text(detail)
-                .font(.system(size: 14, weight: .medium, design: .rounded))
-                .foregroundStyle(AIscendTheme.Colors.textSecondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-            if let actionTitle {
-                Button(actionTitle, action: action)
-                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                    .foregroundStyle(AIscendTheme.Colors.textPrimary)
-                    .padding(.horizontal, 18)
-                    .frame(minHeight: 44)
-                    .background(Capsule().fill(AIscendTheme.Colors.accentPrimary.opacity(0.9)))
-                    .buttonStyle(.plain)
-                    .padding(.top, AIscendTheme.Spacing.xSmall)
-            }
+                .aiscendTextStyle(.secondaryBody, color: AIscendTheme.Colors.textSecondary)
         }
-        .padding(.horizontal, 44)
-        .padding(.vertical, 24)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, AIscendTheme.Spacing.large)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(AIscendTheme.Colors.deepPurpleBlack.opacity(0.82))
+        .background(AIscendTheme.Colors.deepPurpleBlack.opacity(0.88))
     }
 
     private var actionBar: some View {
         VStack(spacing: AIscendTheme.Spacing.xSmall) {
-            if isSaving {
-                SwiftUI.ProgressView("Saving today's photo...")
-                    .frame(maxWidth: .infinity, alignment: .center)
+            if let feedbackMessage {
+                feedbackBanner(feedbackMessage)
             }
 
-            if store.hasPhotoToday && !isRetaking {
-                Button(action: onDismiss) {
-                    AIscendButtonLabel(title: "Done", leadingSymbol: "checkmark")
+            if let draft {
+                primaryButton(isSaving ? "Saving photo…" : "Use Photo", symbol: "checkmark") {
+                    savePhoto(draft)
                 }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
-                .disabled(isSaving)
-
+                quietButton(draft.fromCamera ? "Retake" : "Choose another", symbol: draft.fromCamera ? "camera" : "photo") {
+                    if draft.fromCamera {
+                        self.draft = nil
+                        feedbackMessage = nil
+                    } else {
+                        openPhotoLibrary()
+                    }
+                }
+            } else if showsSavedPhoto {
+                primaryButton("Done", symbol: "checkmark", action: onDismiss)
                 HStack(spacing: AIscendTheme.Spacing.large) {
                     if canUseCamera {
-                        quietButton("Retake", symbol: "camera.fill") {
+                        quietButton("Retake", symbol: "camera") {
                             isRetaking = true
-                            startCameraCapture()
+                            requestCamera()
                         }
                     }
                     quietButton("Choose another", symbol: "photo", action: openPhotoLibrary)
                 }
             } else {
-                Button(action: canUseCamera ? startCameraCapture : openPhotoLibrary) {
-                    AIscendButtonLabel(
-                        title: canUseCamera ? cameraButtonTitle : libraryButtonTitle,
-                        leadingSymbol: canUseCamera ? "camera.fill" : "photo.on.rectangle.angled"
-                    )
-                }
-                .buttonStyle(AIscendButtonStyle(variant: .primary))
-                .disabled(isSaving || camera.isCapturing)
-
-                if canUseCamera {
-                    quietButton("Choose from Photos", symbol: "photo", action: openPhotoLibrary)
-                }
+                cameraActions
             }
         }
+        .frame(maxWidth: 460)
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, AIscendTheme.Spacing.mediumLarge)
-        .padding(.top, AIscendTheme.Spacing.small)
-        .padding(.bottom, AIscendTheme.Spacing.small)
-        .background(
-            LinearGradient(
-                colors: [
-                    AIscendTheme.Colors.deepPurpleBlack.opacity(0),
-                    AIscendTheme.Colors.deepPurpleBlack.opacity(0.96)
-                ],
-                startPoint: .top,
-                endPoint: .center
-            )
-            .ignoresSafeArea()
-        )
+        .padding(.vertical, AIscendTheme.Spacing.small)
+        .background(AIscendTheme.Colors.deepPurpleBlack.ignoresSafeArea())
+    }
+
+    @ViewBuilder
+    private var cameraActions: some View {
+        if countdown != nil {
+            primaryButton("Cancel Timer", symbol: "xmark", action: cancelCountdown)
+        } else if !canUseCamera {
+            primaryButton("Choose from Photos", symbol: "photo", action: openPhotoLibrary)
+        } else {
+            if authorization == .denied || authorization == .restricted {
+                primaryButton("Open Settings", symbol: "gearshape", action: openAppSettings)
+            } else if !cameraRequested {
+                primaryButton("Open Camera", symbol: "camera", action: requestCamera)
+            } else if camera.phase == .failed {
+                primaryButton("Retry Camera", symbol: "arrow.clockwise") {
+                    feedbackMessage = nil
+                    camera.start()
+                }
+            } else {
+                primaryButton(camera.isCapturing ? "Taking Photo…" : "Take Photo", symbol: "camera.fill", action: startCountdown)
+                    .disabled(camera.phase != .ready)
+                    .accessibilityHint("Starts a three-second timer")
+            }
+            quietButton("Choose from Photos", symbol: "photo", action: openPhotoLibrary)
+        }
+
+        if isRetaking && countdown == nil {
+            quietButton("Keep current photo", symbol: "chevron.backward") {
+                isRetaking = false
+                feedbackMessage = nil
+            }
+        }
+    }
+
+    private func primaryButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            AIscendButtonLabel(title: title, leadingSymbol: symbol)
+        }
+        .buttonStyle(AIscendButtonStyle(variant: .primary))
+        .disabled(isBusy)
     }
 
     private func quietButton(_ title: String, symbol: String, action: @escaping () -> Void) -> some View {
@@ -654,7 +664,7 @@ struct DailyPhotoCaptureSheet: View {
                 .frame(minHeight: 44)
         }
         .buttonStyle(.plain)
-        .disabled(isSaving)
+        .disabled(isBusy)
     }
 
     private func feedbackBanner(_ message: String) -> some View {
@@ -679,158 +689,163 @@ struct DailyPhotoCaptureSheet: View {
     }
 
     private func openPhotoLibrary() {
-        selectedItem = nil
+        guard !isBusy else { return }
+        feedbackMessage = nil
+        cancelCountdown()
         showingPhotoLibrary = true
     }
 
-    private func startCameraCapture() {
-        guard canUseCamera else {
-            cameraAlert = .unavailable
-            return
-        }
+    private func requestCamera() {
+        guard canUseCamera, !requestingAccess else { return }
+        feedbackMessage = nil
+        cameraRequested = true
 
-        switch AVCaptureDevice.authorizationStatus(for: .video) {
-        case .authorized:
-            if showsLiveCamera && camera.isRunning && camera.problem == nil {
-                AIscendHaptics.lightTap()
-                camera.capture { image in
-                    guard let image else {
-                        feedbackMessage = "That photo could not be captured. Try again."
-                        return
-                    }
-                    Task { await saveCapturedImage(image) }
-                }
-            } else if showsLiveCamera {
-                camera.start()
-            } else {
-                cameraEnabled = true
+        if authorization == .notDetermined {
+            requestingAccess = true
+            Task { @MainActor in
+                _ = await AVCaptureDevice.requestAccess(for: .video)
+                requestingAccess = false
             }
-        case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .video) { granted in
-                DispatchQueue.main.async {
-                    if granted {
-                        cameraEnabled = true
-                    } else {
-                        cameraAlert = .denied
-                    }
-                }
-            }
-        case .denied, .restricted:
-            cameraAlert = .denied
-        @unknown default:
-            cameraAlert = .unavailable
         }
     }
 
-    private func openAppSettings() {
-        guard let url = URL(string: UIApplication.openSettingsURLString) else {
-            return
-        }
+    private func startCountdown() {
+        guard shouldRunCamera, camera.phase == .ready, !isBusy, countdownTask == nil else { return }
+        feedbackMessage = nil
+        countdown = 3
+        AIscendHaptics.lightTap()
 
+        countdownTask = Task { @MainActor in
+            for remaining in [2, 1, 0] {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                guard shouldRunCamera, camera.phase == .ready else {
+                    cancelCountdown()
+                    return
+                }
+                countdown = remaining == 0 ? nil : remaining
+            }
+            countdownTask = nil
+
+            camera.capture { image in
+                if let image {
+                    draft = Draft(image: image, fromCamera: true)
+                } else {
+                    feedbackMessage = "That photo couldn’t be taken. Try again."
+                }
+            }
+        }
+    }
+
+    private func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        countdown = nil
+    }
+
+    private func openAppSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        cameraRequested = true
         openURL(url)
     }
 
     @MainActor
     private func importPhoto(from item: PhotosPickerItem) async {
         defer {
-            selectedItem = nil
+            if selectedItem == item { selectedItem = nil }
         }
 
         do {
-            isSaving = true
-            feedbackMessage = nil
-
             guard let data = try await item.loadTransferable(type: Data.self) else {
-                feedbackMessage = "That photo could not be loaded."
-                isSaving = false
+                if !Task.isCancelled { feedbackMessage = "That photo couldn’t be loaded." }
                 return
             }
 
-            guard let compressedData = await Task.detached(priority: .userInitiated, operation: {
-                UIImage(data: data)?.aiscendDailyPhotoJPEGData()
-            }).value else {
-                feedbackMessage = "That photo format is not supported."
-                isSaving = false
+            let image = await Task.detached(priority: .userInitiated) {
+                UIImage(data: data)?.aiscendDailyPhotoCropped()
+            }.value
+
+            guard !Task.isCancelled else { return }
+            if let image {
+                draft = Draft(image: image, fromCamera: false)
+            } else {
+                feedbackMessage = "That photo format isn’t supported."
+            }
+        } catch {
+            if !Task.isCancelled { feedbackMessage = "That photo couldn’t be loaded. Try another photo." }
+        }
+    }
+
+    private func savePhoto(_ draft: Draft) {
+        guard !isBusy else { return }
+        isSaving = true
+        feedbackMessage = nil
+
+        Task { @MainActor in
+            defer { isSaving = false }
+            let data = await Task.detached(priority: .userInitiated) {
+                draft.image.jpegData(compressionQuality: 0.82)
+            }.value
+
+            guard let data else {
+                feedbackMessage = "That photo couldn’t be prepared. Try another photo."
                 return
             }
-
-            await savePhotoData(compressedData)
-        } catch {
-            feedbackMessage = error.localizedDescription
-            isSaving = false
-        }
-    }
-
-    @MainActor
-    private func saveCapturedImage(_ image: UIImage) async {
-        // Crop + JPEG off the main thread so the shutter never hitches the UI.
-        guard let compressedData = await Task.detached(priority: .userInitiated, operation: {
-            image.aiscendDailyPhotoJPEGData()
-        }).value else {
-            feedbackMessage = "That photo format is not supported."
-            return
-        }
-
-        await savePhotoData(compressedData)
-    }
-
-    @MainActor
-    private func savePhotoData(_ data: Data) async {
-        do {
-            isSaving = true
-            feedbackMessage = nil
-
-            _ = try store.saveTodayPhoto(data: data)
-            feedbackMessage = "Today's photo was saved locally."
-            isSaving = false
-            isRetaking = false
-
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                onDismiss()
+            do {
+                _ = try store.saveTodayPhoto(data: data)
+                self.draft = nil
+                isRetaking = false
+                cameraRequested = false
+            } catch {
+                feedbackMessage = "That photo couldn’t be saved. Try again."
             }
-        } catch {
-            feedbackMessage = error.localizedDescription
-            isSaving = false
         }
     }
 }
 
-/// Live front camera for the daily photo frame. Every session call runs on `sessionQueue`
-/// and the photo is decoded on AVFoundation's queue, so the main thread only draws.
-final class DailyPhotoCameraModel: NSObject, ObservableObject {
-    enum Problem: Equatable {
-        /// The session could not be set up or hit a runtime error; Retry starts it again.
-        case failed
-        /// A call, Siri or another app holds the camera; iOS resumes it on its own.
-        case interrupted
+/// Owns the front camera session for the Daily Photo sheet. Session changes run
+/// on a shared serial queue so a new sheet waits for the previous one to stop.
+private final class DailyPhotoCameraModel: NSObject, ObservableObject {
+    enum Phase: Equatable {
+        case idle, starting, ready, interrupted, failed
     }
 
-    let session = AVCaptureSession()
-    @Published private(set) var isRunning = false
-    @Published private(set) var isCapturing = false
-    @Published private(set) var problem: Problem?
-
-    /// One queue for every sheet, so a re-presented sheet's start waits for the old sheet's stop.
+    static let portraitRotation: CGFloat = 90
     private static let sessionQueue = DispatchQueue(label: "uk.co.aiscend.daily-photo.camera")
-    private var sessionQueue: DispatchQueue { Self.sessionQueue }
+
+    let session = AVCaptureSession()
+    @Published private(set) var phase = Phase.idle
+    @Published private(set) var isCapturing = false
+
     private let photoOutput = AVCapturePhotoOutput()
+    private lazy var readiness = AVCapturePhotoOutputReadinessCoordinator(photoOutput: photoOutput)
+    private weak var previewLayer: AVCaptureVideoPreviewLayer?
     private var didConfigure = false
-    private var onPhoto: ((UIImage?) -> Void)?
     private var observers: [NSObjectProtocol] = []
+    private var startupTask: Task<Void, Never>?
+    private var startupID: UUID?
+    private var didStartSession = false
+    private var captureTimeout: Task<Void, Never>?
+    private var captureID: Int64?
+    private var capturedImage: UIImage?
+    private var onPhoto: ((UIImage?) -> Void)?
 
     override init() {
         super.init()
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: .main) { [weak self] _ in
-                self?.problem = .interrupted
+                guard let self, self.phase == .starting || self.phase == .ready else { return }
+                self.cancelStartup()
+                self.phase = .interrupted
+                self.finishCapture(with: nil)
             },
             center.addObserver(forName: AVCaptureSession.interruptionEndedNotification, object: session, queue: .main) { [weak self] _ in
-                if self?.problem == .interrupted { self?.problem = nil }
+                if self?.phase == .interrupted { self?.start() }
             },
             center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: .main) { [weak self] _ in
-                self?.isRunning = false
-                self?.problem = .failed
+                guard let self, self.phase != .idle, self.phase != .failed else { return }
+                self.fail()
             }
         ]
     }
@@ -839,54 +854,128 @@ final class DailyPhotoCameraModel: NSObject, ObservableObject {
         observers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
-    /// Call on the main thread; startRunning itself runs on the session queue.
+    func attachPreviewLayer(_ layer: AVCaptureVideoPreviewLayer) {
+        previewLayer = layer
+    }
+
     func start() {
-        problem = nil
-        sessionQueue.async { [weak self] in
+        guard phase != .starting, phase != .ready else { return }
+        phase = .starting
+        let id = UUID()
+        startupID = id
+        didStartSession = false
+
+        Self.sessionQueue.async { [weak self] in
             guard let self else { return }
-            dispatchPrecondition(condition: .notOnQueue(.main))
-            if self.configureIfNeeded(), !self.session.isRunning { self.session.startRunning() }
+            if self.configureIfNeeded(), !self.session.isRunning {
+                self.session.startRunning()
+            }
             let running = self.session.isRunning
             DispatchQueue.main.async {
-                self.isRunning = running
-                if !running, self.problem == nil { self.problem = .failed }
+                guard self.startupID == id else { return }
+                self.didStartSession = running
+                if !running { self.fail() }
             }
+        }
+
+        // startRunning can return before the preview displays its first frame.
+        startupTask = Task { @MainActor [weak self] in
+            for _ in 0..<60 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, let self else { return }
+                if self.didStartSession, self.previewLayer?.isPreviewing == true,
+                   self.readiness.captureReadiness == .ready {
+                    self.phase = .ready
+                    self.cancelStartup()
+                    return
+                }
+            }
+            self?.fail()
         }
     }
 
     func stop() {
-        // Strong capture: the sheet drops the model on dismiss, and a skipped stopRunning
-        // left the camera held, so the next sheet's session came up black.
-        sessionQueue.async { [self] in
-            if session.isRunning { session.stopRunning() }
-            DispatchQueue.main.async { self.isRunning = false }
-        }
+        guard phase != .idle else { return }
+        phase = .idle
+        cancelStartup()
+        clearCapture()
+        stopSession()
     }
 
     func capture(_ completion: @escaping (UIImage?) -> Void) {
-        guard isRunning, !isCapturing, problem == nil else { return }
+        guard phase == .ready, !isCapturing else {
+            completion(nil)
+            return
+        }
+        guard previewLayer?.isPreviewing == true, readiness.captureReadiness == .ready else {
+            fail()
+            completion(nil)
+            return
+        }
+
+        let settings = AVCapturePhotoSettings()
+        let id = settings.uniqueID
+        captureID = id
         isCapturing = true
         onPhoto = completion
-        sessionQueue.async { [weak self] in
+
+        Self.sessionQueue.async { [weak self] in
             guard let self else { return }
-            // capturePhoto throws an exception without a live video connection (e.g. mid-interruption).
-            guard self.photoOutput.connection(with: .video)?.isActive == true else {
+            // The video connection can disappear between a shutter tap and this request.
+            guard !self.session.isInterrupted, self.photoOutput.connection(with: .video)?.isActive == true else {
                 DispatchQueue.main.async {
-                    self.isCapturing = false
-                    self.onPhoto?(nil)
-                    self.onPhoto = nil
+                    if self.captureID == id { self.fail() }
                 }
                 return
             }
-            self.photoOutput.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
+            self.photoOutput.capturePhoto(with: settings, delegate: self)
         }
+
+        captureTimeout = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            guard !Task.isCancelled, let self, self.captureID == id else { return }
+            self.fail()
+        }
+    }
+
+    private func fail() {
+        phase = .failed
+        cancelStartup()
+        finishCapture(with: nil)
+        stopSession()
+    }
+
+    private func cancelStartup() {
+        startupID = nil
+        startupTask?.cancel()
+        startupTask = nil
+    }
+
+    private func stopSession() {
+        Self.sessionQueue.async { [self] in
+            if session.isRunning { session.stopRunning() }
+        }
+    }
+
+    private func clearCapture() {
+        captureTimeout?.cancel()
+        captureTimeout = nil
+        captureID = nil
+        capturedImage = nil
+        onPhoto = nil
+        isCapturing = false
+    }
+
+    private func finishCapture(with image: UIImage?) {
+        let completion = onPhoto
+        clearCapture()
+        completion?(image)
     }
 
     private func configureIfNeeded() -> Bool {
         guard !didConfigure else { return true }
         session.beginConfiguration()
         defer { session.commitConfiguration() }
-        // 4:3 sensor output, so the 3:4 preview shows exactly what gets saved.
         session.sessionPreset = .photo
 
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front),
@@ -895,10 +984,17 @@ final class DailyPhotoCameraModel: NSObject, ObservableObject {
               session.canAddOutput(photoOutput) else {
             return false
         }
+
         session.addInput(input)
         session.addOutput(photoOutput)
-        if let connection = photoOutput.connection(with: .video), connection.isVideoRotationAngleSupported(90) {
-            connection.videoRotationAngle = 90 // portrait
+        if let connection = photoOutput.connection(with: .video) {
+            if connection.isVideoRotationAngleSupported(Self.portraitRotation) {
+                connection.videoRotationAngle = Self.portraitRotation
+            }
+            if connection.isVideoMirroringSupported {
+                connection.automaticallyAdjustsVideoMirroring = false
+                connection.isVideoMirrored = true
+            }
         }
         didConfigure = true
         return true
@@ -907,12 +1003,20 @@ final class DailyPhotoCameraModel: NSObject, ObservableObject {
 
 extension DailyPhotoCameraModel: AVCapturePhotoCaptureDelegate {
     func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
-        let image = error == nil ? photo.fileDataRepresentation().flatMap { UIImage(data: $0) } : nil
+        guard error == nil, let data = photo.fileDataRepresentation() else { return }
+        let id = photo.resolvedSettings.uniqueID
+        let image = UIImage(data: data)?.aiscendDailyPhotoCropped()
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.isCapturing = false
-            self.onPhoto?(image)
-            self.onPhoto = nil
+            guard let self, self.captureID == id else { return }
+            self.capturedImage = image
+        }
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput, didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings, error: Error?) {
+        let id = resolvedSettings.uniqueID
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.captureID == id else { return }
+            self.finishCapture(with: error == nil ? self.capturedImage : nil)
         }
     }
 }
@@ -951,13 +1055,13 @@ private struct DailyPhotoHeroPreview: View {
 
     var body: some View {
         ZStack(alignment: .bottomLeading) {
-            if let url = store.imageURL(for: entry) {
-                AIscendCachedImage(localURL: url, maxPixelDimension: 900) {
-                    Color.clear
-                }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
+            let localURL = store.imageURL(for: entry)
+            AIscendCachedImage(localURL: localURL, remoteURL: localURL == nil ? entry.remotePhotoURL : nil, maxPixelDimension: 900) {
+                DailyPhotoImageLoadingPlaceholder(symbol: "photo")
             }
+            .aiscendReplayMask()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
 
             LinearGradient(
                 colors: [
@@ -976,31 +1080,6 @@ private struct DailyPhotoHeroPreview: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-    }
-}
-
-private enum DailyPhotoCameraAlert: Int, Identifiable {
-    case unavailable
-    case denied
-
-    var id: Int { rawValue }
-
-    var title: String {
-        switch self {
-        case .unavailable:
-            "Camera Unavailable"
-        case .denied:
-            "Camera Access Needed"
-        }
-    }
-
-    var message: String {
-        switch self {
-        case .unavailable:
-            "We can't access your camera right now. Let's try image upload."
-        case .denied:
-            "We can't access your camera right now. Let's try image upload."
-        }
     }
 }
 
@@ -1812,7 +1891,8 @@ private struct DailyPhotoWeekTile: View {
     var body: some View {
         ZStack(alignment: .bottomLeading) {
             AIscendTheme.Colors.deepPurpleBlack
-            AIscendCachedImage(localURL: store.imageURL(for: entry), remoteURL: entry.remotePhotoURL, maxPixelDimension: 300) {
+            let localURL = store.imageURL(for: entry)
+            AIscendCachedImage(localURL: localURL, remoteURL: localURL == nil ? entry.remotePhotoURL : nil, maxPixelDimension: 300) {
                 Color.clear
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1948,9 +2028,10 @@ private struct DailyPhotoFullScreenViewer: View {
 
             TabView(selection: $selection) {
                 ForEach(entries) { entry in
+                    let localURL = store.imageURL(for: entry)
                     AIscendCachedImage(
-                        localURL: store.imageURL(for: entry),
-                        remoteURL: entry.remotePhotoURL,
+                        localURL: localURL,
+                        remoteURL: localURL == nil ? entry.remotePhotoURL : nil,
                         maxPixelDimension: 1_600,
                         contentMode: .fit
                     ) {
@@ -2073,8 +2154,10 @@ private struct DailyPhotoComparisonImage: View {
         ZStack {
             DailyPhotoImageLoadingPlaceholder(symbol: "person.crop.rectangle")
 
-            if store.imageURL(for: entry) != nil || entry.remotePhotoURL != nil {
-                AIscendCachedImage(localURL: store.imageURL(for: entry), remoteURL: entry.remotePhotoURL, maxPixelDimension: 1_400) {
+            let localURL = store.imageURL(for: entry)
+            let remoteURL = localURL == nil ? entry.remotePhotoURL : nil
+            if localURL != nil || remoteURL != nil {
+                AIscendCachedImage(localURL: localURL, remoteURL: remoteURL, maxPixelDimension: 1_400) {
                     DailyPhotoImageLoadingPlaceholder(symbol: "person.crop.rectangle")
                 }
                 .id(entry.id)
@@ -2283,7 +2366,7 @@ private struct DailyPhotoEntryDetailView: View {
 }
 
 private extension UIImage {
-    func aiscendDailyPhotoJPEGData(maxPixelDimension: CGFloat = 1_600, compressionQuality: CGFloat = 0.82) -> Data? {
+    func aiscendDailyPhotoCropped(maxPixelDimension: CGFloat = 1_600) -> UIImage? {
         guard size.width > 0, size.height > 0 else {
             return nil
         }
@@ -2292,8 +2375,11 @@ private extension UIImage {
         let longestSide = max(cropRect.width, cropRect.height)
         let scale = min(1, maxPixelDimension / longestSide)
         let targetSize = CGSize(width: cropRect.width * scale, height: cropRect.height * scale)
-        let renderer = UIGraphicsImageRenderer(size: targetSize)
-        let cropped = renderer.image { _ in
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        return renderer.image { _ in
             draw(
                 in: CGRect(
                     x: -cropRect.minX * scale,
@@ -2303,7 +2389,6 @@ private extension UIImage {
                 )
             )
         }
-        return cropped.jpegData(compressionQuality: compressionQuality)
     }
 
     private var aiscendDailyPhotoCropRect: CGRect {

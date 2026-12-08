@@ -50,6 +50,14 @@ struct FacialTrainingStoreTests {
         #expect(store(defaults, user: "someone-else").resumePoint == nil)
     }
 
+    @Test func noSessionListsTheSameMoveTwice() {
+        let plan = FacialTrainingSessionEngine().generatePlan(profile: .empty)
+        for routine in plan.weeks.flatMap(\.routines) {
+            let ids = routine.prescriptions.map(\.exercise.id)
+            #expect(Set(ids).count == ids.count, "\(routine.title) repeats a move")
+        }
+    }
+
     @Test func resumeOnlyCountsForTheSameRoutineTheSameDay() throws {
         let routine = try #require(FacialTrainingSessionEngine().generatePlan(profile: .empty).weeks.first?.routines.first)
         let calendar = Calendar.current
@@ -64,6 +72,9 @@ struct FacialTrainingStoreTests {
         #expect(FacialTrainingStore.validResume(resume(index: routine.prescriptions.count), for: routine, now: now, calendar: calendar) == nil)
         // A few seconds into the first move isn't worth offering.
         #expect(FacialTrainingStore.validResume(resume(index: 0, elapsed: 4), for: routine, now: now, calendar: calendar) == nil)
+        var trackedResume = resume(index: 0, elapsed: 4)
+        trackedResume.completedMoveIndices = []
+        #expect(FacialTrainingStore.validResume(trackedResume, for: routine, now: now, calendar: calendar) != nil)
     }
 
     @Test func finishingClearsTheResumePoint() throws {
@@ -73,6 +84,19 @@ struct FacialTrainingStoreTests {
         store.saveResume(FacialSessionResume(routineID: routine.id, index: 1, isResting: false, elapsedSeconds: 12, savedAt: .now))
         store.recordCompletion(routine: routine, feedback: feedback(for: routine))
         #expect(store.resumePoint == nil)
+    }
+
+    @Test func completedMovesSurviveRelaunchWhenReviewReturnsToTheFirstMove() throws {
+        let defaults = phone()
+        let first = store(defaults)
+        first.generateInitialPlan(profile: .empty)
+        let routine = try #require(first.todayRoutine)
+        let checkpoint = FacialSessionResume(
+            routineID: routine.id, index: 0, isResting: false, elapsedSeconds: 0, savedAt: .now,
+            completedMoveIndices: [1], needsReview: true
+        )
+        first.saveResume(checkpoint)
+        #expect(store(defaults).resumePoint(for: routine) == checkpoint)
     }
 
     // MARK: History
@@ -90,6 +114,26 @@ struct FacialTrainingStoreTests {
 
         #expect(self.store(defaults).progress.count == 1)
         #expect(self.store(defaults, user: "someone-else").progress.isEmpty)
+    }
+
+    @Test func workoutIsSavedBeforeFeedbackAndFeedbackUpdatesThatWorkout() throws {
+        let defaults = phone()
+        let store = store(defaults)
+        store.generateInitialPlan(profile: .empty)
+        let routine = try #require(store.todayRoutine)
+        let completionID = try #require(store.recordCompletion(routine: routine))
+        #expect(self.store(defaults).hasCompletedToday)
+        #expect(self.store(defaults).feedbackHistory.isEmpty)
+
+        let feedback = feedback(for: routine)
+        store.saveFeedback(feedback, completionID: UUID())
+        #expect(store.feedbackHistory.isEmpty)
+        store.saveFeedback(feedback, completionID: completionID)
+        store.saveFeedback(feedback, completionID: completionID)
+        let persisted = self.store(defaults)
+        #expect(persisted.progress.map(\.id) == [completionID])
+        #expect(persisted.progress.first?.readinessScore == feedback.readinessScore)
+        #expect(persisted.feedbackHistory.map(\.id) == [feedback.id])
     }
 
     @Test func todayChecklistTickCountsOnceAndCanBeUndone() {
@@ -167,6 +211,18 @@ struct FacialTrainingStoreTests {
         #expect(!merged.progress.contains { $0.id == sharedDay.id })
         #expect(merged.reminder.enabled)
         #expect(FacialTrainingStore.mergedBackup(local: nil, remote: Data("nope".utf8)) == nil)
+    }
+
+    @Test func backupCannotReviveACheckpointOlderThanTheCompletion() {
+        let routineID = UUID()
+        let finish = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: .now)!
+        let checkpoint = FacialSessionResume(
+            routineID: routineID, index: 1, isResting: false, elapsedSeconds: 12,
+            savedAt: finish.addingTimeInterval(-1)
+        )
+        let device = FacialTrainingSaved(progress: [snapshot(daysAgo: 0, routineID: routineID, now: finish)])
+        let backup = FacialTrainingSaved(resume: checkpoint)
+        #expect(FacialTrainingSaved.merged(device: device, backup: backup).resume == nil)
     }
 
     @Test func fullHistoryFitsTheBackupDocumentLimit() throws {

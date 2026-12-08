@@ -3918,13 +3918,20 @@ extension RoutineCleanSlateView {
         )]
     }
 
-    /// The session's save goes through the same path as a checklist tick, so it counts once.
-    fileprivate func completeFacialTraining() {
+    /// Save the routine the player actually ran, then update the Today plan for a new completion.
+    fileprivate func completeFacialTraining(_ routine: FacialRoutine) -> UUID? {
         let id = "care:\(FacialTrainingStore.todayOccurrenceID)"
-        let summary = todayPlanSummary
-        if let item = summary.item(id: id) ?? summary.setAside.first(where: { $0.id == id }) {
-            _ = completeTodayPlanItem(item, mode: .guided)
+        let before = todayPlanSummary
+        let item = before.item(id: id) ?? before.setAside.first(where: { $0.id == id })
+        guard let completionID = facialTrainingStore.recordCompletion(routine: routine) else { return nil }
+        if careStore.isSkipped(FacialTrainingStore.todayOccurrenceID, on: todayDateKey) {
+            careStore.reopen(FacialTrainingStore.todayOccurrenceID, on: todayDateKey)
         }
+        guard let item, item.status != .done else { return completionID }
+        noteRoutineStarted(mode: .guided, summary: before)
+        TodayPlanAnalytics.step(.taskCompleted, item: item, mode: .guided, summary: before)
+        reactToTodayCompletion(item, previousProgress: before.progress)
+        return completionID
     }
 
     fileprivate func openCareSession(_ item: TodayStep) {
@@ -9668,6 +9675,7 @@ extension RoutineCleanSlateView {
                 FacialTrainingView(store: facialTrainingStore, notificationManager: notificationManager) {
                     showingFacialTraining = false
                 }
+                .task { await facialTrainingStore.importLegacyRemoteIfNeeded() }
             }
             .fullScreenCover(isPresented: $showingLoopPhoto, onDismiss: loopPhotoClosed) {
                 DailyPhotoCaptureSheet(store: dailyPhotoStore, onDismiss: { showingLoopPhoto = false })

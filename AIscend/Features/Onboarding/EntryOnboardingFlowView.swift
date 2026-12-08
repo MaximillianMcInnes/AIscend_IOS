@@ -233,8 +233,9 @@ struct EntryOnboardingFlowView: View {
         // Cendi says hi before the first question.
         .meetCendi,
         .gender,
-        .name,
         .age,
+        // Name third, so the first questions are quick taps.
+        .name,
         .heightWeight,
         .outcomeGoals,
         .outcomePlan,
@@ -274,8 +275,9 @@ struct EntryOnboardingFlowView: View {
     static let streamlinedPages: [EntryOnboardingPage] = [
         // Chapter 1: About you. Cendi already introduced himself in the welcome intro.
         .gender,
-        .name,
         .age,
+        // Name third, so the first questions are quick taps.
+        .name,
         .heightWeight,
         // Chapter 2: Your goals
         .outcomeGoals,

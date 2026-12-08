@@ -796,24 +796,32 @@ private struct ScanFaceGuidedOverlay: View {
 struct ScanFaceGuidedCameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
     let isMirrored: Bool
+    var rotationAngle: CGFloat? = nil
+    var onPreviewLayer: ((AVCaptureVideoPreviewLayer) -> Void)? = nil
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()
-        view.videoPreviewLayer.session = session
         view.videoPreviewLayer.videoGravity = .resizeAspectFill
-        updateMirroring(for: view.videoPreviewLayer)
+        updateConnection(for: view.videoPreviewLayer)
+        onPreviewLayer?(view.videoPreviewLayer)
         return view
     }
 
     func updateUIView(_ uiView: PreviewView, context: Context) {
-        uiView.videoPreviewLayer.session = session
-        updateMirroring(for: uiView.videoPreviewLayer)
+        updateConnection(for: uiView.videoPreviewLayer)
     }
 
-    private func updateMirroring(for layer: AVCaptureVideoPreviewLayer) {
-        guard let connection = layer.connection, connection.isVideoMirroringSupported else { return }
-        connection.automaticallyAdjustsVideoMirroring = false
-        connection.isVideoMirrored = isMirrored
+    private func updateConnection(for layer: AVCaptureVideoPreviewLayer) {
+        if layer.session !== session { layer.session = session }
+        guard let connection = layer.connection else { return }
+        if let rotationAngle, connection.isVideoRotationAngleSupported(rotationAngle),
+           connection.videoRotationAngle != rotationAngle {
+            connection.videoRotationAngle = rotationAngle
+        }
+        if connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = isMirrored
+        }
     }
 
     final class PreviewView: UIView {

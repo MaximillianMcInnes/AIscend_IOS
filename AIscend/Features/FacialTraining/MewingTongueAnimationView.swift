@@ -3,12 +3,8 @@
 //  AIscend
 //
 //  Side-profile (sagittal) cross-section that demonstrates correct tongue
-//  posture: the tongue starts low, the back third lifts first (the "NG"
-//  cue), the whole tongue seals flat to the palate with the tip behind the
-//  front teeth, then holds with light suction while breathing through the nose.
-//
-//  Driven by TimelineView rather than an onAppear repeatForever animation so it
-//  keeps running inside sheets, lists and page transitions.
+//  posture. Standalone demonstrations cycle through setup and release. The
+//  session player supplies the pose for a continuous hold.
 //
 
 import SwiftUI
@@ -19,11 +15,12 @@ struct MewingTongueAnimationView: View {
     var showsCaption: Bool = true
     /// Freezes the demo, e.g. while a training session is paused.
     var isPaused: Bool = false
+    /// When supplied, the caller drives the tongue from neutral (0) to light contact (1).
+    var heldPose: Double?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.aiscendIsScrolling) private var isScrolling
-    /// When this view appeared; the cycle is timed from here so it always opens on step 1.
-    @State private var startDate: Date?
+    @State private var previewClock = FacialSessionClock()
 
     static let cycleDuration: Double = 9
     /// How long step 1 is held before the cycle starts playing.
@@ -35,31 +32,44 @@ struct MewingTongueAnimationView: View {
     }
 
     static let stages: [Stage] = [
-        Stage(caption: "Tongue resting low", detail: "Where most people’s tongue sits by default."),
-        Stage(caption: "Say “NG” — lift the back third", detail: "Feel the back of the tongue rise first."),
-        Stage(caption: "Seal the whole tongue to the palate", detail: "Tip just behind the front teeth, no gaps."),
-        Stage(caption: "Light suction hold", detail: "Lips closed, teeth lightly together, breathe through your nose."),
-        Stage(caption: "Relax and repeat", detail: "Gentle pressure only — never force it.")
+        Stage(caption: "Start with the tongue relaxed", detail: "Let it rest behind the lower teeth."),
+        Stage(caption: "Lift the back of the tongue", detail: "The end of “sing” can help you find the position."),
+        Stage(caption: "Rest the tongue against the palate", detail: "Keep the tip just behind the front teeth."),
+        Stage(caption: "Hold with light contact", detail: "Lips closed, teeth slightly apart. Breathe through the nose."),
+        Stage(caption: "Relax and repeat", detail: "Use light contact throughout.")
     ]
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: reduceMotion ? 1.0 : 1.0 / 30.0, paused: startDate == nil || isScrolling || isPaused)) { timeline in
-            let time = reduceMotion ? Self.cycleDuration * 0.6 : elapsed(at: timeline.date)
+        Group {
+            if let heldPose {
+                heldIllustration(pose: heldPose)
+            } else {
+                standaloneDemo
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Tongue posture demonstration")
+        .accessibilityValue("Rest the tongue gently against the roof of the mouth, with the tip behind the front teeth. Keep the teeth slightly apart and breathe through your nose.")
+    }
+
+    private var standaloneDemo: some View {
+        TimelineView(.animation(
+            minimumInterval: 1.0 / 30.0,
+            paused: reduceMotion || isScrolling || !previewClock.isRunning
+        )) { timeline in
+            let time = reduceMotion ? Self.cycleDuration * 0.6 : max(previewClock.seconds(at: timeline.date) - Self.startDelay, 0)
             let state = Self.state(at: time)
 
             VStack(spacing: showsCaption ? 10 : 0) {
-                Canvas { context, size in
-                    draw(in: &context, size: size, state: state, time: time)
-                }
-                .aspectRatio(1, contentMode: .fit)
-                // Soft edges instead of a hard crop line through the head.
-                .mask(EllipticalGradient(stops: [.init(color: .black, location: 0.72), .init(color: .clear, location: 1)], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.62))
+                crossSection(state: state, time: time)
 
                 if showsCaption {
-                    stageTrack(time: time, stageIndex: state.stageIndex)
+                    if !reduceMotion {
+                        stageTrack(time: time, stageIndex: state.stageIndex)
+                    }
 
                     VStack(spacing: 3) {
-                        Text("\(state.stageIndex + 1) · \(Self.stages[state.stageIndex].caption)\(holdSuffix(time: time, stageIndex: state.stageIndex))")
+                        Text("\(Self.stages[state.stageIndex].caption)\(holdSuffix(time: time, stageIndex: state.stageIndex))")
                             .font(.system(size: 14, weight: .heavy, design: .rounded))
                             .foregroundStyle(AIscendTheme.Colors.textPrimary)
                         Text(Self.stages[state.stageIndex].detail)
@@ -70,20 +80,40 @@ struct MewingTongueAnimationView: View {
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
                     .contentTransition(.opacity)
-                    .animation(.easeInOut(duration: 0.25), value: state.stageIndex)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: state.stageIndex)
                 }
             }
         }
-        .onAppear { startDate = .now }
-        .onDisappear { startDate = nil }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Tongue posture demonstration: lift the back of the tongue, seal the whole tongue to the roof of the mouth with the tip behind the front teeth, then hold lightly while breathing through the nose.")
+        .onAppear { previewClock.reset(running: !isPaused) }
+        .onChange(of: isPaused) { _, paused in
+            if paused { previewClock.pause() } else { previewClock.run() }
+        }
+        .onDisappear { previewClock.pause() }
     }
 
-    /// Seconds into the cycle: zero (step 1) until `startDelay` has passed since appearing.
-    private func elapsed(at date: Date) -> Double {
-        guard let startDate else { return 0 }
-        return max(date.timeIntervalSince(startDate) - Self.startDelay, 0)
+    private func heldIllustration(pose: Double) -> some View {
+        crossSection(
+            state: AnimationState(
+                lift: pose,
+                backBias: 0,
+                hold: Self.ease((pose - 0.8) / 0.2),
+                stageIndex: pose < 0.8 ? 2 : 3
+            ),
+            time: 0
+        )
+    }
+
+    private func crossSection(state: AnimationState, time: Double) -> some View {
+        Canvas { context, size in
+            draw(in: context, size: size, state: state, time: time)
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .mask(EllipticalGradient(
+            stops: [.init(color: .black, location: 0.74), .init(color: .clear, location: 1)],
+            center: .center,
+            startRadiusFraction: 0,
+            endRadiusFraction: 0.68
+        ))
     }
 
     /// Five segments that fill as the cycle moves through each stage.
@@ -112,7 +142,7 @@ struct MewingTongueAnimationView: View {
 
     /// Counts the hold down so the user knows how long to keep the seal.
     private func holdSuffix(time: Double, stageIndex: Int) -> String {
-        guard stageIndex == 3 else { return "" }
+        guard !reduceMotion, stageIndex == 3 else { return "" }
         let t = time.truncatingRemainder(dividingBy: Self.cycleDuration)
         let remaining = Int(ceil(Self.stageBounds[3].upperBound - t))
         return " · \(max(remaining, 1))s"
@@ -182,8 +212,9 @@ struct MewingTongueAnimationView: View {
 
     // MARK: - Drawing
 
-    private func draw(in context: inout GraphicsContext, size: CGSize, state: AnimationState, time: Double) {
+    private func draw(in original: GraphicsContext, size: CGSize, state: AnimationState, time: Double) {
         // Frame the lower face so the tongue movement reads clearly.
+        var context = original
         context.clip(to: Path(CGRect(origin: .zero, size: size)))
         let crop = CGRect(x: 0.26, y: 0.24, width: 0.66, height: 0.66)
         let w = size.width / crop.width
@@ -195,50 +226,39 @@ struct MewingTongueAnimationView: View {
         func points(_ list: [(Double, Double)]) -> [CGPoint] { list.map { p($0.0, $0.1) } }
 
         let contact = Self.ease((state.lift - 0.82) / 0.18)
-        let pulse = 0.6 + 0.4 * (sin(time * 3.4) + 1) / 2
 
-        // Ambient glow behind the mouth, stronger once the tongue is sealed.
+        // The same quiet color plate as the other form guides.
         context.fill(
             Path(CGRect(origin: .zero, size: size)),
             with: .radialGradient(
-                Gradient(colors: [accent.opacity(0.16 + 0.22 * contact * pulse), .clear]),
+                Gradient(colors: [accent.opacity(0.17), .clear]),
                 center: p(0.62, 0.57),
                 startRadius: 0,
                 endRadius: 0.32 * unit
             )
         )
 
-        // Head profile: dark glass fill with a neon outline.
         let head = Self.headPath(p)
         context.fill(head, with: .linearGradient(
-            Gradient(colors: [Color.white.opacity(0.10), Color.white.opacity(0.025)]),
+            Gradient(colors: [AIscendTheme.Colors.textPrimary.opacity(0.22), AIscendTheme.Colors.surfaceGlass]),
             startPoint: p(0.3, 0.1),
             endPoint: p(0.7, 1.0)
         ))
-        var outlineGlow = context
-        outlineGlow.addFilter(.blur(radius: unit * 0.018))
-        outlineGlow.stroke(head, with: .color(accent.opacity(0.35)), lineWidth: unit * 0.012)
-        context.stroke(head, with: .linearGradient(
-            Gradient(colors: [Color.white.opacity(0.85), accent]),
-            startPoint: p(0.25, 0.1),
-            endPoint: p(0.8, 0.9)
-        ), style: StrokeStyle(lineWidth: unit * 0.006, lineCap: .round, lineJoin: .round))
+        context.stroke(
+            head,
+            with: .color(AIscendTheme.Colors.textPrimary.opacity(0.82)),
+            style: StrokeStyle(lineWidth: unit * 0.0055, lineCap: .round, lineJoin: .round)
+        )
 
         // Nasal passage and airway.
         let airway = Self.spline(through: points(Self.nasalAirway))
         context.stroke(airway, with: .color(Color.white.opacity(0.07)), style: StrokeStyle(lineWidth: unit * 0.014, lineCap: .round, lineJoin: .round))
 
-        // Jawline sits behind the mouth and lights up during the hold — the
-        // look this posture supports.
+        // Jaw contour behind the mouth.
         var jaw = Path()
         jaw.move(to: p(0.700, 0.768))
         jaw.addQuadCurve(to: p(0.430, 0.690), control: p(0.550, 0.805))
-        if state.hold > 0.01 {
-            var jawGlow = context
-            jawGlow.addFilter(.blur(radius: unit * 0.016))
-            jawGlow.stroke(jaw, with: .color(accent.opacity(0.7 * state.hold)), lineWidth: unit * 0.022)
-        }
-        context.stroke(jaw, with: .color(Color.white.opacity(0.14 + 0.6 * state.hold)), style: StrokeStyle(lineWidth: unit * 0.005, lineCap: .round))
+        context.stroke(jaw, with: .color(AIscendTheme.Colors.textSecondary.opacity(0.45)), style: StrokeStyle(lineWidth: unit * 0.005, lineCap: .round))
 
         // Oral cavity under the palate.
         let palate = points(Self.palatePoints)
@@ -270,7 +290,7 @@ struct MewingTongueAnimationView: View {
         tongue.addQuadCurve(to: p(0.722, 0.640), control: p(0.700, 0.690))
         tongue.closeSubpath()
         context.fill(tongue, with: .linearGradient(
-            Gradient(colors: [Color(hex: "FDA4AF"), Color(hex: "FB7185"), Color(hex: "9D174D")]),
+            Gradient(colors: [Color(hex: "F6B6AC"), Color(hex: "D47578"), Color(hex: "743848")]),
             startPoint: p(0.6, 0.53),
             endPoint: p(0.6, 0.75)
         ))
@@ -278,7 +298,7 @@ struct MewingTongueAnimationView: View {
 
         // Teeth sit in front of the tongue tip.
         let upperTooth = CGRect(origin: p(0.724, 0.563), size: CGSize(width: 0.024 * w, height: 0.036 * h))
-        let lowerTooth = CGRect(origin: p(0.719, 0.603), size: CGSize(width: 0.023 * w, height: 0.032 * h))
+        let lowerTooth = CGRect(origin: p(0.719, 0.608), size: CGSize(width: 0.023 * w, height: 0.032 * h))
         context.fill(Path(roundedRect: upperTooth, cornerRadius: unit * 0.006), with: .color(.white.opacity(0.92)))
         context.fill(Path(roundedRect: lowerTooth, cornerRadius: unit * 0.006), with: .color(.white.opacity(0.85)))
 
@@ -301,23 +321,10 @@ struct MewingTongueAnimationView: View {
             }
         }
 
-        // Seal: the palate lights up where the tongue presses, with a pressure
-        // pulse sweeping from the tip to the back.
+        // Contact is marked across the roof of the mouth.
         if contact > 0.01 {
-            var sealGlow = context
-            sealGlow.addFilter(.blur(radius: unit * 0.02))
-            sealGlow.stroke(palatePath, with: .color(accent.opacity(0.75 * contact * pulse)), lineWidth: unit * 0.03)
+            context.stroke(palatePath, with: .color(accent.opacity(0.28 * contact)), style: StrokeStyle(lineWidth: unit * 0.023, lineCap: .round))
             context.stroke(palatePath, with: .color(accent.opacity(0.95 * contact)), style: StrokeStyle(lineWidth: unit * 0.008, lineCap: .round))
-
-            let sweep = (time * 0.55).truncatingRemainder(dividingBy: 1)
-            let spark = Self.point(along: palate, at: sweep)
-            var sparkGlow = context
-            sparkGlow.addFilter(.blur(radius: unit * 0.012))
-            let sparkRadius = unit * 0.02
-            sparkGlow.fill(
-                Path(ellipseIn: CGRect(x: spark.x - sparkRadius, y: spark.y - sparkRadius, width: sparkRadius * 2, height: sparkRadius * 2)),
-                with: .color(.white.opacity(0.9 * contact))
-            )
         }
 
         if showsCaption, size.width > 200 {
